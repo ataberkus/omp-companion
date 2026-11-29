@@ -1569,5 +1569,11 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .cli-bar .cli-queued{color:var(--muted);font-size:12px}
 .cli-bar .cli-err{color:var(--red);font-size:12px}
 .composer-wrap.cli-locked .composer,.composer-wrap.cli-locked .status-line,.composer-wrap.cli-locked .slash{display:none}
-@media (max-width:420px){.cli-bar{gap:8px}.cli-bar .btn{flex:1 1 auto}}
+@media (max-width:420px){.cli-bar{gap:8px}.cli-bar .btn{flex:1 1 100%;min-height:44px}.takeover-actions{flex-direction:column;align-items:stretch}.takeover-actions .btn{min-height:44px}}
+@media (max-width:380px){.cli-bar-text .long{display:none}.cli-bar-text .short{display:block}}
+.cli-bar .btn{min-height:40px}
+@media (pointer:coarse){.cli-bar .btn,.takeover-actions .btn{min-height:44px}}
+.gs.cli{color:var(--green);background:color-mix(in oklch,var(--green) 14%,transparent)}
+.cli-taken{color:var(--accent);font-weight:600}
+.modal-body .cli-unsure{padding:8px 10px;border-radius:8px;color:var(--fg);background:color-mix(in oklch,var(--amber) 14%,transparent)}
 @media (max-height:600px){.cli-bar{flex-wrap:nowrap;max-height:56px;padding:6px 10px;overflow:hidden}.cli-bar-text .long,.cli-bar .cli-queued,.cli-bar .cli-ask{display:none}.cli-bar-text .short{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cli-bar .cli-err{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}

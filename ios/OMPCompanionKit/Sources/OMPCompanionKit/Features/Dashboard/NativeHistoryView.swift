@@ -12,6 +12,10 @@ public struct NativeHistoryView: View {
     @State private var liveSessions: [String: ClaudeLive] = [:]
     @State private var liveReady = false
     @State private var liveTag: String?
+    /// OMP session files open in a terminal (GET /api/omp-live), by file, refreshed with them.
+    @State private var ompLiveSessions: [String: ClaudeLive] = [:]
+    @State private var ompLiveReady = false
+    @State private var ompLiveTag: String?
 
     public init(store: AppStore) {
         self.store = store
@@ -135,7 +139,7 @@ public struct NativeHistoryView: View {
                 // Picks up a title, size or pin change made while the preview was open.
                 Task { await store.refreshNativeSessions() }
             }) { item in
-                NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; await refreshLive() } }) { resumed in
+                NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; ompLiveTag = nil; await refreshLive() } }) { resumed in
                     dismiss()
                     Task { await store.selectSession(resumed.id, tab: .chat) }
                 }
@@ -143,9 +147,15 @@ public struct NativeHistoryView: View {
         }
     }
 
-    /// The terminal state of a Claude Code row: the live poll once it answered, the list row's own until then.
+    /// The terminal state of a row: the live poll once it answered, the list row's own until then. Claude Code rows by
+    /// session id, OMP rows by file (in any case: Windows paths are case-blind).
     private func liveOf(_ item: NativeSessionSummary) -> ClaudeLive? {
-        guard item.isClaude else { return nil }
+        guard item.isClaude else {
+            guard ompLiveReady else { return item.live }
+            if let exact = ompLiveSessions[item.file] { return exact }
+            let key = item.file.lowercased()
+            return ompLiveSessions.first(where: { $0.key.lowercased() == key })?.value
+        }
         guard liveReady else { return item.live }
         return item.sessionUUID.flatMap { liveSessions[$0] }
     }
@@ -168,6 +178,22 @@ public struct NativeHistoryView: View {
             }
         } catch {
             // Offline or an older companion: keep the last state (the badges dim with the rest of the app).
+        }
+        do {
+            switch try await client.ompLive(etag: ompLiveTag) {
+            case .notModified: break
+            case .updated(let value, let etag):
+                let wasBusy = Set(ompLiveSessions.filter { $0.value.isBusy }.keys)
+                let ended = wasBusy.filter { value.sessions[$0]?.isBusy != true }
+                ompLiveSessions = value.sessions
+                ompLiveTag = etag
+                ompLiveReady = true
+                if !ended.isEmpty {
+                    await store.refreshNativeSessions(force: true)
+                }
+            }
+        } catch {
+            // An older companion has no /api/omp-live: OMP rows keep the list's own state.
         }
     }
 
@@ -379,17 +405,12 @@ private struct NativeSessionPreviewSheet: View {
                 }
             }
             .confirmationDialog("Take Over from the Terminal", isPresented: $showTakeover, titleVisibility: .visible) {
-                if live?.isBusy == true && live?.takeoverQueued != true {
-                    Button("Take Over When Done") { Task { await takeover(when: "idle") } }
-                    Button("Take Over Now", role: .destructive) { Task { await takeover(when: "now") } }
-                } else {
-                    Button("Take Over") { Task { await takeover(when: "now") } }
+                if let live {
+                    CliTakeover.buttons(for: live) { when in Task { await takeover(when: when) } }
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(live?.isBusy == true
-                     ? "Claude Code is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on."
-                     : "Claude Code closes in the terminal and the session continues here.")
+                if let live { Text(CliTakeover.message(for: live)) }
             }
             .sheet(item: $lightboxImage) { payload in
                 ImageLightboxSheet(payload: payload)
@@ -483,7 +504,7 @@ private struct NativeSessionPreviewSheet: View {
     private func liveBar(_ live: ClaudeLive) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ClaudeLiveBadge(live: live)
-            Text(live.isBusy ? "Claude Code is working on this session in a terminal. Take it over to write here." : "This session is open in Claude Code in a terminal. Take it over to write here.")
+            Text(CliTakeover.lockText(for: live))
                 .font(.caption)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -520,7 +541,11 @@ private struct NativeSessionPreviewSheet: View {
                 .buttonStyle(.borderedProminent)
                 .tint(palette.accent)
                 .disabled(isTakingOver || live.takeover == "running" || !store.canPerformMutatingActions)
-                .accessibilityHint("Closes Claude Code in the terminal and continues the session here")
+                .accessibilityHint(live.hasNoProcess
+                    ? String(localized: "Opens the session here", bundle: .main)
+                    : live.isOmp
+                        ? String(localized: "Closes OMP in the terminal and continues the session here", bundle: .main)
+                        : String(localized: "Closes Claude Code in the terminal and continues the session here", bundle: .main))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -534,9 +559,13 @@ private struct NativeSessionPreviewSheet: View {
         errorMessage = nil
         defer { isTakingOver = false }
         do {
-            let r = try await client.takeover(file: summary.file, when: when)
+            let r = summary.isClaude
+                ? try await client.takeover(file: summary.file, when: when)
+                : try await client.ompTakeover(file: summary.file, when: when, pid: live?.isUncertain == true ? live?.pid : nil)
             if r.pending {
-                takeoverNote = String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
+                takeoverNote = summary.isClaude
+                    ? String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
+                    : String(localized: "Takes over when OMP finishes its turn in the terminal.", bundle: .main)
                 store.notificationManager.triggerHaptic(.success)
                 onLiveChanged()
             } else if let session = r.session {
@@ -555,7 +584,11 @@ private struct NativeSessionPreviewSheet: View {
     private func cancelTakeover() async {
         guard let client = store.activeClient else { return }
         do {
-            try await client.cancelTakeover(file: summary.file)
+            if summary.isClaude {
+                try await client.cancelTakeover(file: summary.file)
+            } else {
+                try await client.cancelOmpTakeover(file: summary.file)
+            }
             takeoverNote = nil
             onLiveChanged()
         } catch {
@@ -744,7 +777,7 @@ private struct NativeSessionPreviewSheet: View {
     }
 }
 
-/// "Working in a terminal" / "Open in a terminal" for a Claude Code session a claude outside the panel has open.
+/// "Working in a terminal" / "Open in a terminal" for a session a process outside the panel has open (Claude Code or OMP).
 struct ClaudeLiveBadge: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -756,6 +789,7 @@ struct ClaudeLiveBadge: View {
     private var label: String {
         if live.takeover == "running" { return String(localized: "Taking over…", bundle: .main) }
         if let tool = live.pendingTool { return String(localized: "May be waiting for approval: \(tool)", bundle: .main) }
+        if live.hasNoProcess { return String(localized: "Written just now", bundle: .main) }
         if live.takeoverQueued { return String(localized: "Working in a terminal · takeover queued", bundle: .main) }
         return live.isBusy ? String(localized: "Working in a terminal", bundle: .main) : String(localized: "Open in a terminal", bundle: .main)
     }
@@ -777,6 +811,7 @@ struct ClaudeLiveBadge: View {
         .padding(.vertical, 2)
         .background(color.opacity(0.12), in: Capsule())
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: "\(live.engineName): \(label)"))
         .onAppear {
             guard live.isBusy, !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true }

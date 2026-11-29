@@ -88,6 +88,8 @@ export function createHistory(ctx){
    // can trail the transcript by days (or, for a just-copied file, lead stale content). mtime is only the fallback.
    const at=Date.parse(head.updatedAt)||f.mtime;
    const row={file:f.file,title:shown(head),named:!!head.title,cwd:head.cwd,id:head.id,preview:head.preview,createdAt:head.createdAt,updatedAt:new Date(at).toISOString(),size:f.size,managedId:managedSession?.id,model:head.model,thinking:head.thinking};
+   // An omp in a terminal has it open now (omp-live.mjs): working or idle.
+   const live=ctx.ompLive?.liveOf(f.file);if(live)row.live=live;
    if(head.parent){const pf=byKey.get(pathKey(head.parent)),ph=pf&&headCache.get(pf)?.head;row.parent=pf||head.parent;row.parentTitle=ph?shown(ph):path.basename(head.parent,'.jsonl');}
    return row;
   };

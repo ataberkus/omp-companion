@@ -13,7 +13,7 @@ import { now, error, replaceFile } from './util.mjs';
 const MAX_DEVICES=20;
 const HOSTS={production:'https://api.push.apple.com',development:'https://api.sandbox.push.apple.com'};
 // The iOS app's own wording for a Face ID–locked phone (NotificationManager.scheduleLocalNotification).
-const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`},done:{redacted:'A Claude Code session finished',title:t=>`Claude Code finished in a terminal: ${t}`}};
+const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`},done:{redacted:'A Claude Code session finished',title:t=>`Claude Code finished in a terminal: ${t}`},'omp-done':{redacted:'An OMP session finished',title:t=>`OMP finished in a terminal: ${t}`},'omp-waiting':{redacted:'An OMP session is waiting for you',title:t=>`OMP is waiting for you: ${t}`}};
 function loadConfig(env=process.env){
  const keyId=env.APNS_KEY_ID?.trim(),teamId=env.APNS_TEAM_ID?.trim(),file=env.APNS_KEY_FILE?.trim();
  let pem=env.APNS_KEY?.replace(/\\n/g,'\n').trim();

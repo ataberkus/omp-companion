@@ -8,6 +8,43 @@ import { chatPdfs } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages, cleanTitle } from '../transcript.mjs';
 import { launchOptions, CLAUDE_MODEL_RE } from '../launch.mjs';
 import { CLAUDE_COMMANDS } from '../claude-runner.mjs';
+// A terminal OMP has this session file open: the panel must not write to it as well.
+export const OMP_TERMINAL_HOLDS='This session is open in OMP in a terminal. Take it over to write here.';
+// Opens an OMP session file in the panel: the panel's visible session on that file first (a hidden one, removed from the
+// panel, is brought back), with the turns a terminal OMP added since read in (syncFromFile); otherwise a new panel
+// session imported from the file. takeover: {pid, cut} after a terminal OMP was closed for it (omp-live.mjs): tool calls
+// still running there are marked failed and a note says so.
+export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:rawLaunch,takeover}={}){
+ const {store,lock,command,persist,runners,syncFromFile,ensureProject,createSession,modelChoice,stashImages}=ctx;
+ const note=takeover?`Taken over from OMP in a terminal${takeover.pid?` (PID ${takeover.pid})`:''}.${takeover.cut?' A tool call that was still running there was cut off.':''}`:'';
+ const onFile=store.sessions.filter(s=>s.sessionFile&&samePath(s.sessionFile,file)),existing=onFile.find(s=>!s.hidden)||onFile[0];
+ if(existing){
+  existing.hidden=false;
+  await lock(existing.id,()=>syncFromFile(existing)).catch(()=>{});
+  if(model||thinking)await lock(existing.id,()=>command(existing,{type:'set_model',model,thinking}));
+  if(typeof advisor==='boolean'){const choice=advisor?'on':'off';existing.advisor={...existing.advisor,enabled:advisor};if(runners.get(existing.id)?.alive)await lock(existing.id,()=>command(existing,{type:'advisor',action:choice}));else existing.advisorChoice=choice;}
+  if(takeover)for(const m of existing.messages||[])if(m.role==='tool'&&m.tool?.status==='running')m.tool={...m.tool,status:'error'};
+  if(note)ctx.append(existing,'system',note);
+  await persist(existing);return {s:existing,created:false};
+ }
+ let head;try{head=await readSessionHead(file);}catch{throw error('Session file not found.',404);}
+ if(!head.cwd||!await exists(head.cwd))throw error(`The session's working directory no longer exists: ${head.cwd||'unknown'}`);
+ const p=await ensureProject(await resolveDir(head.cwd));const title=(head.title||cleanTitle(head.preview)||'Resumed session').slice(0,120);
+ // The file as imported: a later change (a terminal OMP) is read again when the session is viewed or started.
+ const seen=await fs.stat(file).then(st=>({size:st.size,mtime:st.mtimeMs}),()=>undefined);
+ const imported={};let messages=await importMessages(file,400,stashImages,imported).catch(()=>[]);const contextTokens=await lastContext(file).catch(()=>undefined);
+ if(takeover)messages=messages.map(m=>m.role==='tool'&&m.tool?.status==='running'?{...m,tool:{...m.tool,status:'error'}}:m);
+ messages.push({id:randomUUID(),role:'system',text:note||'Resumed from OMP session history. Avoid prompting it here while the same session is open in a terminal.',at:now()});
+ const {selector,thinking:choice}=modelChoice({model,thinking});const launch=await launchOptions(rawLaunch);const s=await createSession(p,{title,native:true,sessionFile:file,messages,selector,thinking:choice,launch});s.contextTokens=contextTokens;if(imported.promptTrimmed)s.promptTrimmed=true;if(seen)s.fileSeen=seen;
+ if(!head.title&&!launch?.noTitle)s.autoTitle=true;
+ // OMP resumes with the model saved in the transcript; show it until the runner reports its own state.
+ if(!selector&&head.model?.includes('/')){const i=head.model.indexOf('/');s.provider=head.model.slice(0,i);s.model=head.model.slice(i+1);}if(!choice&&head.thinking)s.thinking=head.thinking;
+ // Applied by the session's first OMP start (runner.mjs), before its first prompt: a resume with no message starts no
+ // model work, and the advisor option alone must not start OMP either.
+ if(typeof advisor==='boolean'){s.advisorChoice=advisor?'on':'off';s.advisor={...s.advisor,enabled:advisor};}
+ await persist(s);
+ return {s,created:true};
+}
 export function sessionRoutes(ctx){
  const {command,start,lock,store,commands,refresh,persist,scheduleSave,runners,autoShutdownView,instance,canRestart,canAppUpdate,appVersion,stashImages,unread,readTranscript,discoverCommands,needsBackfill,backfillEntries,fileEntries,syncFromFile,fileMoved,providerUsage,modelChoice,sessionFileParam,ensureProject,refreshBranches,createSession,markOverlaps,transcriptDelta,storeDelta,readDraft,saveDraft}=ctx;
  // A new session's engine (body.engine: 'omp', the default, or 'claude'). A Claude Code session keeps Claude's model alias
@@ -115,25 +152,11 @@ export function sessionRoutes(ctx){
    'POST /api/omp-sessions/resume':async({body,json})=>{
     const file=sessionFileParam(body.file);const images=chatImages(body);chatPdfs(body);const message=typeof body.message==='string'?body.message.trim().slice(0,200000):'';
     const submitted=!!message||body.images!==undefined||body.pdfs!==undefined;
-    // The panel's visible session on that file first; a hidden one (removed from the panel) is brought back otherwise.
-    const onFile=store.sessions.filter(s=>s.sessionFile&&samePath(s.sessionFile,file)),existing=onFile.find(s=>!s.hidden)||onFile[0];
+    // A terminal OMP writing this file now: a prompt from here would fork the transcript (Take over closes it first).
+    if(submitted&&ctx.ompLive?.terminalHolds(file))throw error(OMP_TERMINAL_HOLDS,409);
     const gone=k=>k!=='f:'+file&&k!=='f:'+body.file;store.archived=store.archived.filter(gone);store.pinned=store.pinned.filter(gone);
-   // Turns a terminal OMP added to the file since the panel imported or last ran it are read first (syncFromFile).
-   if(existing){existing.hidden=false;await lock(existing.id,()=>syncFromFile(existing)).catch(()=>{});if(body.model||body.thinking)await lock(existing.id,()=>command(existing,{type:'set_model',model:body.model,thinking:body.thinking}));if(typeof body.advisor==='boolean'){const choice=body.advisor?'on':'off';existing.advisor={...existing.advisor,enabled:body.advisor};if(runners.get(existing.id)?.alive)await lock(existing.id,()=>command(existing,{type:'advisor',action:choice}));else{existing.advisorChoice=choice;await persist(existing);}}json(submitted?await lock(existing.id,()=>command(existing,{type:existing.status==='running'?'follow_up':'prompt',message,images,pdfs:body.pdfs,preview:body.preview},images)):existing);return;}
-    let head;try{head=await readSessionHead(file);}catch{throw error('Session file not found.',404);}
-    if(!head.cwd||!await exists(head.cwd))throw error(`The session's working directory no longer exists: ${head.cwd||'unknown'}`);
-    const p=await ensureProject(await resolveDir(head.cwd));const title=(head.title||cleanTitle(head.preview)||'Resumed session').slice(0,120);
-    // The file as imported: a later change (a terminal OMP) is read again when the session is viewed or started.
-    const seen=await fs.stat(file).then(st=>({size:st.size,mtime:st.mtimeMs}),()=>undefined);
-    const imported={},messages=await importMessages(file,400,stashImages,imported).catch(()=>[]);const contextTokens=await lastContext(file).catch(()=>undefined);messages.push({id:randomUUID(),role:'system',text:'Resumed from OMP session history. Avoid prompting it here while the same session is open in a terminal.',at:now()});
-    const {selector,thinking}=modelChoice(body);const launch=await launchOptions(body.launch);const s=await createSession(p,{title,native:true,sessionFile:file,messages,selector,thinking,launch});s.contextTokens=contextTokens;if(imported.promptTrimmed)s.promptTrimmed=true;if(seen)s.fileSeen=seen;
-    if(!head.title&&!launch?.noTitle)s.autoTitle=true;
-    // OMP resumes with the model saved in the transcript; show it until the runner reports its own state.
-    if(!selector&&head.model?.includes('/')){const i=head.model.indexOf('/');s.provider=head.model.slice(0,i);s.model=head.model.slice(i+1);}if(!thinking&&head.thinking)s.thinking=head.thinking;
-    // Applied by the session's first OMP start (runner.mjs), before its first prompt: a resume with no message starts no
-    // model work, and the advisor option alone must not start OMP either.
-    if(typeof body.advisor==='boolean'){s.advisorChoice=body.advisor?'on':'off';s.advisor={...s.advisor,enabled:body.advisor};await persist(s);}
-    json(submitted?await lock(s.id,()=>command(s,{type:'prompt',message,images,pdfs:body.pdfs,preview:body.preview},images)):s,201);return;
+    const {s,created}=await openOmpInPanel(ctx,file,{model:body.model,thinking:body.thinking,advisor:body.advisor,launch:body.launch});
+    json(submitted?await lock(s.id,()=>command(s,{type:created||s.status!=='running'?'prompt':'follow_up',message,images,pdfs:body.pdfs,preview:body.preview},images)):s,created?201:200);return;
    },
    'POST /api/archive':archiveOrPin,'POST /api/pin':archiveOrPin,
    'POST /api/sessions/:id/command':async({url,body,json})=>{

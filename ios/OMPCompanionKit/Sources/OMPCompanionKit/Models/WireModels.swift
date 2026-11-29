@@ -1736,9 +1736,12 @@ public struct NativeSessionPreview: Codable, Hashable, Sendable {
     }
 }
 
-/// A Claude Code session that a claude outside the panel has open in a terminal (companion/claude-live.mjs; GET /api/claude-live,
-/// `live` on history rows, `_cliLive` on panel sessions). Read-only here until taken over.
+/// A session a process outside the panel has open in a terminal: a Claude Code session (companion/claude-live.mjs; GET
+/// /api/claude-live) or an OMP session file (companion/omp-live.mjs; GET /api/omp-live, `engine` "omp"); `live` on history
+/// rows, `_cliLive` on panel sessions. Read-only here until taken over.
 public struct ClaudeLive: Codable, Hashable, Sendable {
+    /// "omp" for an OMP session; nil for Claude Code.
+    public var engine: String?
     /// "busy" while its turn runs, "idle" otherwise.
     public var status: String
     public var since: String?
@@ -1753,9 +1756,15 @@ public struct ClaudeLive: Codable, Hashable, Sendable {
     public var takeoverError: String?
     /// On a panel session: the panel runs it too, so the transcript can fork.
     public var conflict: Bool?
+    /// OMP: the terminal process's folder (macOS and Linux).
+    public var cwd: String?
+    /// OMP: which terminal process has the session is matched by start time, not certain; taking over names the PID.
+    public var uncertain: Bool?
+    /// OMP: the host could not list processes; the transcript was written just now. Taking over only opens it here.
+    public var noProcess: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case status, since, pid, name, startedAt, lastWrite, pendingTool, takeover, takeoverError, conflict
+        case engine, status, since, pid, name, startedAt, lastWrite, pendingTool, takeover, takeoverError, conflict, cwd, uncertain, noProcess
     }
 
     public init(from decoder: Decoder) throws {
@@ -1770,13 +1779,22 @@ public struct ClaudeLive: Codable, Hashable, Sendable {
         takeover = c.lenient(String.self, forKey: .takeover)
         takeoverError = c.lenient(String.self, forKey: .takeoverError)
         conflict = c.lenientFlag(forKey: .conflict)
+        engine = c.lenient(String.self, forKey: .engine)
+        cwd = c.lenient(String.self, forKey: .cwd)
+        uncertain = c.lenientFlag(forKey: .uncertain)
+        noProcess = c.lenientFlag(forKey: .noProcess)
     }
 
     public var isBusy: Bool { status == "busy" }
+    public var isOmp: Bool { engine == "omp" }
+    /// "OMP" or "Claude Code", for the texts that name what runs in the terminal.
+    public var engineName: String { isOmp ? "OMP" : "Claude Code" }
+    public var isUncertain: Bool { uncertain == true }
+    public var hasNoProcess: Bool { noProcess == true }
     public var takeoverQueued: Bool { takeover == "idle" }
 }
 
-/// GET /api/claude-live: the terminal sessions by Claude Code session id, and the takeovers that finished lately.
+/// GET /api/claude-live (by Claude Code session id) and GET /api/omp-live (by OMP session file): the terminal sessions.
 public struct ClaudeLiveResponse: Codable, Hashable, Sendable {
     public var rev: Int
     public var sessions: [String: ClaudeLive]

@@ -324,7 +324,7 @@
   S.home.model = ''; S.home.thinking = '';
   // Claude Code sessions open in a terminal (pollLive): the last answer, its ETag, the takeovers this page asked to wait for
   // the turn, and the viewed history rows' transcript validators.
-  S.live = { rev: 0, sessions: {}, taken: {} }; S.liveTag = { tag: '' }; S.liveAt = 0; S.liveReady = false; S.takeoverAsked = new Set(); S.previewTags = new Map(); S.previewLive = new Set(); S.previewAt = 0; S.takingOver = false;
+  S.live = { rev: 0, sessions: {}, taken: {} }; S.liveTag = { tag: '' }; S.liveAt = 0; S.liveReady = false; S.ompLive = { rev: 0, sessions: {}, taken: {} }; S.ompLiveTag = { tag: '' }; S.ompLiveReady = false; S.takeoverAsked = new Set(); S.previewTags = new Map(); S.previewLive = new Set(); S.previewAt = 0; S.takingOver = false;
   try { S.expandAll = localStorage.getItem('omp-expand-activity') === '1'; S.diffMode = localStorage.getItem('omp-diff-mode') || ''; S.groupBy = localStorage.getItem('omp-group-by') || 'time'; S.finishedKind = localStorage.getItem('omp-finished-kind') || 'all'; } catch {}
   S.advReviews = true; S.advImportant = false; S.advHidden = false;
   try { S.advReviews = localStorage.getItem('omp-adv-reviews') !== '0'; S.advImportant = localStorage.getItem('omp-adv-important') === '1'; S.advHidden = localStorage.getItem('omp-adv-hidden') === '1'; } catch {}
@@ -516,7 +516,7 @@
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
       const at = settleAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
-      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || (s.claudeSessionId && attn.cli.get(s.claudeSessionId)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
@@ -634,8 +634,8 @@
   const CHEV = '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // A project header's live counts: working, waiting for you, new since you looked.
   function groupStats(arr) {
-    const w = arr.filter(it => it.working && !it.needsReview).length, r = arr.filter(reviewish).length, u = arr.filter(it => it.unseen).length;
-    return (w ? `<span class="gs working" title="${w} working">${w}</span>` : '') + (r ? `<span class="gs review" title="${r} waiting for you">${r}</span>` : '') + (u ? `<span class="gs unseen" title="${u} new since you looked">${u}</span>` : '');
+    const w = arr.filter(it => it.working && !it.needsReview).length, r = arr.filter(reviewish).length, u = arr.filter(it => it.unseen).length, t = arr.filter(it => it.live?.status === 'busy').length;
+    return (t ? `<span class="gs cli" title="${plural(t, '1 terminal session working', 'terminal sessions working')}">⌨ ${t}</span>` : '') + (w ? `<span class="gs working" title="${w} working">${w}</span>` : '') + (r ? `<span class="gs review" title="${r} waiting for you">${r}</span>` : '') + (u ? `<span class="gs unseen" title="${u} new since you looked">${u}</span>` : '');
   }
   function groupHead(g, shut) {
     const proj = g.kind === 'project', branch = g.project?.branch && g.project.branch !== 'workspace' ? g.project.branch : '';
@@ -648,7 +648,7 @@
     const status = it.status === 'history' || it.live ? '' : it.needsReview ? 'Waiting for answer' : it.task || STATUS[it.status] || it.status;
     const meta = [
       showFolder ? `<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>` : '',
-      it.live ? liveBadge(it.live) : '',
+      it.live ? liveBadge(it.live) : it.takenOver ? '<span class="cli-taken" title="Taken over from the terminal into the panel">Taken over</span>' : '',
       status ? `<span class="st">${esc(status)}</span>` : '',
       it.isolated ? `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
       it.fork ? `<span class="fork" title="${esc(it.fork)}">fork</span>` : '',
@@ -1546,81 +1546,131 @@
   // A turn's cost, tokens and time (claude-runner.mjs result frames), under a Claude Code reply.
   const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${t.cost > 0 ? usd4(t.cost) + ' · ' : ''}${fmtTokens(t.tokens || 0)} tokens${t.ms ? ' · ' + (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''}</span>` : '';
   const claudeRow = n => n?.engine === 'claude';
-  // ---------- Claude Code open in a terminal (GET /api/claude-live; companion/claude-live.mjs) ----------
-  // A Claude Code session (by its session id) that a claude outside the panel has open: { status: 'busy' | 'idle', since,
-  // pid, name, lastWrite, pendingTool, takeover: 'idle' | 'running' | 'error', takeoverError }. Polled every 2 s (pollLive).
+  // ---------- Sessions open in a terminal: Claude Code (GET /api/claude-live; companion/claude-live.mjs) and OMP (GET
+  // /api/omp-live; companion/omp-live.mjs) ----------
+  // A session a process outside the panel has open: { engine: 'omp' (absent: Claude Code), status: 'busy' | 'idle', since,
+  // pid, name, startedAt, lastWrite, pendingTool, cwd, uncertain (OMP: which process is matched by start time), noProcess
+  // (OMP: no process list, only a transcript written just now), takeover: 'idle' | 'running' | 'error', takeoverError }.
+  // Claude Code's by session id, OMP's by session file. Both polled every 2 s (pollLive). A live key names either in the
+  // takeovers this page waits for and the "news since you looked" marks: the Claude Code session id, or 'o:' + file.
   const cliLiveOf = id => (id && S.live.sessions?.[id]) || null;
-  // A terminal has a Claude Code session open: the poll runs every 2 s while the page shows (loop), for its badge and transcript.
-  const liveAny = () => Object.keys(S.live.sessions || {}).length > 0;
+  // OMP's by file: as the companion wrote the path, else the same path in another case (Windows paths are case-blind).
+  function ompLiveOf(file) {
+    if (!file) return null;
+    const m = S.ompLive.sessions || {};
+    if (m[file]) return m[file];
+    const k = norm(file); for (const f in m) if (norm(f) === k) return m[f];
+    return null;
+  }
+  const liveOfRow = n => !n ? null : claudeRow(n) ? cliLiveOf(n.id) : ompLiveOf(n.file);
+  const liveKeyOfRow = n => !n ? '' : claudeRow(n) ? n.id : 'o:' + n.file;
+  const liveName = v => v?.engine === 'omp' ? 'OMP' : 'Claude Code';
+  const liveOfKey = k => k.startsWith('o:') ? ompLiveOf(k.slice(2)) : cliLiveOf(k);
+  const sameLiveKey = (a, b) => a.startsWith('o:') ? norm(a) === norm(b) : a === b;
+  // A terminal has a session open: the poll runs every 2 s while the page shows (loop), for its badge and transcript.
+  const liveAny = () => Object.keys(S.live.sessions || {}).length > 0 || Object.keys(S.ompLive.sessions || {}).length > 0;
   // A panel session's: the live poll leads once it answered, the store's own _cliLive (which also says whether the panel
   // runs it too: conflict) covers the first seconds and the conflict.
   function cliLiveOfSession(s) {
-    if (!isClaude(s) || !s.claudeSessionId) return null;
-    const v = S.liveReady ? cliLiveOf(s.claudeSessionId) : s._cliLive || null;
-    return v ? { ...v, conflict: !!s._cliLive?.conflict } : null;
+    if (!s) return null;
+    if (isClaude(s)) {
+      if (!s.claudeSessionId) return null;
+      const v = S.liveReady ? cliLiveOf(s.claudeSessionId) : s._cliLive || null;
+      return v ? { ...v, conflict: !!s._cliLive?.conflict } : null;
+    }
+    if (!s.sessionFile) return null;
+    const v = S.ompLiveReady ? ompLiveOf(s.sessionFile) : s._cliLive || null;
+    return v ? { ...v, engine: 'omp', conflict: !!s._cliLive?.conflict } : null;
   }
+  const liveKeyOfSession = s => !s ? '' : isClaude(s) ? s.claudeSessionId || '' : s.sessionFile ? 'o:' + s.sessionFile : '';
   // Minutes since, for the row badge: renders come every 2 s while one is live, so seconds would rebuild rows needlessly.
   const liveFor = iso => { const m = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 60000); return isNaN(m) ? '' : m < 1 ? '<1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
   const liveAgo = iso => { const s = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 1000); return isNaN(s) ? '' : s < 60 ? s + ' s ago' : agoText(iso); };
-  const liveShort = v => v.takeover === 'running' ? 'Taking over…' : v.pendingTool ? 'May be waiting for approval · ' + v.pendingTool : v.status === 'busy' ? STATUS.cliBusy + ' · ' + liveFor(v.since) : STATUS.cliIdle + ' · idle';
+  const liveShort = v => v.takeover === 'running' ? 'Taking over…' : v.pendingTool ? 'May be waiting for you · ' + v.pendingTool : v.noProcess ? (v.status === 'busy' ? 'Written just now · working' : 'Written just now') : v.status === 'busy' ? STATUS.cliBusy + ' · ' + liveFor(v.since) : STATUS.cliIdle + ' · idle';
   function liveTip(v) {
     const quiet = v.status === 'busy' && v.lastWrite && Date.now() - Date.parse(v.lastWrite) > 120000;
-    return [`Open in Claude Code in a terminal${v.name ? ': ' + v.name : ''} (PID ${v.pid})`, `${v.status === 'busy' ? 'Working' : 'Idle'} since ${clock(v.since)}`,
-      v.lastWrite ? 'Last activity ' + liveAgo(v.lastWrite) : '', v.pendingTool ? 'May be waiting for approval in the terminal: ' + v.pendingTool : '',
+    const proc = v.noProcess ? 'Terminal process not found: the transcript was written just now' : `PID ${v.pid}${v.startedAt ? ', started ' + clock(v.startedAt) : ''}${v.uncertain ? ' (matched by start time, not certain)' : ''}`;
+    return [`Open in ${liveName(v)} in a terminal${v.name ? ': ' + v.name : ''}`, proc, v.cwd ? 'Folder: ' + v.cwd : '', `${v.status === 'busy' ? 'Working' : 'Idle'} since ${clock(v.since)}`,
+      v.lastWrite ? 'Last written ' + liveAgo(v.lastWrite) : '', v.pendingTool ? 'May be waiting for you in the terminal: ' + v.pendingTool : '',
       quiet ? 'Quiet for a while: nothing written for over 2 minutes' : '', v.takeover === 'idle' ? 'Takes over here once this turn ends' : '',
       v.takeoverError ? 'Takeover failed: ' + v.takeoverError : ''].filter(Boolean).join('\n');
   }
   const liveBadge = (v, pill = false) => `<span class="cli-live ${v.pendingTool ? 'ask' : v.status}${pill ? ' pill' : ''}${S.online === false ? ' stale' : ''}" title="${esc(liveTip(v))}"><span class="pulse" aria-hidden="true"></span><span class="cli-live-t">${esc(liveShort(v))}${v.takeover === 'idle' ? ' · takeover queued' : ''}${v.takeoverError ? ' · takeover failed' : ''}</span></span>`;
-  // A history row's live fields: its badge, "Working now" while the terminal works, and news since you looked.
-  const cliRow = (n, sel) => { const live = claudeRow(n) ? cliLiveOf(n.id) : null; return { live, working: live?.status === 'busy', cliId: claudeRow(n) ? n.id : '', unseen: claudeRow(n) && 'f:' + n.file !== sel && attn.cli.get(n.id) || '' }; };
-  const takeoverButton = v => `<button class="btn sm primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal" title="Close Claude Code in the terminal and continue here"><span aria-hidden="true">⇄</span> <span class="lbl">${v.takeover === 'idle' ? 'Takes over when done' : 'Take over'}</span></button>`;
-  const takeoverItems = v => (v.takeover === 'idle' || v.takeover === 'error' ? '<button data-act="takeoverCancel">Cancel takeover</button>' : v.status === 'busy' ? '<button data-act="takeoverIdle">Take over when this turn ends</button>' : '') + '<button data-act="takeover">Take over now…</button>';
-  // What Take over acts on: the viewed history row's transcript, or the viewed panel session's Claude Code session.
+  // A history row's live fields: its badge, "Working now" while the terminal works, news since you looked, and "Taken
+  // over" for two minutes after a takeover moved it into the panel.
+  function cliRow(n, sel) {
+    const live = liveOfRow(n), key = liveKeyOfRow(n);
+    return { live, working: live?.status === 'busy', cliId: key, unseen: 'f:' + n.file !== sel && attn.cli.get(key) || '', takenOver: !live && !!takenOf(n) };
+  }
+  // A takeover done in the last two minutes: { id: the panel session, at }.
+  const takenOf = n => !n ? null : claudeRow(n) ? S.live.taken?.[n.id] || null : (() => { const m = S.ompLive.taken || {}, k = norm(n.file); for (const f in m) if (norm(f) === k) return m[f]; return null; })();
+  const takeoverButton = v => `<button class="btn sm primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal" title="Close ${liveName(v)} in the terminal and continue here"><span aria-hidden="true">⇄</span> <span class="lbl">${v.takeover === 'idle' ? 'Takes over when done' : 'Take over'}</span></button>`;
+  const takeoverItems = v => (v.takeover === 'idle' || v.takeover === 'error' ? '<button data-act="takeoverCancel">Cancel takeover</button>' : v.status === 'busy' && !v.uncertain && !v.noProcess ? '<button data-act="takeoverIdle">Take over when this turn ends</button>' : '') + '<button data-act="takeover">Take over now…</button>';
+  // What Take over acts on: the viewed history row's transcript, or the viewed panel session's Claude Code session or OMP
+  // session file.
   function takeoverTarget() {
     const c = current();
-    if (c.kind === 'native') { const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); return n ? { file: c.file, id: n.id, live: cliLiveOf(n.id), title: n.title } : null; }
+    if (c.kind === 'native') {
+      const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); if (!n) return null;
+      const claude = claudeRow(n) || n.engine === 'claude';
+      return claude ? { engine: 'claude', file: c.file, id: n.id, key: n.id, live: cliLiveOf(n.id), title: n.title } : { engine: 'omp', file: c.file, key: 'o:' + c.file, live: ompLiveOf(c.file), title: n.title };
+    }
     const s = c.kind === 'session' && S.store?.sessions.find(x => x.id === c.id);
-    if (!s?.claudeSessionId) return null;
-    return { file: S.native.find(n => claudeRow(n) && n.id === s.claudeSessionId)?.file || '', id: s.claudeSessionId, live: cliLiveOfSession(s), title: s.title };
+    if (!s) return null;
+    if (!isClaude(s)) return s.sessionFile ? { engine: 'omp', sessionId: s.id, key: 'o:' + s.sessionFile, live: cliLiveOfSession(s), title: s.title } : null;
+    if (!s.claudeSessionId) return null;
+    return { engine: 'claude', file: S.native.find(n => claudeRow(n) && n.id === s.claudeSessionId)?.file || '', id: s.claudeSessionId, key: s.claudeSessionId, live: cliLiveOfSession(s), title: s.title };
   }
-  const takeoverBody = t => t.file ? { file: t.file } : { claudeSessionId: t.id };
+  const takeoverBody = t => t.engine === 'omp' ? (t.file ? { file: t.file } : { sessionId: t.sessionId }) : t.file ? { file: t.file } : { claudeSessionId: t.id };
+  const takeoverApi = t => t.engine === 'omp' ? '/omp-sessions/takeover' : '/claude-sessions/takeover';
   function openTakeover() {
     const t = takeoverTarget(); if (!t) return;
     const v = t.live; if (!v) return doTakeover(t, 'now');
-    const busy = v.status === 'busy';
-    modal('Take over from the terminal', `<p>${busy ? 'Claude Code is working on this session right now. Taking over now closes it in the terminal at once and cuts off the step it is on; taking over when done waits for its turn to end.' : 'Claude Code closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.'}</p><p class="muted">Terminal${v.name ? ': ' + esc(v.name) : ''} · PID ${v.pid}${v.pendingTool ? ' · may be waiting for approval: ' + esc(v.pendingTool) : ''}</p><div class="question-actions">${busy && v.takeover !== 'idle' ? '<button class="btn primary" data-act="takeoverGo" data-when="idle">Take over when done</button><button class="btn" data-act="takeoverGo" data-when="now">Take over now</button>' : '<button class="btn primary" data-act="takeoverGo" data-when="now">Take over</button>'}<button class="btn" data-modal-close>Cancel</button></div>`);
+    const name = liveName(v), omp = t.engine === 'omp', busy = v.status === 'busy';
+    // Smart default: one button while the terminal is idle (or the match needs a confirmed PID), two while it works.
+    const two = busy && v.takeover !== 'idle' && !v.uncertain && !v.noProcess;
+    const lead = v.noProcess ? 'The OMP process that wrote this session could not be found (the process list could not be read). The session opens here; nothing is closed, so quit omp in the terminal yourself if it still runs.'
+      : busy ? `${name} is working on this session right now. Taking over now closes it in the terminal at once and cuts off the step it is on; taking over when done waits for its turn to end.`
+      : omp ? 'OMP closes in the terminal and the session continues here, from the same session file.' : 'Claude Code closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.';
+    const unsure = v.uncertain ? `<p class="cli-unsure"><b>Check the process first:</b> which terminal omp has this session is matched by start time, not certain. Closing PID ${v.pid}${v.cwd ? ' in ' + esc(v.cwd) : ''}.</p>` : '';
+    const win = omp && !v.noProcess ? '<p class="muted">On Windows the terminal process is closed outright, without a chance to save; elsewhere it is asked to quit first.</p>' : '';
+    const proc = v.noProcess ? 'Terminal process not found' : `Terminal${v.name ? ': ' + esc(v.name) : ''} · PID ${v.pid}${v.startedAt ? ' · started ' + esc(clock(v.startedAt)) : ''}`;
+    const label = v.noProcess ? 'Open here' : v.uncertain ? 'Close PID ' + v.pid + ' and take over' : 'Take over';
+    modal('Take over from the terminal', `<p>${lead}</p>${unsure}<p class="muted">${proc}${v.pendingTool ? ' · may be waiting for you: ' + esc(v.pendingTool) : ''}</p>${win}<div class="question-actions takeover-actions" data-takeover-keys>${two ? '<button class="btn primary" data-act="takeoverGo" data-when="idle" title="Enter">Take over when done</button><button class="btn" data-act="takeoverGo" data-when="now" title="Shift+Enter">Take over now</button>' : `<button class="btn primary" data-act="takeoverGo" data-when="now" title="Enter">${label}</button>`}<button class="btn" data-modal-close title="Esc">Cancel</button></div>`);
     const m = $('#modal'); if (m) m._takeover = t;
   }
   async function doTakeover(t, when) {
     if (S.takingOver) return;
     S.takingOver = true;
     try {
-      const r = await api('/claude-sessions/takeover', { ...takeoverBody(t), when }, { timeout: 45000 });
-      if (r?.pending) { S.takeoverAsked.add(t.id); toast('Takes over when Claude Code finishes its turn in the terminal'); S.liveAt = 0; await refresh(); return; }
-      S.takeoverAsked.delete(t.id); toast('Taken over from the terminal'); S.liveAt = 0; await refreshNative();
+      const r = await api(takeoverApi(t), { ...takeoverBody(t), when, ...(t.live?.uncertain ? { pid: t.live.pid } : {}) }, { timeout: 45000 });
+      if (r?.pending) { S.takeoverAsked.add(t.key); toast(`Takes over when ${liveName(t.live)} finishes its turn in the terminal`); S.liveAt = 0; await refresh(); return; }
+      S.takeoverAsked.delete(t.key); toast(t.live?.noProcess ? 'Opened here: the terminal process was not found' : 'Taken over from the terminal'); S.liveAt = 0; await refreshNative();
       if (r?.id) location.hash = '#/s/' + r.id;
     } catch (e) { toast(e.message, 'err'); }
     finally { S.takingOver = false; }
   }
   async function cancelTakeover(t) {
-    try { await api('/claude-sessions/takeover/cancel', takeoverBody(t)); S.takeoverAsked.delete(t.id); toast('Takeover cancelled'); S.liveAt = 0; await refresh(); }
+    try { await api(takeoverApi(t) + '/cancel', takeoverBody(t)); S.takeoverAsked.delete(t.key); toast('Takeover cancelled'); S.liveAt = 0; await refresh(); }
     catch (e) { toast(e.message, 'err'); }
   }
-  // Terminal claude again: the panel stops its turn (if any) and the resume command goes to the clipboard.
+  // The terminal again: the panel stops its turn (if any) and the resume command goes to the clipboard (claude --resume,
+  // or omp --resume with the session file).
   async function handBack(s) {
-    const busy = s.status === 'running' || s.status === 'queued';
-    if (busy && !confirm('Claude Code is working here. Stop it and hand the session back to the terminal?')) return;
+    const busy = s.status === 'running' || s.status === 'queued', name = isClaude(s) ? 'Claude Code' : 'OMP';
+    if (busy && !confirm(`${name} is working here. Stop it and hand the session back to the terminal?`)) return;
     if (busy && !await sessionAction({ type: 'abort' })) return;
-    copy(`cd "${s.cwd}" && claude --resume=${s.claudeSessionId}`, 'Command copied: paste it in a terminal');
+    copy(isClaude(s) ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : `cd "${s.cwd}" && omp --resume "${s.sessionFile}"`, 'Command copied: paste it in a terminal');
   }
-  // The read-only bar that stands in for the composer while a terminal claude has the session.
+  // The read-only bar that stands in for the composer while a terminal has the session. Focused, Enter takes over when
+  // done (now while the terminal is idle), Shift+Enter now, Esc leaves it.
   function renderCliBar(v) {
     const bar = $('#cliBar'), wrap = $('.composer-wrap');
     if (!bar || !wrap) return;
     wrap.classList.toggle('cli-locked', !!v); bar.hidden = !v;
     if (!v) { setIfChanged(bar, ''); return; }
-    const queued = v.takeover === 'idle';
-    setIfChanged(bar, `<div class="cli-bar-text" tabindex="0" data-clibar role="note" aria-label="Read-only: open in Claude Code in a terminal. Press Enter to take over."><span class="long">${v.status === 'busy' ? 'Claude Code is working on this session in a terminal.' : 'This session is open in Claude Code in a terminal.'} Take it over to write here.</span><span class="short">${v.status === 'busy' ? 'Working in a terminal' : 'Open in a terminal'}</span>${v.pendingTool ? `<span class="cli-ask">May be waiting for approval there: ${esc(v.pendingTool)}</span>` : ''}${queued ? '<span class="cli-queued">Takes over here once its turn ends.</span>' : ''}${v.takeoverError ? `<span class="cli-err">Takeover failed: ${esc(v.takeoverError)}</span>` : ''}</div>${queued || v.takeoverError ? '<button class="btn" data-act="takeoverCancel">Cancel takeover</button>' : ''}<button class="btn primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal">Take over</button>`);
+    const queued = v.takeover === 'idle', name = liveName(v);
+    setIfChanged(bar, `<div class="cli-bar-text" tabindex="0" data-clibar role="note" aria-label="Read-only: open in ${name} in a terminal. Enter takes over when done, Shift+Enter now."><span class="long">${v.noProcess ? 'OMP wrote this session in a terminal just now.' : v.status === 'busy' ? name + ' is working on this session in a terminal.' : 'This session is open in ' + name + ' in a terminal.'} Take it over to write here.</span><span class="short">${v.status === 'busy' ? 'Working in a terminal' : 'Open in a terminal'}</span>${v.pendingTool ? `<span class="cli-ask">May be waiting for you there: ${esc(v.pendingTool)}</span>` : ''}${v.uncertain ? `<span class="cli-queued">Terminal process matched by start time: PID ${v.pid}</span>` : ''}${queued ? '<span class="cli-queued">Takes over here once its turn ends.</span>' : ''}${v.takeoverError ? `<span class="cli-err">Takeover failed: ${esc(v.takeoverError)}</span>` : ''}</div>${queued || v.takeoverError ? '<button class="btn" data-act="takeoverCancel">Cancel takeover</button>' : ''}<button class="btn primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal">Take over</button>`);
   }
   // Polite announcements of terminal sessions starting and finishing (the badges themselves re-render).
   function announce(text) {
@@ -1628,64 +1678,80 @@
     if (!el) { el = document.createElement('div'); el.id = 'liveAnnounce'; el.className = 'sr-only'; el.setAttribute('aria-live', 'polite'); document.body.appendChild(el); }
     el.textContent = text;
   }
-  const liveTitle = (id, v) => S.native.find(n => claudeRow(n) && n.id === id)?.title || S.store?.sessions.find(s => s.claudeSessionId === id)?.title || v?.name || 'Claude Code session';
-  // The Claude Code session id of the view, if it is one.
+  // A live key's title: its history row's, its panel session's, or the terminal session's own name.
+  function liveTitle(key, v) {
+    if (key.startsWith('o:')) { const f = norm(key.slice(2)); return S.native.find(n => !claudeRow(n) && norm(n.file) === f)?.title || S.store?.sessions.find(s => s.sessionFile && norm(s.sessionFile) === f)?.title || 'OMP session'; }
+    return S.native.find(n => claudeRow(n) && n.id === key)?.title || S.store?.sessions.find(s => s.claudeSessionId === key)?.title || v?.name || 'Claude Code session';
+  }
+  // The live key of the view, if it is one.
   function viewedCliId() {
     const c = current();
-    if (c.kind === 'native') { const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); return claudeRow(n) ? n.id : ''; }
-    return c.kind === 'session' ? S.store?.sessions.find(x => x.id === c.id)?.claudeSessionId || '' : '';
+    if (c.kind === 'native') return liveKeyOfRow(S.native.find(x => x.file === c.file) || S.previews.get(c.file));
+    return c.kind === 'session' ? liveKeyOfSession(S.store?.sessions.find(x => x.id === c.id)) : '';
   }
-  function liveEnded(id, p, seen) {
-    const title = liveTitle(id, p);
-    announce('Claude Code finished in a terminal: ' + title);
+  // The history row or panel session a live key belongs to, as a hash.
+  function liveHash(key) {
+    if (key.startsWith('o:')) { const f = norm(key.slice(2)), row = S.native.find(x => !claudeRow(x) && norm(x.file) === f); return row ? itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file) : ''; }
+    const row = S.native.find(x => claudeRow(x) && x.id === key); return row ? itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file) : '';
+  }
+  function liveEnded(key, p, seen) {
+    const title = liveTitle(key, p), name = liveName(p);
+    announce(name + ' finished in a terminal: ' + title);
     if (seen || Date.now() - Date.parse(p.since) < 10000) return; // a short step is not news
-    attn.cli.set(id, 'done');
+    attn.cli.set(key, 'done');
     if (isDesktop || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    try { const n = new Notification('Claude Code finished in a terminal: ' + title, { body: 'OMP Control Room', tag: 'omp-cli-' + id, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); const row = S.native.find(x => claudeRow(x) && x.id === id); if (row) location.hash = itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file); n.close(); }; } catch {}
+    try { const n = new Notification(name + ' finished in a terminal: ' + title, { body: 'OMP Control Room', tag: 'omp-cli-' + key, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); const h = liveHash(key); if (h) location.hash = h; n.close(); }; } catch {}
   }
-  function onLive(prev, next) {
+  // What changed between two answers of one engine's poll; pfx turns its ids into live keys ('' or 'o:').
+  function onLive(prev, next, pfx = '') {
     const looking = !document.hidden && (document.hasFocus?.() ?? true), viewing = looking ? viewedCliId() : '';
-    for (const [id, p] of Object.entries(prev.sessions || {})) { const v = next.sessions[id]; if (p.status === 'busy' && v?.status !== 'busy') liveEnded(id, p, id === viewing); }
+    const same = (a, b) => pfx ? norm(a) === norm(b) : a === b;
+    for (const [id, p] of Object.entries(prev.sessions || {})) { const v = next.sessions[id], key = pfx + id; if (p.status === 'busy' && v?.status !== 'busy') liveEnded(key, p, same(key, viewing)); }
     for (const [id, v] of Object.entries(next.sessions)) {
-      const p = prev.sessions?.[id];
-      if (v.status === 'busy' && p?.status !== 'busy') { attn.cli.delete(id); if (p || prev.rev) announce('Claude Code is working in a terminal: ' + liveTitle(id, v)); }
+      const p = prev.sessions?.[id], key = pfx + id;
+      if (v.status === 'busy' && p?.status !== 'busy') { attn.cli.delete(key); if (p || prev.rev) announce(liveName(v) + ' is working in a terminal: ' + liveTitle(key, v)); }
       if (v.takeoverError && p?.takeoverError !== v.takeoverError) toast('Takeover failed: ' + v.takeoverError, 'err');
     }
     // A takeover that waited for the turn: the history list needs the new panel session, and the view moves there.
     for (const [id, x] of Object.entries(next.taken || {})) {
       if (prev.taken?.[id]) continue;
       S.nativeAt = 0;
-      if (!S.takeoverAsked.delete(id)) continue;
+      const key = pfx + id, asked = [...S.takeoverAsked].find(k => same(k, key));
+      if (!asked) continue;
+      S.takeoverAsked.delete(asked);
       toast('Taken over from the terminal', '', { label: 'Open', run: () => { location.hash = '#/s/' + x.id; } });
-      if (id === viewedCliId() && current().kind === 'native') location.hash = '#/s/' + x.id;
+      if (same(key, viewedCliId()) && current().kind === 'native') location.hash = '#/s/' + x.id;
     }
   }
-  // GET /api/claude-live with its ETag, at most every 1.8 s; resolves whether anything changed (null: not due yet).
+  // GET /api/claude-live and /api/omp-live with their ETags, at most every 1.8 s; resolves whether anything changed (null:
+  // not due yet).
   function pollLive() {
     if (!S.token || Date.now() - S.liveAt < 1800) return null;
     S.liveAt = Date.now();
-    return api('/claude-live', undefined, { etag: S.liveTag, timeout: 10000 }).then(d => {
+    const one = (path, tagKey, stateKey, readyKey, pfx) => api(path, undefined, { etag: S[tagKey], timeout: 10000 }).then(d => {
       if (!d) return false;
-      const next = { rev: d.rev || 0, sessions: d.sessions || {}, taken: d.taken || {} }, prev = S.live;
+      const next = { rev: d.rev || 0, sessions: d.sessions || {}, taken: d.taken || {} }, prev = S[stateKey];
       // An answer without an ETag (an older companion, a proxy) can repeat itself: only a change renders.
-      if (S.liveReady && JSON.stringify(next) === JSON.stringify(prev)) return false;
-      S.live = next; S.liveReady = true;
-      onLive(prev, S.live); return true;
+      if (S[readyKey] && JSON.stringify(next) === JSON.stringify(prev)) return false;
+      S[stateKey] = next; S[readyKey] = true;
+      onLive(prev, next, pfx); return true;
     }, () => false);
+    return Promise.all([one('/claude-live', 'liveTag', 'live', 'liveReady', ''), one('/omp-live', 'ompLiveTag', 'ompLive', 'ompLiveReady', 'o:')]).then(r => r.some(Boolean));
   }
-  // The viewed Claude Code history row while a terminal has it (and once more after): its transcript again, a 304 while
-  // the file and its terminal state are unchanged. Resolves whether it changed.
+  // The viewed history row while a terminal has it (and once more after): its transcript again, a 304 while the file and
+  // its terminal state are unchanged. Resolves whether it changed.
   async function refreshLivePreview() {
     const c = current();
     if (c.kind !== 'native' || !S.previews.has(c.file) || previewLoading.has(c.file) || Date.now() - (S.previewAt || 0) < 1500) return false;
     const pv = S.previews.get(c.file);
-    if (pv.engine !== 'claude' || pv.error) return false;
-    const live = !!cliLiveOf(pv.id);
+    if (pv.error) return false;
+    const claude = pv.engine === 'claude';
+    const live = claude ? !!cliLiveOf(pv.id) : !!ompLiveOf(c.file);
     if (!live && !S.previewLive.has(c.file)) return false;
     if (live) S.previewLive.add(c.file); else S.previewLive.delete(c.file);
     S.previewAt = Date.now();
     const tag = S.previewTags.get(c.file) || { tag: pv.tag || '' }; S.previewTags.set(c.file, tag);
-    try { const next = await api('/claude-sessions/preview?file=' + encodeURIComponent(c.file), undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
+    try { const next = await api((claude ? '/claude-sessions/preview?file=' : '/omp-sessions/preview?file=') + encodeURIComponent(c.file), undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
     catch { return false; }
   }
   function claudeSection() {
@@ -1790,7 +1856,7 @@
     const extra = [
       `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`,
       live ? liveBadge(live, true) : '',
-      live?.conflict && (s.status === 'running' || s.status === 'queued') ? '<button type="button" class="btn-reset pill error" data-act="abort" title="Claude Code runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>' : '',
+      live?.conflict && (s.status === 'running' || s.status === 'queued') ? `<button type="button" class="btn-reset pill error" data-act="abort" title="${cc ? 'Claude Code' : 'OMP'} runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>` : '',
       s.branch && s.branch !== 'workspace' ? `<span>⎇ ${esc(s.branch)}${s.isolated ? ' (worktree)' : ''}</span>` : '',
       cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort"><span aria-hidden="true">◆</span> ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
@@ -1813,6 +1879,7 @@
       <div class="actions">${btn.join('')}
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
           ${phoneMenuItems(s)}
+          ${cc ? '' : live ? takeoverItems(live) + '<div class="menu-sep"></div>' : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : ''}
           <button data-act="newHere">New session in this folder</button>
           <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
           <button data-copy-text="${esc(s.cwd)}">Copy working directory</button>
@@ -1884,13 +1951,13 @@
       return;
     }
     const title = n?.title || pv?.title || 'OMP session';
-    const cwd = n?.cwd || pv?.cwd || '';
+    const cwd = n?.cwd || pv?.cwd || '', live = ompLiveOf(file);
     const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1 title="${esc(title)}">${esc(title)}</h1>${metaHtml(cwd, `<span class="pill">OMP history</span>${forkedFrom(n)}${n?.model ? `<span>◆ ${esc(modelLabel(n.model, n.thinking))}</span>` : ''}${contextMeta(pv?.contextTokens, modelInfo(n?.model || pv?.model)?.contextWindow)}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
-      <div class="actions">${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}
+      <div class="title-block"><h1 title="${esc(title)}">${esc(title)}</h1>${metaHtml(cwd, `${live ? liveBadge(live, true) : '<span class="pill">OMP history</span>'}${forkedFrom(n)}${n?.model ? `<span>◆ ${esc(modelLabel(n.model, n.thinking))}</span>` : ''}${contextMeta(pv?.contextTokens, modelInfo(n?.model || pv?.model)?.contextWindow)}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
+      <div class="actions">${live ? takeoverButton(live) : ''}${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}
         <button class="btn sm" data-act="newHere" aria-label="New session here">＋ <span class="lbl">New here</span></button>
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
-          <button data-act="resumeOnly">Add to panel without a message</button>
+          ${live ? takeoverItems(live) + '<div class="menu-sep"></div>' : ''}<button data-act="resumeOnly">${live ? 'Add to panel (read-only while the terminal has it)' : 'Add to panel without a message'}</button>
           <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
           ${cwd ? `<button data-act="terminal" data-path="${esc(cwd)}">Open terminal in this folder</button>` : ''}
           <button data-copy-text="${esc(cwd)}">Copy working directory</button>
@@ -3704,7 +3771,7 @@
   function renderComposer(s, native) {
     const input = $('#input'), hint = $('#hint'), buttons = $('#buttons'), line = $('#statusLine');
     // Open in Claude Code in a terminal: read-only here, the bar offers Take over instead of the composer.
-    const lv = s ? cliLiveOfSession(s) : claudeRow(native) ? cliLiveOf(native.id) : null;
+    const lv = s ? cliLiveOfSession(s) : liveOfRow(native);
     renderCliBar(lv);
     if (lv) return;
     const attachment = attached().length > 0;
@@ -4505,7 +4572,7 @@
   async function send(kind, retryText, retryPdfs) {
     const c = current();
     // A terminal claude has this session: nothing is sent; Take over first.
-    if (c.kind === 'native' ? cliLiveOf((S.native.find(n => n.file === c.file) || S.previews.get(c.file))?.id) : cliLiveOfSession(S.store?.sessions.find(x => x.id === c.id))) { openTakeover(); return; }
+    if (c.kind === 'native' ? liveOfRow(S.native.find(n => n.file === c.file) || S.previews.get(c.file)) : cliLiveOfSession(S.store?.sessions.find(x => x.id === c.id))) { openTakeover(); return; }
     const input = $('#input');
     // A retry resends an earlier prompt as-is: the composer draft and staged images stay for the next message.
     const retry = retryText != null, text = retry ? retryText : input?.value.trim();
@@ -6381,7 +6448,7 @@
     // Seen, or no longer waiting: back at work without a question, completed, or gone.
     for (const id of [...attn.unseen.keys()]) { const s = list.find(x => x.id === id); if (!s || id === viewing || s.status === 'done' || (s.status === 'running' && !s.uiRequests?.length)) attn.unseen.delete(id); }
     const viewingCli = looking ? viewedCliId() : '';
-    for (const id of [...attn.cli.keys()]) if (id === viewingCli || cliLiveOf(id)?.status === 'busy') attn.cli.delete(id);
+    for (const id of [...attn.cli.keys()]) if (sameLiveKey(id, viewingCli) || liveOfKey(id)?.status === 'busy') attn.cli.delete(id);
     const badge = attn.unseen.size + attn.cli.size, title = (badge ? `(${badge}) ` : '') + 'OMP Control Room';
     if (document.title !== title) document.title = title;
   }
@@ -6860,6 +6927,15 @@
   });
   // The read-only bar: Enter on it opens Take over, as its button does.
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target?.closest?.('[data-clibar]')) { e.preventDefault(); openTakeover(); } });
+  // The takeover dialog: Enter takes over when done (the only choice, if there is one), Shift+Enter now; Esc closes it as
+  // any dialog. A focused button keeps its own Enter.
+  document.addEventListener('keydown', e => {
+    const m = $('#modal'); if (e.key !== 'Enter' || e.isComposing || !m?._takeover) return;
+    if (e.target?.closest?.('button,textarea,input,select') && !(e.shiftKey && e.target.closest('[data-takeover-keys]'))) return;
+    const keys = m.querySelector('[data-takeover-keys]'); if (!keys) return;
+    const go = keys.querySelector(e.shiftKey ? '[data-act="takeoverGo"][data-when="now"]' : '[data-act="takeoverGo"]');
+    if (go) { e.preventDefault(); go.click(); }
+  });
   document.addEventListener('auxclick', e => {
     const item = e.button === 1 && e.target.closest('.item[data-key]');
     if (item && !e.target.closest('[data-archive],[data-pin],[data-wtdelete]')) { e.preventDefault(); openItemTab(item.dataset.key); }

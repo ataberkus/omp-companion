@@ -11,10 +11,37 @@ export function historyRoutes(ctx){
  // Replies the dashboard polls with its last ETag (the session list every 20 s, a live session's background every 3 s, a
  // subagent's transcript every 4 s): one that has not changed is a 304 without a body.
  const tagged=({tagged},value)=>tagged(JSON.stringify(value));
+ // The takeover routes' file: {file} (a history row) or {sessionId} (a panel session on an OMP session file).
+ const ompTakeoverFile=body=>{
+  if(body.file!=null)return sessionFileParam(body.file);
+  const s=typeof body.sessionId==='string'&&store.sessions.find(s=>s.id===body.sessionId);
+  if(!s)throw error('file or sessionId is required.',s===false?400:404);
+  if(s.engine==='claude'||!s.sessionFile)throw error('This session has no OMP session file.');
+  return sessionFileParam(s.sessionFile);
+ };
  return {
    // OMP's session files, then Claude Code's own (engine 'claude'): a Claude folder that cannot be read leaves them out.
    'GET /api/omp-sessions':async r=>{const [omp,claude]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),sessions:[...omp,...claude]});return;},
-   'GET /api/omp-sessions/preview':async({url,json})=>{const file=sessionFileParam(url.searchParams.get('file'));let head;try{head=await readSessionHead(file);}catch{throw error('Session file not found.',404);}json({...head,file,contextTokens:await lastContext(file).catch(()=>undefined),messages:await importMessages(file,150,stashImages)});return;},
+   // ETag: the file's size and time and its terminal state (omp-live.mjs), so a live preview polls it cheaply (an unchanged
+   // one is a 304 without a body).
+   'GET /api/omp-sessions/preview':async({req,res,url,send})=>{const file=sessionFileParam(url.searchParams.get('file'));
+    const st=await fs.stat(file).catch(()=>null);if(!st)throw error('Session file not found.',404);
+    const live=ctx.ompLive?.liveOf(file),tag=`"op-${st.size}-${Math.floor(st.mtimeMs)}-${live?live.status+(live.pendingTool?'p':'')+(live.takeover||''):'off'}"`;
+    if(req.headers['if-none-match']===tag){res.writeHead(304,{ETag:tag,'Cache-Control':'no-store'});res.end();return;}
+    let head;try{head=await readSessionHead(file);}catch{throw error('Session file not found.',404);}
+    send(200,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',ETag:tag},JSON.stringify({...head,file,...(live?{live}:{}),contextTokens:await lastContext(file).catch(()=>undefined),messages:await importMessages(file,150,stashImages)}));return;},
+   // OMP session files an omp outside the panel has open (omp-live.mjs), by file: polled every 2 s.
+   'GET /api/omp-live':async r=>{tagged(r,ctx.ompLive?.all()||{rev:0,sessions:{},taken:{}});return;},
+   // {file} (a history row) or {sessionId} (a panel session on a file), when: 'now' (default) or 'idle' (once the terminal's
+   // turn ends); pid confirms the terminal process when the match is uncertain. Answers the panel session, or (202) the
+   // takeover queued for the end of the turn.
+   'POST /api/omp-sessions/takeover':async({body,json})=>{
+    if(!ctx.ompLive)throw error('Live OMP watching is off in this companion.',503);
+    const r=await ctx.ompLive.takeover(ompTakeoverFile(body),body.when===undefined?'now':body.when,{pid:body.pid});
+    json(r.pending?r:r.session,r.pending?202:200);return;},
+   'POST /api/omp-sessions/takeover/cancel':async({body,json})=>{
+    if(!ctx.ompLive)throw error('Live OMP watching is off in this companion.',503);
+    json(await ctx.ompLive.cancelTakeover(ompTakeoverFile(body)));return;},
    // A tool-result image by the ID its message carries (see stashImages); content-addressed, so it never changes. One pruned
    // from tool-images is still served from OMP's blob store while OMP keeps it.
    'GET /api/tool-image':async({res,url})=>{const id=url.searchParams.get('id')||'';const m=/^([0-9a-f]{64})\.(png|jpg|webp|gif)$/.exec(id);if(!m)throw error('Invalid image ID.');

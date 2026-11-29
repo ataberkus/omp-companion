@@ -39,6 +39,7 @@ import { createSync } from './sync.mjs';
 import { createHistory } from './history.mjs';
 import { createClaudeHistory } from './claude-history.mjs';
 import { createClaudeLive } from './claude-live.mjs';
+import { createOmpLive } from './omp-live.mjs';
 import { createSpend } from './spend.mjs';
 import { busySessions, createLifecycle } from './lifecycle.mjs';
 import { createStatic } from './routes/static.mjs';
@@ -108,7 +109,7 @@ export async function createCompanion(options={}){
  use(createSync(ctx));
  use(createHistory(ctx));
  use(createClaudeHistory(ctx));
- use(createClaudeLive(ctx));
+ use(createClaudeLive(ctx));use(createOmpLive(ctx));
  use(createSpend(ctx));
  use(createCliJobs(ctx));
  use(createOriginCheck(ctx));
@@ -133,13 +134,13 @@ export async function createCompanion(options={}){
  const unserve=srv=>{servers.delete(srv);return closeServer(srv);};
  // The screen viewer goes first. Resolves with the IDs of the visible sessions it paused (pauseSessions): the desktop app's
  // update quit hands them to the new version to resume. onProgress: see pauseSessions.
- const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);return paused;};
+ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);return paused;};
  // Drafts left by a closed tab or a crash: the in-tab draft text is gone, so the session would come back empty.
  for(const s of store.sessions.filter(x=>x.draft))await discardDraft(s).catch(e=>console.error('Draft cleanup failed:',e.message));
  // An automatic resume (rate limit, lost connection) saved before a restart: re-armed; one already due fires right away.
  for(const s of store.sessions)if(s.rateLimitResume||s.connectionResume)armResume(s);
  // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().
- ctx.claudeLive.start();
+ ctx.claudeLive.start();ctx.ompLive.start();
  // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
  // or update note) carry on; an automatic resume is re-armed above instead. Normal starts, quits and crash recovery pass none, so they stay paused.
  {const resume=new Set(Array.isArray(options.resume)?options.resume:[]);

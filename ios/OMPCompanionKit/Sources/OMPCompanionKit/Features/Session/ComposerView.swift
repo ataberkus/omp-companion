@@ -204,7 +204,16 @@ public struct ComposerView: View {
         session.status == .running || session.status == .queued
     }
 
+    /// A terminal has this session open (Claude Code or OMP): read-only here, Take over in place of the composer.
     public var body: some View {
+        if let live = session._cliLive {
+            CliLiveComposerLock(store: store, session: session, live: live)
+        } else {
+            composer
+        }
+    }
+
+    private var composer: some View {
         VStack(spacing: 0) {
             // Queued follow-up bar
             if let queued = session.queuedMessages, !queued.isEmpty {

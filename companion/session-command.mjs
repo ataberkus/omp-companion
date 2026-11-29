@@ -105,6 +105,8 @@ export function createSessionCommand(ctx){
   // Claude Code sessions (engine 'claude'): what only OMP has is refused; model, permission mode, /clear and /compact take
   // Claude's own route. Prompts, steers, the queue, Stop, answers, launch options and worktree actions are shared.
   if(body.type==='engine')return switchEngine(s,body.engine);
+  // An omp in a terminal has this session's file open (omp-live.mjs): two writers would fork its transcript.
+  if(s.engine!=='claude'&&s.sessionFile&&['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.ompLive?.terminalHolds(s.sessionFile))throw error('This session is open in OMP in a terminal. Take it over to write here.',409);
   if(s.engine==='claude'){
    if(CLAUDE_UNSUPPORTED.includes(body.type))throw error('Claude Code sessions do not have this; it is an OMP feature.',409);
    // A terminal claude has this session open (claude-live.mjs): two writers would fork its transcript.

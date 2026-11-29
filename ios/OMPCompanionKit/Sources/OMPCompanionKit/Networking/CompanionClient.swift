@@ -863,6 +863,34 @@ public struct CompanionClient: Sendable {
         _ = try await postRaw("/api/claude-sessions/takeover/cancel", jsonObject: ["claudeSessionId": claudeSessionId])
     }
 
+    /// OMP sessions open in a terminal on the host, by session file (polled every 2 s while shown).
+    public func ompLive(etag: String? = nil) async throws -> PollResult<ClaudeLiveResponse> {
+        try await getTagged("/api/omp-live", etag: etag, timeout: 15)
+    }
+
+    /// Closes OMP in the terminal and continues the session file in the panel: `when` "now", or "idle" to wait for its turn
+    /// to end. `pid` confirms the terminal process when the host's match is uncertain.
+    public func ompTakeover(file: String, when: String = "now", pid: Int? = nil) async throws -> ClaudeTakeoverResult {
+        var body: [String: Any] = ["file": file, "when": when]
+        if let pid { body["pid"] = pid }
+        return try await post("/api/omp-sessions/takeover", jsonObject: body, timeout: 45)
+    }
+
+    /// The same for a panel session on an OMP session file, by the panel session's id.
+    public func ompTakeover(sessionId: String, when: String = "now", pid: Int? = nil) async throws -> ClaudeTakeoverResult {
+        var body: [String: Any] = ["sessionId": sessionId, "when": when]
+        if let pid { body["pid"] = pid }
+        return try await post("/api/omp-sessions/takeover", jsonObject: body, timeout: 45)
+    }
+
+    public func cancelOmpTakeover(file: String) async throws {
+        _ = try await postRaw("/api/omp-sessions/takeover/cancel", jsonObject: ["file": file])
+    }
+
+    public func cancelOmpTakeover(sessionId: String) async throws {
+        _ = try await postRaw("/api/omp-sessions/takeover/cancel", jsonObject: ["sessionId": sessionId])
+    }
+
     public func fetchBackground(file: String, etag: String? = nil) async throws -> PollResult<BackgroundViewResponse> {
         try await getTagged("/api/background", query: [URLQueryItem(name: "file", value: file)], etag: etag)
     }

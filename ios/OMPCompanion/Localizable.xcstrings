@@ -1937,6 +1937,17 @@
         }
       }
     },
+    "Close PID %lld and Take Over": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Süreci Kapat (PID %lld) ve Devral"
+          }
+        }
+      }
+    },
     "Close Panel": {
       "extractionState": "manual",
       "localizations": {
@@ -1955,6 +1966,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminaldeki Claude Code’u kapatır ve oturuma burada devam eder"
+          }
+        }
+      }
+    },
+    "Closes OMP in the terminal and continues the session here": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki OMP’yi kapatır ve oturuma burada devam eder"
           }
         }
       }
@@ -5996,6 +6018,17 @@
         }
       }
     },
+    "OMP closes in the terminal and the session continues here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP terminalde kapanır ve oturum burada devam eder."
+          }
+        }
+      }
+    },
     "OMP default": {
       "extractionState": "manual",
       "localizations": {
@@ -6007,6 +6040,28 @@
         }
       }
     },
+    "OMP is working on this session in a terminal. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP bu oturumda bir terminalde çalışıyor. Buraya yazmak için devralın."
+          }
+        }
+      }
+    },
+    "OMP is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP bu oturumda bir terminalde çalışıyor. Şimdi devralmak onu orada hemen kapatır ve üzerinde olduğu adımı yarıda keser."
+          }
+        }
+      }
+    },
     "OMP matches your chosen account label the next time a session prompts with that provider.": {
       "extractionState": "manual",
       "localizations": {
@@ -6014,6 +6069,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OMP, bir oturum o sağlayıcıyla bir sonraki istemde bulunduğunda seçtiğiniz hesap etiketini kullanır."
+          }
+        }
+      }
+    },
+    "OMP wrote this session in a terminal just now. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP bu oturumu az önce bir terminalde yazdı. Buraya yazmak için devralın."
           }
         }
       }
@@ -6058,6 +6124,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Daha eski"
+          }
+        }
+      }
+    },
+    "On Windows the terminal process is closed outright.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Windows’ta terminal süreci doğrudan sonlandırılır."
           }
         }
       }
@@ -6128,6 +6205,17 @@
         }
       }
     },
+    "Open Here": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Burada Aç"
+          }
+        }
+      }
+    },
     "Open Host Terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -6168,6 +6256,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ana Bilgisayarda Terminal Aç"
+          }
+        }
+      }
+    },
+    "Open here and in a terminal: the transcript may fork.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hem burada hem bir terminalde açık: döküm çatallanabilir."
           }
         }
       }
@@ -6234,6 +6333,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminal şurada açıldı: %@"
+          }
+        }
+      }
+    },
+    "Opens the session here": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturumu burada açar"
           }
         }
       }
@@ -9956,6 +10066,17 @@
         }
       }
     },
+    "Takes over when OMP finishes its turn in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP terminaldeki sırasını bitirince devralınır."
+          }
+        }
+      }
+    },
     "Taking over…": {
       "extractionState": "manual",
       "localizations": {
@@ -10000,6 +10121,17 @@
         }
       }
     },
+    "Terminal process matched by start time: PID %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal süreci başlangıç zamanına göre eşlendi: PID %lld"
+          }
+        }
+      }
+    },
     "Test Connection": {
       "extractionState": "manual",
       "localizations": {
@@ -10040,6 +10172,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Claude Code CLI bilgisayarda bulunamadı. Oraya kurun ve yeniden deneyin."
+          }
+        }
+      }
+    },
+    "The OMP process that wrote this session could not be found. The session opens here; nothing is closed, so quit omp in the terminal yourself if it still runs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu oturumu yazan OMP süreci bulunamadı. Oturum burada açılır; hiçbir şey kapatılmaz, omp terminalde hâlâ çalışıyorsa onu kendiniz kapatın."
           }
         }
       }
@@ -10172,6 +10315,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu oturum bir terminalde Claude Code ile açık. Buraya yazmak için devralın."
+          }
+        }
+      }
+    },
+    "This session is open in OMP in a terminal. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu oturum bir terminalde OMP ile açık. Buraya yazmak için devralın."
           }
         }
       }
@@ -10880,6 +11034,17 @@
         }
       }
     },
+    "Which terminal process has this session is matched by start time, not certain: check PID %lld before closing it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturumun hangi terminal sürecinde açık olduğu başlangıç zamanına göre eşlendi, kesin değil: kapatmadan önce PID %lld numaralı süreci kontrol edin."
+          }
+        }
+      }
+    },
     "Workflow: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -11107,6 +11272,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yazmada otomatik"
+          }
+        }
+      }
+    },
+    "Written just now": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Az önce yazıldı"
           }
         }
       }
