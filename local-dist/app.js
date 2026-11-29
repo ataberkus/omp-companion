@@ -1692,7 +1692,7 @@
       const resume = id ? `cd "${cwd}" && claude --resume=${id}` : '';
       const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="title-block"><div class="title-line">${claudeBadge()}<h1 title="${esc(title)}">${esc(title)}</h1></div>${metaHtml(cwd, `<span class="pill">Claude Code history</span>${n?.model ? `<span>◆ ${esc(claudeModelLabel(n.model))}</span>` : ''}${count ? `<span>${esc(plural(count, '1 message', 'messages'))}</span>` : ''}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
-      <div class="actions">${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}
+      <div class="actions">${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}<button class="btn sm ghost" data-act="usage" data-model="${esc(n?.model || '')}" title="Claude Code's quota windows, then OMP's anthropic report" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>
         <button class="btn sm" data-act="newHere" aria-label="New session here">＋ <span class="lbl">New here</span></button>
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
           <button data-act="resumeOnly">Resume with Claude Code (add to panel)</button>
@@ -3240,11 +3240,14 @@
   // ---------- live usage panel ----------
   // Polls /api/usage every 2 min while open and the tab is visible; one request in flight at most; errors keep the last good data.
   const USAGE_POLL = 2 * 60 * 1000;
-  S.usage = { sid: '', data: null, error: '', at: '', busy: false, timer: 0 };
+  S.usage = { sid: '', q: '', data: null, error: '', at: '', busy: false, timer: 0 };
   function openUsage(btn) {
     closeUsage();
-    const c = current(); if (c.kind !== 'session') return;
-    if (S.usage.sid !== c.id) S.usage = { sid: c.id, data: null, error: '', at: '', busy: false, timer: 0 };
+    // A Claude Code history row has no panel session: the account's last Claude windows (GET /api/usage?engine=claude).
+    const c = current(); if (c.kind !== 'session' && c.kind !== 'native') return;
+    const sid = c.kind === 'session' ? c.id : 'f:' + c.file;
+    const q = c.kind === 'session' ? 'session=' + encodeURIComponent(c.id) : 'engine=claude' + (btn.dataset.model ? '&model=' + encodeURIComponent(btn.dataset.model) : '');
+    if (S.usage.sid !== sid) S.usage = { sid, q, data: null, error: '', at: '', busy: false, timer: 0 };
     const el = document.createElement('div');
     el.id = 'usagePanel'; el.className = 'usage-panel'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Plan usage limits');
     document.body.appendChild(el); el._btn = btn;
@@ -3260,7 +3263,7 @@
     if (document.hidden || S.usage.busy) return; // a running poll reschedules itself when it lands
     const u = S.usage; u.busy = true; renderUsage();
     // Server worst case: runner start (sessions without a model) + the 20 s `omp usage --json` limit.
-    try { u.data = await api('/usage?session=' + encodeURIComponent(u.sid), undefined, { timeout: 70000 }); u.error = ''; u.at = u.data.updatedAt; }
+    try { u.data = await api('/usage?' + u.q, undefined, { timeout: 70000 }); u.error = ''; u.at = u.data.updatedAt; }
     catch (e) { u.error = e.message; }
     u.busy = false;
     if (S.usage !== u) return; // the panel moved to another session meanwhile
@@ -3292,7 +3295,7 @@
       : data.providers.map(p => `<section class="ul-prov"><h3 class="ul-prov-name">${esc(p.provider)}</h3>
         ${p.unavailable ? `<div class="ul-note">Remaining quota unavailable: ${esc(p.unavailable)}.</div>` : ''}${p.accounts.map(acct).join('')}</section>`).join('');
     el.innerHTML = `<div class="ul-top"><span>Usage${data ? ` · ${esc(data.provider)}/${esc(data.model)}` : ''}</span>
-      <button class="btn-reset" data-act="usageChat" title="Post a /usage snapshot to the chat">/usage ↗</button></div>${body}
+      ${S.usage.sid.startsWith('f:') ? '' : '<button class="btn-reset" data-act="usageChat" title="Post a /usage snapshot to the chat">/usage ↗</button>'}</div>${body}
       ${error ? `<div class="ul-err">${esc(error)}</div>` : ''}
       <div class="ul-foot">${busy ? '<span class="spinner"></span> Refreshing…' : at ? 'Updated ' + esc(new Date(at).toLocaleTimeString()) + ' · every 2 min' : ''}</div>`;
   }

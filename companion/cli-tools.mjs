@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { now, error, resolveDir } from './util.mjs';
 import { MODEL_RE } from './launch.mjs';
-import { findClaude } from './claude-cli.mjs';
+import { findClaude, claudeEnv } from './claude-cli.mjs';
 // OMP CLI commands the Tools page can run. Each action is a fixed argv prefix plus validated fields; nothing runs through a shell.
 // Field types: bool (flag), text, int, select, model, dir, session, list (comma-separated, repeated flag), words (space-separated
 // positional arguments after the others). A tool with bin:'claude' runs the Claude Code CLI instead of omp; endOptions puts
@@ -152,7 +152,7 @@ export function createCliJobs(ctx){
   if(cliJobs.filter(j=>j.status==='running').length>=4)throw error('Four commands are already running. Wait for one to finish.',409);
   const job={id:randomUUID(),tool:body.tool,action:body.action,command:bin+' '+args.join(' '),cwd,status:'running',output:'',startedAt:now()};
   cliJobs.unshift(job);cliJobs.splice(30);bumpCliRev(job);
-  const child=claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:(({CLAUDECODE,CLAUDE_CODE_ENTRYPOINT,...e})=>({...e,NO_COLOR:'1',FORCE_COLOR:'0'}))(process.env)}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
+  const child=claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:claudeEnv()}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
   cliProcs.set(job.id,child);
   const add=b=>{job.output=(job.output+b.toString()).slice(-200000);bumpCliRev(job);};
   child.stdout.on('data',add);child.stderr.on('data',add);

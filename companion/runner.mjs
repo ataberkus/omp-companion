@@ -96,10 +96,11 @@ export function createRunner(ctx){
    scheduleSave(s,true);return;
   }
   if(f.type==='claude_context'){if(f.tokens>0){s.contextTokens=f.tokens;if(s.contextWindow>0)s.contextPercent=Math.min(100,f.tokens/s.contextWindow*100);}return;}
-  if(f.type==='claude_rate'){const info=f.info||{};s._claudeRate={status:String(info.status||''),type:String(info.rateLimitType||''),utilization:typeof info.utilization==='number'?info.utilization:undefined,resetsAt:typeof info.resetsAt==='number'?info.resetsAt*1000:undefined,windows:info.unifiedWindows&&typeof info.unifiedWindows==='object'?info.unifiedWindows:undefined,at:now()};
-   if(info.status==='rejected'&&!s._claudeRateWarned){s._claudeRateWarned=true;notice(s,'warning',`Claude Code rate limit reached${s._claudeRate.resetsAt?`; it resets ${new Date(s._claudeRate.resetsAt).toLocaleString()}`:''}.`);}
+  if(f.type==='claude_rate'){const info=f.info||{};s.claudeRate={status:String(info.status||''),type:String(info.rateLimitType||''),utilization:typeof info.utilization==='number'?info.utilization:undefined,resetsAt:typeof info.resetsAt==='number'?info.resetsAt*1000:undefined,windows:info.unifiedWindows&&typeof info.unifiedWindows==='object'?info.unifiedWindows:undefined,at:now()};
+   if(info.status==='rejected'&&!s._claudeRateWarned){s._claudeRateWarned=true;notice(s,'warning',`Claude Code rate limit reached${s.claudeRate.resetsAt?`; it resets ${new Date(s.claudeRate.resetsAt).toLocaleString()}`:''}.`);}
    else if(info.status!=='rejected')delete s._claudeRateWarned;
-   return;
+   // Saved with the session (claudeRate, not _claudeRate): the Usage panel shows the last windows after a restart.
+   scheduleSave(s);return;
   }
   if(f.type==='claude_result'){
    const u=f.usage||{},tokens=(u.input||0)+(u.output||0)+(u.cacheRead||0)+(u.cacheWrite||0),cost=Number(f.cost)||0;

@@ -62,6 +62,8 @@ export function sessionRoutes(ctx){
    // A view's draft with its images' data and previews; images named in ?have= (the dashboard has them) come without.
    'GET /api/draft':async({url,json})=>{json(await readDraft(url.searchParams.get('key'),new Set(url.searchParams.getAll('have'))));return;},
    'GET /api/usage':async({url,json})=>{
+    // A Claude Code history row has no panel session: the account's last Claude windows, then OMP's anthropic report.
+    if(!url.searchParams.has('session')&&url.searchParams.get('engine')==='claude'){const m=String(url.searchParams.get('model')||'').replace(/^anthropic\//,'');json({...await providerUsage({engine:'claude',model:CLAUDE_MODEL_RE.test(m)?m:ctx.claudeDefaults?.()?.model||'sonnet'}),updatedAt:now()});return;}
     const s=store.sessions.find(s=>s.id===url.searchParams.get('session'));if(!s)throw error('Session not found.',404);
     // Sessions on "OMP default" have no provider until OMP reports its model, as /usage resolves it.
     if(!s.provider||!s.model)await lock(s.id,async()=>{const runner=await start(s);await refresh(s,runner);await persist(s);});

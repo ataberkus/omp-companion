@@ -43,7 +43,17 @@ export function findClaude({ env = process.env, home = os.homedir() } = {}) {
  return cached;
 }
 export function recheck() { cached = undefined; versionCache = undefined; return findClaude(); }
-const run = (bin, args, opts = {}) => exec(bin.command, [...bin.prefix, ...args], { timeout: 20000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, ...opts, env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', ...opts.env } });
+// The environment every claude this companion starts gets: the companion's own, without what would take Claude Code off
+// the account `claude` is logged in to (~/.claude/.credentials.json). A companion started from a shell, an OMP session
+// or another Claude Code session inherits their API keys, auth tokens, base URLs (a proxy that answers "Unsupported
+// model"), Bedrock/Vertex/Foundry switches, another config dir, or the parent session's links; none of them reach claude.
+const FOREIGN_CLAUDE_ENV = /^(ANTHROPIC_|CLAUDE_CODE_(OAUTH|USE_|SKIP_\w*AUTH|API_KEY|CLIENT_|SESSION_|CHILD_|MESSAGING_|REMOTE|SSE_PORT|EXECPATH|ENTRYPOINT)|CLAUDECODE$|CLAUDE_CONFIG_DIR$|CLAUDE_PID$|CLAUDE_EFFORT$|AWS_BEARER_TOKEN_BEDROCK$)/i;
+export function claudeEnv(extra = {}) {
+ const env = {};
+ for (const [k, v] of Object.entries(process.env)) if (!FOREIGN_CLAUDE_ENV.test(k)) env[k] = v;
+ return { ...env, NO_COLOR: '1', FORCE_COLOR: '0', ...extra };
+}
+const run = (bin, args, opts = {}) => exec(bin.command, [...bin.prefix, ...args], { timeout: 20000, maxBuffer: 4 * 1024 * 1024, windowsHide: true, ...opts, env: claudeEnv(opts.env) });
 let versionCache;
 // "2.1.332" from `claude --version` ("2.1.332 (Claude Code)"); null when claude is missing or does not answer.
 export async function claudeVersion() {
@@ -62,8 +72,7 @@ export async function claudeLoginState() {
   const j = JSON.parse(String(stdout));
   return { loggedIn: j.loggedIn === true, method: String(j.authMethod || ''), plan: String(j.subscriptionType || j.planTier || ''), provider: String(j.apiProvider || '') };
  } catch (e) {
-  // An older claude without `auth status`: an API key or stored credentials still mean it can run.
-  if (process.env.ANTHROPIC_API_KEY) return { loggedIn: true, method: 'api-key', plan: '', provider: 'firstParty' };
+  // An older claude without `auth status`: stored credentials (claude's own login) still mean it can run.
   if (existsSync(path.join(os.homedir(), '.claude', '.credentials.json'))) return { loggedIn: true, method: 'stored credentials', plan: '', provider: 'firstParty' };
   return { loggedIn: null, error: String(e.stderr || e.message || '').trim().slice(0, 300) };
  }

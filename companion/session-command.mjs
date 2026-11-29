@@ -62,14 +62,16 @@ export function createSessionCommand(ctx){
   append(s,'system',`Engine: ${engine==='claude'?'Claude Code':'OMP'}. Earlier turns stay in this panel; the next message starts a new conversation there.`);
   await persist(s);return s;
  }
- // Claude Code's own quota windows (its rate_limit_event, kept on the session) as a usage group like OMP's.
+ // Claude Code's own quota windows (its rate_limit_event, saved on the session as claudeRate) as a usage group like OMP's.
+ // The quota is the account's, so a session that has not had a reply yet (or a history row) shows the newest any Claude
+ // session reported. resetsAt is ms, as OMP's groups have it (web and iOS read a number).
  const CLAUDE_WINDOWS={five_hour:'5-hour window',seven_day:'Weekly window',seven_day_opus:'Weekly window (Opus)',seven_day_sonnet:'Weekly window (Sonnet)'};
  function claudeUsageGroup(s){
-  const r=s._claudeRate;
+  const r=[s,...store.sessions].map(x=>x?.claudeRate).filter(Boolean).reduce((a,b)=>!a||new Date(b.at||0)>new Date(a.at||0)?b:a,null);
   if(!r)return {provider:'claude-code',accounts:[{name:'Claude Code',notes:[],limits:[],unavailable:'no quota reported yet; Claude Code reports it with each reply'}]};
   const windows=r.windows&&Object.keys(r.windows).length?Object.entries(r.windows):[[r.type||'limit',{utilization:r.utilization,resetsAt:r.resetsAt?r.resetsAt/1000:undefined,status:r.status}]];
   const limits=windows.map(([k,w])=>{
-   const fraction=typeof w?.utilization==='number'?w.utilization:undefined,at=Number(w?.resetsAt)>0?new Date(w.resetsAt*1000).toISOString():undefined;
+   const fraction=typeof w?.utilization==='number'?w.utilization:undefined,at=Number(w?.resetsAt)>0?Number(w.resetsAt)*1000:undefined;
    return {label:CLAUDE_WINDOWS[k]||String(k).replace(/_/g,' '),detail:w?.status&&w.status!=='allowed'?String(w.status).replace(/_/g,' '):'',fraction,
     summary:fraction!==undefined?`${(Math.max(0,1-fraction)*100).toFixed(1)}% remaining · ${(fraction*100).toFixed(1)}% used`:'Remaining quota unavailable',resetsAt:at,resetLabel:at?'Resets':undefined,notes:[]};
   });
@@ -78,7 +80,7 @@ export function createSessionCommand(ctx){
  async function providerUsage(s){
   // Claude Code sessions: Claude's own quota windows first, then OMP's report with anthropic first (or its error).
   if(s.engine==='claude'){const own=claudeUsageGroup(s),model=s.model||s.claudeModel||'sonnet';
-   try{const u=await ompUsage('anthropic',model);return {...u,providers:[own,...u.providers]};}
+   try{const u=await ompUsage('anthropic',model,s);return {...u,providers:[own,...u.providers]};}
    catch(e){return {provider:'anthropic',model,providers:[own,{provider:'anthropic',accounts:[],unavailable:String(e.message).replace(/^Could not read provider usage: /,'OMP usage unavailable: ')}]};}}
   return ompUsage(s.provider,s.model,s);
  }
@@ -422,7 +424,8 @@ export function createSessionCommand(ctx){
   if(prompting&&/^\/usage(?:\s+show)?$/.test(body.message)){
    if(images.length)throw error('Remove image attachments before checking /usage.');
    if(pdfs.length)throw error('Remove PDF attachments before checking /usage.');
-   const runner=await start(s);await refresh(s,runner);
+   // A Claude Code session needs no runner for it: its windows are saved on the session, and OMP's report is read here.
+   if(s.engine!=='claude'){const runner=await start(s);await refresh(s,runner);}
    const report=modelUsageText(await providerUsage(s));
    append(s,'user',body.message,queuedId||randomUUID());append(s,'assistant',report);s.updatedAt=now();
    await persist(s);return s;

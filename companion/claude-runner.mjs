@@ -10,7 +10,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { findClaude } from './claude-cli.mjs';
+import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { claudeSessionArgs, claudePermissionMode, maxTimeMs, CLAUDE_PERMISSION_MODES } from './launch.mjs';
 import { splitPdfRefs } from './pdfs.mjs';
 
@@ -136,9 +136,9 @@ class ClaudeSession {
   return new Promise((resolve,reject)=>{
    const bin=findClaude();
    if(!bin){this.alive=false;return reject(new Error(NOT_FOUND));}
-   const env={...process.env,NO_COLOR:'1',FORCE_COLOR:'0'};
-   // A companion started from a Claude Code terminal must not make its sessions look nested.
-   delete env.CLAUDECODE;delete env.CLAUDE_CODE_ENTRYPOINT;
+   // Only claude's own login (claudeEnv drops inherited keys, tokens, base URLs and a parent Claude Code session's links,
+   // so a companion started from a Claude Code terminal does not make its sessions look nested either).
+   const env=claudeEnv();
    // Code mode runs headless only as an SDK entrypoint ('sdk-cli'); without it the session is recorded as the listing
    // setting says ('claude-desktop', the default, or 'cli'), which Claude Code's resume lists show.
    delete env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE;delete env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE_RESTART;delete env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE_RESTARTED_FROM;

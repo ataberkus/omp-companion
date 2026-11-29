@@ -17,7 +17,8 @@ import { CLAUDE_TOOLS, claudeToolArgs, patchDiff } from './claude-runner.mjs';
 import { ompSources } from './omp-sdk.mjs';
 
 const HEAD_BYTES=128*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
-export const claudeConfigDir=()=>path.resolve(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'));
+// ~/.claude, the folder of the login claude runs with: claudeEnv (claude-cli.mjs) does not pass CLAUDE_CONFIG_DIR on.
+export const claudeConfigDir=()=>path.resolve(path.join(os.homedir(),'.claude'));
 export const claudeProjectsDir=()=>path.join(claudeConfigDir(),'projects');
 const str=v=>typeof v==='string'?v:'';
 // JSON lines of a chunk; the first is dropped when the chunk starts mid-line, the last when it ends mid-line.
