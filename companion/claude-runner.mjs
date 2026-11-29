@@ -144,10 +144,10 @@ class ClaudeSession {
   return ['-p','--input-format=stream-json','--output-format=stream-json','--verbose','--include-partial-messages',
    '--model='+this.model,...(this.sessionId?['--resume='+this.sessionId]:[]),
    ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined},this.#first,mode),
-   ...(effort?['--effort='+effort]:[]),
-   // Lets the session switch to Bypass permissions later (Shift+Tab, the menu) without a restart; on its own it changes
    // Claude Code's own worktrees stay off (CLAUDE_BLOCKED_TOOLS): a deny beats any allow rule.
    '--disallowedTools='+CLAUDE_BLOCKED_TOOLS.join(','),
+   ...(effort?['--effort='+effort]:[]),
+   // Lets the session switch to Bypass permissions later (Shift+Tab, the menu) without a restart; on its own it changes
    // nothing: the mode stays as --permission-mode says.
    '--allow-dangerously-skip-permissions',
    // CLAUDE_SETTINGS, plus code mode (experimental), which Claude Code takes headless only from --settings, never the
@@ -334,11 +334,11 @@ class ClaudeSession {
   if(j.type==='system'){
    if(j.subtype==='init'){
     if(j.session_id)this.sessionId=j.session_id;
-    if(j.model)this.model=j.model;
-    if(j.permissionMode)this.permissionMode=j.permissionMode;
     // Claude works in the session's folder only: a different one means it moved (its own worktree), which Changes,
     // overlap warnings and branch tracking (all on s.cwd) would not follow.
     if(str(j.cwd)&&this.#cwd&&!samePath(j.cwd,this.#cwd))this.#emit({type:'claude_cwd',cwd:j.cwd});
+    if(j.model)this.model=j.model;
+    if(j.permissionMode)this.permissionMode=j.permissionMode;
     if(Array.isArray(j.slash_commands))this.#emit({type:'available_commands_update',commands:[...new Set(['clear',...j.slash_commands.filter(c=>typeof c==='string'&&/^[\w:.-]{1,100}$/.test(c))])].slice(0,400).map(name=>({name,description:CLAUDE_DESCRIPTIONS[name]||'',source:'claude'}))});
     this.#emit({type:'claude_init',sessionId:j.session_id,model:j.model,permissionMode:j.permissionMode,version:str(j.claude_code_version),mcpServers:Array.isArray(j.mcp_servers)?j.mcp_servers.slice(0,100).map(m=>({name:str(m?.name),status:str(m?.status)})):[]});
    }
