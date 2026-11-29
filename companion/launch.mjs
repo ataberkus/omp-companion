@@ -1,23 +1,31 @@
 // Launch options a session starts OMP with (approval mode, role models, flags): validation and OMP arguments.
 import { error, resolveDir } from './util.mjs';
 export const MODEL_RE=/^[\w.~@+-]+\/[\w.~@:+\/-]+$/;
+// A Claude Code session's model: an alias (opus, sonnet, haiku) or a full id (claude-sonnet-5-5, claude-opus-5-5[1m] is not
+// accepted: brackets would not survive every shell Claude Code hands it to).
+export const CLAUDE_MODEL_RE=/^[\w.:-]{1,80}$/;
+export const CLAUDE_MODELS=['opus','sonnet','haiku'];
+// Options that only OMP reads: a Claude Code session never stores or passes them.
+export const OMP_ONLY_LAUNCH=['smol','slow','plan','prewalk','prewalkInto','noLsp','noPty','noSkills','noRules','noExtensions','noTitle','noTools','skills'];
 // Per-session OMP launch flags. Values are passed as `--flag=value`, so a value can never be read as another flag.
 const APPROVAL_MODES=['always-ask','write','yolo'];
 const LAUNCH_BOOLS={prewalk:'--prewalk',planYolo:'--plan-yolo',noTools:'--no-tools',noLsp:'--no-lsp',noPty:'--no-pty',noSkills:'--no-skills',noRules:'--no-rules',noExtensions:'--no-extensions',noTitle:'--no-title'};
 const LAUNCH_MODELS={smol:'--smol',slow:'--slow',plan:'--plan',prewalkInto:'--prewalk-into',planYoloInto:'--plan-yolo-into'};
-export async function launchOptions(v){
+// engine 'claude': Claude Code's tool rules (`Bash(git log:*)`) are allowed and OMP-only options are dropped.
+export async function launchOptions(v,{engine}={}){
  if(v===undefined||v===null)return undefined;
  if(typeof v!=='object'||Array.isArray(v))throw error('Invalid launch options.');
  const o={};const list=(value,name,re,max)=>{const items=(Array.isArray(value)?value:String(value??'').split(',')).map(x=>String(x).trim()).filter(Boolean);if(items.length>max||items.some(x=>x.length>200||!re.test(x)))throw error(`Invalid ${name}.`);return items;};
  if(v.approvalMode){if(!APPROVAL_MODES.includes(v.approvalMode))throw error('Approval mode must be always-ask, write or yolo.');o.approvalMode=v.approvalMode;}
  for(const k of Object.keys(LAUNCH_BOOLS))if(v[k]===true)o[k]=true;else if(v[k]!==undefined&&v[k]!==false)throw error(`${k} must be true or false.`);
  for(const k of Object.keys(LAUNCH_MODELS))if(v[k]){if(typeof v[k]!=='string'||!MODEL_RE.test(v[k].trim()))throw error(`Invalid ${k} model.`);o[k]=v[k].trim();}
- if(v.tools){const t=list(v.tools,'tool list',/^[\w-]+$/,80);if(t.length)o.tools=t;}
+ if(v.tools){const t=list(v.tools,'tool list',engine==='claude'?/^[\w-]+(?:\([^()\r\n]{1,180}\))?$/:/^[\w-]+$/,80);if(t.length)o.tools=t;}
  if(v.skills){const t=list(v.skills,'skill patterns',/^[\w*?.:@\/-]+$/,40);if(t.length)o.skills=t;}
  if(v.maxTime){const t=String(v.maxTime).trim();if(!/^\d{1,6}[smh]?$/.test(t))throw error('Max time looks like 600, 10m or 1h.');o.maxTime=t;}
  if(v.addDirs){const dirs=Array.isArray(v.addDirs)?v.addDirs:String(v.addDirs).split('\n');const out=[];for(const d of dirs.map(x=>String(x).trim()).filter(Boolean).slice(0,10))out.push(await resolveDir(d));if(out.length)o.addDirs=out;}
  for(const k of ['systemPrompt','appendSystemPrompt'])if(typeof v[k]==='string'&&v[k].trim()){if(v[k].length>8000)throw error('System prompts are limited to 8,000 characters here.');o[k]=v[k].trim();}
  else if(v[k]!==undefined&&typeof v[k]!=='string')throw error(`${k} must be text.`);
+ if(engine==='claude')for(const k of [...OMP_ONLY_LAUNCH,'planYoloInto'])delete o[k];
  return Object.keys(o).length?o:undefined;
 }
 // `--plan-yolo` forces plan mode at start, so it only applies to a session's first launch.
@@ -47,3 +55,25 @@ export function agySessionArgs(selector,launch){
  return [...(launch?.systemPrompt?[]:[`--system-prompt=${AGY_PROMPT}`]),...tools];
 }
 
+// Claude Code's flags for a session's launch options. OMP's approval modes map to Claude's permission modes; plan-yolo
+// (plan first) opens the first launch in Claude's plan mode. maxTime is the companion's own per-turn timer
+// (claude-runner.mjs), never a flag; OMP-only options are not passed. `mode`: a permission mode chosen in the session
+// (Shift+Tab), which wins over the launch's approval mode.
+export const CLAUDE_PERMISSION_MODES=['default','acceptEdits','plan','bypassPermissions'];
+const CLAUDE_APPROVAL={'always-ask':'default',write:'acceptEdits',yolo:'bypassPermissions'};
+export function claudePermissionMode(o,first,mode){
+ if(CLAUDE_PERMISSION_MODES.includes(mode))return mode;
+ if(o?.planYolo&&first)return 'plan';
+ return CLAUDE_APPROVAL[o?.approvalMode]||'';
+}
+export function claudeSessionArgs(o,first,mode){
+ const a=[],perm=claudePermissionMode(o,first,mode);
+ if(perm)a.push('--permission-mode='+perm);
+ if(o?.tools?.length)a.push('--allowedTools='+o.tools.join(','));
+ for(const d of o?.addDirs||[])a.push('--add-dir='+d);
+ if(o?.systemPrompt)a.push('--system-prompt='+o.systemPrompt);
+ if(o?.appendSystemPrompt)a.push('--append-system-prompt='+o.appendSystemPrompt);
+ return a;
+}
+// "10m" -> 600000 ms (launchOptions' maxTime: seconds without a unit).
+export const maxTimeMs=t=>{const m=/^(\d+)([smh]?)$/.exec(String(t||''));return m?Number(m[1])*({'':1,s:1,m:60,h:3600}[m[2]])*1000:0;};

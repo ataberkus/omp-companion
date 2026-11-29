@@ -1492,3 +1492,36 @@ html.lean .jump-latest{box-shadow:0 2px 8px -2px var(--shadow)}
 html.lean .dot.queued{animation:pulse-fade 1.4s infinite}
 @keyframes pulse-fade{50%{opacity:.35}}
 html.low-data .msg.user.flash .bubble{animation:none}
+
+/* Claude Code: New session's engine picker, the session badge, turn cost and the Settings section. */
+.engine-pick{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px}
+.engine-label{font-size:12.5px;font-weight:600;color:var(--muted)}
+.segmented{display:flex;flex:1 1 260px;gap:4px;padding:3px;border:1px solid var(--border);border-radius:9px;max-width:420px}
+.segmented .seg{flex:1 1 0;min-width:0;min-height:44px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.segmented .seg:hover:not(:disabled){color:var(--fg)}
+.segmented .seg.on{color:var(--fg);background:var(--active)}
+.segmented .seg:disabled{opacity:.45;cursor:not-allowed}
+.segmented .seg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.engine-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;color:var(--fg-soft)}
+.engine-note .btn{min-height:32px}
+@media (max-width:480px){.engine-pick{flex-direction:column;align-items:stretch;gap:6px}.segmented{flex:1 1 auto;max-width:none;width:100%}}
+.title-line{display:flex;align-items:center;gap:8px;min-width:0}
+.title-line h1{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The badge gives way before the title on a narrow screen (360px), keeping at least its first letters. */
+.engine-badge{flex:0 100 auto;min-width:2.2em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border:1px solid var(--accent-line);border-radius:999px;background:var(--accent-soft);color:var(--accent-fg);font-size:11px;font-weight:700;line-height:1.5}
+.turn-meta{margin-left:8px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.item .m .eng{color:var(--accent-fg)}
+.engine-filter{margin-top:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.engine-filter::-webkit-scrollbar{display:none}
+.engine-filter button{flex:1 0 auto;padding:5px 10px;white-space:nowrap}
+.claude-models{display:grid;gap:8px;margin-bottom:10px}
+.claude-models .check{min-height:32px}
+.claude-model input[name=custom]{width:100%;min-height:40px}
+.claude-mcp{display:grid;gap:4px;margin:6px 0 0;padding:0;list-style:none}
+.claude-mcp li{display:flex;align-items:center;gap:6px;min-width:0}
+.claude-mcp li .muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+
+.ul-skel{display:grid;gap:10px;padding:10px 12px}
+.ul-skel i{display:block;height:12px;border-radius:6px;background:var(--hover);animation:pulse-fade 1.4s infinite}
+.ul-skel i:nth-child(2){width:80%}.ul-skel i:nth-child(3){width:60%}

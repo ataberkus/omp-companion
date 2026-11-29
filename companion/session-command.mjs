@@ -10,7 +10,10 @@ import { chatPdfs, storePdfs, splitPdfRefs, withPdfRefs, pdfTokens, attachedText
 import { finishWork, askAnswers, btwView, modelUsage, modelUsageText, todoPhases } from './session-views.mjs';
 import { THINKING, toolSummary, shellRecord, readSessionHead, treeView, userPrompt } from './transcript.mjs';
 import { worktreeChanges, gitLog, gitCommit } from './git.mjs';
-import { launchOptions, agySessionArgs } from './launch.mjs';
+import { launchOptions, agySessionArgs, CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES, claudePermissionMode } from './launch.mjs';
+// Session commands a Claude Code session refuses (OMP-only features), and OMP slash commands it does not send as text.
+const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','todos'];
+const OMP_ONLY_SLASH=['goal','plan','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking'];
 import { addAntigravityCliUsage } from './antigravity-usage.mjs';
 export function createSessionCommand(ctx){
  const {start,append,notice,store,refresh,dataDir,execOmp,activity,persist,scheduleSave,runners,accountsChanged,autoApprove,cancelResume,dropSteers,reload,advisorStatus,titleSession,retriesStopped}=ctx;
@@ -39,8 +42,47 @@ export function createSessionCommand(ctx){
   notice(s,'warning',`Could not switch ${provider} to ${label}: ${out||'OMP did not answer.'}`);
  }
  // `omp usage` for every logged-in provider (session's first), parsed once for both the /usage chat snapshot and GET /api/usage.
+ // A session's engine, switched only while nothing runs: the runner stops, and the next send starts the other engine. The
+ // panel keeps the transcript; the new engine starts a conversation of its own.
+ async function switchEngine(s,engine){
+  if(!['omp','claude'].includes(engine))throw error('Engine must be omp or claude.');
+  if((s.engine||'omp')===engine)return s;
+  if(['running','queued'].includes(s.status)||s._task||s._bash||s.queuedMessages?.length)throw error('Stop the session and clear its queue before switching engines.',409);
+  const runner=runners.get(s.id);
+  if(runner?.alive){await runner.kill();for(let i=0;i<50&&runners.has(s.id);i++)await new Promise(r=>setTimeout(r,100));}
+  if(engine==='claude'){
+   const d=ctx.claudeDefaults?.()||{};
+   s.engine='claude';s.claudeModel=d.model||'sonnet';s.model=s.claudeModel;s.provider='anthropic';delete s.modelSelector;
+   if(d.permissionMode&&!s.claudePermission)s.claudePermission=d.permissionMode;
+   if(s.launch)s.launch=await launchOptions(s.launch,{engine:'claude'});
+  }else{
+   delete s.engine;delete s.claudeModel;delete s.claudePermission;delete s._claudeMode;s.model='OMP default';delete s.provider;
+  }
+  delete s.contextTokens;delete s.contextPercent;delete s.contextWindow;
+  append(s,'system',`Engine: ${engine==='claude'?'Claude Code':'OMP'}. Earlier turns stay in this panel; the next message starts a new conversation there.`);
+  await persist(s);return s;
+ }
+ // Claude Code's own quota windows (its rate_limit_event, kept on the session) as a usage group like OMP's.
+ const CLAUDE_WINDOWS={five_hour:'5-hour window',seven_day:'Weekly window',seven_day_opus:'Weekly window (Opus)',seven_day_sonnet:'Weekly window (Sonnet)'};
+ function claudeUsageGroup(s){
+  const r=s._claudeRate;
+  if(!r)return {provider:'claude-code',accounts:[{name:'Claude Code',notes:[],limits:[],unavailable:'no quota reported yet; Claude Code reports it with each reply'}]};
+  const windows=r.windows&&Object.keys(r.windows).length?Object.entries(r.windows):[[r.type||'limit',{utilization:r.utilization,resetsAt:r.resetsAt?r.resetsAt/1000:undefined,status:r.status}]];
+  const limits=windows.map(([k,w])=>{
+   const fraction=typeof w?.utilization==='number'?w.utilization:undefined,at=Number(w?.resetsAt)>0?new Date(w.resetsAt*1000).toISOString():undefined;
+   return {label:CLAUDE_WINDOWS[k]||String(k).replace(/_/g,' '),detail:w?.status&&w.status!=='allowed'?String(w.status).replace(/_/g,' '):'',fraction,
+    summary:fraction!==undefined?`${(Math.max(0,1-fraction)*100).toFixed(1)}% remaining · ${(fraction*100).toFixed(1)}% used`:'Remaining quota unavailable',resetsAt:at,resetLabel:at?'Resets':undefined,notes:[]};
+  });
+  return {provider:'claude-code',accounts:[{name:'Claude Code subscription',fetchedAt:new Date(r.at||Date.now()).toISOString(),notes:[],limits}]};
+ }
  async function providerUsage(s){
-  const {provider,model}=s;if(!provider||!model)throw error('Select a model before checking /usage.');
+  // Claude Code sessions: Claude's own quota windows first, then OMP's report with anthropic first (or its error).
+  if(s.engine==='claude'){const own=claudeUsageGroup(s),model=s.model||s.claudeModel||'sonnet';
+   try{const u=await ompUsage('anthropic',model);return {...u,providers:[own,...u.providers]};}
+   catch(e){return {provider:'anthropic',model,providers:[own,{provider:'anthropic',accounts:[],unavailable:String(e.message).replace(/^Could not read provider usage: /,'OMP usage unavailable: ')}]};}}
+  return ompUsage(s.provider,s.model,s);
+ }
+ async function ompUsage(provider,model,s={}){if(!provider||!model)throw error('Select a model before checking /usage.');
   try{const {stdout}=await execOmp(['usage','--json'],{cwd:s.cwd,timeout:20000,maxBuffer:8*1024*1024,windowsHide:true});const data=JSON.parse(stdout);
    // OMP has no antigravity-cli usage provider; the Cloud Code Assist quota its CLI shows is fetched here instead,
    // with the access token from OMP's own `token` command (so the companion keeps no OAuth client credentials).
@@ -49,7 +91,7 @@ export function createSessionCommand(ctx){
   catch(e){throw error(`Could not read provider usage: ${String(e.stderr||e.message).trim()}`,502);}
  }
  async function command(s,body,checkedImages,queuedId){
-  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','editor_text_applied'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
+  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
   // Draft sessions (created by Enhance on New session) become normal on their first send. Cleared before any await,
   // so a discard can never act on a session whose first message is being dispatched; restored if nothing was sent.
   if(s.draft&&['prompt','steer','follow_up','interrupt','bash','send_follow_up'].includes(body.type)){
@@ -57,6 +99,43 @@ export function createSessionCommand(ctx){
    try{return await command(s,body,checkedImages,queuedId);}finally{if(!sent(s)){s.draft=true;scheduleSave(s);}}
   }
   if(body.type==='discard')return discardDraft(s);
+  // Claude Code sessions (engine 'claude'): what only OMP has is refused; model, permission mode, /clear and /compact take
+  // Claude's own route. Prompts, steers, the queue, Stop, answers, launch options and worktree actions are shared.
+  if(body.type==='engine')return switchEngine(s,body.engine);
+  if(s.engine==='claude'){
+   if(CLAUDE_UNSUPPORTED.includes(body.type))throw error('Claude Code sessions do not have this; it is an OMP feature.',409);
+   const said=typeof body.message==='string'?body.message.trim():'';
+   const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
+   if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(`/${slash} is an OMP command; this is a Claude Code session.`,409);
+   if(body.type==='permission_mode'){
+    const modes=CLAUDE_PERMISSION_MODES,current=s._claudeMode||s.claudePermission||claudePermissionMode(s.launch,false)||'default';
+    const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
+    if(!modes.includes(mode))throw error('Permission mode must be default, acceptEdits, plan or bypassPermissions.');
+    const runner=runners.get(s.id);
+    if(runner?.alive&&!runner.stopping){try{await runner.setPermissionMode(mode);}catch(e){throw error(e.message,409);}}
+    s.claudePermission=mode;s._claudeMode=mode;notice(s,'info',`Permission mode: ${mode}`);
+    await persist(s);return s;
+   }
+   if(body.type==='set_model'){
+    const raw=typeof body.model==='string'?body.model.trim().replace(/^anthropic\//,''):'';
+    const thinking=typeof body.thinking==='string'&&body.thinking?body.thinking:'';
+    if(raw&&!CLAUDE_MODEL_RE.test(raw))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');
+    if(thinking&&!THINKING.includes(thinking))throw error('Invalid thinking level.');
+    const runner=runners.get(s.id),live=runner?.alive&&!runner.stopping;
+    // Applies from the next turn: Claude switches between turns, a running one keeps its model.
+    if(raw){s.claudeModel=raw;s.model=raw;s.provider='anthropic';if(live)await runner.setModel('anthropic',raw).catch(e=>notice(s,'warning',e.message));}
+    if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;if(live)await runner.setThinking(thinking);}
+    await persist(s);return s;
+   }
+   if(body.type==='compact'){if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for Claude Code to finish first.');const instructions=typeof body.instructions==='string'?body.instructions.trim().slice(0,5000):'';return command(s,{type:'prompt',message:'/compact'+(instructions?' '+instructions:'')});}
+   if(body.type==='new_session'||(slash==='clear'&&said==='/clear')){
+    if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for Claude Code to finish first.');const runner=await start(s);await runner.newSession();
+    s.messages=[];delete s.promptTrimmed;s.todos=[];delete s.contextTokens;delete s.contextPercent;delete s.claudeSessionId;
+    append(s,'system','Started a fresh Claude Code session. The previous conversation stays in Claude Code’s history.');
+    s.status='paused';await persist(s);return s;
+   }
+  }
+
   // A dashboard put an extension's composer pre-fill (set_editor_text) into the session's draft, which syncs it to every
   // device: forgotten here, so no other device or later page load adds it a second time.
   if(body.type==='editor_text_applied'){if(s._editorText&&s._editorText.id===body.id){delete s._editorText;scheduleSave(s);}return {};}
@@ -267,12 +346,13 @@ export function createSessionCommand(ctx){
   }
   if(body.type==='todos'){const phases=todoPhases(body.phases);const runner=await start(s);const r=await runner.setTodos(phases);s.todos=Array.isArray(r?.todoPhases)?r.todoPhases:phases;await persist(s);return s;}
   if(body.type==='launch'){
-   busy();const launch=await launchOptions(body.launch);
+   busy();const launch=await launchOptions(body.launch,{engine:s.engine});
    if(JSON.stringify(launch??null)!==JSON.stringify(s.launch??null)){
     if(launch)s.launch=launch;else delete s.launch;
     // Launch flags are read at startup, so a live runner restarts (idle only) to apply them.
     if(runners.get(s.id)?.alive){const prev=s.status,prevError=s.error;runners.get(s.id).kill();for(let i=0;i<50&&runners.has(s.id);i++)await new Promise(r=>setTimeout(r,100));await start(s);s.status=prev;s.error=prev==='error'?prevError:undefined;}
-    append(s,'system',launch?'Launch options updated. OMP restarted with them.':'Launch options cleared. OMP restarted with its defaults.');
+    const engineName=s.engine==='claude'?'Claude Code':'OMP';
+    append(s,'system',launch?`Launch options updated. ${engineName} restarted with them.`:`Launch options cleared. ${engineName} restarted with its defaults.`);
    }
    await persist(s);return s;
   }
@@ -401,7 +481,7 @@ export function createSessionCommand(ctx){
     if(live?.model&&agySessionArgs(`${live.model.provider}/${live.model.id}`,s.launch).length>0){s.provider=live.model.provider;s.model=live.model.id;await runner.kill().catch(()=>{});runner=await start(s);}
    }
    // Before the turn starts: OMP refuses to change the account mid-stream.
-   if(prompting&&s.status!=='running')await applyAccount(s,runner);
+   if(prompting&&s.status!=='running'&&s.engine!=='claude')await applyAccount(s,runner);
    if(prompting&&/^\/plan(?:-review)?(?:\s|$)/.test(body.message)&&!s._planSupported)throw error('This OMP build has no RPC plan mode. Use an updated OMP build; /plan was not sent to the model.');
    // Only prompt dispatch executes slash commands; steer would queue their literal text.
    // Stop & send: OMP aborts the turn and starts this prompt in one step (interrupt).

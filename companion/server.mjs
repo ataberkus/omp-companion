@@ -15,7 +15,7 @@ import { todoPhases } from './session-views.mjs';
 import { treeView } from './transcript.mjs';
 import { addInstallDirs, shutdownCommand, restartHandoff, editorUrl } from './system.mjs';
 import { gitDiffFiles } from './git.mjs';
-import { launchOptions, launchArgs, agySessionArgs, AGY_PROMPT, AGY_TOOLS } from './launch.mjs';
+import { launchOptions, launchArgs, agySessionArgs, AGY_PROMPT, AGY_TOOLS, claudeSessionArgs, claudePermissionMode, CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES } from './launch.mjs';
 import { ENHANCE_OVERLAY, ENHANCE_SYSTEM, ENHANCE_GUARD, ENHANCE_MODES } from './enhance-prompts.mjs';
 import { createEnhance, enhanceModel, enhanceArgs, enhanceInput, stepLabel, cleanEnhanced, ENHANCE_TIMEOUT_MS } from './enhance.mjs';
 import { createScreen, screenCommands } from './screen.mjs';
@@ -37,6 +37,7 @@ import { createSettings } from './settings.mjs';
 import { createPlugins } from './plugins.mjs';
 import { createSync } from './sync.mjs';
 import { createHistory } from './history.mjs';
+import { createClaudeHistory } from './claude-history.mjs';
 import { createSpend } from './spend.mjs';
 import { busySessions, createLifecycle } from './lifecycle.mjs';
 import { createStatic } from './routes/static.mjs';
@@ -44,7 +45,7 @@ import { createRouter } from './router.mjs';
 export { addInstallDirs, busySessions, installOmp, portBusy, startupUpdate, tailnetAddress, tailscaleKeeper, tailscaleSelf, updateOmp };
 addInstallDirs();
 // Pure helpers, exported for tests.
-export const internals={launchOptions,launchArgs,agySessionArgs,AGY_PROMPT,AGY_TOOLS,treeView,todoPhases,enhanceModel,enhanceArgs,enhanceInput,stepLabel,cleanEnhanced,ENHANCE_TIMEOUT_MS,ENHANCE_OVERLAY,ENHANCE_SYSTEM,ENHANCE_GUARD,ENHANCE_MODES,gitDiffFiles,editorUrl,shutdownCommand,restartHandoff,screenCommands};
+export const internals={launchOptions,launchArgs,agySessionArgs,AGY_PROMPT,AGY_TOOLS,claudeSessionArgs,claudePermissionMode,CLAUDE_MODEL_RE,CLAUDE_PERMISSION_MODES,treeView,todoPhases,enhanceModel,enhanceArgs,enhanceInput,stepLabel,cleanEnhanced,ENHANCE_TIMEOUT_MS,ENHANCE_OVERLAY,ENHANCE_SYSTEM,ENHANCE_GUARD,ENHANCE_MODES,gitDiffFiles,editorUrl,shutdownCommand,restartHandoff,screenCommands};
 export async function createCompanion(options={}){
  // OMP_WEB_PASSWORD: a password you choose becomes the connection token, so the same Bearer check enforces it. It is never served in the page.
  const password=options.password??process.env.OMP_WEB_PASSWORD??'';
@@ -105,6 +106,7 @@ export async function createCompanion(options={}){
  use(createStorage(ctx));
  use(createSync(ctx));
  use(createHistory(ctx));
+ use(createClaudeHistory(ctx));
  use(createSpend(ctx));
  use(createCliJobs(ctx));
  use(createOriginCheck(ctx));

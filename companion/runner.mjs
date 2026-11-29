@@ -7,8 +7,9 @@ import { now, error, contentText, samePath, clip, antigravityFailure } from './u
 import { toolImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView } from './session-views.mjs';
-import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext } from './transcript.mjs';
+import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
+import { createClaudeRunner } from './claude-runner.mjs';
 // What a session resumed after a restart is told: its interrupted turn is in OMP's session file, so it carries on from there.
 const RESTART_PROMPT='Continue where you left off; the companion was restarted.';
 // ...and, when OMP restored subagents the restart cut off, that they run again under their old ids (so it does not spawn them anew).
@@ -16,6 +17,8 @@ const restoredPrompt=ids=>`${RESTART_PROMPT} Your interrupted subagents (${ids.j
 export function createRunner(ctx){
  const {omp,append,place,notice,commands,locks,dataDir,activity,persist,scheduleSave,runners,launches,subagentThoughts,stashImages,attention,slashList,rateLimitHint,connectionHint,scheduleResume,cancelResume,dropSteers}=ctx;
  // Defined by modules created after this one: called through ctx once they exist.
+ // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
+ const claudeHost=ctx.claudeHost||createClaudeRunner();
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);
@@ -83,9 +86,43 @@ export function createRunner(ctx){
   if(!m||!value){append(s,role,value,id);return;}
   m.text=value.slice(-100000);s.messages=list.slice(-600);
  }
- function event(s,f){
+  // Frames only Claude Code sessions send (claude-runner.mjs): its session id, model and permission mode, context, quota
+ // windows, a turn's cost and tokens, and tools the user always allowed.
+ function claudeFrame(s,f){
+  s.updatedAt=now();
+  if(f.type==='claude_init'){
+   if(f.cleared){delete s.claudeSessionId;delete s.contextTokens;delete s.contextPercent;}
+   else{if(f.sessionId)s.claudeSessionId=f.sessionId;if(f.model){s.model=f.model;s.provider='anthropic';}if(f.permissionMode)s._claudeMode=f.permissionMode;if(Array.isArray(f.mcpServers))s._claudeMcp=f.mcpServers;if(f.version)s._claudeVersion=f.version;}
+   scheduleSave(s,true);return;
+  }
+  if(f.type==='claude_context'){if(f.tokens>0){s.contextTokens=f.tokens;if(s.contextWindow>0)s.contextPercent=Math.min(100,f.tokens/s.contextWindow*100);}return;}
+  if(f.type==='claude_rate'){const info=f.info||{};s._claudeRate={status:String(info.status||''),type:String(info.rateLimitType||''),utilization:typeof info.utilization==='number'?info.utilization:undefined,resetsAt:typeof info.resetsAt==='number'?info.resetsAt*1000:undefined,windows:info.unifiedWindows&&typeof info.unifiedWindows==='object'?info.unifiedWindows:undefined,at:now()};
+   if(info.status==='rejected'&&!s._claudeRateWarned){s._claudeRateWarned=true;notice(s,'warning',`Claude Code rate limit reached${s._claudeRate.resetsAt?`; it resets ${new Date(s._claudeRate.resetsAt).toLocaleString()}`:''}.`);}
+   else if(info.status!=='rejected')delete s._claudeRateWarned;
+   return;
+  }
+  if(f.type==='claude_result'){
+   const u=f.usage||{},tokens=(u.input||0)+(u.output||0)+(u.cacheRead||0)+(u.cacheWrite||0),cost=Number(f.cost)||0;
+   s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;
+   if(f.contextWindow>0)s.contextWindow=f.contextWindow;if(f.contextTokens>0)s.contextTokens=f.contextTokens;
+   s.contextPercent=s.contextWindow>0&&s.contextTokens>0?Math.min(100,s.contextTokens/s.contextWindow*100):undefined;
+   if(f.sessionId)s.claudeSessionId=f.sessionId;
+   // The turn's cost on its last reply, and in the Spend ledger under Claude Code.
+   const last=[...s.messages].reverse().find(m=>m.role==='assistant'||m.role==='user');
+   if(last?.role==='assistant')last.turn={cost,tokens,ms:typeof f.durationMs==='number'?f.durationMs:undefined};
+   s._turnCost=cost;
+   ctx.recordClaudeSpend?.(f.model||s.model,cost,u);
+   scheduleSave(s);return;
+  }
+  if(f.type==='claude_allow'&&Array.isArray(f.tools)&&f.tools.length){
+   s.launch={...(s.launch||{}),tools:[...new Set([...(s.launch?.tools||[]),...f.tools])].slice(0,80)};
+   append(s,'system',`Always allowed in this session: ${f.tools.join(', ')}.`);void persist(s);
+  }
+ }
+function event(s,f){
   // /btw side questions stream outside the transcript: kept on the session for the dashboard only (not persisted).
   if(f.type==='btw_record'&&f.record?.id){const r=btwView(f.record);s._btw=[r,...(s._btw||[]).filter(x=>x.id!==r.id)].slice(0,20);return;}
+  if(typeof f.type==='string'&&f.type.startsWith('claude_')){claudeFrame(s,f);return;}
   if(f.type==='btw_delta'){const r=s._btw?.find(x=>x.id===f.recordId);if(r&&typeof f.delta==='string'){const t=r.followUps.at(-1)||r;t.answer=(t.answer+f.delta).slice(-100000);}return;}
   s.updatedAt=now();
   const status=s.status;
@@ -236,7 +273,8 @@ export function createRunner(ctx){
   if(f.type==='plan_mode_changed'){s.planMode=f.planMode;s._planSupported=true;}
   if(f.type==='plan_review')s._planReview=f.proposal;
   if(f.type==='plan_review_clear'&&s._planReview?.id===f.proposalId)delete s._planReview;
-  if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,slashList(f.commands));
+  // A Claude Code session has no /btw (an OMP side question).
+  if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,s.engine==='claude'?slashList(f.commands).filter(c=>c.name!=='btw'):slashList(f.commands));
   // A prompt OMP accepted and then failed (say, the provider rejected it).
   if(f.type==='prompt_error'&&f.id===s._promptId){s.error=f.error;s.status='error';delete s._interrupt;}
   // Streaming deltas, tool output and the like arrive many times a second: batched lazily unless the status moved.
@@ -294,7 +332,7 @@ async function start(s){
    const model=sel&&(s.modelSelector||!s.native)?sel:'';
    const pick=[...(model?['--model',model]:[]),...(s.thinkingChoice?['--thinking',s.thinkingChoice]:[]),...launchArgs(s.launch,!hasPrompt(s)),...agy];
    const args=s.native?[...(s.sessionFile?['--resume',s.sessionFile]:[]),...pick]:['--session-dir',sessionDir,'--continue',...pick];
-   const runner=omp.start({cwd:s.cwd,args,onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+   const runner=(s.engine==='claude'?claudeHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
@@ -326,6 +364,8 @@ async function start(s){
  // and never before the user has sent anything: opening a session runs no model request.
  function titleSession(s,runner){
   if(!s.autoTitle||!runner?.alive||s._titling>Date.now())return;
+  // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
+  if(s.engine==='claude'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
   // _titling is a deadline: a /rename cancelled by Stop prints nothing, so the flag must lapse on its own. _titleChat covers
   // the command text too, which can land after that deadline (see event()).
   s._titling=Date.now()+60000;s._titleChat=Date.now()+120000;
@@ -342,9 +382,9 @@ async function start(s){
   // Likewise a streaming OMP is working whatever s.status says: a run reported aborted or failed can keep going
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
-  if(state?.isSettled===true&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;s.todos=Array.isArray(state?.todoPhases)?state.todoPhases:[];if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;s.contextPercent=typeof cu?.percent==='number'?cu.percent:undefined;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagents=list.length;s.subagentList=list.slice(-50).map(subagentView);
+  if(state?.isSettled===true&&s.engine!=='claude'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;s.todos=Array.isArray(state?.todoPhases)?state.todoPhases:[];if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;s.contextPercent=typeof cu?.percent==='number'?cu.percent:undefined;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagents=list.length;s.subagentList=list.slice(-50).map(subagentView);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}
-  if(state?.isSettled===true&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
+  if(state?.isSettled===true&&s.engine!=='claude'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
  // A prompt recorded without OMP's entry ID: sent before the companion bound prompts, or a binding that failed.
  // Slash commands and steers OMP hasn't read are not session entries; nor are collab prompts (custom entries, `from`).
  const unbound=m=>m.role==='user'&&!m.entryId&&!m.ompAt&&!m.steer&&!m.from&&!/^\/\S/.test(m.text);

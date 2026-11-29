@@ -3,8 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { now, error, resolveDir } from './util.mjs';
 import { MODEL_RE } from './launch.mjs';
+import { findClaude } from './claude-cli.mjs';
 // OMP CLI commands the Tools page can run. Each action is a fixed argv prefix plus validated fields; nothing runs through a shell.
-// Field types: bool (flag), text, int, select, model, dir, session, list (comma-separated, repeated flag).
+// Field types: bool (flag), text, int, select, model, dir, session, list (comma-separated, repeated flag), words (space-separated
+// positional arguments after the others). A tool with bin:'claude' runs the Claude Code CLI instead of omp; endOptions puts
+// `--` before the first positional so a value cannot be read as one of its options.
 const CLI_TOOLS={
  commit:{title:'Commit',description:'Generate a commit message with the commit model and update changelogs.',actions:{
   run:{label:'Commit staged and unstaged changes',args:['commit'],cwd:'required',long:true,confirm:'Commit the changes in this folder?',fields:[
@@ -78,6 +81,20 @@ const CLI_TOOLS={
  setup:{title:'Optional features',description:'Install or check dependencies for Python and speech features.',actions:{
   check:{label:'Check',args:['setup','--check'],fields:[{name:'component',type:'select',positional:true,required:true,label:'Component',options:['python','speech']}]},
   install:{label:'Install',args:['setup'],long:true,confirm:'Install this optional component?',fields:[{name:'component',type:'select',positional:true,required:true,label:'Component',options:['python','speech']}]}}},
+ claude:{title:'Claude Code',bin:'claude',description:'The Claude Code CLI that Claude Code sessions run on: version, health check, update and MCP servers.',actions:{
+  version:{label:'Version',args:['--version']},
+  doctor:{label:'Doctor',args:['doctor'],long:true},
+  update:{label:'Update',args:['update'],long:true,confirm:'Update the Claude Code CLI now? Running Claude Code sessions keep the version they started with.'},
+  mcpList:{label:'MCP servers',args:['mcp','list'],cwd:'optional'},
+  mcpAdd:{label:'Add MCP server',args:['mcp','add'],cwd:'optional',endOptions:true,fields:[
+   {name:'scope',type:'select',flag:'--scope',label:'Scope',options:['','local','user','project']},
+   {name:'transport',type:'select',flag:'--transport',label:'Transport',options:['','stdio','http','sse']},
+   {name:'name',type:'text',positional:true,required:true,label:'Server name',placeholder:'github',pattern:'^[A-Za-z0-9][\\w.-]{0,63}$'},
+   {name:'command',type:'text',positional:true,required:true,label:'Command or URL',placeholder:'npx',max:1000,pattern:'^[^\\s"\'\x60$;&|<>]+$'},
+   {name:'args',type:'words',label:'Arguments (space-separated)',placeholder:'-y @modelcontextprotocol/server-github',max:2000}]},
+  mcpRemove:{label:'Remove MCP server',args:['mcp','remove'],cwd:'optional',confirm:'Remove this MCP server from Claude Code?',fields:[
+   {name:'scope',type:'select',flag:'--scope',label:'Scope',options:['','local','user','project']},
+   {name:'name',type:'text',positional:true,required:true,label:'Server name',pattern:'^[A-Za-z0-9][\\w.-]{0,63}$'}]}}},
  tinyModels:{title:'Tiny local models',description:'Small local models for session titles, memory and word completion.',actions:{
   list:{label:'List',args:['tiny-models','list']},
   download:{label:'Download',args:['tiny-models','download'],long:true,fields:[{name:'model',type:'text',positional:true,required:true,label:'Model key (or all)',placeholder:'lfm2.5-230m',pattern:'^[\\w.:-]+$'}]}}},
@@ -93,7 +110,7 @@ const CLI_TOOLS={
   push:{label:'Push',args:['grievances','push'],long:true,confirm:'Send the recorded grievances to the OMP maintainers?'}}},
 };
 // The catalog the dashboard renders: no argv, only what the forms need.
-export const cliCatalog=()=>Object.fromEntries(Object.entries(CLI_TOOLS).map(([id,t])=>[id,{title:t.title,description:t.description,actions:Object.fromEntries(Object.entries(t.actions).map(([a,x])=>[a,{label:x.label,cwd:x.cwd,confirm:x.confirm,confirmIf:x.confirmIf,command:'omp '+x.args.join(' '),fields:(x.fields||[]).map(({flag,arg,...f})=>({...f,flag}))}]))}]));
+export const cliCatalog=()=>Object.fromEntries(Object.entries(CLI_TOOLS).map(([id,t])=>[id,{title:t.title,description:t.description,actions:Object.fromEntries(Object.entries(t.actions).map(([a,x])=>[a,{label:x.label,cwd:x.cwd,confirm:x.confirm,confirmIf:x.confirmIf,command:(t.bin==='claude'?'claude ':'omp ')+x.args.join(' '),fields:(x.fields||[]).map(({flag,arg,...f})=>({...f,flag}))}]))}]));
 export function createCliJobs(ctx){
  const {dataDir,ompExecutable,ompPrefix,sessionFileParam}=ctx;
  // Tools page: each run is a background job the dashboard polls; stdin is closed so a prompt fails instead of hanging.
@@ -105,7 +122,7 @@ export function createCliJobs(ctx){
   const tool=CLI_TOOLS[body.tool],spec=tool&&Object.hasOwn(tool.actions,body.action)?tool.actions[body.action]:null;
   if(!spec||!Object.hasOwn(CLI_TOOLS,body.tool))throw error('Unknown OMP command.');
   const values=body.values&&typeof body.values==='object'&&!Array.isArray(body.values)?body.values:{};
-  const args=[...spec.args];
+  const args=[...spec.args];let ended=false;
   for(const f of spec.fields||[]){
    let v=values[f.name];if(typeof v==='string')v=v.trim();
    if(v===undefined||v===null||v===''||v===false){if(f.required)throw error(`${f.label} is required.`);continue;}
@@ -119,19 +136,23 @@ export function createCliJobs(ctx){
    else{if(typeof v!=='string'||v.length>(f.max||500)||v.includes('\0')||(f.type!=='textarea'&&/[\r\n]/.test(v)))throw error(`${f.label} is too long or has invalid characters.`);
     if(f.pattern&&!new RegExp(f.pattern).test(v))throw error(`${f.label} has invalid characters.`);out=v;}
    if(f.arg){args.push(out);continue;}
+   if((f.positional||f.type==='words')&&spec.endOptions&&!ended){args.push('--');ended=true;}
+   if(f.type==='words'){args.push(...out.split(/\s+/).filter(Boolean));continue;}
    if(f.positional){if(out.startsWith('-'))throw error(`${f.label} cannot start with "-".`);args.push(out);}
    else if(f.type==='list')for(const x of out.split(',').map(x=>x.trim()).filter(Boolean))args.push(`${f.flag}=${x}`);
    else args.push(`${f.flag}=${out}`);
   }
   const cwd=body.cwd?await resolveDir(body.cwd):spec.cwd==='required'?(()=>{throw error('Pick a folder to run this in.');})():dataDir;
-  return {spec,args,cwd};
+  return {spec,args,cwd,bin:tool.bin||'omp'};
  }
  async function runCli(body){
-  const {spec,args,cwd}=await cliArgs(body);
-  if(cliJobs.filter(j=>j.status==='running').length>=4)throw error('Four OMP commands are already running. Wait for one to finish.',409);
-  const job={id:randomUUID(),tool:body.tool,action:body.action,command:'omp '+args.join(' '),cwd,status:'running',output:'',startedAt:now()};
+  const {spec,args,cwd,bin}=await cliArgs(body);
+  const claude=bin==='claude'?findClaude():null;
+  if(bin==='claude'&&!claude)throw error('Claude Code CLI not found. Install it, then press Re-check in Settings.',503);
+  if(cliJobs.filter(j=>j.status==='running').length>=4)throw error('Four commands are already running. Wait for one to finish.',409);
+  const job={id:randomUUID(),tool:body.tool,action:body.action,command:bin+' '+args.join(' '),cwd,status:'running',output:'',startedAt:now()};
   cliJobs.unshift(job);cliJobs.splice(30);bumpCliRev(job);
-  const child=spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
+  const child=claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:(({CLAUDECODE,CLAUDE_CODE_ENTRYPOINT,...e})=>({...e,NO_COLOR:'1',FORCE_COLOR:'0'}))(process.env)}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
   cliProcs.set(job.id,child);
   const add=b=>{job.output=(job.output+b.toString()).slice(-200000);bumpCliRev(job);};
   child.stdout.on('data',add);child.stderr.on('data',add);

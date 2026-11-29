@@ -6,9 +6,21 @@ import { exists, now, error, text, samePath, resolveDir } from '../util.mjs';
 import { chatImages } from '../images.mjs';
 import { chatPdfs } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages, cleanTitle } from '../transcript.mjs';
-import { launchOptions } from '../launch.mjs';
+import { launchOptions, CLAUDE_MODEL_RE } from '../launch.mjs';
+import { CLAUDE_COMMANDS } from '../claude-runner.mjs';
 export function sessionRoutes(ctx){
  const {command,start,lock,store,commands,refresh,persist,scheduleSave,runners,autoShutdownView,instance,canRestart,canAppUpdate,appVersion,stashImages,unread,readTranscript,discoverCommands,needsBackfill,backfillEntries,fileEntries,syncFromFile,fileMoved,providerUsage,modelChoice,sessionFileParam,ensureProject,refreshBranches,createSession,markOverlaps,transcriptDelta,storeDelta,readDraft,saveDraft}=ctx;
+ // A new session's engine (body.engine: 'omp', the default, or 'claude'). A Claude Code session keeps Claude's model alias
+ // or id (CLAUDE_MODEL_RE) and permission mode; the Settings › Claude Code defaults fill what the request leaves out.
+ const engineParam=body=>{const e=body.engine===undefined||body.engine===null||body.engine===''?'omp':body.engine;if(!['omp','claude'].includes(e))throw error('Engine must be omp or claude.');return e;};
+ const claudeModelParam=body=>{const d=ctx.claudeDefaults?.()||{};const raw=typeof body.model==='string'?body.model.trim().replace(/^anthropic\//,'').replace(/:(off|minimal|low|medium|high|xhigh|max)$/,''):'';if(raw&&!CLAUDE_MODEL_RE.test(raw))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');return raw||d.model||'sonnet';};
+ function useClaude(s,model,thinking){
+  const d=ctx.claudeDefaults?.()||{};
+  s.engine='claude';s.claudeModel=model;s.model=model;s.provider='anthropic';delete s.modelSelector;
+  if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
+  if(d.permissionMode&&!s.launch?.approvalMode)s.claudePermission=d.permissionMode;
+  delete s.advisorChoice;
+ }
  const archiveOrPin=async({url,body,json})=>{
     const field=url.pathname==='/api/pin'?'pinned':'archived',other=field==='pinned'?'archived':'pinned',on=body[field]!==false;
     const key=typeof body.key==='string'?body.key:'';if(!/^[sf]:./.test(key)||key.length>4096)throw error('Invalid session key.');
@@ -56,12 +68,17 @@ export function sessionRoutes(ctx){
     json({...await providerUsage(s),updatedAt:now()});return;
    },
    'GET /api/commands':async({url,json})=>{
+    // New session with Claude Code picked: Claude's own commands, without starting either engine.
+    if(url.searchParams.has('path')&&url.searchParams.get('engine')==='claude'){json({commands:ctx.slashList(CLAUDE_COMMANDS.map(c=>({...c,source:'claude'}))).filter(c=>c.name!=='btw')});return;}
     if(url.searchParams.has('path')){json({commands:await discoverCommands(await resolveDir(url.searchParams.get('path')))});return;}
     const s=store.sessions.find(s=>s.id===url.searchParams.get('session'));if(!s)throw error('Session not found.',404);
     await lock(s.id,async()=>{await start(s);await persist(s);});json({commands:commands.get(s.id)||[]});return;
    },
    'POST /api/sessions':async({body,json})=>{
     const p=store.projects.find(p=>p.id===body.projectId);if(!p)throw error('Project not found.');const title=text(body.title,'Session title',120);const prompt=text(body.prompt,'Initial prompt',200000);
+    const engine=engineParam(body);
+    // Created without its prompt, which is sent once the session is a Claude Code one (createSession would start OMP for it).
+    if(engine==='claude'){const model=claudeModelParam(body);const s=await createSession(p,{title,isolate:body.isolate!==false});useClaude(s,model);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
     json(await createSession(p,{title,prompt,isolate:body.isolate!==false,model:body.model,provider:body.provider}),201);return;
    },
    // Composer drafts (debounced from every device), with their images (see drafts.mjs).
@@ -70,7 +87,8 @@ export function sessionRoutes(ctx){
    'POST /api/quick-start':async({body,json})=>{
     const dir=await resolveDir(body.path);const images=chatImages(body);chatPdfs(body);const raw=typeof body.prompt==='string'?body.prompt.trim().slice(0,200000):'';const p=await ensureProject(dir);
     const title=(typeof body.title==='string'&&body.title.trim().slice(0,120))||raw.split('\n')[0].slice(0,70)||`New session · ${p.name}`;
-    const {selector,thinking}=modelChoice(body);const launch=await launchOptions(body.launch);
+    const engine=engineParam(body),claudeModel=engine==='claude'?claudeModelParam(body):'';
+    const {selector,thinking}=engine==='claude'?modelChoice({thinking:body.thinking}):modelChoice(body);const launch=await launchOptions(body.launch,{engine});
     if(body.autoApprove!==undefined&&typeof body.autoApprove!=='boolean')throw error('Auto-approve must be true or false.');
     const s=await createSession(p,{title,prompt:'',isolate:body.isolate===true,native:true,selector,thinking,launch,draft:body.draft===true});
     // A title cut from the prompt is a placeholder: OMP's RPC mode never auto-titles, so the first prompt asks it to
@@ -79,7 +97,8 @@ export function sessionRoutes(ctx){
     // Advisor and fast mode are applied by the session's first OMP start (runner.mjs), before its first prompt: opening a
     // session runs no model work, so neither option may start OMP here.
     if(typeof body.advisor==='boolean'){s.advisorChoice=body.advisor?'on':'off';s.advisor={...s.advisor,enabled:body.advisor};}
-    if(body.fast===true)(s.prefs??={}).fast=true;
+    if(body.fast===true&&engine!=='claude')(s.prefs??={}).fast=true;
+    if(engine==='claude')useClaude(s,claudeModel,thinking);
     // Before the first prompt, so approval prompts from the first turn are already answered.
     if(body.autoApprove===true)await lock(s.id,()=>command(s,{type:'auto_approve',enabled:true}));
     await persist(s);

@@ -34,7 +34,32 @@ async function openStatsDb(file){
  if(process.versions.bun){const {Database}=await import('bun:sqlite');return new Database(file,{readonly:true});}
  const {DatabaseSync}=await import('node:sqlite');return new DatabaseSync(file,{readOnly:true});
 }
-// Spend per model from OMP's hourly rollups; `sync` starts an ingest unless one is already running.
+// Claude Code turns never reach OMP's stats.db: their cost (each result's total_cost_usd difference, claude-runner.mjs) and
+// tokens go to this ledger (dataDir/claude-spend.json) in the same hourly buckets, as model "claude-code/<model>".
+const ledgerFile=ctx.dataDir&&path.join(ctx.dataDir,'claude-spend.json');
+let ledger,ledgerTimer,ledgerWrite=Promise.resolve();
+async function loadLedger(){
+ if(ledger||!ledgerFile)return ledger;
+ ledger=new Map();
+ try{const d=JSON.parse(await fs.readFile(ledgerFile,'utf8'));for(const r of Array.isArray(d?.rows)?d.rows:[])if(Number.isFinite(r?.at)&&typeof r.model==='string'&&Number.isFinite(r.cost))ledger.set(r.at+'\n'+r.model,r);}catch{}
+ return ledger;
+}
+function saveLedger(){
+ if(ledgerTimer||!ledgerFile)return;
+ ledgerTimer=setTimeout(()=>{ledgerTimer=undefined;const rows=[...ledger.values()];const tmp=`${ledgerFile}.${process.pid}.tmp`;
+  ledgerWrite=ledgerWrite.then(async()=>{try{await fs.writeFile(tmp,JSON.stringify({v:1,rows}),{mode:0o600});await fs.rename(tmp,ledgerFile);}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}});},2000);
+ ledgerTimer.unref?.();
+}
+async function recordClaudeSpend(model,cost,usage={}){
+ if(!ledgerFile||!(cost>0||usage.input||usage.output))return;
+ await loadLedger();
+ const at=Math.floor(Date.now()/3600000)*3600000,name='claude-code/'+String(model||'claude').replace(/[\r\n]/g,'').slice(0,80),key=at+'\n'+name;
+ const r=ledger.get(key)||{at,model:name,cost:0,input:0,output:0,cacheRead:0,cacheWrite:0};
+ r.cost+=Number(cost)||0;for(const k of ['input','output','cacheRead','cacheWrite'])r[k]+=Number(usage[k])||0;
+ ledger.set(key,r);saveLedger();
+}
+async function claudeRows(){const l=await loadLedger();return l?[...l.values()].map(r=>({at:r.at,model:r.model,cost:r.cost})):[];}
+// Spend per model from OMP's hourly rollups (and the Claude Code ledger); `sync` starts an ingest unless one is already running.
 async function spend(sync){
  if(sync)syncStats();
  let rows=[];
@@ -44,7 +69,8 @@ async function spend(sync){
   const db=await openStatsDb(statsFile);let st;
   try{st=db.prepare("SELECT bucket AS at,provider||'/'||model AS model,TOTAL(cost_total) AS cost FROM message_rollup GROUP BY bucket,provider,model ORDER BY bucket");rows=st.all();}finally{st?.finalize?.();db.close();}
  }
+ rows.push(...await claudeRows());
  return {rows,syncing:!!statsSync.running,syncError:statsSync.error};
 }
- return {spend,transcriptCost};
+ return {spend,transcriptCost,recordClaudeSpend};
 }

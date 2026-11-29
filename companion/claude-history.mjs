@@ -1,0 +1,173 @@
+// Claude Code's own session history (~/.claude/projects/<folder>/<session id>.jsonl): listing it beside OMP's history,
+// previewing and resuming a transcript as a Claude Code session in the panel, and importing one into OMP's session store
+// with OMP's own Claude importer (--from-claude, without its terminal picker).
+//
+// Reads are lazy: a file's head gives its folder, start and first prompt, its tail (readTail) its last activity, title and
+// model; message counts stream through the file once per change. Malformed and huge lines are skipped, and rows are cached
+// by size and mtime (and on disk) so a listing reads only what changed.
+import { spawn } from 'node:child_process';
+import { createReadStream } from 'node:fs';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { error, text, clip, replaceFile } from './util.mjs';
+import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './transcript.mjs';
+import { CLAUDE_TOOLS, claudeToolArgs, patchDiff } from './claude-runner.mjs';
+import { ompSources } from './omp-sdk.mjs';
+
+const HEAD_BYTES=128*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
+export const claudeConfigDir=()=>path.resolve(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'));
+export const claudeProjectsDir=()=>path.join(claudeConfigDir(),'projects');
+const str=v=>typeof v==='string'?v:'';
+// JSON lines of a chunk; the first is dropped when the chunk starts mid-line, the last when it ends mid-line.
+function records(chunk,{cutStart=false,cutEnd=false}={}){
+ const lines=chunk.split('\n');if(cutStart)lines.shift();if(cutEnd)lines.pop();
+ const out=[];for(const l of lines){if(!l||l.length>MAX_LINE)continue;try{const v=JSON.parse(l);if(v&&typeof v==='object')out.push(v);}catch{}}
+ return out;
+}
+// A user record's own words: none for tool results, meta records and the CLI's command wrappers.
+function promptText(r){
+ if(r?.type!=='user'||r.isMeta||r.isSidechain)return '';
+ const c=r.message?.content;
+ const t=typeof c==='string'?c:Array.isArray(c)&&!c.some(b=>b?.type==='tool_result')?c.filter(b=>b?.type==='text').map(b=>str(b.text)).join('\n'):'';
+ const cmd=/<command-name>([^<]*)<\/command-name>/.exec(t);
+ if(cmd){const args=/<command-args>([^<]*)<\/command-args>/.exec(t)?.[1]||'';return (cmd[1].trim()+' '+args.trim()).trim();}
+ if(/^\s*<(local-command-|command-message|system-reminder)/.test(t)||/^Caveat: /.test(t))return '';
+ return t.trim();
+}
+const titleOf=r=>r?.type==='custom-title'?str(r.customTitle):r?.type==='ai-title'?str(r.aiTitle):r?.type==='summary'?str(r.summary):'';
+async function readHead(file,bytes){const h=await fs.open(file,'r');try{const buf=Buffer.alloc(bytes);const {bytesRead}=await h.read(buf,0,bytes,0);return buf.subarray(0,bytesRead).toString('utf8');}finally{await h.close();}}
+// User prompts and assistant messages in a file, streamed (never held whole). Assistant blocks of one message share its id.
+async function countMessages(file){
+ let n=0,rest='',last='';
+ const kind=l=>{const h=l.slice(0,600);if(h.includes('"isSidechain":true'))return;
+  if(h.includes('"type":"user"')){if(!l.includes('"tool_result"')&&!l.includes('"isMeta":true')&&!l.includes('<local-command-'))n++;return;}
+  if(h.includes('"type":"assistant"')||l.slice(0,4000).includes('"type":"assistant"')){const id=/"id":"(msg_[^"]+)"/.exec(l.slice(0,8000))?.[1]||l.slice(0,80);if(id!==last){n++;last=id;}}};
+ for await(const chunk of createReadStream(file,{encoding:'utf8',highWaterMark:1<<20})){
+  const parts=(rest+chunk).split('\n');rest=parts.pop();if(rest.length>MAX_LINE)rest='';
+  for(const l of parts)if(l.length<=MAX_LINE)kind(l);
+ }
+ if(rest)kind(rest);
+ return n;
+}
+// One row of the history list for a transcript file.
+export async function claudeRow(file,st){
+ st??=await fs.stat(file);
+ const id=path.basename(file,'.jsonl');
+ const head=records(await readHead(file,Math.min(HEAD_BYTES,st.size)),{cutEnd:st.size>HEAD_BYTES});
+ const tail=st.size>HEAD_BYTES?records(await readTail(file,TAIL_BYTES),{cutStart:true}):head;
+ let cwd='',createdAt='',preview='',model='',branch='',version='';
+ for(const r of head){if(!cwd&&str(r.cwd))cwd=r.cwd;if(!createdAt&&str(r.timestamp))createdAt=r.timestamp;if(!preview)preview=promptText(r);if(!branch&&str(r.gitBranch))branch=r.gitBranch;if(!version&&str(r.version))version=r.version;}
+ let updatedAt='',title='',named=false,lastPrompt='';
+ for(const r of [...head,...tail]){const t=titleOf(r);if(t){title=t;named=r.type==='custom-title';}}
+ for(let i=tail.length-1;i>=0;i--){const r=tail[i];if(!updatedAt&&str(r.timestamp))updatedAt=r.timestamp;if(!model&&r.type==='assistant'&&str(r.message?.model)&&r.message.model!=='<synthetic>')model=r.message.model;if(!lastPrompt&&r.type==='last-prompt')lastPrompt=str(r.lastPrompt);if(updatedAt&&model&&lastPrompt)break;}
+ const messages=st.size<=COUNT_MAX?await countMessages(file).catch(()=>undefined):undefined;
+ return {engine:'claude',file,id,title:cleanTitle(title||preview||lastPrompt).slice(0,120)||'Claude Code session',named,cwd,preview:clip(preview||lastPrompt,300),
+  createdAt:createdAt||new Date(st.birthtimeMs||st.mtimeMs).toISOString(),updatedAt:updatedAt||st.mtime.toISOString(),size:st.size,model,branch,version,messages};
+}
+// A transcript's records as panel messages: prompts, replies, thinking and tool cards (with their results and edits).
+export function claudeMessages(list,limit=150){
+ const out=[],tools=new Map();
+ const at=r=>str(r.timestamp)||new Date().toISOString();
+ for(const r of list){
+  if(r.isSidechain)continue;
+  if(r.type==='user'){
+   const c=r.message?.content;
+   if(Array.isArray(c))for(const b of c){if(b?.type!=='tool_result')continue;const m=tools.get(b.tool_use_id);if(!m)continue;
+    const res=typeof b.content==='string'?b.content:Array.isArray(b.content)?b.content.filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n'):'';
+    m.tool.status=b.is_error?'error':'done';m.tool.result=clip(res,8000);
+    const diff=!b.is_error&&patchDiff(r.toolUseResult?.structuredPatch);if(diff){const files=editFiles({diff,path:str(r.toolUseResult?.filePath),op:m.tool.name==='write'?'write':'edit'});if(files)m.tool.files=files;}
+    m.text=toolSummary(m.tool);}
+   const t=promptText(r);
+   const hasImage=Array.isArray(c)&&c.some(b=>b?.type==='image');
+   if(t||hasImage)out.push({id:str(r.uuid)||'cu-'+out.length,role:'user',text:t||'Image attached',...(hasImage?{hasImage:true}:{}),at:at(r)});
+   else if(typeof c==='string'){const o=/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(c)?.[1]?.trim();if(o)out.push({id:str(r.uuid)||'cs-'+out.length,role:'system',text:clip(o,4000),at:at(r)});}
+   continue;
+  }
+  if(r.type==='assistant'){
+   const m=r.message||{},model=str(m.model)&&m.model!=='<synthetic>'?'anthropic/'+m.model:undefined;
+   (Array.isArray(m.content)?m.content:[]).forEach((b,i)=>{
+    const id=(str(r.uuid)||'ca-'+out.length)+'-'+i;
+    if(b?.type==='text'&&str(b.text).trim())out.push({id,role:'assistant',text:b.text.slice(-100000),...(model?{model}:{}),at:at(r)});
+    else if(b?.type==='thinking'&&str(b.thinking).trim())out.push({id,role:'thinking',text:b.thinking.slice(-40000),at:at(r)});
+    else if(b?.type==='tool_use'){const name=str(b.name),tool=toolRecord(CLAUDE_TOOLS[name]||name,claudeToolArgs(name,b.input),['Bash','Task','Agent'].includes(name)?str(b.input?.description):'');tool.status='done';
+     const msg={id:'tool-'+b.id,role:'tool',text:toolSummary(tool),tool,at:at(r)};tools.set(b.id,msg);out.push(msg);}
+   });
+  }
+ }
+ return out.slice(-limit);
+}
+// The last messages of a transcript, from its tail only (PREVIEW_BYTES).
+export async function claudeTranscript(file,limit=150){
+ const st=await fs.stat(file);
+ const chunk=st.size>PREVIEW_BYTES?await readTail(file,PREVIEW_BYTES):await fs.readFile(file,'utf8');
+ return claudeMessages(records(chunk,{cutStart:st.size>PREVIEW_BYTES}),limit);
+}
+
+export function createClaudeHistory(ctx){
+ const {store,dataDir,options={}}=ctx;
+ // A companion given its own OMP sessions folder (the tests, a sandbox) reads no Claude Code history unless it is given one too.
+ const root=options.claudeProjectsDir?path.resolve(options.claudeProjectsDir):options.ompSessionsDir?'':claudeProjectsDir();
+ const cache=new Map();
+ const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=1;let loaded=false,dirty=false,timer;
+ async function load(){if(loaded||!cacheFile)return;loaded=true;try{const d=JSON.parse(await fs.readFile(cacheFile,'utf8'));if(d?.v===CACHE_V&&d.dir===root&&d.rows)for(const [f,c] of Object.entries(d.rows))if(typeof c?.mtime==='number'&&typeof c.size==='number'&&c.row)cache.set(f,c);}catch{}}
+ async function flush(){clearTimeout(timer);timer=undefined;if(!dirty||!cacheFile)return;dirty=false;const tmp=`${cacheFile}.${process.pid}.tmp`;
+  try{await fs.writeFile(tmp,JSON.stringify({v:CACHE_V,dir:root,rows:Object.fromEntries(cache)}),{mode:0o600});await replaceFile(tmp,cacheFile);}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}}
+ const save=()=>{dirty=true;if(timer||!cacheFile)return;timer=setTimeout(()=>void flush(),5000);timer.unref?.();};
+ const managedId=id=>store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===id&&!s.hidden)?.id;
+ // Every Claude Code transcript, newest first. A folder Claude cannot be read in gives none rather than failing the list.
+ async function listClaudeSessions(){
+  await load();
+  if(!root)return [];const files=[];
+  for(const d of await fs.readdir(root,{withFileTypes:true}).catch(()=>[])){
+   if(!d.isDirectory())continue;
+   for(const e of await fs.readdir(path.join(root,d.name),{withFileTypes:true}).catch(()=>[]))if(e.isFile()&&e.name.endsWith('.jsonl'))files.push(path.join(root,d.name,e.name));
+  }
+  const rows=[],seen=new Set();let i=0;
+  const work=async()=>{while(i<files.length){const f=files[i++];let st;try{st=await fs.stat(f);}catch{continue;}if(!st.size)continue;seen.add(f);
+   let c=cache.get(f);if(!c||c.mtime!==st.mtimeMs||c.size!==st.size){try{c={mtime:st.mtimeMs,size:st.size,row:await claudeRow(f,st)};cache.set(f,c);save();}catch{continue;}}
+   rows.push({...c.row,managedId:managedId(c.row.id)});}};
+  await Promise.all(Array.from({length:8},work));
+  for(const f of cache.keys())if(!seen.has(f)){cache.delete(f);save();}
+  return rows.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.file.localeCompare(b.file));
+ }
+ const insideClaude=v=>{if(!root)return false;const file=path.resolve(String(v||''));const rel=path.relative(root,file);return !!rel&&!rel.startsWith('..')&&!path.isAbsolute(rel)&&file.endsWith('.jsonl');};
+ const isClaudeFile=v=>typeof v==='string'&&v.length<=4000&&insideClaude(v);
+ const claudeFileParam=v=>{const file=path.resolve(text(v,'File',4000));if(!insideClaude(file))throw error('Not a Claude Code session file.');return file;};
+ // The transcript file of a Claude Code session id (a panel session's claudeSessionId), or undefined.
+ async function claudeFileFor(id){
+  if(!/^[\w-]{8,80}$/.test(String(id||'')))return undefined;
+  if(!root)return undefined;
+  for(const d of await fs.readdir(root,{withFileTypes:true}).catch(()=>[])){if(!d.isDirectory())continue;const f=path.join(root,d.name,id+'.jsonl');try{await fs.access(f);return f;}catch{}}
+  return undefined;
+ }
+ async function claudePreview(file){
+  let st;try{st=await fs.stat(file);}catch{throw error('Session file not found.',404);}
+  const row=await claudeRow(file,st);
+  return {...row,managedId:managedId(row.id),messages:await claudeTranscript(file,150)};
+ }
+ // Imports a transcript into OMP's session store with OMP's own importer (claude-import.mjs, run on Bun like OMP).
+ // Resolves the new OMP session file; a failure carries OMP's own message.
+ async function importClaude(file){
+  const row=await claudeRow(file);
+  const src=ompSources(ctx.ompEntry,dataDir)[0];
+  const runtime=process.versions.bun?process.execPath:'bun';
+  const script=fileURLToPath(new URL('./claude-import.mjs',import.meta.url));
+  const fallback=row.cwd||os.homedir();
+  return await new Promise((resolve,reject)=>{
+   let out='',err='';
+   const child=spawn(runtime,[script,src,file,row.id,fallback],{windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,NO_COLOR:'1'}});
+   const timer=setTimeout(()=>{child.kill();reject(error('Importing into OMP took longer than 2 minutes.',504));},120000);
+   child.stdout.setEncoding('utf8').on('data',d=>{out+=d;});child.stderr.setEncoding('utf8').on('data',d=>{err=(err+d).slice(-4000);});
+   child.on('error',e=>{clearTimeout(timer);reject(error(e.code==='ENOENT'?'Importing into OMP needs Bun (https://bun.sh), which runs OMP’s importer.':`Could not run OMP’s importer: ${e.message}`,500));});
+   child.on('close',code=>{clearTimeout(timer);
+    const line=out.trim().split('\n').pop();let r;try{r=JSON.parse(line);}catch{}
+    if(code===0&&r?.file)resolve(r.file);
+    else reject(error(`OMP could not import this Claude Code session: ${(err.trim().split('\n').filter(Boolean).slice(-3).join(' ')||'it exited with code '+code).slice(0,800)}`,502));});
+  });
+ }
+ // Settings › Claude Code (store.mjs keeps it valid): new sessions, Resume and the engine switch start from it.
+ const claudeDefaults=()=>store.claude||{defaultEngine:'omp',model:'sonnet',permissionMode:''};
+ return {claudeDefaults,listClaudeSessions,claudeFileParam,isClaudeFile,claudeFileFor,claudePreview,importClaude,flushClaudeHeads:flush,claudeProjectsDir:()=>root};
+}

@@ -33,6 +33,11 @@
       <button data-filter="panel" aria-pressed="false">In panel</button>
       <button data-filter="archived" aria-pressed="false">Archived</button>
     </div>
+    <div class="filters engine-filter" id="engineFilter" role="group" aria-label="Filter by engine">
+      <button data-engine-filter="all" class="on" aria-pressed="true">All engines</button>
+      <button data-engine-filter="omp" aria-pressed="false">OMP</button>
+      <button data-engine-filter="claude" aria-pressed="false">Claude Code</button>
+    </div>
     <div class="list-bar">
       <span class="list-bar-label" id="groupByLabel">Group by</span>
       <span class="seg sm" role="group" aria-labelledby="groupByLabel"><button type="button" data-groupby="time" aria-pressed="true">Status</button><button type="button" data-groupby="project" aria-pressed="false">Project</button></span>

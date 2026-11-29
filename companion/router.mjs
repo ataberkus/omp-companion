@@ -9,10 +9,11 @@ import { workspaceRoutes } from './routes/workspace.mjs';
 import { settingsRoutes } from './routes/settings.mjs';
 import { toolRoutes } from './routes/tools.mjs';
 import { systemRoutes } from './routes/system.mjs';
+import { claudeRoutes } from './routes/claude.mjs';
 import { storeVideo } from './videos.mjs';
 export function createRouter(ctx){
  const {serveStatic,token,password,checkOrigin,digest}=ctx;
- const routes={...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx)};
+ const routes={...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx),...claudeRoutes(ctx)};
  async function onRequest(req,res,srv){
  // Big JSON (the viewed session's messages, transcripts, settings) goes out gzipped when the client accepts it; zlib runs off the event loop.
  // Level 2 under Bun (the desktop app's runtime), 1 under Node: Bun's level 1 made bodies 28-45% larger than Node's (a
@@ -47,7 +48,7 @@ export function createRouter(ctx){
    // A video goes up as its raw bytes (?name= its file name), streamed to disk: no JSON, no 48 MB cap (videos.mjs).
    if(url.pathname==='/api/video'){json(await storeVideo(ctx.dataDir,req,url.searchParams.get('name')||''));return;}
    if(!String(req.headers['content-type']).startsWith('application/json'))throw error('JSON body required.',415);
-   const cap=url.pathname==='/api/quick-start'||url.pathname==='/api/omp-sessions/resume'||url.pathname==='/api/enhance'||url.pathname==='/api/draft'||/^\/api\/sessions\/[^/]+\/command$/.test(url.pathname)?48*1024*1024:256*1024;
+   const cap=url.pathname==='/api/quick-start'||url.pathname==='/api/omp-sessions/resume'||url.pathname==='/api/claude-sessions/resume'||url.pathname==='/api/enhance'||url.pathname==='/api/draft'||/^\/api\/sessions\/[^/]+\/command$/.test(url.pathname)?48*1024*1024:256*1024;
    const buffers=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>cap)throw error(cap>256*1024?'This message is too large to upload: text and images together must stay under 48 MB. Remove some images and try again.':'Request body too large.',413);buffers.push(chunk);}let body;try{body=JSON.parse(Buffer.concat(buffers).toString());}catch{throw error('Invalid JSON.');}
    if(!body||typeof body!=='object'||Array.isArray(body))throw error('JSON object required.');
    const route=routes['POST '+url.pathname]??(/^\/api\/sessions\/[^/]+\/command$/.test(url.pathname)?routes['POST /api/sessions/:id/command']:undefined);

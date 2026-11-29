@@ -12,7 +12,8 @@ export function historyRoutes(ctx){
  // subagent's transcript every 4 s): one that has not changed is a 304 without a body.
  const tagged=({tagged},value)=>tagged(JSON.stringify(value));
  return {
-   'GET /api/omp-sessions':async r=>{tagged(r,{dir:ompSessionsDir,sessions:await listNativeSessions()});return;},
+   // OMP's session files, then Claude Code's own (engine 'claude'): a Claude folder that cannot be read leaves them out.
+   'GET /api/omp-sessions':async r=>{const [omp,claude]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),sessions:[...omp,...claude]});return;},
    'GET /api/omp-sessions/preview':async({url,json})=>{const file=sessionFileParam(url.searchParams.get('file'));let head;try{head=await readSessionHead(file);}catch{throw error('Session file not found.',404);}json({...head,file,contextTokens:await lastContext(file).catch(()=>undefined),messages:await importMessages(file,150,stashImages)});return;},
    // A tool-result image by the ID its message carries (see stashImages); content-addressed, so it never changes. One pruned
    // from tool-images is still served from OMP's blob store while OMP keeps it.
