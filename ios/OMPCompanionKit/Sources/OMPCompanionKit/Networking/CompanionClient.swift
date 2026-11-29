@@ -838,6 +838,31 @@ public struct CompanionClient: Sendable {
         try await get("/api/claude-sessions/preview", query: [URLQueryItem(name: "file", value: file)], timeout: 30)
     }
 
+    /// Claude Code sessions open in a terminal on the host, by Claude Code session id (polled every 2 s while shown).
+    public func claudeLive(etag: String? = nil) async throws -> PollResult<ClaudeLiveResponse> {
+        try await getTagged("/api/claude-live", etag: etag, timeout: 15)
+    }
+
+    /// Closes Claude Code in the terminal and continues the session in the panel: `when` "now", or "idle" to wait for its
+    /// turn to end (then `pending` is true and the session moves over on its own).
+    public func takeover(file: String, when: String = "now") async throws -> ClaudeTakeoverResult {
+        try await post("/api/claude-sessions/takeover", jsonObject: ["file": file, "when": when], timeout: 45)
+    }
+
+    /// The same for a panel session, by its Claude Code session id.
+    public func takeover(claudeSessionId: String, when: String = "now") async throws -> ClaudeTakeoverResult {
+        try await post("/api/claude-sessions/takeover", jsonObject: ["claudeSessionId": claudeSessionId, "when": when], timeout: 45)
+    }
+
+    /// Drops a takeover that waits for the turn to end.
+    public func cancelTakeover(file: String) async throws {
+        _ = try await postRaw("/api/claude-sessions/takeover/cancel", jsonObject: ["file": file])
+    }
+
+    public func cancelTakeover(claudeSessionId: String) async throws {
+        _ = try await postRaw("/api/claude-sessions/takeover/cancel", jsonObject: ["claudeSessionId": claudeSessionId])
+    }
+
     public func fetchBackground(file: String, etag: String? = nil) async throws -> PollResult<BackgroundViewResponse> {
         try await getTagged("/api/background", query: [URLQueryItem(name: "file", value: file)], etag: etag)
     }

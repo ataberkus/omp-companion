@@ -65,6 +65,43 @@ async function writeSettings(base,next){
  await syncFile(cur.file,next);
  return readSettings();
 }
+// Opens a Claude Code transcript as a Claude Code session in the panel (claude --resume), or brings back the panel's own
+// session on it, which first gets what a terminal added to the transcript. Shared by Resume and by taking a session over
+// from a terminal claude (claude-live.mjs; takeover: {pid, cut}, cut when its turn was still working). Resolves
+// {s, created}. model/thinking: the history row's picks; none keeps the transcript's model or the Settings default.
+export async function openClaudeInPanel(ctx,file,{model:asked,thinking='',takeover}={}){
+ const {store,lock,persist,ensureProject,createSession}=ctx;
+ const row=await ctx.claudePreview(file);
+ const note=takeover?`Taken over from Claude Code in a terminal${takeover.pid?` (PID ${takeover.pid})`:''}.${takeover.cut?' A tool call that was still running there was cut off.':''}`:'';
+ const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id);
+ if(existing){
+  existing.hidden=false;
+  if(!ctx.runners?.get(existing.id)?.alive)await lock(existing.id,()=>ctx.syncClaudeSession?.(existing)).catch(()=>{});
+  if(thinking&&thinking!==existing.thinkingChoice){existing.thinkingChoice=thinking;existing.thinking=thinking;await ctx.runners?.get(existing.id)?.setThinking?.(thinking);}
+  if(takeover)for(const m of existing.messages||[])if(m.role==='tool'&&m.tool?.status==='running')m.tool={...m.tool,status:'error'};
+  if(note)ctx.append(existing,'system',note);
+  await persist(existing);return {s:existing,created:false};
+ }
+ if(!row.cwd||!await exists(row.cwd))throw error('The session’s folder no longer exists: '+(row.cwd||'unknown'));
+ const p=await ensureProject(await resolveDir(row.cwd));
+ const messages=[...(takeover?row.messages.map(m=>m.role==='tool'&&m.tool?.status==='running'?{...m,tool:{...m.tool,status:'error'}}:m):row.messages),{id:(takeover?'claude-takeover-':'claude-resumed-')+Date.now(),role:'system',text:(note||'Resumed from Claude Code history.')+(row.claudeWorktree?` It was recorded in Claude Code’s own worktree ${row.claudeWorktree}; it continues in ${p.path} on its current branch (panel sessions do not use Claude Code’s worktrees).`:''),at:now()}];
+ const s=await createSession(p,{title:(row.named?row.title:cleanTitle(row.title)).slice(0,120)||'Claude Code session',messages});
+ const d=store.claude||{},model=typeof asked==='string'&&CLAUDE_MODEL_RE.test(asked.replace(/^anthropic\//,''))?asked.replace(/^anthropic\//,''):row.model&&CLAUDE_MODEL_RE.test(row.model)?row.model:d.model||'sonnet';
+ Object.assign(s,{engine:'claude',claudeSessionId:row.id,claudeModel:model,model,provider:'anthropic',claudeSyncedAt:row.messages.at(-1)?.at||row.updatedAt});
+ if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
+ if(d.permissionMode)s.claudePermission=d.permissionMode;
+ await persist(s);return {s,created:true};
+}
+// A terminal claude has this session open: the panel must not write to it as well.
+const TERMINAL_HOLDS='This session is open in Claude Code in a terminal. Take it over to write here.';
+// The takeover routes' session: {file} (a history row) or {claudeSessionId} (a panel session, whose transcript is looked up).
+async function takeoverFileOf(ctx,body){
+ if(body.file!=null)return ctx.claudeFileParam(body.file);
+ const id=typeof body.claudeSessionId==='string'?body.claudeSessionId.trim():'';
+ if(!/^[0-9a-f-]{8,64}$/i.test(id))throw error('file or claudeSessionId is required.');
+ const file=await ctx.claudeFileFor(id);if(!file)throw error('No Claude Code transcript for this session yet.',404);
+ return file;
+}
 export function claudeRoutes(ctx){
  const {store,persist,lock,command,ensureProject,createSession}=ctx;
  const prefs=()=>store.claude;
@@ -112,27 +149,35 @@ export function claudeRoutes(ctx){
     const c=findClaude();if(!c)throw error('Claude Code CLI not found. Install it, then press Re-check.',503);
     const out=await new Promise((resolve,reject)=>execFile(c.command,[...c.prefix,'mcp','list'],{timeout:90000,maxBuffer:4*1024*1024,windowsHide:true,env:(({CLAUDECODE,CLAUDE_CODE_ENTRYPOINT,...e})=>({...e,NO_COLOR:'1'}))(process.env)},(e,stdout,stderr)=>e&&!stdout?reject(error('claude mcp list failed: '+String(stderr||e.message).trim().slice(0,500),502)):resolve(stdout)));
     json({servers:parseMcpList(out),session:sessionMcp()});return;},
-   'GET /api/claude-sessions/preview':async({url,json})=>{json(await ctx.claudePreview(ctx.claudeFileParam(url.searchParams.get('file'))));return;},
+   // ETag: the file's size and time and its terminal state, so a live view polls it cheaply (an unchanged one is a 304).
+   'GET /api/claude-sessions/preview':async({req,res,url,send})=>{
+    const file=ctx.claudeFileParam(url.searchParams.get('file')),known=await ctx.claudePreviewTag(file);
+    if(known&&req.headers['if-none-match']===known){res.writeHead(304,{ETag:known,'Cache-Control':'no-store'});res.end();return;}
+    const pv=await ctx.claudePreview(file);
+    send(200,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',ETag:pv.tag},JSON.stringify(pv));return;},
+   // Claude Code sessions a claude outside the panel has open (claude-live.mjs), by session id: polled every 2 s.
+   'GET /api/claude-live':async({tagged})=>{tagged(JSON.stringify(ctx.claudeLive?.all()||{rev:0,sessions:{},taken:{}}));return;},
+   // {file, when:'now'|'idle'}: closes the terminal claude and continues the session in the panel, now or once its turn
+   // ends. Answers the panel session, or {pending:true, live} while it waits for the turn.
+   'POST /api/claude-sessions/takeover':async({body,json})=>{
+    if(!ctx.claudeLive)throw error('Claude Code sessions are not watched here.',503);
+    const r=await ctx.claudeLive.takeover(await takeoverFileOf(ctx,body),body.when===undefined?'now':body.when);
+    json(r.pending?r:r.session,r.pending?202:200);return;},
+   'POST /api/claude-sessions/takeover/cancel':async({body,json})=>{
+    if(!ctx.claudeLive)throw error('Claude Code sessions are not watched here.',503);
+    json(await ctx.claudeLive.cancelTakeover(await takeoverFileOf(ctx,body)));return;},
    // Opens a Claude Code transcript as a Claude Code session in the panel (claude --resume), or the panel's own one on it.
    'POST /api/claude-sessions/resume':async({body,json})=>{
-    const file=ctx.claudeFileParam(body.file);const row=await ctx.claudePreview(file);
+    const file=ctx.claudeFileParam(body.file);
     const message=typeof body.message==='string'?body.message.trim().slice(0,200000):'';const images=chatImages(body);chatPdfs(body);
     // The effort picked on the history row (Claude's --effort); none leaves the session on the default.
     const thinking=typeof body.thinking==='string'&&body.thinking?body.thinking:'';if(thinking&&!CLAUDE_EFFORTS.includes(thinking))throw error('Effort must be low, medium, high, xhigh or max.');
     const submitted=!!message||images.length>0||!!body.pdfs?.length;
+    // Open in a terminal claude: adding it to the panel is fine (it is only read), sending to it is not.
+    if(submitted&&ctx.claudeLive?.terminalHolds(path.basename(file,'.jsonl')))throw error(TERMINAL_HOLDS,409);
     const send=s=>lock(s.id,()=>command(s,{type:s.status==='running'?'follow_up':'prompt',message,images,pdfs:body.pdfs,preview:body.preview},images));
-    const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id);
-    if(existing){existing.hidden=false;if(!ctx.runners?.get(existing.id)?.alive)await lock(existing.id,()=>ctx.syncClaudeSession?.(existing)).catch(()=>{});if(thinking&&thinking!==existing.thinkingChoice){existing.thinkingChoice=thinking;existing.thinking=thinking;await ctx.runners?.get(existing.id)?.setThinking?.(thinking);}json(submitted?await send(existing):(await persist(existing),existing));return;}
-    if(!row.cwd||!await exists(row.cwd))throw error('The session’s folder no longer exists: '+(row.cwd||'unknown'));
-    const p=await ensureProject(await resolveDir(row.cwd));
-    const messages=[...row.messages,{id:'claude-resumed-'+Date.now(),role:'system',text:'Resumed from Claude Code history. Avoid prompting it here while the same session is open in a terminal.'+(row.claudeWorktree?` It was recorded in Claude Code’s own worktree ${row.claudeWorktree}; it continues in ${p.path} on its current branch (panel sessions do not use Claude Code’s worktrees).`:''),at:now()}];
-    const s=await createSession(p,{title:(row.named?row.title:cleanTitle(row.title)).slice(0,120)||'Claude Code session',messages});
-    const d=prefs(),model=typeof body.model==='string'&&CLAUDE_MODEL_RE.test(body.model.replace(/^anthropic\//,''))?body.model.replace(/^anthropic\//,''):row.model&&CLAUDE_MODEL_RE.test(row.model)?row.model:d.model||'sonnet';
-    Object.assign(s,{engine:'claude',claudeSessionId:row.id,claudeModel:model,model,provider:'anthropic',claudeSyncedAt:row.messages.at(-1)?.at||row.updatedAt});
-    if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
-    if(d.permissionMode)s.claudePermission=d.permissionMode;
-    await persist(s);
-    json(submitted?await send(s):s,201);return;},
+    const {s,created}=await openClaudeInPanel(ctx,file,{model:body.model,thinking});
+    json(submitted?await send(s):s,created?201:200);return;},
    // Imports a Claude Code transcript into OMP's own session history; the dashboard opens the new OMP file.
    'POST /api/claude-sessions/import':async({body,json})=>{json({file:await ctx.importClaude(ctx.claudeFileParam(body.file))},201);return;},
    // Continue in OMP: the Claude Code session's transcript is imported into OMP, and the panel session switches to OMP on it.

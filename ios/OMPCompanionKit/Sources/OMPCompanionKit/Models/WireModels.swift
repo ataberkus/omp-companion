@@ -459,6 +459,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var claudeSessionId: String?
     /// The permission mode the running claude reports (Shift+Tab on the web, the composer's menu here).
     public var _claudeMode: String?
+    /// Open in Claude Code in a terminal as well (read-only here until taken over); conflict: the panel runs it too.
+    public var _cliLive: ClaudeLive?
 
     public var fast: FastModeState?
     public var autoCompaction: Bool?
@@ -708,6 +710,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         claudePermission = c.lenient(String.self, forKey: .claudePermission)
         claudeSessionId = c.lenient(String.self, forKey: .claudeSessionId)
         _claudeMode = c.lenient(String.self, forKey: ._claudeMode)
+        _cliLive = c.lenient(ClaudeLive.self, forKey: ._cliLive)
         fast = c.lenient(FastModeState.self, forKey: .fast)
         autoCompaction = c.lenientFlag(forKey: .autoCompaction)
         modes = c.lenient(SessionModes.self, forKey: .modes)
@@ -1673,9 +1676,11 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var size: Int?
     /// "claude" for a Claude Code transcript (~/.claude/projects); nil for OMP's own.
     public var engine: String?
+    /// Open in Claude Code in a terminal right now (Claude Code rows only).
+    public var live: ClaudeLive?
 
     enum CodingKeys: String, CodingKey {
-        case file, title, named, cwd, sessionUUID = "id", preview, model, thinking, updatedAt, createdAt, parent, parentTitle, managedId, size, engine
+        case file, title, named, cwd, sessionUUID = "id", preview, model, thinking, updatedAt, createdAt, parent, parentTitle, managedId, size, engine, live
     }
 
     public init(from decoder: Decoder) throws {
@@ -1695,6 +1700,7 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
         managedId = c.lenient(String.self, forKey: .managedId)
         size = c.lenient(Int.self, forKey: .size)
         engine = c.lenient(String.self, forKey: .engine)
+        live = c.lenient(ClaudeLive.self, forKey: .live)
     }
 
     public var panelKey: String { "f:\(file)" }
@@ -1727,6 +1733,74 @@ public struct NativeSessionPreview: Codable, Hashable, Sendable {
         thinking = c.lenient(String.self, forKey: .thinking)
         contextTokens = c.lenient(Int.self, forKey: .contextTokens)
         messages = c.lossyArray(TranscriptMessage.self, forKey: .messages) ?? []
+    }
+}
+
+/// A Claude Code session that a claude outside the panel has open in a terminal (companion/claude-live.mjs; GET /api/claude-live,
+/// `live` on history rows, `_cliLive` on panel sessions). Read-only here until taken over.
+public struct ClaudeLive: Codable, Hashable, Sendable {
+    /// "busy" while its turn runs, "idle" otherwise.
+    public var status: String
+    public var since: String?
+    public var pid: Int?
+    public var name: String?
+    public var startedAt: String?
+    public var lastWrite: String?
+    /// The tool it has been running for a while: it may wait for an approval in the terminal.
+    public var pendingTool: String?
+    /// "idle" (takes over once the turn ends), "running" or "error".
+    public var takeover: String?
+    public var takeoverError: String?
+    /// On a panel session: the panel runs it too, so the transcript can fork.
+    public var conflict: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case status, since, pid, name, startedAt, lastWrite, pendingTool, takeover, takeoverError, conflict
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        status = c.lenient(String.self, forKey: .status) ?? "idle"
+        since = c.lenient(String.self, forKey: .since)
+        pid = c.lenient(Int.self, forKey: .pid)
+        name = c.lenient(String.self, forKey: .name)
+        startedAt = c.lenient(String.self, forKey: .startedAt)
+        lastWrite = c.lenient(String.self, forKey: .lastWrite)
+        pendingTool = c.lenient(String.self, forKey: .pendingTool)
+        takeover = c.lenient(String.self, forKey: .takeover)
+        takeoverError = c.lenient(String.self, forKey: .takeoverError)
+        conflict = c.lenientFlag(forKey: .conflict)
+    }
+
+    public var isBusy: Bool { status == "busy" }
+    public var takeoverQueued: Bool { takeover == "idle" }
+}
+
+/// GET /api/claude-live: the terminal sessions by Claude Code session id, and the takeovers that finished lately.
+public struct ClaudeLiveResponse: Codable, Hashable, Sendable {
+    public var rev: Int
+    public var sessions: [String: ClaudeLive]
+
+    enum CodingKeys: String, CodingKey { case rev, sessions }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        rev = c.lenient(Int.self, forKey: .rev) ?? 0
+        sessions = c.lenient([String: ClaudeLive].self, forKey: .sessions) ?? [:]
+    }
+}
+
+/// POST /api/claude-sessions/takeover: the panel session (taken over now), or pending while it waits for the turn to end.
+public struct ClaudeTakeoverResult: Decodable, Sendable {
+    public var pending: Bool
+    public var session: SessionSummary?
+
+    enum CodingKeys: String, CodingKey { case pending }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pending = c.lenientFlag(forKey: .pending) ?? false
+        session = pending ? nil : try SessionSummary(from: decoder)
     }
 }
 

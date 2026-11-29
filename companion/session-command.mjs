@@ -107,6 +107,8 @@ export function createSessionCommand(ctx){
   if(body.type==='engine')return switchEngine(s,body.engine);
   if(s.engine==='claude'){
    if(CLAUDE_UNSUPPORTED.includes(body.type))throw error('Claude Code sessions do not have this; it is an OMP feature.',409);
+   // A terminal claude has this session open (claude-live.mjs): two writers would fork its transcript.
+   if(['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.claudeLive?.terminalHolds(s.claudeSessionId))throw error('This session is open in Claude Code in a terminal. Take it over to write here.',409);
    const said=typeof body.message==='string'?body.message.trim():'';
    const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
    if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(`/${slash} is an OMP command; this is a Claude Code session.`,409);

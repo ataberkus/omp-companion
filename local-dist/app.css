@@ -1547,3 +1547,27 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .claude-raw textarea{width:100%;box-sizing:border-box;min-height:220px;padding:10px 12px;font-family:var(--mono);font-size:12px;line-height:1.5;resize:vertical}
 .claude-raw-bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .claude-effort{margin-top:12px}
+
+/* Claude Code open in a terminal (claude-live.mjs): row and topbar badge, read-only bar in place of the composer. */
+.cli-live{display:inline-flex;align-items:center;gap:5px;min-width:0;color:var(--green);font-weight:600}
+.cli-live .cli-live-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cli-live.idle{color:var(--muted)}
+.cli-live.ask{color:var(--amber)}
+.cli-live.stale{opacity:.6}
+.cli-live.pill{padding:2px 9px;border-radius:999px;background:var(--hover);font-size:12px}
+.cli-live .pulse{flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.cli-live.busy .pulse,.cli-live.ask .pulse{animation:cli-pulse 1.6s ease-in-out infinite}
+.cli-live.idle .pulse{background:transparent;box-shadow:inset 0 0 0 1.5px currentColor}
+@keyframes cli-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+@media (prefers-reduced-motion:reduce){.cli-live .pulse{animation:none!important}}
+.cli-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--accent-line);border-radius:12px;background:var(--accent-soft)}
+.cli-bar[hidden]{display:none}
+.cli-bar-text{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:3px;border-radius:6px}
+.cli-bar-text:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.cli-bar-text .short{display:none}
+.cli-bar .cli-ask{color:var(--amber);font-size:12px}
+.cli-bar .cli-queued{color:var(--muted);font-size:12px}
+.cli-bar .cli-err{color:var(--red);font-size:12px}
+.composer-wrap.cli-locked .composer,.composer-wrap.cli-locked .status-line,.composer-wrap.cli-locked .slash{display:none}
+@media (max-width:420px){.cli-bar{gap:8px}.cli-bar .btn{flex:1 1 auto}}
+@media (max-height:600px){.cli-bar{flex-wrap:nowrap;max-height:56px;padding:6px 10px;overflow:hidden}.cli-bar-text .long,.cli-bar .cli-queued,.cli-bar .cli-ask{display:none}.cli-bar-text .short{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cli-bar .cli-err{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}

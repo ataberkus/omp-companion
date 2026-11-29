@@ -32,7 +32,7 @@
   const trim = (map, cap) => { while (map.size > cap) map.delete(map.keys().next().value); };
   const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const fmtTokens = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0);
-  const STATUS = { queued: 'Starting', running: 'Working', review: 'Ready for review', paused: 'Idle', error: 'Error', done: 'Done', history: 'OMP history' };
+  const STATUS = { queued: 'Starting', running: 'Working', review: 'Ready for review', paused: 'Idle', error: 'Error', done: 'Done', history: 'OMP history', cliBusy: 'Working in a terminal', cliIdle: 'Open in a terminal' };
 
   // ---------- markdown ----------
   const KEYWORDS = 'const|let|var|function|return|if|else|elif|for|while|do|switch|case|break|continue|import|from|export|default|class|extends|new|async|await|def|lambda|fn|pub|struct|enum|impl|trait|use|mut|match|type|interface|true|false|null|undefined|None|True|False|nil|self|this|public|private|protected|static|void|int|char|bool|float|double|auto|namespace|try|catch|except|finally|throw|raise|with|yield|in|of|not|and|or|is|package|func|go|defer|select|echo|then|fi|done|esac|foreach|param';
@@ -322,6 +322,9 @@
   S.sideOpen = innerWidth > 1100;
   try { const v = localStorage.getItem('omp-side'); if (v && innerWidth > 1100) S.sideOpen = v === '1'; } catch {}
   S.home.model = ''; S.home.thinking = '';
+  // Claude Code sessions open in a terminal (pollLive): the last answer, its ETag, the takeovers this page asked to wait for
+  // the turn, and the viewed history rows' transcript validators.
+  S.live = { rev: 0, sessions: {}, taken: {} }; S.liveTag = { tag: '' }; S.liveAt = 0; S.liveReady = false; S.takeoverAsked = new Set(); S.previewTags = new Map(); S.previewLive = new Set(); S.previewAt = 0; S.takingOver = false;
   try { S.expandAll = localStorage.getItem('omp-expand-activity') === '1'; S.diffMode = localStorage.getItem('omp-diff-mode') || ''; S.groupBy = localStorage.getItem('omp-group-by') || 'time'; S.finishedKind = localStorage.getItem('omp-finished-kind') || 'all'; } catch {}
   S.advReviews = true; S.advImportant = false; S.advHidden = false;
   try { S.advReviews = localStorage.getItem('omp-adv-reviews') !== '0'; S.advImportant = localStorage.getItem('omp-adv-important') === '1'; S.advHidden = localStorage.getItem('omp-adv-hidden') === '1'; } catch {}
@@ -506,21 +509,21 @@
     const forkTip = n => n?.parent ? 'Forked from ' + (n.parentTitle || base(n.parent)) : '';
     const out = panel.map(s => {
       const p = projectOf(s), n = nativeOf.get(s.id);
-      const cwd = p?.path || s.cwd, working = isWorking(s);
+      const cwd = p?.path || s.cwd, working = isWorking(s), live = cliLiveOfSession(s);
       // The file's title is the session's (OMP's, or one set in a terminal) unless it was renamed here; a file written after
       // the panel last saw it (a terminal turn) moves the session's time and place. A working session's own state leads.
       const title = n?.named && !s.renamed ? n.title : s.title;
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
       const at = settleAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
-      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && attn.unseen.get(s.id)) || '', status: s.status, working, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || (s.claudeSessionId && attn.cli.get(s.claudeSessionId)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
     for (const n of S.native) {
       if (nativeOf.get(n.managedId) === n) continue;
       const p = projectAt(n.cwd) || wtProject.get(norm(n.cwd));
-      out.push({ engine: n.engine === 'claude' ? 'claude' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, unseen: '', status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
+      out.push({ engine: n.engine === 'claude' ? 'claude' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, ...cliRow(n, sel), status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
     }
     const arch = archivedKeys(), pins = pinnedKeys();
     for (const it of out) { it.archived = arch.has(it.key); it.pinned = pins.has(it.key); }
@@ -642,9 +645,10 @@
   }
   // One session row. The meta line leads with what the session is doing; the folder only where the group doesn't say it.
   function rowHtml(it, sel, prefix, showFolder) {
-    const status = it.status === 'history' ? '' : it.needsReview ? 'Waiting for answer' : it.task || STATUS[it.status] || it.status;
+    const status = it.status === 'history' || it.live ? '' : it.needsReview ? 'Waiting for answer' : it.task || STATUS[it.status] || it.status;
     const meta = [
       showFolder ? `<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>` : '',
+      it.live ? liveBadge(it.live) : '',
       status ? `<span class="st">${esc(status)}</span>` : '',
       it.isolated ? `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
       it.fork ? `<span class="fork" title="${esc(it.fork)}">fork</span>` : '',
@@ -654,8 +658,8 @@
       it.status === 'history' && it.messages ? `<span class="cnt">${esc(plural(it.messages, '1 message', 'messages'))}</span>` : '',
     ].filter(Boolean).join(' · ');
     return [prefix + ':' + it.key, `<div class="item-row">
-      <button class="item ${it.status === 'history' ? 'history' : ''} ${it.key === sel ? 'sel' : ''}${it.unseen ? ' unseen' : ''}" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd)}"${it.key === sel ? ' aria-current="page"' : ''}>
-        <span class="dot ${it.needsReview ? 'review' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.updatedAt))}</span>
+      <button class="item ${it.status === 'history' ? 'history' : ''} ${it.key === sel ? 'sel' : ''}${it.unseen ? ' unseen' : ''}" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd + (it.live?.name ? '\nIn terminal: ' + it.live.name : ''))}"${it.key === sel ? ' aria-current="page"' : ''}>
+        <span class="dot ${it.needsReview ? 'review' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.updatedAt))}</span>
         <span></span><span class="m">${meta}</span>${workTime(it)}
       </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${it.key.startsWith('s:') && it.isolated && it.branch?.startsWith('omp-web/') ? `<button type="button" class="del" data-wtdelete="${esc(it.key.slice(2))}" title="Delete worktree and branch (frees its disk space)" aria-label="Delete worktree and branch: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}`}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
   }
@@ -803,6 +807,7 @@
         <div class="questions" id="questions" aria-live="polite" hidden></div>
         <div class="queued-messages" id="queued" hidden></div>
         <div class="status-line" id="statusLine"></div>
+        <div class="cli-bar" id="cliBar" hidden></div>
         <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
         <div class="composer">
           <div class="ghost" id="ghost" aria-hidden="true" hidden></div>
@@ -1314,17 +1319,17 @@
     const field = $('#homePrompt') || $('#input');
     if (field) { autosize(field); saveDraft(view); field.focus(); }
   }
-  // insertText keeps the swap on the browser's undo stack (Ctrl+Z); plain assignment is the fallback.
-  function replaceDraft(input, text) {
-    input.focus(); input.select?.();
-    if (!document.execCommand?.('insertText', false, text)) input.value = text;
-    input.selectionStart = input.selectionEnd = input.value.length;
   // New session's "Isolated git worktree" hint. The companion's worktree is the only one a session gets: a Claude Code
   // session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS), so unchecked means the folder as it is.
   function isolateHint(cc, on) {
     if (!on) return 'Works in the folder on its current branch';
     return cc ? 'Claude Code also runs only in this worktree; its own worktrees are turned off' : 'Works in its own omp-web/… branch and worktree folder';
   }
+  // insertText keeps the swap on the browser's undo stack (Ctrl+Z); plain assignment is the fallback.
+  function replaceDraft(input, text) {
+    input.focus(); input.select?.();
+    if (!document.execCommand?.('insertText', false, text)) input.value = text;
+    input.selectionStart = input.selectionEnd = input.value.length;
     drafts.set(S.view, input.value); autosize(input); updateComposer();
   }
   // Enhance on New session: create the session in the picked folder as a draft (no prompt yet), start its OMP,
@@ -1531,15 +1536,158 @@
   function claudeMenu(html, s, idle) {
     html = html.replace(/<button[^>]*\bdata-(act|pref)="(\w+)"[^>]*>[\s\S]*?<\/button>/g, (m, k, v) => (k === 'act' ? CLAUDE_HIDDEN_ACTS : CLAUDE_HIDDEN_PREFS).includes(v) ? '' : m)
       .replace('Start a fresh OMP session (/new)…', 'Start a fresh Claude Code session (/clear)…');
-    const mode = claudeMode(s), resume = s.claudeSessionId ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : '';
+    const mode = claudeMode(s), resume = s.claudeSessionId ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : '', live = cliLiveOfSession(s);
     const items = CLAUDE_MODES.map(([m, label]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}"><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>Permission: ${esc(label)}</button>`).join('')
       + (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (claude --resume)</button>` : '')
-      + (idle ? '<button data-act="continueOmp">Continue in OMP…</button>' : '') + '<div class="menu-sep"></div>';
+      + (live ? takeoverItems(live) : s.claudeSessionId ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
+      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button>' : '') + '<div class="menu-sep"></div>';
     return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
   }
   // A turn's cost, tokens and time (claude-runner.mjs result frames), under a Claude Code reply.
   const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${t.cost > 0 ? usd4(t.cost) + ' · ' : ''}${fmtTokens(t.tokens || 0)} tokens${t.ms ? ' · ' + (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''}</span>` : '';
   const claudeRow = n => n?.engine === 'claude';
+  // ---------- Claude Code open in a terminal (GET /api/claude-live; companion/claude-live.mjs) ----------
+  // A Claude Code session (by its session id) that a claude outside the panel has open: { status: 'busy' | 'idle', since,
+  // pid, name, lastWrite, pendingTool, takeover: 'idle' | 'running' | 'error', takeoverError }. Polled every 2 s (pollLive).
+  const cliLiveOf = id => (id && S.live.sessions?.[id]) || null;
+  // A terminal has a Claude Code session open: the poll runs every 2 s while the page shows (loop), for its badge and transcript.
+  const liveAny = () => Object.keys(S.live.sessions || {}).length > 0;
+  // A panel session's: the live poll leads once it answered, the store's own _cliLive (which also says whether the panel
+  // runs it too: conflict) covers the first seconds and the conflict.
+  function cliLiveOfSession(s) {
+    if (!isClaude(s) || !s.claudeSessionId) return null;
+    const v = S.liveReady ? cliLiveOf(s.claudeSessionId) : s._cliLive || null;
+    return v ? { ...v, conflict: !!s._cliLive?.conflict } : null;
+  }
+  // Minutes since, for the row badge: renders come every 2 s while one is live, so seconds would rebuild rows needlessly.
+  const liveFor = iso => { const m = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 60000); return isNaN(m) ? '' : m < 1 ? '<1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
+  const liveAgo = iso => { const s = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 1000); return isNaN(s) ? '' : s < 60 ? s + ' s ago' : agoText(iso); };
+  const liveShort = v => v.takeover === 'running' ? 'Taking over…' : v.pendingTool ? 'May be waiting for approval · ' + v.pendingTool : v.status === 'busy' ? STATUS.cliBusy + ' · ' + liveFor(v.since) : STATUS.cliIdle + ' · idle';
+  function liveTip(v) {
+    const quiet = v.status === 'busy' && v.lastWrite && Date.now() - Date.parse(v.lastWrite) > 120000;
+    return [`Open in Claude Code in a terminal${v.name ? ': ' + v.name : ''} (PID ${v.pid})`, `${v.status === 'busy' ? 'Working' : 'Idle'} since ${clock(v.since)}`,
+      v.lastWrite ? 'Last activity ' + liveAgo(v.lastWrite) : '', v.pendingTool ? 'May be waiting for approval in the terminal: ' + v.pendingTool : '',
+      quiet ? 'Quiet for a while: nothing written for over 2 minutes' : '', v.takeover === 'idle' ? 'Takes over here once this turn ends' : '',
+      v.takeoverError ? 'Takeover failed: ' + v.takeoverError : ''].filter(Boolean).join('\n');
+  }
+  const liveBadge = (v, pill = false) => `<span class="cli-live ${v.pendingTool ? 'ask' : v.status}${pill ? ' pill' : ''}${S.online === false ? ' stale' : ''}" title="${esc(liveTip(v))}"><span class="pulse" aria-hidden="true"></span><span class="cli-live-t">${esc(liveShort(v))}${v.takeover === 'idle' ? ' · takeover queued' : ''}${v.takeoverError ? ' · takeover failed' : ''}</span></span>`;
+  // A history row's live fields: its badge, "Working now" while the terminal works, and news since you looked.
+  const cliRow = (n, sel) => { const live = claudeRow(n) ? cliLiveOf(n.id) : null; return { live, working: live?.status === 'busy', cliId: claudeRow(n) ? n.id : '', unseen: claudeRow(n) && 'f:' + n.file !== sel && attn.cli.get(n.id) || '' }; };
+  const takeoverButton = v => `<button class="btn sm primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal" title="Close Claude Code in the terminal and continue here"><span aria-hidden="true">⇄</span> <span class="lbl">${v.takeover === 'idle' ? 'Takes over when done' : 'Take over'}</span></button>`;
+  const takeoverItems = v => (v.takeover === 'idle' || v.takeover === 'error' ? '<button data-act="takeoverCancel">Cancel takeover</button>' : v.status === 'busy' ? '<button data-act="takeoverIdle">Take over when this turn ends</button>' : '') + '<button data-act="takeover">Take over now…</button>';
+  // What Take over acts on: the viewed history row's transcript, or the viewed panel session's Claude Code session.
+  function takeoverTarget() {
+    const c = current();
+    if (c.kind === 'native') { const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); return n ? { file: c.file, id: n.id, live: cliLiveOf(n.id), title: n.title } : null; }
+    const s = c.kind === 'session' && S.store?.sessions.find(x => x.id === c.id);
+    if (!s?.claudeSessionId) return null;
+    return { file: S.native.find(n => claudeRow(n) && n.id === s.claudeSessionId)?.file || '', id: s.claudeSessionId, live: cliLiveOfSession(s), title: s.title };
+  }
+  const takeoverBody = t => t.file ? { file: t.file } : { claudeSessionId: t.id };
+  function openTakeover() {
+    const t = takeoverTarget(); if (!t) return;
+    const v = t.live; if (!v) return doTakeover(t, 'now');
+    const busy = v.status === 'busy';
+    modal('Take over from the terminal', `<p>${busy ? 'Claude Code is working on this session right now. Taking over now closes it in the terminal at once and cuts off the step it is on; taking over when done waits for its turn to end.' : 'Claude Code closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.'}</p><p class="muted">Terminal${v.name ? ': ' + esc(v.name) : ''} · PID ${v.pid}${v.pendingTool ? ' · may be waiting for approval: ' + esc(v.pendingTool) : ''}</p><div class="question-actions">${busy && v.takeover !== 'idle' ? '<button class="btn primary" data-act="takeoverGo" data-when="idle">Take over when done</button><button class="btn" data-act="takeoverGo" data-when="now">Take over now</button>' : '<button class="btn primary" data-act="takeoverGo" data-when="now">Take over</button>'}<button class="btn" data-modal-close>Cancel</button></div>`);
+    const m = $('#modal'); if (m) m._takeover = t;
+  }
+  async function doTakeover(t, when) {
+    if (S.takingOver) return;
+    S.takingOver = true;
+    try {
+      const r = await api('/claude-sessions/takeover', { ...takeoverBody(t), when }, { timeout: 45000 });
+      if (r?.pending) { S.takeoverAsked.add(t.id); toast('Takes over when Claude Code finishes its turn in the terminal'); S.liveAt = 0; await refresh(); return; }
+      S.takeoverAsked.delete(t.id); toast('Taken over from the terminal'); S.liveAt = 0; await refreshNative();
+      if (r?.id) location.hash = '#/s/' + r.id;
+    } catch (e) { toast(e.message, 'err'); }
+    finally { S.takingOver = false; }
+  }
+  async function cancelTakeover(t) {
+    try { await api('/claude-sessions/takeover/cancel', takeoverBody(t)); S.takeoverAsked.delete(t.id); toast('Takeover cancelled'); S.liveAt = 0; await refresh(); }
+    catch (e) { toast(e.message, 'err'); }
+  }
+  // Terminal claude again: the panel stops its turn (if any) and the resume command goes to the clipboard.
+  async function handBack(s) {
+    const busy = s.status === 'running' || s.status === 'queued';
+    if (busy && !confirm('Claude Code is working here. Stop it and hand the session back to the terminal?')) return;
+    if (busy && !await sessionAction({ type: 'abort' })) return;
+    copy(`cd "${s.cwd}" && claude --resume=${s.claudeSessionId}`, 'Command copied: paste it in a terminal');
+  }
+  // The read-only bar that stands in for the composer while a terminal claude has the session.
+  function renderCliBar(v) {
+    const bar = $('#cliBar'), wrap = $('.composer-wrap');
+    if (!bar || !wrap) return;
+    wrap.classList.toggle('cli-locked', !!v); bar.hidden = !v;
+    if (!v) { setIfChanged(bar, ''); return; }
+    const queued = v.takeover === 'idle';
+    setIfChanged(bar, `<div class="cli-bar-text" tabindex="0" data-clibar role="note" aria-label="Read-only: open in Claude Code in a terminal. Press Enter to take over."><span class="long">${v.status === 'busy' ? 'Claude Code is working on this session in a terminal.' : 'This session is open in Claude Code in a terminal.'} Take it over to write here.</span><span class="short">${v.status === 'busy' ? 'Working in a terminal' : 'Open in a terminal'}</span>${v.pendingTool ? `<span class="cli-ask">May be waiting for approval there: ${esc(v.pendingTool)}</span>` : ''}${queued ? '<span class="cli-queued">Takes over here once its turn ends.</span>' : ''}${v.takeoverError ? `<span class="cli-err">Takeover failed: ${esc(v.takeoverError)}</span>` : ''}</div>${queued || v.takeoverError ? '<button class="btn" data-act="takeoverCancel">Cancel takeover</button>' : ''}<button class="btn primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal">Take over</button>`);
+  }
+  // Polite announcements of terminal sessions starting and finishing (the badges themselves re-render).
+  function announce(text) {
+    let el = $('#liveAnnounce');
+    if (!el) { el = document.createElement('div'); el.id = 'liveAnnounce'; el.className = 'sr-only'; el.setAttribute('aria-live', 'polite'); document.body.appendChild(el); }
+    el.textContent = text;
+  }
+  const liveTitle = (id, v) => S.native.find(n => claudeRow(n) && n.id === id)?.title || S.store?.sessions.find(s => s.claudeSessionId === id)?.title || v?.name || 'Claude Code session';
+  // The Claude Code session id of the view, if it is one.
+  function viewedCliId() {
+    const c = current();
+    if (c.kind === 'native') { const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); return claudeRow(n) ? n.id : ''; }
+    return c.kind === 'session' ? S.store?.sessions.find(x => x.id === c.id)?.claudeSessionId || '' : '';
+  }
+  function liveEnded(id, p, seen) {
+    const title = liveTitle(id, p);
+    announce('Claude Code finished in a terminal: ' + title);
+    if (seen || Date.now() - Date.parse(p.since) < 10000) return; // a short step is not news
+    attn.cli.set(id, 'done');
+    if (isDesktop || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try { const n = new Notification('Claude Code finished in a terminal: ' + title, { body: 'OMP Control Room', tag: 'omp-cli-' + id, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); const row = S.native.find(x => claudeRow(x) && x.id === id); if (row) location.hash = itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file); n.close(); }; } catch {}
+  }
+  function onLive(prev, next) {
+    const looking = !document.hidden && (document.hasFocus?.() ?? true), viewing = looking ? viewedCliId() : '';
+    for (const [id, p] of Object.entries(prev.sessions || {})) { const v = next.sessions[id]; if (p.status === 'busy' && v?.status !== 'busy') liveEnded(id, p, id === viewing); }
+    for (const [id, v] of Object.entries(next.sessions)) {
+      const p = prev.sessions?.[id];
+      if (v.status === 'busy' && p?.status !== 'busy') { attn.cli.delete(id); if (p || prev.rev) announce('Claude Code is working in a terminal: ' + liveTitle(id, v)); }
+      if (v.takeoverError && p?.takeoverError !== v.takeoverError) toast('Takeover failed: ' + v.takeoverError, 'err');
+    }
+    // A takeover that waited for the turn: the history list needs the new panel session, and the view moves there.
+    for (const [id, x] of Object.entries(next.taken || {})) {
+      if (prev.taken?.[id]) continue;
+      S.nativeAt = 0;
+      if (!S.takeoverAsked.delete(id)) continue;
+      toast('Taken over from the terminal', '', { label: 'Open', run: () => { location.hash = '#/s/' + x.id; } });
+      if (id === viewedCliId() && current().kind === 'native') location.hash = '#/s/' + x.id;
+    }
+  }
+  // GET /api/claude-live with its ETag, at most every 1.8 s; resolves whether anything changed (null: not due yet).
+  function pollLive() {
+    if (!S.token || Date.now() - S.liveAt < 1800) return null;
+    S.liveAt = Date.now();
+    return api('/claude-live', undefined, { etag: S.liveTag, timeout: 10000 }).then(d => {
+      if (!d) return false;
+      const next = { rev: d.rev || 0, sessions: d.sessions || {}, taken: d.taken || {} }, prev = S.live;
+      // An answer without an ETag (an older companion, a proxy) can repeat itself: only a change renders.
+      if (S.liveReady && JSON.stringify(next) === JSON.stringify(prev)) return false;
+      S.live = next; S.liveReady = true;
+      onLive(prev, S.live); return true;
+    }, () => false);
+  }
+  // The viewed Claude Code history row while a terminal has it (and once more after): its transcript again, a 304 while
+  // the file and its terminal state are unchanged. Resolves whether it changed.
+  async function refreshLivePreview() {
+    const c = current();
+    if (c.kind !== 'native' || !S.previews.has(c.file) || previewLoading.has(c.file) || Date.now() - (S.previewAt || 0) < 1500) return false;
+    const pv = S.previews.get(c.file);
+    if (pv.engine !== 'claude' || pv.error) return false;
+    const live = !!cliLiveOf(pv.id);
+    if (!live && !S.previewLive.has(c.file)) return false;
+    if (live) S.previewLive.add(c.file); else S.previewLive.delete(c.file);
+    S.previewAt = Date.now();
+    const tag = S.previewTags.get(c.file) || { tag: pv.tag || '' }; S.previewTags.set(c.file, tag);
+    try { const next = await api('/claude-sessions/preview?file=' + encodeURIComponent(c.file), undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
+    catch { return false; }
+  }
   function claudeSection() {
     const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (q.length && !q.every(w => 'claude code cli engine default model effort permission mode code-mode login logged mcp servers version path re-check resume listing desktop terminal settings.json thinking compact output style transcripts allow ask deny tools folders'.includes(w))) return '';
@@ -1638,9 +1786,11 @@
       + `<button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button><button class="phone-only" data-act="mathSize" aria-haspopup="dialog" aria-controls="mathSize">Formula size…</button><div class="menu-sep phone-only"></div>`;
   }
   function renderTopbarSession(s) {
-    const p = projectOf(s), cc = isClaude(s);
+    const p = projectOf(s), cc = isClaude(s), live = cliLiveOfSession(s);
     const extra = [
       `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`,
+      live ? liveBadge(live, true) : '',
+      live?.conflict && (s.status === 'running' || s.status === 'queued') ? '<button type="button" class="btn-reset pill error" data-act="abort" title="Claude Code runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>' : '',
       s.branch && s.branch !== 'workspace' ? `<span>⎇ ${esc(s.branch)}${s.isolated ? ' (worktree)' : ''}</span>` : '',
       cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort"><span aria-hidden="true">◆</span> ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
@@ -1653,6 +1803,7 @@
       offlinePill(), autoShutdownPill(),
     ].join('');
     const btn = [changesButton(s.messages || [], 's:' + s.id), sideButton(), `<button class="btn sm ghost" data-act="usage" title="Live provider quota for the selected model" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>`];
+    if (live) btn.unshift(takeoverButton(live));
     if (s.status === 'running' || s.status === 'queued') btn.push(`<button class="btn sm danger" data-act="abort" aria-label="Stop">■ <span class="lbl">Stop</span></button>`);
     if (['review', 'paused', 'error'].includes(s.status) && hasPrompt(s)) btn.push(`<button class="btn sm" data-act="complete" aria-label="Mark done">✓ <span class="lbl">Mark done</span></button>`);
     const idle = s.status !== 'running' && s.status !== 'queued';
@@ -1714,13 +1865,13 @@
   function renderTopbarNative(n, pv, file) {
     if (claudeRow(n) || pv?.engine === 'claude') {
       const title = n?.title || pv?.title || 'Claude Code session', cwd = n?.cwd || pv?.cwd || '', id = n?.id || pv?.id || '', count = n?.messages ?? pv?.messages?.length;
-      const resume = id ? `cd "${cwd}" && claude --resume=${id}` : '';
+      const resume = id ? `cd "${cwd}" && claude --resume=${id}` : '', live = cliLiveOf(id);
       const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><div class="title-line">${claudeBadge()}<h1 title="${esc(title)}">${esc(title)}</h1></div>${metaHtml(cwd, `<span class="pill">Claude Code history</span>${n?.model ? `<span>◆ ${esc(claudeModelLabel(n.model))}</span>` : ''}${count ? `<span>${esc(plural(count, '1 message', 'messages'))}</span>` : ''}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
-      <div class="actions">${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}<button class="btn sm ghost" data-act="usage" data-model="${esc(n?.model || '')}" title="Claude Code's quota windows, then OMP's anthropic report" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>
+      <div class="title-block"><div class="title-line">${claudeBadge()}<h1 title="${esc(title)}">${esc(title)}</h1></div>${metaHtml(cwd, `${live ? liveBadge(live, true) + (live.name ? `<span title="The terminal session's name">In terminal: ${esc(live.name)}</span>` : '') : '<span class="pill">Claude Code history</span>'}${n?.model ? `<span>◆ ${esc(claudeModelLabel(n.model))}</span>` : ''}${count ? `<span>${esc(plural(count, '1 message', 'messages'))}</span>` : ''}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
+      <div class="actions">${live ? takeoverButton(live) : ''}${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}<button class="btn sm ghost" data-act="usage" data-model="${esc(n?.model || '')}" title="Claude Code's quota windows, then OMP's anthropic report" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>
         <button class="btn sm" data-act="newHere" aria-label="New session here">＋ <span class="lbl">New here</span></button>
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
-          <button data-act="resumeOnly">Resume with Claude Code (add to panel)</button>
+          ${live ? takeoverItems(live) + '<div class="menu-sep"></div>' : ''}<button data-act="resumeOnly">${live ? 'Add to panel (read-only while the terminal has it)' : 'Resume with Claude Code (add to panel)'}</button>
           <button data-act="claudeImport">Import into OMP history</button>
           <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
           ${cwd ? `<button data-act="terminal" data-path="${esc(cwd)}">Open terminal in this folder</button>` : ''}
@@ -3552,6 +3703,10 @@
   const editorApplied = new Map(); // session id → last applied set_editor_text id
   function renderComposer(s, native) {
     const input = $('#input'), hint = $('#hint'), buttons = $('#buttons'), line = $('#statusLine');
+    // Open in Claude Code in a terminal: read-only here, the bar offers Take over instead of the composer.
+    const lv = s ? cliLiveOfSession(s) : claudeRow(native) ? cliLiveOf(native.id) : null;
+    renderCliBar(lv);
+    if (lv) return;
     const attachment = attached().length > 0;
     renderAttachments();
     let placeholder, hintText, btns, status = '';
@@ -4349,6 +4504,8 @@
   // retryPdfs: the stored PDFs of the prompt a retry resends, whose reference lines go with it again.
   async function send(kind, retryText, retryPdfs) {
     const c = current();
+    // A terminal claude has this session: nothing is sent; Take over first.
+    if (c.kind === 'native' ? cliLiveOf((S.native.find(n => n.file === c.file) || S.previews.get(c.file))?.id) : cliLiveOfSession(S.store?.sessions.find(x => x.id === c.id))) { openTakeover(); return; }
     const input = $('#input');
     // A retry resends an earlier prompt as-is: the composer draft and staged images stay for the next message.
     const retry = retryText != null, text = retry ? retryText : input?.value.trim();
@@ -6114,6 +6271,7 @@
     const seq = ++stateSeq, etag = { tag: S.stateTag }, view = stateSession(), held = S.tx?.session === view ? S.tx : S.txPrev.get(view), online = S.online;
     let fresh = !poll;
     if (Date.now() - S.nativeAt > 20000) { S.nativeAt = Date.now(); const tag = S.nativeTag ||= { tag: '' }; nat = api('/omp-sessions', undefined, { etag: tag }).then(d => { if (!d || S.nativeTag !== tag) return false; S.native = d.sessions; S.nativeReady = true; return true; }, () => false); }
+    const lp = pollLive();
     try {
       // od=1: a changed order comes as an edit of the one held (mergeTx), not all its IDs (~23 KB at 600 messages).
       const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? held.epoch + '.' + held.rev + '&od=1' : '') : '') + '&store=' + (S.sx ? S.sx.epoch + '.' + S.sx.rev : ''), undefined, { etag });
@@ -6129,6 +6287,8 @@
       }
     } catch (e) { S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
     if (nat && await nat) fresh = true;
+    if (lp && await lp) fresh = true;
+    if (await refreshLivePreview()) fresh = true;
     // Hidden (a background tab, the desktop app in the tray): only the title badge and notifications follow (checkAttention);
     // showing the page refreshes it (visibilitychange), and renderedAt = 0 has the first visible poll render regardless.
     // Sort ranks (settleAt) and the viewed session's subagent starts (firstSeen) are still noted, as a render would: what
@@ -6182,7 +6342,7 @@
       const busy = busyNow();
       // Back off while the companion is unreachable instead of hammering it every second. Hidden: every 8 s for the title
       // badge and notifications; a lean screen (a phone) 30 s, which shows neither while hidden and resyncs when shown.
-      loopTimer = setTimeout(loop, S.online === false ? Math.min(30000, 1000 * 2 ** S.fails) : document.hidden ? (lean() ? 30000 : 8000) : busy ? 1200 : 3500);
+      loopTimer = setTimeout(loop, S.online === false ? Math.min(30000, 1000 * 2 ** S.fails) : document.hidden ? (lean() ? 30000 : 8000) : busy ? 1200 : liveAny() ? 2000 : 3500);
     }
   }
   // The page shown again, the network back (Wi-Fi ↔ cellular, Tailscale reconnecting) or restored from the back/forward
@@ -6199,7 +6359,8 @@
   // A session needs you when it settles for review, fails, or asks a question. It counts in the title badge until you open
   // it in a visible, focused tab. The desktop app shows native notifications itself (meta omp-desktop), so pages there skip these.
   const isDesktop = !!document.querySelector('meta[name="omp-desktop"]');
-  const attn = { prev: null, unseen: new Map(), asked: false };
+  // cli: Claude Code sessions (by session id) whose terminal turn ended while you were not looking (onLive).
+  const attn = { prev: null, unseen: new Map(), cli: new Map(), asked: false };
   const ATTN_VERB = { review: 'is ready for review', error: 'failed', question: 'is asking a question' };
   // A run that started and ended between two polls never shows as running here; its new workFinishedAt still marks it.
   const attnKind = (s, p) => {
@@ -6219,7 +6380,9 @@
     attn.prev = new Map(list.map(s => [s.id, { st: s.status, q: s.uiRequests?.length || 0, fin: s.workFinishedAt }]));
     // Seen, or no longer waiting: back at work without a question, completed, or gone.
     for (const id of [...attn.unseen.keys()]) { const s = list.find(x => x.id === id); if (!s || id === viewing || s.status === 'done' || (s.status === 'running' && !s.uiRequests?.length)) attn.unseen.delete(id); }
-    const title = (attn.unseen.size ? `(${attn.unseen.size}) ` : '') + 'OMP Control Room';
+    const viewingCli = looking ? viewedCliId() : '';
+    for (const id of [...attn.cli.keys()]) if (id === viewingCli || cliLiveOf(id)?.status === 'busy') attn.cli.delete(id);
+    const badge = attn.unseen.size + attn.cli.size, title = (badge ? `(${badge}) ` : '') + 'OMP Control Room';
     if (document.title !== title) document.title = title;
   }
   function notifyAttention(s, kind) {
@@ -6687,9 +6850,16 @@
     }
     else if (act === 'resumeOnly' && claudeRow(S.native.find(n => n.file === c.file))) { const ch = S.nativeChoice.get(c.file); api('/claude-sessions/resume', { file: c.file, ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
     else if (act === 'resumeOnly') { const adv = S.nativeAdv.get(c.file); api('/omp-sessions/resume', { file: c.file, ...(adv === undefined ? {} : { advisor: adv }) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
+    else if (act === 'takeover') { closeMenu(a.closest('.menu')); openTakeover(); }
+    else if (act === 'takeoverGo') { const t = $('#modal')?._takeover; closeModal(); if (t) doTakeover(t, a.dataset.when === 'idle' ? 'idle' : 'now'); }
+    else if (act === 'takeoverIdle') { closeMenu(a.closest('.menu')); const t = takeoverTarget(); if (t) doTakeover(t, 'idle'); }
+    else if (act === 'takeoverCancel') { closeMenu(a.closest('.menu')); const t = takeoverTarget(); if (t) cancelTakeover(t); }
+    else if (act === 'handBack') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) handBack(s); }
     else if (act === 'start') startSession();
     else if (act === 'homeRetry') loadRoots();
   });
+  // The read-only bar: Enter on it opens Take over, as its button does.
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target?.closest?.('[data-clibar]')) { e.preventDefault(); openTakeover(); } });
   document.addEventListener('auxclick', e => {
     const item = e.button === 1 && e.target.closest('.item[data-key]');
     if (item && !e.target.closest('[data-archive],[data-pin],[data-wtdelete]')) { e.preventDefault(); openItemTab(item.dataset.key); }

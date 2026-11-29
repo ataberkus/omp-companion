@@ -13,7 +13,7 @@ import { now, error, replaceFile } from './util.mjs';
 const MAX_DEVICES=20;
 const HOSTS={production:'https://api.push.apple.com',development:'https://api.sandbox.push.apple.com'};
 // The iOS app's own wording for a Face ID–locked phone (NotificationManager.scheduleLocalNotification).
-const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`}};
+const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`},done:{redacted:'A Claude Code session finished',title:t=>`Claude Code finished in a terminal: ${t}`}};
 function loadConfig(env=process.env){
  const keyId=env.APNS_KEY_ID?.trim(),teamId=env.APNS_TEAM_ID?.trim(),file=env.APNS_KEY_FILE?.trim();
  let pem=env.APNS_KEY?.replace(/\\n/g,'\n').trim();
@@ -73,16 +73,17 @@ export async function createPush(ctx){
   for(const t of devices.keys()){if(devices.size<=MAX_DEVICES)break;devices.delete(t);}
   await save();return {ok:true,configured:!!config};
  }
- // An attention event worth waking the phone for: kind 'question' (a session asks) or 'plan' (a plan awaits review).
- // Never throws into the caller; failures are logged.
- function notify({sessionId,title,kind,detail}){
+ // An attention event worth waking the phone for: kind 'question' (a session asks), 'plan' (a plan awaits review) or
+ // 'done' (a Claude Code turn in a terminal ended; claude-live.mjs). extra: more payload keys (done: claudeSessionId and
+ // file, for a session the panel does not have). Never throws into the caller; failures are logged.
+ function notify({sessionId,title,kind,detail,extra}){
   if(!config||!devices.size||!COPY[kind])return;
   void (async()=>{
    let changed=false;
    await Promise.all([...devices.values()].map(async d=>{
     const copy=COPY[kind];
-    const alert=d.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}:{title:copy.title(title||'Session'),body:String(detail||'').slice(0,300)||(kind==='plan'?'Plan ready for review':'Waiting for your answer')};
-    const payload={aps:{alert,sound:'default','thread-id':sessionId},sessionID:sessionId,hostID:d.hostRef,kind};
+    const alert=d.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}:{title:copy.title(title||'Session'),body:String(detail||'').slice(0,300)||(kind==='plan'?'Plan ready for review':kind==='done'?'Finished':'Waiting for your answer')};
+    const payload={aps:{alert,sound:'default','thread-id':sessionId},sessionID:sessionId,hostID:d.hostRef,kind,...(extra&&typeof extra==='object'?extra:{})};
     try{
      // The same identifier as the app's local notification for this event (omp-<session>-<kind>), so the two replace each other.
      const r=await send(d.environment,d.token,payload,`omp-${sessionId}-${kind}`);

@@ -90,14 +90,17 @@ export async function claudeRow(file,st){
   createdAt:createdAt||new Date(st.birthtimeMs||st.mtimeMs).toISOString(),updatedAt:updatedAt||st.mtime.toISOString(),size:st.size,model,branch,version,messages,...(claudeWorktree?{claudeWorktree}:{})};
 }
 // A transcript's records as panel messages: prompts, replies, thinking and tool cards (with their results and edits).
-export function claudeMessages(list,limit=150){
- const out=[],tools=new Map();
+// live: the session is open in a terminal claude (claude-live.mjs), so a tool call of the current turn with no result yet
+// is still running there (or waiting for its approval) rather than done.
+export function claudeMessages(list,limit=150,{live=false}={}){
+ const out=[],tools=new Map(),answered=new Set();
  const at=r=>str(r.timestamp)||new Date().toISOString();
  for(const r of list){
   if(r.isSidechain)continue;
   if(r.type==='user'){
    const c=r.message?.content;
    if(Array.isArray(c))for(const b of c){if(b?.type!=='tool_result')continue;const m=tools.get(b.tool_use_id);if(!m)continue;
+    answered.add(b.tool_use_id);
     const res=typeof b.content==='string'?b.content:Array.isArray(b.content)?b.content.filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n'):'';
     m.tool.status=b.is_error?'error':'done';m.tool.result=clip(res,8000);
     const diff=!b.is_error&&patchDiff(r.toolUseResult?.structuredPatch);if(diff){const files=editFiles({diff,path:str(r.toolUseResult?.filePath),op:m.tool.name==='write'?'write':'edit'});if(files)m.tool.files=files;}
@@ -119,13 +122,31 @@ export function claudeMessages(list,limit=150){
    });
   }
  }
+ if(live){let i=out.length;while(i>0&&out[i-1].role!=='user')i--;
+  for(const [id,m] of tools)if(!answered.has(id)&&out.indexOf(m)>=i){m.tool.status='running';m.text=toolSummary(m.tool);}}
  return out.slice(-limit);
 }
+// The tool call a live session's current turn still waits on (no result yet), from the transcript's tail: {summary, at}.
+export async function claudePendingTool(file){
+ const st=await fs.stat(file),bytes=256*1024;
+ const chunk=st.size>bytes?await readTail(file,bytes):await fs.readFile(file,'utf8');
+ const m=claudeMessages(records(chunk,{cutStart:st.size>bytes}),400,{live:true}).findLast(m=>m.role==='tool'&&m.tool?.status==='running');
+ return m?{summary:m.text,at:m.at}:null;
+}
+// A transcript's title (or first prompt) from its head and tail only, for a notification.
+export async function claudeTitle(file){
+ const st=await fs.stat(file);
+ const head=records(await readHead(file,Math.min(HEAD_BYTES,st.size)),{cutEnd:st.size>HEAD_BYTES});
+ const tail=st.size>HEAD_BYTES?records(await readTail(file,TAIL_BYTES),{cutStart:true}):[];
+ let title='';for(const r of [...head,...tail]){const t=titleOf(r);if(t)title=t;}
+ if(!title)for(const r of head){title=promptText(r);if(title)break;}
+ return cleanTitle(title).slice(0,120)||'Claude Code session';
+}
 // The last messages of a transcript, from its tail only (PREVIEW_BYTES).
-export async function claudeTranscript(file,limit=150,bytes=PREVIEW_BYTES){
+export async function claudeTranscript(file,limit=150,bytes=PREVIEW_BYTES,opts={}){
  const st=await fs.stat(file);
  const chunk=st.size>bytes?await readTail(file,bytes):await fs.readFile(file,'utf8');
- return claudeMessages(records(chunk,{cutStart:st.size>bytes}),limit);
+ return claudeMessages(records(chunk,{cutStart:st.size>bytes}),limit,opts);
 }
 
 export function createClaudeHistory(ctx){
@@ -152,7 +173,7 @@ export function createClaudeHistory(ctx){
   const rows=[],seen=new Set();let i=0;
   const work=async()=>{while(i<files.length){const f=files[i++];let st;try{st=await fs.stat(f);}catch{continue;}if(!st.size)continue;seen.add(f);
    let c=cache.get(f);if(!c||c.mtime!==st.mtimeMs||c.size!==st.size){try{c={mtime:st.mtimeMs,size:st.size,row:await claudeRow(f,st)};cache.set(f,c);save();}catch{continue;}}
-   rows.push({...c.row,managedId:managedId(c.row.id)});}};
+   rows.push({...c.row,managedId:managedId(c.row.id),live:ctx.claudeLive?.liveOf(c.row.id)});}};
   await Promise.all(Array.from({length:8},work));
   for(const f of cache.keys())if(!seen.has(f)){cache.delete(f);save();}
   return rows.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.file.localeCompare(b.file));
@@ -177,11 +198,21 @@ export function createClaudeHistory(ctx){
   const seen=st.mtimeMs+':'+st.size;if(s.claudeFileSeen===seen)return false;
   const list=s.messages||(s.messages=[]);
   const mark=s.claudeSyncedAt||list.filter(m=>m.role!=='system'&&typeof m.at==='string').map(m=>m.at).sort().pop()||s.createdAt||'';
-  const LIMIT=600,BYTES=48*1024*1024,tail=await claudeTranscript(file,LIMIT,BYTES),have=new Set(list.map(m=>m.id));
+  // Open in a terminal claude (claude-live.mjs): its turns come in as it writes them, under one note per terminal run, and a
+  // tool card added while it ran gets its result once that is written.
+  const live=ctx.claudeLive?.liveOf(s.claudeSessionId);
+  const LIMIT=600,BYTES=48*1024*1024,tail=await claudeTranscript(file,LIMIT,BYTES,{live:!!live}),have=new Map(list.map(m=>[m.id,m]));
   // A tail cut short (by count or bytes) whose first message is still newer than the mark: older terminal turns did not fit.
   const cut=(tail.length>=LIMIT||st.size>BYTES)&&tail[0]?.at>mark,fresh=tail.filter(m=>typeof m.at==='string'&&m.at>mark&&!have.has(m.id));
   s.claudeFileSeen=seen;
-  if(fresh.length){
+  for(const m of tail){const had=m.role==='tool'&&have.get(m.id);if(had?.tool?.status==='running'&&m.tool.status!=='running'){had.tool=m.tool;had.text=m.text;}}
+  if(fresh.length&&live){
+   const mark='claude-live-'+live.pid;
+   if(!have.has(mark))list.push({id:mark,role:'system',text:`Watching Claude Code live in a terminal${live.name?` (${live.name})`:''}. Take over to write here.`,at:fresh[0].at});
+   list.push(...fresh);
+   s.claudeSyncedAt=fresh.at(-1).at;if(!s.updatedAt||s.claudeSyncedAt>s.updatedAt)s.updatedAt=s.claudeSyncedAt;
+  }
+  else if(fresh.length){
    const turns=fresh.filter(m=>m.role==='user').length;
    list.push({id:'claude-synced-'+Date.now(),role:'system',text:`Added from Claude Code in a terminal: ${turns===1?'1 prompt':turns+' prompts'} and the replies since this panel last ran it${cut?` (the latest ${LIMIT} messages; earlier ones are in Claude Code’s history)`:''}.`,at:fresh[0].at},...fresh);
    s.claudeSyncedAt=fresh.at(-1).at;if(!s.updatedAt||s.claudeSyncedAt>s.updatedAt)s.updatedAt=s.claudeSyncedAt;
@@ -190,9 +221,12 @@ export function createClaudeHistory(ctx){
  }
  async function claudePreview(file){
   let st;try{st=await fs.stat(file);}catch{throw error('Session file not found.',404);}
-  const row=await claudeRow(file,st);
-  return {...row,managedId:managedId(row.id),messages:await claudeTranscript(file,150)};
+  const row=await claudeRow(file,st),live=ctx.claudeLive?.liveOf(row.id);
+  return {...row,managedId:managedId(row.id),live,tag:claudeTag(st,live),messages:await claudeTranscript(file,150,PREVIEW_BYTES,{live:!!live})};
  }
+ // A preview's validator: the file's size and time, and whether (and how) a terminal claude has it open.
+ const claudeTag=(st,live)=>`"cp-${st.size}-${Math.floor(st.mtimeMs)}-${live?live.status+(live.pendingTool?'p':''):'off'}"`;
+ async function claudePreviewTag(file){const st=await fs.stat(file).catch(()=>null);return st?claudeTag(st,ctx.claudeLive?.liveOf(path.basename(file,'.jsonl'))):'';}
  // Imports a transcript into OMP's session store with OMP's own importer (claude-import.mjs, run on Bun like OMP).
  // Resolves the new OMP session file; a failure carries OMP's own message.
  async function importClaude(file){
@@ -215,5 +249,5 @@ export function createClaudeHistory(ctx){
  }
  // Settings › Claude Code (store.mjs keeps it valid): new sessions, Resume and the engine switch start from it.
  const claudeDefaults=()=>store.claude||{defaultEngine:'omp',model:'sonnet',permissionMode:'',listing:'claude-desktop',codeMode:true,effort:''};
- return {claudeDefaults,listClaudeSessions,claudeFileParam,isClaudeFile,claudeFileFor,syncClaudeSession,claudePreview,importClaude,flushClaudeHeads:flush,claudeProjectsDir:()=>root};
+ return {claudeDefaults,listClaudeSessions,claudeFileParam,isClaudeFile,claudeFileFor,syncClaudeSession,claudePreview,claudePreviewTag,importClaude,flushClaudeHeads:flush,claudeProjectsDir:()=>root};
 }

@@ -8,6 +8,10 @@ public struct NativeHistoryView: View {
     @State private var searchText: String = ""
     @State private var showArchivedOnly = false
     @State private var previewingItem: NativeSessionSummary?
+    /// Claude Code sessions open in a terminal (GET /api/claude-live), refreshed every 2 s while this list shows.
+    @State private var liveSessions: [String: ClaudeLive] = [:]
+    @State private var liveReady = false
+    @State private var liveTag: String?
 
     public init(store: AppStore) {
         self.store = store
@@ -117,6 +121,13 @@ public struct NativeHistoryView: View {
                 await store.refreshNativeSessions()
                 openRequestedPreview()
             }
+            .task {
+                // Cancelled with the view: polls only while the history shows.
+                while !Task.isCancelled {
+                    await refreshLive()
+                    try? await Task.sleep(for: .seconds(2))
+                }
+            }
             .onChange(of: store.selectedNativeSessionFile) { _, _ in
                 openRequestedPreview()
             }
@@ -124,11 +135,39 @@ public struct NativeHistoryView: View {
                 // Picks up a title, size or pin change made while the preview was open.
                 Task { await store.refreshNativeSessions() }
             }) { item in
-                NativeSessionPreviewSheet(store: store, summary: item) { resumed in
+                NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; await refreshLive() } }) { resumed in
                     dismiss()
                     Task { await store.selectSession(resumed.id, tab: .chat) }
                 }
             }
+        }
+    }
+
+    /// The terminal state of a Claude Code row: the live poll once it answered, the list row's own until then.
+    private func liveOf(_ item: NativeSessionSummary) -> ClaudeLive? {
+        guard item.isClaude else { return nil }
+        guard liveReady else { return item.live }
+        return item.sessionUUID.flatMap { liveSessions[$0] }
+    }
+
+    private func refreshLive() async {
+        guard let client = store.activeClient else { return }
+        do {
+            switch try await client.claudeLive(etag: liveTag) {
+            case .notModified: break
+            case .updated(let value, let etag):
+                let wasBusy = Set(liveSessions.filter { $0.value.isBusy }.keys)
+                let ended = wasBusy.filter { liveSessions[$0] != nil && value.sessions[$0]?.isBusy != true }
+                liveSessions = value.sessions
+                liveTag = etag
+                liveReady = true
+                if !ended.isEmpty {
+                    // A terminal turn ended: the rows' sizes and times changed too.
+                    await store.refreshNativeSessions(force: true)
+                }
+            }
+        } catch {
+            // Offline or an older companion: keep the last state (the badges dim with the rest of the app).
         }
     }
 
@@ -205,6 +244,9 @@ public struct NativeHistoryView: View {
                             .background(palette.violetSoft, in: Capsule())
                             .foregroundStyle(palette.violet)
                     }
+                    if let live = liveOf(item) {
+                        ClaudeLiveBadge(live: live)
+                    }
                     if item.managedId != nil {
                         Text("Open")
                             .font(.caption2.weight(.semibold))
@@ -252,7 +294,14 @@ private struct NativeSessionPreviewSheet: View {
     @Bindable var store: AppStore
 
     let summary: NativeSessionSummary
+    /// Open in Claude Code in a terminal: read-only, with Take over in place of Resume.
+    var live: ClaudeLive? = nil
+    var onLiveChanged: () -> Void = {}
     let onResumed: (SessionSummary) -> Void
+
+    @State private var showTakeover = false
+    @State private var isTakingOver = false
+    @State private var takeoverNote: String?
 
     @State private var preview: NativeSessionPreview?
     @State private var isLoading = true
@@ -303,7 +352,11 @@ private struct NativeSessionPreviewSheet: View {
 
                 Divider().overlay(palette.border)
 
-                resumeBar
+                if let live {
+                    liveBar(live)
+                } else {
+                    resumeBar
+                }
             }
             .background(palette.background)
             .navigationTitle("Session Preview")
@@ -315,6 +368,28 @@ private struct NativeSessionPreviewSheet: View {
             }
             .task(id: summary.file) {
                 await loadPreview()
+            }
+            .task(id: live != nil) {
+                // While a terminal has it, its transcript grows: reload every 2 s (and once more after it lets go).
+                guard live != nil else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    await loadPreview(fresh: true)
+                }
+            }
+            .confirmationDialog("Take Over from the Terminal", isPresented: $showTakeover, titleVisibility: .visible) {
+                if live?.isBusy == true && live?.takeoverQueued != true {
+                    Button("Take Over When Done") { Task { await takeover(when: "idle") } }
+                    Button("Take Over Now", role: .destructive) { Task { await takeover(when: "now") } }
+                } else {
+                    Button("Take Over") { Task { await takeover(when: "now") } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(live?.isBusy == true
+                     ? "Claude Code is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on."
+                     : "Claude Code closes in the terminal and the session continues here.")
             }
             .sheet(item: $lightboxImage) { payload in
                 ImageLightboxSheet(payload: payload)
@@ -401,6 +476,90 @@ private struct NativeSessionPreviewSheet: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .ompCard(palette)
+        }
+    }
+
+    /// Read-only while a terminal claude has the session: what it does there, and Take over.
+    private func liveBar(_ live: ClaudeLive) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ClaudeLiveBadge(live: live)
+            Text(live.isBusy ? "Claude Code is working on this session in a terminal. Take it over to write here." : "This session is open in Claude Code in a terminal. Take it over to write here.")
+                .font(.caption)
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if live.takeoverQueued {
+                Text("Takes over here once its turn ends.")
+                    .font(.caption)
+                    .foregroundStyle(palette.accent)
+            }
+            if let err = live.takeoverError {
+                Text("Takeover failed: \(err)")
+                    .font(.caption)
+                    .foregroundStyle(palette.red)
+            }
+            if let takeoverNote {
+                Text(takeoverNote)
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            HStack(spacing: 8) {
+                if live.takeoverQueued || live.takeoverError != nil {
+                    Button("Cancel Takeover") { Task { await cancelTakeover() } }
+                        .buttonStyle(.bordered)
+                }
+                Spacer()
+                Button {
+                    showTakeover = true
+                } label: {
+                    if isTakingOver {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Take Over", systemImage: "arrow.left.arrow.right")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.accent)
+                .disabled(isTakingOver || live.takeover == "running" || !store.canPerformMutatingActions)
+                .accessibilityHint("Closes Claude Code in the terminal and continues the session here")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
+        .background(palette.surface)
+    }
+
+    private func takeover(when: String) async {
+        guard let client = store.activeClient else { return }
+        isTakingOver = true
+        errorMessage = nil
+        defer { isTakingOver = false }
+        do {
+            let r = try await client.takeover(file: summary.file, when: when)
+            if r.pending {
+                takeoverNote = String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
+                store.notificationManager.triggerHaptic(.success)
+                onLiveChanged()
+            } else if let session = r.session {
+                store.integrateSession(session)
+                store.notificationManager.triggerHaptic(.success)
+                onLiveChanged()
+                dismiss()
+                onResumed(session)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            store.notificationManager.triggerHaptic(.error)
+        }
+    }
+
+    private func cancelTakeover() async {
+        guard let client = store.activeClient else { return }
+        do {
+            try await client.cancelTakeover(file: summary.file)
+            takeoverNote = nil
+            onLiveChanged()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -517,9 +676,9 @@ private struct NativeSessionPreviewSheet: View {
     /// Loads this sheet's preview. The sheet's `.task(id:)` cancels it when the sheet closes or shows another file,
     /// and a reply for a file this sheet no longer shows is dropped, so a slow earlier request never lands on the
     /// next session's preview.
-    private func loadPreview() async {
+    private func loadPreview(fresh: Bool = false) async {
         let file = summary.file
-        if let cached = store.cachedNativePreview(file: file, updatedAt: summary.updatedAt) {
+        if !fresh, let cached = store.cachedNativePreview(file: file, updatedAt: summary.updatedAt) {
             preview = cached
             errorMessage = nil
             isLoading = false
@@ -581,6 +740,46 @@ private struct NativeSessionPreviewSheet: View {
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)
+        }
+    }
+}
+
+/// "Working in a terminal" / "Open in a terminal" for a Claude Code session a claude outside the panel has open.
+struct ClaudeLiveBadge: View {
+    @Environment(\.ompPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let live: ClaudeLive
+    @State private var pulse = false
+
+    private var color: Color { live.pendingTool != nil ? palette.amber : live.isBusy ? palette.green : palette.muted }
+
+    private var label: String {
+        if live.takeover == "running" { return String(localized: "Taking over…", bundle: .main) }
+        if let tool = live.pendingTool { return String(localized: "May be waiting for approval: \(tool)", bundle: .main) }
+        if live.takeoverQueued { return String(localized: "Working in a terminal · takeover queued", bundle: .main) }
+        return live.isBusy ? String(localized: "Working in a terminal", bundle: .main) : String(localized: "Open in a terminal", bundle: .main)
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(live.isBusy ? color : .clear)
+                .overlay(Circle().stroke(color, lineWidth: 1.5))
+                .frame(width: 7, height: 7)
+                .opacity(live.isBusy && pulse ? 0.35 : 1)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            guard live.isBusy, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true }
         }
     }
 }

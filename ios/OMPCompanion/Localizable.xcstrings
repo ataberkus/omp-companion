@@ -1497,6 +1497,17 @@
         }
       }
     },
+    "Cancel Takeover": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devralmayı İptal Et"
+          }
+        }
+      }
+    },
     "Claude Code also runs only in this worktree; its own worktrees are turned off": {
       "extractionState": "manual",
       "localizations": {
@@ -1783,6 +1794,39 @@
         }
       }
     },
+    "Claude Code closes in the terminal and the session continues here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code terminalde kapanır ve oturum burada devam eder."
+          }
+        }
+      }
+    },
+    "Claude Code is working on this session in a terminal. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code bu oturumda bir terminalde çalışıyor. Buraya yazmak için devralın."
+          }
+        }
+      }
+    },
+    "Claude Code is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code bu oturumda bir terminalde çalışıyor. Şimdi devralmak onu orada hemen kapatır ve üzerinde olduğu adımı yarıda keser."
+          }
+        }
+      }
+    },
     "Claude model and effort": {
       "extractionState": "manual",
       "localizations": {
@@ -1900,6 +1944,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Paneli Kapat"
+          }
+        }
+      }
+    },
+    "Closes Claude Code in the terminal and continues the session here": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki Claude Code’u kapatır ve oturuma burada devam eder"
           }
         }
       }
@@ -4907,6 +4962,17 @@
         }
       }
     },
+    "May be waiting for approval: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Onay bekliyor olabilir: %@"
+          }
+        }
+      }
+    },
     "Merge into %@": {
       "extractionState": "manual",
       "localizations": {
@@ -6135,6 +6201,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ana Bilgisayar Düzenleyicisinde Aç"
+          }
+        }
+      }
+    },
+    "Open in a terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalde açık"
           }
         }
       }
@@ -9791,6 +9868,50 @@
         }
       }
     },
+    "Take Over": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devral"
+          }
+        }
+      }
+    },
+    "Take Over Now": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Şimdi Devral"
+          }
+        }
+      }
+    },
+    "Take Over When Done": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bitince Devral"
+          }
+        }
+      }
+    },
+    "Take Over from the Terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalden Devral"
+          }
+        }
+      }
+    },
     "Take photo": {
       "extractionState": "manual",
       "localizations": {
@@ -9798,6 +9919,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "Fotoğraf çek"
+          }
+        }
+      }
+    },
+    "Takeover failed: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devralma başarısız: %@"
+          }
+        }
+      }
+    },
+    "Takes over here once its turn ends.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sırası bitince burada devralınır."
+          }
+        }
+      }
+    },
+    "Takes over when Claude Code finishes its turn in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code terminaldeki sırasını bitirince devralınır."
+          }
+        }
+      }
+    },
+    "Taking over…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devralınıyor…"
           }
         }
       }
@@ -9996,6 +10161,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bu kaynak kaldırılmış olabilir veya companion sürümünüz bu uç noktayı sunmuyor olabilir."
+          }
+        }
+      }
+    },
+    "This session is open in Claude Code in a terminal. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu oturum bir terminalde Claude Code ile açık. Buraya yazmak için devralın."
           }
         }
       }
@@ -10733,6 +10909,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Çalışma Ağacı Temiz"
+          }
+        }
+      }
+    },
+    "Working in a terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalde çalışıyor"
+          }
+        }
+      }
+    },
+    "Working in a terminal · takeover queued": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalde çalışıyor · devralma sırada"
           }
         }
       }

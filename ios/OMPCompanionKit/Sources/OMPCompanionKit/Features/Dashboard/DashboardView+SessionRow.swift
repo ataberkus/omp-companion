@@ -71,6 +71,10 @@ extension DashboardView {
                                 .lineLimit(1)
                         }
 
+                        if let live = item.session?._cliLive ?? item.nativeSummary?.live {
+                            ClaudeLiveBadge(live: live)
+                        }
+
                         if item.session?.isClaude == true || item.nativeSummary?.isClaude == true {
                             Text("Claude Code")
                                 .font(.caption2.weight(.semibold))

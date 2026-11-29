@@ -132,6 +132,8 @@ class ClaudeSession {
   this.ready.catch(()=>{});
   queueMicrotask(()=>this.#emit({type:'available_commands_update',commands:CLAUDE_COMMANDS.map(c=>({...c,source:'claude'}))}));
  }
+ // The claude process this session runs now, if any: claude-live.mjs tells it from one open in a terminal.
+ get pid(){return this.#proc?.pid;}
  #emit(f){try{this.#onEvent(f);}catch(e){console.error('Claude Code frame failed:',e);}}
  #args(){
   const s=this.#s,launch=s.launch||{};
