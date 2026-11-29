@@ -251,6 +251,22 @@ extension DashboardView {
                         .stroke(palette.border, lineWidth: 1)
                 )
 
+                if groupBy == .project {
+                    Button {
+                        Task { await store.sortGroupsByRecent() }
+                    } label: {
+                        Label("Recent", systemImage: "arrow.up.arrow.down")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(palette.foreground)
+                    .disabled(!store.canPerformMutatingActions)
+                    .accessibilityLabel("Order workspaces by last used session")
+                }
+
                 Spacer(minLength: 4)
             }
 

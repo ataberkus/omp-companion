@@ -598,6 +598,16 @@
     uiSet('groupOrder', order);
     renderList();
   }
+  // Group by Project › ⇅ Recent: the workspace order becomes last-used first (a workspace's newest session, in the panel or
+  // history). Saved like a dragged order, so headers still stay put while sessions update until it is pressed again.
+  function sortGroupsByRecent() {
+    const last = new Map();
+    for (const it of items()) { const k = norm(it.cwd), t = Math.max(Date.parse(it.updatedAt) || 0, Date.parse(it.at) || 0); if (!last.has(k) || t > last.get(k).t) last.set(k, { t, cwd: it.cwd }); }
+    const recent = [...last.values()].sort((a, b) => b.t - a.t).map(x => x.cwd), seen = new Set(recent.map(norm));
+    uiSet('groupOrder', [...recent, ...uiGet('groupOrder').filter(k => !seen.has(norm(k)))]);
+    renderList();
+    toast('Workspaces ordered by last used');
+  }
   function toggleCollapsed(key) {
     const c = new Set(uiGet('collapsed'));
     c.has(key) ? c.delete(key) : c.add(key);
@@ -707,6 +717,7 @@
     document.querySelectorAll('#filters [data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === S.filter)));
     syncEngineFilter();
     document.querySelectorAll('[data-groupby]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.groupby === S.groupBy)); b.classList.toggle('on', b.dataset.groupby === S.groupBy); });
+    const sr = $('#sortRecent'); if (sr) sr.hidden = S.groupBy !== 'project';
     const fc = $('#focusChip');
     if (fc) {
       const f = S.focus && every.find(it => norm(it.cwd) === S.focus), p = S.focus && !f && S.store.projects.find(x => norm(x.path) === S.focus);
@@ -7167,6 +7178,7 @@
   });
   $('#newBtn').addEventListener('click', () => newSession());
   document.querySelectorAll('[data-groupby]').forEach(b => b.addEventListener('click', () => setGroupBy(b.dataset.groupby)));
+  $('#sortRecent')?.addEventListener('click', sortGroupsByRecent);
   $('#scrim').addEventListener('click', () => setNav(false, true));
   $('#disconnect').addEventListener('click', () => setToken(''));
   window.addEventListener('hashchange', () => {

@@ -1560,6 +1560,26 @@ public final class AppStore {
         await saveUILayout(groupOrder: nextOrder, revertOnFailure: true)
     }
 
+    /// Group by Project › Recent (as the web sidebar's ⇅ Recent): workspaces ordered by their newest session, in the panel
+    /// or OMP's history. Saved as the group order, like a drag, so it syncs to every dashboard and stays until changed.
+    public func sortGroupsByRecent() async {
+        var latest: [String: (at: String, path: String)] = [:]
+        func note(_ path: String?, _ at: String) {
+            guard let path, !path.isEmpty else { return }
+            let key = SidebarLayoutHelper.normalizePathKey(path)
+            if let current = latest[key], current.at >= at { return }
+            latest[key] = (at, path)
+        }
+        let projectPath = Dictionary(snapshot.projects.map { ($0.id, $0.path) }, uniquingKeysWith: { first, _ in first })
+        for s in snapshot.sessions { note(s.projectId.flatMap { projectPath[$0] } ?? s.cwd, s.updatedAt) }
+        for n in nativeSessions { note(n.cwd, n.updatedAt) }
+        let recent = latest.values.sorted { $0.at > $1.at }.map(\.path)
+        let seen = Set(latest.keys)
+        let rest = effectiveGroupOrder.filter { !seen.contains(SidebarLayoutHelper.normalizePathKey($0)) }
+        notificationManager.triggerHaptic(.selection)
+        await saveUILayout(groupOrder: recent + rest, revertOnFailure: true)
+    }
+
     public func reconcileGroupOrderIfNeeded(visibleKeys: [String], presentNormalizedKeys: Set<String>) async {
         guard hasReceivedLiveSnapshotForHost, canPerformMutatingActions else { return }
         let result = SidebarLayoutHelper.reconcileGroupOrder(

@@ -168,6 +168,15 @@ public struct DashboardView: View {
                         }
                     }
 
+                    if groupBy == .project {
+                        Button {
+                            Task { await store.sortGroupsByRecent() }
+                        } label: {
+                            Label("Order by Last Used", systemImage: "arrow.up.arrow.down")
+                        }
+                        .disabled(!store.canPerformMutatingActions)
+                    }
+
                     if !focusedWorkspaceNorm.isEmpty {
                         Button {
                             focusedWorkspaceNorm = ""
