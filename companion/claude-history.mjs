@@ -16,7 +16,7 @@ import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './tran
 import { CLAUDE_TOOLS, claudeToolArgs, patchDiff } from './claude-runner.mjs';
 import { ompSources } from './omp-sdk.mjs';
 
-const HEAD_BYTES=128*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
+const HEAD_BYTES=128*1024,CWD_SCAN_BYTES=64*1024*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
 // ~/.claude, the folder of the login claude runs with: claudeEnv (claude-cli.mjs) does not pass CLAUDE_CONFIG_DIR on.
 export const claudeConfigDir=()=>path.resolve(path.join(os.homedir(),'.claude'));
 export const claudeProjectsDir=()=>path.join(claudeConfigDir(),'projects');
@@ -38,6 +38,17 @@ function promptText(r){
  return t.trim();
 }
 const titleOf=r=>r?.type==='custom-title'?str(r.customTitle):r?.type==='ai-title'?str(r.aiTitle):r?.type==='summary'?str(r.summary):'';
+// The first "cwd" any record in the file names, streamed: a transcript whose head is one huge record (a pasted file, a
+// resumed summary) has none there, and its row would land in an unnamed sidebar group.
+async function scanCwd(file){
+ let rest='',read=0;
+ for await(const chunk of createReadStream(file,{encoding:'utf8',highWaterMark:1<<20})){
+  const text=rest+chunk,m=/"cwd":("(?:[^"\\]|\\.){1,4000}")/.exec(text);
+  if(m){try{return JSON.parse(m[1]);}catch{return '';}}
+  rest=text.slice(-8200);read+=chunk.length;if(read>CWD_SCAN_BYTES)break;
+ }
+ return '';
+}
 async function readHead(file,bytes){const h=await fs.open(file,'r');try{const buf=Buffer.alloc(bytes);const {bytesRead}=await h.read(buf,0,bytes,0);return buf.subarray(0,bytesRead).toString('utf8');}finally{await h.close();}}
 // User prompts and assistant messages in a file, streamed (never held whole). Assistant blocks of one message share its id.
 async function countMessages(file){
@@ -60,6 +71,8 @@ export async function claudeRow(file,st){
  const tail=st.size>HEAD_BYTES?records(await readTail(file,TAIL_BYTES),{cutStart:true}):head;
  let cwd='',createdAt='',preview='',model='',branch='',version='';
  for(const r of head){if(!cwd&&str(r.cwd))cwd=r.cwd;if(!createdAt&&str(r.timestamp))createdAt=r.timestamp;if(!preview)preview=promptText(r);if(!branch&&str(r.gitBranch))branch=r.gitBranch;if(!version&&str(r.version))version=r.version;}
+ if(!cwd)for(const r of tail)if(str(r.cwd)){cwd=r.cwd;break;}
+ if(!cwd)cwd=await scanCwd(file).catch(()=>'');
  let updatedAt='',title='',named=false,lastPrompt='';
  for(const r of [...head,...tail]){const t=titleOf(r);if(t){title=t;named=r.type==='custom-title';}}
  for(let i=tail.length-1;i>=0;i--){const r=tail[i];if(!updatedAt&&str(r.timestamp))updatedAt=r.timestamp;if(!model&&r.type==='assistant'&&str(r.message?.model)&&r.message.model!=='<synthetic>')model=r.message.model;if(!lastPrompt&&r.type==='last-prompt')lastPrompt=str(r.lastPrompt);if(updatedAt&&model&&lastPrompt)break;}
@@ -111,7 +124,7 @@ export function createClaudeHistory(ctx){
  // A companion given its own OMP sessions folder (the tests, a sandbox) reads no Claude Code history unless it is given one too.
  const root=options.claudeProjectsDir?path.resolve(options.claudeProjectsDir):options.ompSessionsDir?'':claudeProjectsDir();
  const cache=new Map();
- const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=1;let loaded=false,dirty=false,timer;
+ const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=2; // 2: cwd found past the headlet loaded=false,dirty=false,timer;
  async function load(){if(loaded||!cacheFile)return;loaded=true;try{const d=JSON.parse(await fs.readFile(cacheFile,'utf8'));if(d?.v===CACHE_V&&d.dir===root&&d.rows)for(const [f,c] of Object.entries(d.rows))if(typeof c?.mtime==='number'&&typeof c.size==='number'&&c.row)cache.set(f,c);}catch{}}
  async function flush(){clearTimeout(timer);timer=undefined;if(!dirty||!cacheFile)return;dirty=false;const tmp=`${cacheFile}.${process.pid}.tmp`;
   try{await fs.writeFile(tmp,JSON.stringify({v:CACHE_V,dir:root,rows:Object.fromEntries(cache)}),{mode:0o600});await replaceFile(tmp,cacheFile);}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}}
@@ -122,7 +135,8 @@ export function createClaudeHistory(ctx){
   await load();
   if(!root)return [];const files=[];
   for(const d of await fs.readdir(root,{withFileTypes:true}).catch(()=>[])){
-   if(!d.isDirectory())continue;
+   // claude-mem's observer runs (~/.claude-mem/observer-sessions/-NN) are its own background work, not conversations.
+   if(!d.isDirectory()||/^[A-Za-z]-*-Users-.+-claude-mem-observer-sessions(?:-|$)/.test(d.name))continue;
    for(const e of await fs.readdir(path.join(root,d.name),{withFileTypes:true}).catch(()=>[]))if(e.isFile()&&e.name.endsWith('.jsonl'))files.push(path.join(root,d.name,e.name));
   }
   const rows=[],seen=new Set();let i=0;

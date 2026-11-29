@@ -473,6 +473,8 @@
   const projects = () => { const arr = S.store?.projects; if (!arr) return null; let i = projIdx.get(arr); if (!i) projIdx.set(arr, i = { id: index(arr, p => p.id), path: index(arr, p => norm(p.path)) }); return i; };
   const projectOf = s => projects()?.id.get(s.projectId);
   const projectAt = cwd => projects()?.path.get(norm(cwd));
+  // A folder's sidebar name: its last segment, with its parent's when that alone says nothing (a UUID worktree, "-30").
+  const folderName = cwd => { const parts = String(cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean), last = parts.pop() || ''; return !last ? 'Unknown folder' : /^[-\d]|^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(last) && parts.length ? parts.pop() + '/' + last : last; };
   // The companion's palette (server.mjs `colors`), offered in the workspace menu.
   const WS_COLORS = ['oklch(.74 .14 50)', 'oklch(.72 .13 265)', 'oklch(.74 .12 165)', 'oklch(.7 .15 310)', 'oklch(.78 .13 95)', 'oklch(.7 .14 20)', 'oklch(.74 .11 215)', 'oklch(.72 .15 135)', 'oklch(.7 .14 345)', 'oklch(.74 .1 240)'];
   // A folder known only from OMP's history has no project record: a stable colour from its path.
@@ -511,12 +513,14 @@
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
       const at = settleAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
-      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || base(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && attn.unseen.get(s.id)) || '', status: s.status, working, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && attn.unseen.get(s.id)) || '', status: s.status, working, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
+    // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
+    const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
     for (const n of S.native) {
       if (nativeOf.get(n.managedId) === n) continue;
-      const p = projectAt(n.cwd);
-      out.push({ engine: n.engine === 'claude' ? 'claude' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || base(n.cwd), cwd: n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, unseen: '', status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
+      const p = projectAt(n.cwd) || wtProject.get(norm(n.cwd));
+      out.push({ engine: n.engine === 'claude' ? 'claude' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, unseen: '', status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
     }
     const arch = archivedKeys(), pins = pinnedKeys();
     for (const it of out) { it.archived = arch.has(it.key); it.pinned = pins.has(it.key); }
@@ -623,7 +627,7 @@
     const proj = g.kind === 'project', branch = g.project?.branch && g.project.branch !== 'workspace' ? g.project.branch : '';
     const tip = proj ? g.cwd + (branch ? '\n⎇ ' + branch : '') : '';
     const focused = proj && S.focus === norm(g.cwd);
-    return `<div class="group-head${proj ? ' project' : ''}${g.kind === 'attention' ? ' attention' : ''}"${proj ? ` draggable="true" style="--pc:${esc(g.color)}"` : ''}><button type="button" class="group-label" data-group="${esc(g.key)}" aria-expanded="${!shut}"${tip ? ` title="${esc(tip)}"` : ''}>${CHEV}${proj ? '<span class="swatch" aria-hidden="true"></span>' : ''}<span class="group-name">${esc(g.label)}</span>${proj ? groupStats(g.arr) : ''}<span class="gcount">${g.arr.length}</span></button>${proj ? `<span class="group-acts"><button type="button" class="btn sm ghost group-act${focused ? ' on' : ''}" data-focus="${esc(focused ? '' : g.cwd)}" aria-pressed="${focused}" title="${focused ? 'Show all workspaces' : 'Show only this workspace'}" aria-label="${focused ? 'Show all workspaces' : 'Show only ' + esc(g.label)}">${ICON_FOCUS}</button><button type="button" class="btn sm ghost group-act group-new" data-new-session="${esc(g.cwd)}" title="New session in ${esc(g.cwd)}" aria-label="New session in ${esc(g.label)}">${ICON_PLUS}</button><button type="button" class="btn sm ghost group-act" data-wsmenu="${esc(g.cwd)}" aria-haspopup="menu" title="Workspace options" aria-label="Workspace options: ${esc(g.label)}">${ICON_MORE}</button></span>` : ''}</div>`;
+    return `<div class="group-head${proj ? ' project' : ''}${g.kind === 'attention' ? ' attention' : ''}"${proj ? ` draggable="true" style="--pc:${esc(g.color)}"` : ''}><button type="button" class="group-label" data-group="${esc(g.key)}" aria-expanded="${!shut}"${tip ? ` title="${esc(tip)}"` : ''}>${CHEV}${proj ? '<span class="swatch" aria-hidden="true"></span>' : ''}<span class="group-name">${esc(g.label)}</span>${proj ? groupStats(g.arr) : ''}<span class="gcount">${g.arr.length}</span></button>${proj && g.cwd ? `<span class="group-acts"><button type="button" class="btn sm ghost group-act${focused ? ' on' : ''}" data-focus="${esc(focused ? '' : g.cwd)}" aria-pressed="${focused}" title="${focused ? 'Show all workspaces' : 'Show only this workspace'}" aria-label="${focused ? 'Show all workspaces' : 'Show only ' + esc(g.label)}">${ICON_FOCUS}</button><button type="button" class="btn sm ghost group-act group-new" data-new-session="${esc(g.cwd)}" title="New session in ${esc(g.cwd)}" aria-label="New session in ${esc(g.label)}">${ICON_PLUS}</button><button type="button" class="btn sm ghost group-act" data-wsmenu="${esc(g.cwd)}" aria-haspopup="menu" title="Workspace options" aria-label="Workspace options: ${esc(g.label)}">${ICON_MORE}</button></span>` : ''}</div>`;
   }
   // One session row. The meta line leads with what the session is doing; the folder only where the group doesn't say it.
   function rowHtml(it, sel, prefix, showFolder) {
@@ -677,6 +681,9 @@
       const by = new Map();
       for (const it of all) { const k = norm(it.cwd); (by.get(k) || by.set(k, []).get(k)).push(it); }
       for (const arr of by.values()) groups.push({ key: arr[0].cwd, label: arr[0].folder, arr: arr.sort((a, b) => b.pinned - a.pinned), cwd: arr[0].cwd, color: arr[0].color, project: projectAt(arr[0].cwd), kind: 'project' }); // stable: pinned first, order otherwise kept
+      // Two folders of one name (…\coding\TrafficApp, …\Web & Apps\TrafficApp) say which is which with their parent's.
+      const named = new Map(); for (const g of groups) if (g.kind === 'project') named.set(g.label, (named.get(g.label) || 0) + 1);
+      for (const g of groups) if (g.kind === 'project' && named.get(g.label) > 1) { const parent = String(g.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).slice(-2, -1)[0]; if (parent) g.label += ' · ' + parent; }
       // Folder order is the user's (dragged headers, store.ui.groupOrder), never activity: a header must not jump when a
       // session in it updates. Folders seen for the first time go on top once, then keep their place like the others.
       const rank = groupOrder(groups.filter(g => g.kind === 'project').map(g => g.cwd), new Set(every.map(it => norm(it.cwd))));
