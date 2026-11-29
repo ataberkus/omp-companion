@@ -114,8 +114,10 @@ export function createSessionCommand(ctx){
     const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
     if(!modes.includes(mode))throw error('Permission mode must be default, acceptEdits, plan or bypassPermissions.');
     const runner=runners.get(s.id);
-    if(runner?.alive&&!runner.stopping){try{await runner.setPermissionMode(mode);}catch(e){throw error(e.message,409);}}
-    s.claudePermission=mode;s._claudeMode=mode;notice(s,'info',`Permission mode: ${mode}`);
+    // A process Claude would not switch live (one started before it could) restarts with the new mode before its next turn.
+    let deferred=false;
+    if(runner?.alive&&!runner.stopping){try{deferred=!!(await runner.setPermissionMode(mode))?.deferred;}catch(e){throw error(e.message,409);}}
+    s.claudePermission=mode;s._claudeMode=mode;notice(s,'info',`Permission mode: ${mode}${deferred?' (from the next turn)':''}`);
     await persist(s);return s;
    }
    if(body.type==='set_model'){

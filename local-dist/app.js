@@ -2345,13 +2345,13 @@
       add('pending', `<div class="msg user"><div class="who">You<time>sending…</time></div><div class="bubble md">${pending.text ? md(pending.text, true) : ''}${images(pending.imagePreview)}${pdfChips(pending.pdfs, false)}</div></div>`);
     }
     if (opts.compacting || opts.task || opts.retry || (status === 'running' && ((tail?.role !== 'tool' && tail?.role !== 'thinking') || idle >= 20)) || status === 'queued' || (pending && status !== 'history')) {
-      let label = opts.task ? esc(opts.task) : opts.compacting ? 'Compacting context…' : status === 'queued' || pending ? 'Starting OMP…' : 'OMP is working…';
+      let label = opts.task ? esc(opts.task) : opts.compacting ? 'Compacting context…' : status === 'queued' || pending ? `Starting ${esc(opts.speaker || 'OMP')}…` : `${esc(opts.speaker || 'OMP')} is working…`;
       if (opts.retry) label = `Retrying after an error (attempt ${+opts.retry.attempt} of ${+opts.retry.maxAttempts})${opts.retry.error ? ': ' + esc(opts.retry.error.slice(0, 200)) : ''} <button class="btn sm ghost" data-act="abortRetry">Stop retrying</button>`;
       if (!opts.compacting && !opts.retry && !opts.task && !pending && status === 'running' && idle >= 20) {
         const waitingOn = runningTools ? `Running ${runningTools === 1 ? 'a tool' : runningTools + ' tools'}` : tail?.role === 'tool' ? 'Waiting for the model after the last tool call' : 'Waiting for the model';
         label = `${waitingOn} · no activity for ${fmtMs(Math.floor(idle) * 1000)}`;
       }
-      add('working', `<div class="working${idle >= 120 && status === 'running' ? ' quiet' : ''}" role="status" title="${idle >= 120 ? 'OMP has not reported anything for a while. It may be waiting on a slow model response. Press Stop and resend if it never recovers.' : ''}"><span class="spinner"></span> ${label}</div>`);
+      add('working', `<div class="working${idle >= 120 && status === 'running' ? ' quiet' : ''}" role="status" title="${idle >= 120 ? esc(opts.speaker || 'OMP') + ' has not reported anything for a while. It may be waiting on a slow model response. Press Stop and resend if it never recovers.' : ''}"><span class="spinner"></span> ${label}</div>`);
     }
     if (opts.tail) add('tail', opts.tail);
     if (!messages.length && !pending && status !== 'history' && !opts.head) add('empty', `<div class="history-note">This session is ready. Send the first message below.</div>`);

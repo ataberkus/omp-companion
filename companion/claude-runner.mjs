@@ -127,6 +127,9 @@ class ClaudeSession {
    '--model='+this.model,...(this.sessionId?['--resume='+this.sessionId]:[]),
    ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined},this.#first,mode),
    ...(effort?['--effort='+effort]:[]),
+   // Lets the session switch to Bypass permissions later (Shift+Tab, the menu) without a restart; on its own it changes
+   // nothing: the mode stays as --permission-mode says.
+   '--allow-dangerously-skip-permissions',
    // Code mode (experimental): Claude Code takes the opt-in headless only from --settings, never the shell's environment.
    ...(this.#codeMode()?['--settings='+JSON.stringify({env:{CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:'1'}})]:[])];
  }
@@ -444,7 +447,7 @@ class ClaudeSession {
  // default, acceptEdits, plan or bypassPermissions (Shift+Tab in the composer).
  async setPermissionMode(mode){
   if(!CLAUDE_PERMISSION_MODES.includes(mode))throw new Error('Unknown permission mode.');
-  if(this.#proc){const r=await this.#control({subtype:'set_permission_mode',mode});if(r.error){if(this.#turn)throw new Error(r.error);this.#needsRestart=true;}else this.permissionMode=mode;}
+  if(this.#proc){const r=await this.#control({subtype:'set_permission_mode',mode});if(r.error){this.#needsRestart=true;return {deferred:true};}else this.permissionMode=mode;}
   else this.#needsRestart=true;
   return {mode};
  }

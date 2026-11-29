@@ -1514,9 +1514,9 @@ html.low-data .msg.user.flash .bubble{animation:none}
 .title-line{display:flex;align-items:center;gap:8px;min-width:0}
 .title-line h1{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* The badge gives way before the title on a narrow screen (360px), keeping at least its first letters. */
-.engine-badge{flex:0 100 auto;min-width:2.2em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border:1px solid var(--accent-line);border-radius:999px;background:var(--accent-soft);color:var(--accent-fg);font-size:11px;font-weight:700;line-height:1.5}
+.engine-badge{flex:0 100 auto;min-width:2.2em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:2px 8px;border:1px solid var(--accent-line);border-radius:999px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:700;line-height:1.5}
 .turn-meta{margin-left:8px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.item .m .eng{color:var(--accent-fg)}
+.item .m .eng{color:var(--accent)}
 .engine-filter{margin-top:6px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
 .engine-filter::-webkit-scrollbar{display:none}
 .engine-filter button{flex:1 0 auto;padding:5px 10px;white-space:nowrap}
