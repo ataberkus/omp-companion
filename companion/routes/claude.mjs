@@ -79,8 +79,12 @@ export function claudeRoutes(ctx){
     if(body.defaultEngine!==undefined){if(!['omp','claude'].includes(body.defaultEngine))throw error('Default engine must be omp or claude.');p.defaultEngine=body.defaultEngine;}
     if(body.model!==undefined){const m=String(body.model||'').trim().replace(/^anthropic\//,'');if(!CLAUDE_MODEL_RE.test(m))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');p.model=m;}
     if(body.permissionMode!==undefined){if(body.permissionMode!==''&&!CLAUDE_PERMISSION_MODES.includes(body.permissionMode))throw error('Unknown permission mode.');p.permissionMode=body.permissionMode;}
-    if(body.entrypoint!==undefined){if(!['cli','claude-desktop','sdk-cli'].includes(body.entrypoint))throw error('Unknown session listing.');p.entrypoint=body.entrypoint;}
-    store.claude=p;await persist([]);json(p);return;},
+    if(body.codeMode!==undefined){if(typeof body.codeMode!=='boolean')throw error('Code mode must be on or off.');p.codeMode=body.codeMode;}
+    if(body.listing!==undefined){if(!['cli','claude-desktop','sdk-cli'].includes(body.listing))throw error('Unknown session listing.');p.listing=body.listing;}
+    const relaunch=p.codeMode!==prefs().codeMode||p.listing!==prefs().listing;
+    store.claude=p;await persist([]);
+    if(relaunch)for(const r of ctx.runners?.values?.()||[])r.prefsChanged?.();
+    json(p);return;},
    'GET /api/claude/settings':async({json})=>{json(await readSettings());return;},
    // {base, set:{key:value|null}}: the form (null removes the key); {base, text}: the whole file from the raw editor.
    'POST /api/claude/settings':async({body,json})=>{
