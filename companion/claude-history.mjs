@@ -113,10 +113,10 @@ export function claudeMessages(list,limit=150){
  return out.slice(-limit);
 }
 // The last messages of a transcript, from its tail only (PREVIEW_BYTES).
-export async function claudeTranscript(file,limit=150){
+export async function claudeTranscript(file,limit=150,bytes=PREVIEW_BYTES){
  const st=await fs.stat(file);
- const chunk=st.size>PREVIEW_BYTES?await readTail(file,PREVIEW_BYTES):await fs.readFile(file,'utf8');
- return claudeMessages(records(chunk,{cutStart:st.size>PREVIEW_BYTES}),limit);
+ const chunk=st.size>bytes?await readTail(file,bytes):await fs.readFile(file,'utf8');
+ return claudeMessages(records(chunk,{cutStart:st.size>bytes}),limit);
 }
 
 export function createClaudeHistory(ctx){
@@ -157,6 +157,27 @@ export function createClaudeHistory(ctx){
   for(const d of await fs.readdir(root,{withFileTypes:true}).catch(()=>[])){if(!d.isDirectory())continue;const f=path.join(root,d.name,id+'.jsonl');try{await fs.access(f);return f;}catch{}}
   return undefined;
  }
+ // A panel Claude Code session whose transcript a terminal claude wrote to while the panel did not run it: those turns are
+ // added to the panel, as OMP's syncFromFile does for OMP sessions. claudeSyncedAt is the newest record time the panel
+ // has (set on resume, after each panel turn and here); claudeFileSeen keeps an unchanged file from being read again.
+ async function syncClaudeSession(s){
+  if(s?.engine!=='claude'||!s.claudeSessionId)return false;
+  const file=await claudeFileFor(s.claudeSessionId);if(!file)return false;
+  const st=await fs.stat(file).catch(()=>null);if(!st)return false;
+  const seen=st.mtimeMs+':'+st.size;if(s.claudeFileSeen===seen)return false;
+  const list=s.messages||(s.messages=[]);
+  const mark=s.claudeSyncedAt||list.filter(m=>m.role!=='system'&&typeof m.at==='string').map(m=>m.at).sort().pop()||s.createdAt||'';
+  const LIMIT=600,BYTES=48*1024*1024,tail=await claudeTranscript(file,LIMIT,BYTES),have=new Set(list.map(m=>m.id));
+  // A tail cut short (by count or bytes) whose first message is still newer than the mark: older terminal turns did not fit.
+  const cut=(tail.length>=LIMIT||st.size>BYTES)&&tail[0]?.at>mark,fresh=tail.filter(m=>typeof m.at==='string'&&m.at>mark&&!have.has(m.id));
+  s.claudeFileSeen=seen;
+  if(fresh.length){
+   const turns=fresh.filter(m=>m.role==='user').length;
+   list.push({id:'claude-synced-'+Date.now(),role:'system',text:`Added from Claude Code in a terminal: ${turns===1?'1 prompt':turns+' prompts'} and the replies since this panel last ran it${cut?` (the latest ${LIMIT} messages; earlier ones are in Claude Code’s history)`:''}.`,at:fresh[0].at},...fresh);
+   s.claudeSyncedAt=fresh.at(-1).at;if(!s.updatedAt||s.claudeSyncedAt>s.updatedAt)s.updatedAt=s.claudeSyncedAt;
+  }
+  return true;
+ }
  async function claudePreview(file){
   let st;try{st=await fs.stat(file);}catch{throw error('Session file not found.',404);}
   const row=await claudeRow(file,st);
@@ -184,5 +205,5 @@ export function createClaudeHistory(ctx){
  }
  // Settings › Claude Code (store.mjs keeps it valid): new sessions, Resume and the engine switch start from it.
  const claudeDefaults=()=>store.claude||{defaultEngine:'omp',model:'sonnet',permissionMode:'',listing:'claude-desktop',codeMode:true,effort:''};
- return {claudeDefaults,listClaudeSessions,claudeFileParam,isClaudeFile,claudeFileFor,claudePreview,importClaude,flushClaudeHeads:flush,claudeProjectsDir:()=>root};
+ return {claudeDefaults,listClaudeSessions,claudeFileParam,isClaudeFile,claudeFileFor,syncClaudeSession,claudePreview,importClaude,flushClaudeHeads:flush,claudeProjectsDir:()=>root};
 }

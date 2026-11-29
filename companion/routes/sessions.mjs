@@ -44,7 +44,9 @@ export function sessionRoutes(ctx){
     // ?session=<id> (the dashboard's polls): messages and /btw answers only for that session, no activity log; ETag so unchanged polls send nothing.
     // A viewed session with no OMP process running gets what a terminal OMP added to its file since (syncFromFile), and its
     // prompts' entry IDs from the session file (live ones from refresh).
-    {const s=store.sessions.find(x=>x.id===url.searchParams.get('session'));if(s?.sessionFile&&!runners.get(s.id)?.alive)void(async()=>{const moved=await fileMoved(s);if(!moved&&!needsBackfill(s))return;await lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(moved)await syncFromFile(s);if(needsBackfill(s))await backfillEntries(s,()=>fileEntries(s.sessionFile));});})().catch(()=>{});}
+    {const s=store.sessions.find(x=>x.id===url.searchParams.get('session'));if(s?.sessionFile&&!runners.get(s.id)?.alive)void(async()=>{const moved=await fileMoved(s);if(!moved&&!needsBackfill(s))return;await lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(moved)await syncFromFile(s);if(needsBackfill(s))await backfillEntries(s,()=>fileEntries(s.sessionFile));});})().catch(()=>{});
+     // A Claude Code one gets the turns a terminal claude added to its transcript since (syncClaudeSession).
+     if(s?.engine==='claude'&&s.claudeSessionId&&!runners.get(s.id)?.alive&&ctx.syncClaudeSession)void lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(await ctx.syncClaudeSession(s))scheduleSave(s);}).catch(()=>{});}
     const id=url.searchParams.get('session'),since=url.searchParams.get('since'),od=url.searchParams.get('od')==='1',viewed=store.sessions.find(s=>s.id===id);
     const top={...store,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),activity:undefined};
     // store=<epoch>.<rev>, or empty while it holds none: the session list and the rest of the store as changes (storeDelta),

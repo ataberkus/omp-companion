@@ -103,6 +103,8 @@ export function createRunner(ctx){
    scheduleSave(s);return;
   }
   if(f.type==='claude_result'){
+   // The panel has the transcript up to here: a later terminal turn is what syncClaudeSession adds.
+   s.claudeSyncedAt=now();
    const u=f.usage||{},tokens=(u.input||0)+(u.output||0)+(u.cacheRead||0)+(u.cacheWrite||0),cost=Number(f.cost)||0;
    s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;
    if(f.contextWindow>0)s.contextWindow=f.contextWindow;if(f.contextTokens>0)s.contextTokens=f.contextTokens;
