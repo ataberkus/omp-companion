@@ -754,6 +754,11 @@ details.side-sec[open]>summary::after{transform:rotate(90deg)}
 .model-chip{display:inline-flex;align-items:center;gap:5px;max-width:260px;padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--muted);font:12px var(--sans);cursor:pointer;flex-shrink:1;min-width:0}
 .model-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .model-chip:hover{border-color:var(--accent);color:var(--fg)}
+.perm-chip select{min-width:0;max-width:170px;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer;text-overflow:ellipsis}
+.perm-chip select:focus{outline:none}
+.perm-chip:focus-within{border-color:var(--accent);color:var(--fg)}
+.perm-chip option{background:var(--bg);color:var(--fg)}
+.perm-chip.bypass{border-color:var(--red);color:var(--red)}
 #modelSlot{display:flex;min-width:0;flex-shrink:1}
 .picker-wrap{position:fixed;inset:0;z-index:var(--z-picker);background:var(--overlay-picker);display:flex;align-items:flex-start;justify-content:center;padding:10vh 16px 16px;padding-top:10dvh}
 .picker-wrap[hidden]{display:none}
