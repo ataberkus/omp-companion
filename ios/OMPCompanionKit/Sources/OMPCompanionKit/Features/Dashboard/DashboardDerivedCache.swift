@@ -17,6 +17,7 @@ final class DashboardDerivedCache {
     struct ViewKey: Equatable {
         let itemsGeneration: Int
         let filter: DashboardSessionFilter
+        let engine: String
         let search: String
         let focus: String
         let groupOrder: [String]

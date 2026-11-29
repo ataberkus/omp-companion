@@ -958,6 +958,17 @@
         }
       }
     },
+    "All engines": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tüm motorlar"
+          }
+        }
+      }
+    },
     "All: %@": {
       "extractionState": "manual",
       "localizations": {

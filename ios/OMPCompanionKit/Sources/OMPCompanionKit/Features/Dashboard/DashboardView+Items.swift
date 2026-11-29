@@ -264,7 +264,15 @@ extension DashboardView {
     }
 
     var scopedItems: [DashboardItem] {
-        applyFocusAndSearch(allUnifiedItems)
+        applyEngineFilter(applyFocusAndSearch(allUnifiedItems))
+    }
+
+    func applyEngineFilter(_ items: [DashboardItem]) -> [DashboardItem] {
+        switch engineFilter {
+        case ClaudeCode.engine: return items.filter(\.isClaude)
+        case "omp": return items.filter { !$0.isClaude }
+        default: return items
+        }
     }
 
     private var filteredItems: [DashboardItem] {
@@ -282,6 +290,7 @@ extension DashboardView {
         return DashboardDerivedCache.ViewKey(
             itemsGeneration: derivedCache.itemsGeneration,
             filter: filter,
+            engine: engineFilter,
             search: searchText,
             focus: focusedWorkspaceNorm,
             groupOrder: store.effectiveGroupOrder
@@ -326,7 +335,7 @@ extension DashboardView {
         }
 
         // Also include visible registered projects with 0 sessions when in All + unfiltered + unfocused (or focused on that workspace)
-        if filter == .all && parsedSearch.isEmpty {
+        if filter == .all && engineFilter == "all" && parsedSearch.isEmpty {
             for proj in store.visibleProjects {
                 let norm = SidebarLayoutHelper.normalizePathKey(proj.path)
                 if !focusedWorkspaceNorm.isEmpty && norm != focusedWorkspaceNorm {

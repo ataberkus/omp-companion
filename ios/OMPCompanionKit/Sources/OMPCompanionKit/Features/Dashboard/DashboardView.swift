@@ -8,6 +8,8 @@ public struct DashboardView: View {
 
     @AppStorage("omp-group-by") var groupByRaw: String = SidebarGroupBy.project.rawValue
     @AppStorage("omp-focus") var focusedWorkspaceNorm: String = ""
+    /// Global engine filter, like the web sidebar's: "all", "omp" or "claude".
+    @AppStorage("omp-engine-filter") var engineFilter: String = "all"
 
     @State var filter: DashboardSessionFilter = .all
     @State var searchText: String = ""
@@ -96,6 +98,7 @@ public struct DashboardView: View {
             guard draggingGroupNormKey == nil,
                   groupBy == .project,
                   filter == .all,
+                  engineFilter == "all",
                   parsedSearch.isEmpty,
                   focusedWorkspaceNorm.isEmpty else { return }
             await store.reconcileGroupOrderIfNeeded(

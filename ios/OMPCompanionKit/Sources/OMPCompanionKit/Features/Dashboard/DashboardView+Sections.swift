@@ -217,6 +217,14 @@ extension DashboardView {
             .opacity(store.canPerformMutatingActions ? 1 : 0.5)
             .accessibilityLabel("New session")
 
+            Picker("Engine", selection: $engineFilter) {
+                Text("All engines").tag("all")
+                Text("OMP").tag("omp")
+                Text("Claude Code").tag(ClaudeCode.engine)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Engine")
+
             filterChipStrip
 
             HStack(spacing: 8) {

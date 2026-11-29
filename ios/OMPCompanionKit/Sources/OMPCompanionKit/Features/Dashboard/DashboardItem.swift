@@ -33,6 +33,8 @@ struct DashboardItem: Identifiable {
 
     var id: String { rowID }
 
+    var isClaude: Bool { session?.isClaude == true || nativeSummary?.isClaude == true }
+
     func withRowPrefix(_ prefix: String) -> DashboardItem {
         DashboardItem(
             rowID: "\(prefix):\(key)",
