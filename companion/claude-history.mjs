@@ -124,7 +124,8 @@ export function createClaudeHistory(ctx){
  // A companion given its own OMP sessions folder (the tests, a sandbox) reads no Claude Code history unless it is given one too.
  const root=options.claudeProjectsDir?path.resolve(options.claudeProjectsDir):options.ompSessionsDir?'':claudeProjectsDir();
  const cache=new Map();
- const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=2; // 2: cwd found past the headlet loaded=false,dirty=false,timer;
+ const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=2; // 2: cwd found past the head
+ let loaded=false,dirty=false,timer;
  async function load(){if(loaded||!cacheFile)return;loaded=true;try{const d=JSON.parse(await fs.readFile(cacheFile,'utf8'));if(d?.v===CACHE_V&&d.dir===root&&d.rows)for(const [f,c] of Object.entries(d.rows))if(typeof c?.mtime==='number'&&typeof c.size==='number'&&c.row)cache.set(f,c);}catch{}}
  async function flush(){clearTimeout(timer);timer=undefined;if(!dirty||!cacheFile)return;dirty=false;const tmp=`${cacheFile}.${process.pid}.tmp`;
   try{await fs.writeFile(tmp,JSON.stringify({v:CACHE_V,dir:root,rows:Object.fromEntries(cache)}),{mode:0o600});await replaceFile(tmp,cacheFile);}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}}
