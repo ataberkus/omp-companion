@@ -1636,11 +1636,12 @@
     const win = omp && !v.noProcess ? '<p class="muted">On Windows the terminal process is closed outright, without a chance to save; elsewhere it is asked to quit first.</p>' : '';
     const proc = v.noProcess ? 'Terminal process not found' : `Terminal${v.name ? ': ' + esc(v.name) : ''} · PID ${v.pid}${v.startedAt ? ' · started ' + esc(clock(v.startedAt)) : ''}`;
     const label = v.noProcess ? 'Open here' : v.uncertain ? 'Close PID ' + v.pid + ' and take over' : 'Take over';
-    modal('Take over from the terminal', `<p>${lead}</p>${unsure}<p class="muted">${proc}${v.pendingTool ? ' · may be waiting for you: ' + esc(v.pendingTool) : ''}</p>${win}<div class="question-actions takeover-actions" data-takeover-keys>${two ? '<button class="btn primary" data-act="takeoverGo" data-when="idle" title="Enter">Take over when done</button><button class="btn" data-act="takeoverGo" data-when="now" title="Shift+Enter">Take over now</button>' : `<button class="btn primary" data-act="takeoverGo" data-when="now" title="Enter">${label}</button>`}<button class="btn" data-modal-close title="Esc">Cancel</button></div>`);
-    const m = $('#modal'); if (m) m._takeover = t;
+    const m = modal('Take over from the terminal', `<p>${lead}</p>${unsure}<p class="muted">${proc}${v.pendingTool ? ' · may be waiting for you: ' + esc(v.pendingTool) : ''}</p>${win}<div class="question-actions takeover-actions" data-takeover-keys>${two ? '<button class="btn primary" data-act="takeoverGo" data-when="idle" title="Enter">Take over when done</button><button class="btn" data-act="takeoverGo" data-when="now" title="Shift+Enter">Take over now</button>' : `<button class="btn primary" data-act="takeoverGo" data-when="now" title="Enter">${label}</button>`}<button class="btn" data-modal-close title="Esc">Cancel</button></div>`);
+    // Only on the dialog just opened: modal() refuses while another dialog is busy, and that one must not take it.
+    if (m) m._takeover = t;
   }
   async function doTakeover(t, when) {
-    if (S.takingOver) return;
+    if (S.takingOver) return toast('A takeover is already in progress.', 'err');
     S.takingOver = true;
     try {
       const r = await api(takeoverApi(t), { ...takeoverBody(t), when, ...(t.live?.uncertain ? { pid: t.live.pid } : {}) }, { timeout: 45000 });
@@ -4080,13 +4081,14 @@
   function modal(title, body) {
     // Opened from a ⋯ menu: the item is hidden once the menu closes, so return focus to the menu's trigger.
     const returnFocus = document.activeElement?.closest?.('.menu')?.querySelector('[data-act="menu"]') || document.activeElement;
-    if (!closeModal()) return toast('Wait for the current dialog to finish.', 'err');
+    if (!closeModal()) { toast('Wait for the current dialog to finish.', 'err'); return null; }
     const el = document.createElement('div');
     el.id = 'modal'; el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', title);
     el._returnFocus = returnFocus;
     el.innerHTML = `<div class="modal-card"><div class="modal-head"><strong>${esc(title)}</strong><button class="btn sm ghost" data-modal-close aria-label="Close">✕</button></div><div class="modal-body">${body}</div></div>`;
     document.body.appendChild(el);
     (el.querySelector('.modal-body textarea, .modal-body button:not([disabled])') || el.querySelector('[data-modal-close]')).focus();
+    return el;
   }
   const closeModal = () => { const el = $('#modal'); if (el?._planOwner && S.planBusy.has(el._planOwner)) return false; const focus = el?._returnFocus; el?.remove(); if (focus?.isConnected && focus.offsetParent !== null) focus.focus(); else if (el) $('#input')?.focus(); return true; };
   // ?lean=1 (here and on the other session commands whose reply is the session): the reply leaves out the transcript and
@@ -6626,6 +6628,10 @@
       const sw = t.closest('[data-switch]');
       if (sw && !sw.disabled) { $('#modal').querySelectorAll('[data-switch]').forEach(b => { b.disabled = true; }); sessionAction({ type: 'switch_session', file: sw.dataset.switch }, { timeout: 70000 }).then(ok => { if (ok) { closeModal(); S.lastSig = ''; refreshNative(); toast('Switched session'); } else $('#modal')?.querySelectorAll('[data-switch]').forEach(b => { b.disabled = false; }); }); }
       if (t.closest('[data-launch-clear]')) saveLaunch(t.closest('form'), true);
+      // The takeover dialog's buttons (and Enter / Shift+Enter, which click them): handled here, since a click in a dialog
+      // never reaches the data-act dispatch below.
+      const tg = t.closest('[data-act="takeoverGo"]');
+      if (tg) { const tk = tg.closest('#modal')._takeover; closeModal(); if (tk) doTakeover(tk, tg.dataset.when === 'idle' ? 'idle' : 'now'); else toast('This session is no longer open in a terminal.', 'err'); }
       return;
     }
     const sl = t.closest('[data-slash]');
@@ -6927,7 +6933,6 @@
     else if (act === 'resumeOnly' && claudeRow(S.native.find(n => n.file === c.file))) { const ch = S.nativeChoice.get(c.file); api('/claude-sessions/resume', { file: c.file, ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
     else if (act === 'resumeOnly') { const adv = S.nativeAdv.get(c.file); api('/omp-sessions/resume', { file: c.file, ...(adv === undefined ? {} : { advisor: adv }) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
     else if (act === 'takeover') { closeMenu(a.closest('.menu')); openTakeover(); }
-    else if (act === 'takeoverGo') { const t = $('#modal')?._takeover; closeModal(); if (t) doTakeover(t, a.dataset.when === 'idle' ? 'idle' : 'now'); }
     else if (act === 'takeoverIdle') { closeMenu(a.closest('.menu')); const t = takeoverTarget(); if (t) doTakeover(t, 'idle'); }
     else if (act === 'takeoverCancel') { closeMenu(a.closest('.menu')); const t = takeoverTarget(); if (t) cancelTakeover(t); }
     else if (act === 'handBack') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) handBack(s); }
