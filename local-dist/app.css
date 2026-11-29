@@ -595,6 +595,8 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .composer-wrap>.composer>.attach-preview{max-height:min(30dvh,216px)}
   .composer-wrap:has(>.slash:not([hidden]))>:is(.btw,.extras,.questions,.queued-messages){display:none}
   .composer-bar .hint:not(:has(.check)){display:none}
+  /* New session's options (Advisor, Auto-approve, Isolated git worktree) wrap; each box and its label stays a 44 px target. */
+  .composer-bar .hint .check{min-height:44px}
   /* Chat composer toolbar: chips scroll sideways in one row instead of wrapping to 3-4 rows; actions stay beside them, never overlapping. */
   .composer-wrap .composer-bar{flex-wrap:nowrap}
   .composer-wrap .bar-tools{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;padding:4px 16px 4px 4px;margin:-4px 0 -4px -4px;scroll-padding-inline:4px 16px;mask-image:linear-gradient(to left,transparent,#000 16px)}

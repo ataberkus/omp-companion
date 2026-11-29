@@ -63,7 +63,15 @@ async function countMessages(file){
  if(rest)kind(rest);
  return n;
 }
-// One row of the history list for a transcript file.
+// A folder in one of Claude Code's own worktrees (<repo>/.claude/worktrees/<name>, or a folder inside it) as the
+// repository it was made from. Panel sessions never run in Claude's worktrees (claude-runner.mjs CLAUDE_BLOCKED_TOOLS):
+// a transcript started in one is listed under, resumed in and imported into its repository, on that folder's branch.
+export function claudeMainDir(cwd){
+ const v=String(cwd||''),m=/^(.+?)[\\/]\.claude[\\/]worktrees[\\/][^\\/]+(?:[\\/].*)?$/.exec(v);
+ return m?m[1]:v;
+}
+// One row of the history list for a transcript file. cwd: the transcript's folder (claudeMainDir); claudeWorktree: the
+// Claude worktree it was recorded in, when it was.
 export async function claudeRow(file,st){
  st??=await fs.stat(file);
  const id=path.basename(file,'.jsonl');
@@ -73,12 +81,13 @@ export async function claudeRow(file,st){
  for(const r of head){if(!cwd&&str(r.cwd))cwd=r.cwd;if(!createdAt&&str(r.timestamp))createdAt=r.timestamp;if(!preview)preview=promptText(r);if(!branch&&str(r.gitBranch))branch=r.gitBranch;if(!version&&str(r.version))version=r.version;}
  if(!cwd)for(const r of tail)if(str(r.cwd)){cwd=r.cwd;break;}
  if(!cwd)cwd=await scanCwd(file).catch(()=>'');
+ const claudeWorktree=claudeMainDir(cwd)!==cwd?cwd:'';cwd=claudeMainDir(cwd);
  let updatedAt='',title='',named=false,lastPrompt='';
  for(const r of [...head,...tail]){const t=titleOf(r);if(t){title=t;named=r.type==='custom-title';}}
  for(let i=tail.length-1;i>=0;i--){const r=tail[i];if(!updatedAt&&str(r.timestamp))updatedAt=r.timestamp;if(!model&&r.type==='assistant'&&str(r.message?.model)&&r.message.model!=='<synthetic>')model=r.message.model;if(!lastPrompt&&r.type==='last-prompt')lastPrompt=str(r.lastPrompt);if(updatedAt&&model&&lastPrompt)break;}
  const messages=st.size<=COUNT_MAX?await countMessages(file).catch(()=>undefined):undefined;
  return {engine:'claude',file,id,title:cleanTitle(title||preview||lastPrompt).slice(0,120)||'Claude Code session',named,cwd,preview:clip(preview||lastPrompt,300),
-  createdAt:createdAt||new Date(st.birthtimeMs||st.mtimeMs).toISOString(),updatedAt:updatedAt||st.mtime.toISOString(),size:st.size,model,branch,version,messages};
+  createdAt:createdAt||new Date(st.birthtimeMs||st.mtimeMs).toISOString(),updatedAt:updatedAt||st.mtime.toISOString(),size:st.size,model,branch,version,messages,...(claudeWorktree?{claudeWorktree}:{})};
 }
 // A transcript's records as panel messages: prompts, replies, thinking and tool cards (with their results and edits).
 export function claudeMessages(list,limit=150){
@@ -124,7 +133,7 @@ export function createClaudeHistory(ctx){
  // A companion given its own OMP sessions folder (the tests, a sandbox) reads no Claude Code history unless it is given one too.
  const root=options.claudeProjectsDir?path.resolve(options.claudeProjectsDir):options.ompSessionsDir?'':claudeProjectsDir();
  const cache=new Map();
- const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=2; // 2: cwd found past the head
+ const cacheFile=dataDir&&path.join(dataDir,'claude-session-heads.json'),CACHE_V=3; // 2: cwd found past the head; 3: a Claude worktree's cwd as its repository
  let loaded=false,dirty=false,timer;
  async function load(){if(loaded||!cacheFile)return;loaded=true;try{const d=JSON.parse(await fs.readFile(cacheFile,'utf8'));if(d?.v===CACHE_V&&d.dir===root&&d.rows)for(const [f,c] of Object.entries(d.rows))if(typeof c?.mtime==='number'&&typeof c.size==='number'&&c.row)cache.set(f,c);}catch{}}
  async function flush(){clearTimeout(timer);timer=undefined;if(!dirty||!cacheFile)return;dirty=false;const tmp=`${cacheFile}.${process.pid}.tmp`;

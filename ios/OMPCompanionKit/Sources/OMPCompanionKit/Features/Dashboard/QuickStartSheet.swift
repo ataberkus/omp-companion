@@ -44,6 +44,14 @@ public struct QuickStartSheet: View {
 
     private var isClaude: Bool { engine == ClaudeCode.engine }
 
+    /// What the worktree toggle does for the engine picked, as on the web's New session.
+    private var isolateHint: Text {
+        guard isolate else { return Text("Works in the folder on its current branch") }
+        return isClaude
+            ? Text("Claude Code also runs only in this worktree; its own worktrees are turned off")
+            : Text("Creates an isolated `omp-web/...` branch & working directory")
+    }
+
     private var currentModelEntry: ModelEntry? {
         store.availableModels.first { $0.selector == selectedModel }
     }
@@ -117,10 +125,12 @@ public struct QuickStartSheet: View {
                         .accessibilityLabel("Browse host folders")
                     }
 
+                    // Sent for both engines (quick-start's isolate): the companion's worktree is the only one a session
+                    // gets, since a Claude Code session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS).
                     Toggle(isOn: $isolate) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Isolate in Git Worktree")
-                            Text("Creates an isolated `omp-web/...` branch & working directory")
+                            isolateHint
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
                         }

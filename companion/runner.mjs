@@ -95,6 +95,9 @@ export function createRunner(ctx){
    else{if(f.sessionId)s.claudeSessionId=f.sessionId;if(f.model){s.model=f.model;s.provider='anthropic';}if(f.permissionMode)s._claudeMode=f.permissionMode;if(Array.isArray(f.mcpServers))s._claudeMcp=f.mcpServers;if(f.version)s._claudeVersion=f.version;}
    scheduleSave(s,true);return;
   }
+  // Claude reported a folder other than the session's (claude-runner.mjs): said once per folder, as Changes and the
+  // branch shown stay on s.cwd.
+  if(f.type==='claude_cwd'){const at=String(f.cwd||'').slice(0,1000);if(at&&s._claudeCwdWarned!==at){s._claudeCwdWarned=at;append(s,'system',`Claude Code reported working in ${at}, not in this session’s folder ${s.cwd}. Changes, Commits and the branch shown here follow ${s.cwd} only.`);scheduleSave(s);}return;}
   if(f.type==='claude_context'){if(f.tokens>0){s.contextTokens=f.tokens;if(s.contextWindow>0)s.contextPercent=Math.min(100,f.tokens/s.contextWindow*100);}return;}
   if(f.type==='claude_rate'){const info=f.info||{};s.claudeRate={status:String(info.status||''),type:String(info.rateLimitType||''),utilization:typeof info.utilization==='number'?info.utilization:undefined,resetsAt:typeof info.resetsAt==='number'?info.resetsAt*1000:undefined,windows:info.unifiedWindows&&typeof info.unifiedWindows==='object'?info.unifiedWindows:undefined,at:now()};
    if(info.status==='rejected'&&!s._claudeRateWarned){s._claudeRateWarned=true;notice(s,'warning',`Claude Code rate limit reached${s.claudeRate.resetsAt?`; it resets ${new Date(s.claudeRate.resetsAt).toLocaleString()}`:''}.`);}

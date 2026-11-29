@@ -1497,6 +1497,17 @@
         }
       }
     },
+    "Claude Code also runs only in this worktree; its own worktrees are turned off": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code da yalnızca bu worktree’de çalışır; kendi worktree’leri kapalıdır"
+          }
+        }
+      }
+    },
     "CSS color (#hex or oklch)": {
       "extractionState": "manual",
       "localizations": {
@@ -10733,6 +10744,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Şu anda çalışıyor"
+          }
+        }
+      }
+    },
+    "Works in the folder on its current branch": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasörde, o anki dalında çalışır"
           }
         }
       }

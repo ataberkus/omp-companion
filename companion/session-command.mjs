@@ -43,7 +43,8 @@ export function createSessionCommand(ctx){
  }
  // `omp usage` for every logged-in provider (session's first), parsed once for both the /usage chat snapshot and GET /api/usage.
  // A session's engine, switched only while nothing runs: the runner stops, and the next send starts the other engine. The
- // panel keeps the transcript; the new engine starts a conversation of its own.
+ // panel keeps the transcript; the new engine starts a conversation of its own. The folder, isolation and branch stay as
+ // they are (s.cwd, s.isolated, s.branch): Claude Code starts in s.cwd and never makes a worktree of its own there.
  async function switchEngine(s,engine){
   if(!['omp','claude'].includes(engine))throw error('Engine must be omp or claude.');
   if((s.engine||'omp')===engine)return s;

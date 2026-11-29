@@ -368,6 +368,8 @@ public struct CompanionClient: Sendable {
 
     // MARK: - Session Creation, Pin/Archive & Lifecycle
 
+    /// An OMP session (POST /api/sessions), whose worktree default the server keeps on. Quick-start (New Session), and a
+    /// Claude Code session on either route, default to off: no branch or worktree unless isolate is true.
     public func createSession(
         projectId: String,
         title: String,

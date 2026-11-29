@@ -1319,6 +1319,12 @@
     input.focus(); input.select?.();
     if (!document.execCommand?.('insertText', false, text)) input.value = text;
     input.selectionStart = input.selectionEnd = input.value.length;
+  // New session's "Isolated git worktree" hint. The companion's worktree is the only one a session gets: a Claude Code
+  // session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS), so unchecked means the folder as it is.
+  function isolateHint(cc, on) {
+    if (!on) return 'Works in the folder on its current branch';
+    return cc ? 'Claude Code also runs only in this worktree; its own worktrees are turned off' : 'Works in its own omp-web/… branch and worktree folder';
+  }
     drafts.set(S.view, input.value); autosize(input); updateComposer();
   }
   // Enhance on New session: create the session in the picked folder as a draft (no prompt yet), start its OMP,
@@ -5927,7 +5933,7 @@
             ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
             <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button>
             <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cc ? 'Claude Code launch options: permissions, allowed tools, extra folders, system prompt…' : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
-            <span class="hint">${cc ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cc ? 'Auto-approve: answer Claude Code’s permission asks with Allow once from the first turn.' : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label>${l.isGit ? `<label class="check"><input type="checkbox" id="isolate" ${h.isolate ? 'checked' : ''}> Isolated git worktree</label>` : ''}</span>
+            <span class="hint">${cc ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cc ? 'Auto-approve: answer Claude Code’s permission asks with Allow once from the first turn.' : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label>${l.isGit ? `<label class="check" title="${esc(isolateHint(cc, !!h.isolate))}"><input type="checkbox" id="isolate" ${h.isolate ? 'checked' : ''}> Isolated git worktree</label>` : ''}</span>
             <span id="homeEnhance">${enhanceHtml}</span>
             <button class="btn primary" data-act="start" ${S.sending.has(S.view) || attachLoading(attached()) ? 'disabled' : ''}${attachLoading(attached()) ? ' title="Wait until the attachments finish loading"' : ''}>${S.sending.has(S.view) ? 'Starting…' : 'Start session ↵'}</button>
           </div>
@@ -6962,7 +6968,7 @@
       S.home.prompt = t.value; autosize(t); S.slash = null; renderSlash(); const he = $('#homeEnhance'); if (he) setIfChanged(he, enhanceButton(S.view, t.value));
     }
     else if (t.id === 'swInput') { $('#modal')._switcher.hi = 0; renderSwitcher(); }
-    else if (t.id === 'isolate') S.home.isolate = t.checked;
+    else if (t.id === 'isolate') { S.home.isolate = t.checked; const lb = t.closest('label'); if (lb) lb.title = isolateHint(homeEngine() === 'claude', t.checked); }
     else if (t.id === 'homeAdvisor') S.home.advisor = t.checked;
     else if (t.id === 'homeAutoApprove') S.home.autoApprove = t.checked;
     else if (t.id === 'pathInput') S.home.path = t.value;

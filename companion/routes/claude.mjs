@@ -125,7 +125,7 @@ export function claudeRoutes(ctx){
     if(existing){existing.hidden=false;if(!ctx.runners?.get(existing.id)?.alive)await lock(existing.id,()=>ctx.syncClaudeSession?.(existing)).catch(()=>{});if(thinking&&thinking!==existing.thinkingChoice){existing.thinkingChoice=thinking;existing.thinking=thinking;await ctx.runners?.get(existing.id)?.setThinking?.(thinking);}json(submitted?await send(existing):(await persist(existing),existing));return;}
     if(!row.cwd||!await exists(row.cwd))throw error('The session’s folder no longer exists: '+(row.cwd||'unknown'));
     const p=await ensureProject(await resolveDir(row.cwd));
-    const messages=[...row.messages,{id:'claude-resumed-'+Date.now(),role:'system',text:'Resumed from Claude Code history. Avoid prompting it here while the same session is open in a terminal.',at:now()}];
+    const messages=[...row.messages,{id:'claude-resumed-'+Date.now(),role:'system',text:'Resumed from Claude Code history. Avoid prompting it here while the same session is open in a terminal.'+(row.claudeWorktree?` It was recorded in Claude Code’s own worktree ${row.claudeWorktree}; it continues in ${p.path} on its current branch (panel sessions do not use Claude Code’s worktrees).`:''),at:now()}];
     const s=await createSession(p,{title:(row.named?row.title:cleanTitle(row.title)).slice(0,120)||'Claude Code session',messages});
     const d=prefs(),model=typeof body.model==='string'&&CLAUDE_MODEL_RE.test(body.model.replace(/^anthropic\//,''))?body.model.replace(/^anthropic\//,''):row.model&&CLAUDE_MODEL_RE.test(row.model)?row.model:d.model||'sonnet';
     Object.assign(s,{engine:'claude',claudeSessionId:row.id,claudeModel:model,model,provider:'anthropic',claudeSyncedAt:row.messages.at(-1)?.at||row.updatedAt});

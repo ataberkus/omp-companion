@@ -13,6 +13,7 @@ import * as fs from 'node:fs/promises';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { claudeSessionArgs, claudePermissionMode, maxTimeMs, CLAUDE_PERMISSION_MODES } from './launch.mjs';
 import { splitPdfRefs } from './pdfs.mjs';
+import { samePath } from './util.mjs';
 
 // Claude's tool names as the dashboard's tool cards know them (toolLine/keyArg in local-dist/app.js).
 export const CLAUDE_TOOLS={Read:'read',Edit:'edit',MultiEdit:'edit',NotebookEdit:'edit',Write:'write',Bash:'bash',BashOutput:'bash',KillShell:'bash',KillBash:'bash',Grep:'grep',Glob:'glob',LS:'find',WebFetch:'web_fetch',WebSearch:'web_search',Task:'task',Agent:'task',TodoWrite:'todo',AskUserQuestion:'ask'};
@@ -20,6 +21,21 @@ export const CLAUDE_TOOLS={Read:'read',Edit:'edit',MultiEdit:'edit',NotebookEdit
 const EFFORT={minimal:'low',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'};
 export const CLAUDE_EFFORTS=Object.keys(EFFORT);
 const MAX_LINE=16*1024*1024;
+// Claude Code's own branch/worktree system, which a panel session never uses: isolation is the companion's alone
+// (New session's "Isolated git worktree": an omp-web/<id> branch in ~/.omp-web/worktrees/<session id>, workspaces.mjs
+// createSession), or none, and then Claude works in the project folder on its current branch. Claude's system has three
+// ways in, all making a new branch in <repo>/.claude/worktrees/ that Changes, Finish worktree and Disk space never see:
+// - the model's EnterWorktree tool (ExitWorktree moves the session back out): both are denied by name below, and
+//   dropped from the session's allowed tools, so an allow rule (Launch options, "Always allow") cannot bring them back;
+// - the Agent tool's isolation:"worktree" (a subagent in its own worktree) and the --worktree flag (never passed here):
+//   both create through Claude's WorktreeCreate hook when one is set, so CLAUDE_SETTINGS sets one that always fails;
+// - background-session isolation (worktree.bgIsolation), which would block edits until EnterWorktree: set to 'none'.
+// Applied on every start (#args), so restarts, --resume and model or permission changes keep it.
+export const CLAUDE_BLOCKED_TOOLS=['EnterWorktree','ExitWorktree'];
+const blockedTool=t=>CLAUDE_BLOCKED_TOOLS.includes(String(t).replace(/\(.*$/,''));
+// The settings every Claude Code session starts with (one --settings, which code mode's env joins): no worktree may be
+// created (exit 1 fails WorktreeCreate in bash, cmd and PowerShell alike) and background isolation stays off.
+const CLAUDE_SETTINGS={hooks:{WorktreeCreate:[{hooks:[{type:'command',command:'exit 1'}]}]},worktree:{bgIsolation:'none'}};
 const str=v=>typeof v==='string'?v:'';
 const NOT_FOUND='Claude Code CLI not found. Install it, then press Re-check in Settings › Claude Code.';
 
@@ -119,7 +135,7 @@ class ClaudeSession {
  #emit(f){try{this.#onEvent(f);}catch(e){console.error('Claude Code frame failed:',e);}}
  #args(){
   const s=this.#s,launch=s.launch||{};
-  const tools=[...new Set([...(launch.tools||[]),...this.#extraTools])];
+  const tools=[...new Set([...(launch.tools||[]),...this.#extraTools])].filter(t=>!blockedTool(t));
   const mode=claudePermissionMode(launch,this.#first,s.claudePermission);
   // The session's own level, else Settings › Claude Code › Default effort, else Claude Code's own default (no --effort).
   const effort=EFFORT[s.thinkingChoice]||EFFORT[this.#prefs?.()?.effort];
@@ -128,10 +144,13 @@ class ClaudeSession {
    ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined},this.#first,mode),
    ...(effort?['--effort='+effort]:[]),
    // Lets the session switch to Bypass permissions later (Shift+Tab, the menu) without a restart; on its own it changes
+   // Claude Code's own worktrees stay off (CLAUDE_BLOCKED_TOOLS): a deny beats any allow rule.
+   '--disallowedTools='+CLAUDE_BLOCKED_TOOLS.join(','),
    // nothing: the mode stays as --permission-mode says.
    '--allow-dangerously-skip-permissions',
-   // Code mode (experimental): Claude Code takes the opt-in headless only from --settings, never the shell's environment.
-   ...(this.#codeMode()?['--settings='+JSON.stringify({env:{CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:'1'}})]:[])];
+   // CLAUDE_SETTINGS, plus code mode (experimental), which Claude Code takes headless only from --settings, never the
+   // shell's environment.
+   '--settings='+JSON.stringify({...CLAUDE_SETTINGS,...(this.#codeMode()?{env:{CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:'1'}}:{})})];
  }
  #codeMode(){return this.#prefs?.()?.codeMode!==false;}
  // Starts claude; resolves once the process runs. #restart reuses it with --resume.
@@ -315,6 +334,9 @@ class ClaudeSession {
     if(j.session_id)this.sessionId=j.session_id;
     if(j.model)this.model=j.model;
     if(j.permissionMode)this.permissionMode=j.permissionMode;
+    // Claude works in the session's folder only: a different one means it moved (its own worktree), which Changes,
+    // overlap warnings and branch tracking (all on s.cwd) would not follow.
+    if(str(j.cwd)&&this.#cwd&&!samePath(j.cwd,this.#cwd))this.#emit({type:'claude_cwd',cwd:j.cwd});
     if(Array.isArray(j.slash_commands))this.#emit({type:'available_commands_update',commands:[...new Set(['clear',...j.slash_commands.filter(c=>typeof c==='string'&&/^[\w:.-]{1,100}$/.test(c))])].slice(0,400).map(name=>({name,description:CLAUDE_DESCRIPTIONS[name]||'',source:'claude'}))});
     this.#emit({type:'claude_init',sessionId:j.session_id,model:j.model,permissionMode:j.permissionMode,version:str(j.claude_code_version),mcpServers:Array.isArray(j.mcp_servers)?j.mcp_servers.slice(0,100).map(m=>({name:str(m?.name),status:str(m?.status)})):[]});
    }
