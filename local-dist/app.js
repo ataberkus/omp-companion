@@ -539,7 +539,8 @@
     if (h.startsWith('/f/')) return { kind: 'native', file: h.slice(3) };
     if (h.startsWith('/sub/')) return { kind: 'sub', file: h.slice(5) };
     if (h.startsWith('/changes/')) return { kind: 'changes', parent: h.slice(9) };
-    if (h === '/settings') return { kind: 'settings' };
+    // /settings follows the sidebar's engine filter; /settings/omp and /settings/claude pick one.
+    if (h === '/settings' || h === '/settings/omp' || h === '/settings/claude') return { kind: 'settings', engine: h.slice(10) };
     if (h === '/tools') return { kind: 'tools' };
     if (h === '/spend') return { kind: 'spend' };
     if (h === '/screen') return { kind: 'screen' };
@@ -766,7 +767,7 @@
     setNav(false);
     if (!S.token) return renderConnect();
     const c = current();
-    const view = c.kind + ':' + (c.id || c.file || c.parent || '');
+    const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
@@ -5392,21 +5393,25 @@
     nr?.classList.add('saved'); setTimeout(() => nr?.classList.remove('saved'), 1200);
   }
 
+  // Settings shows one engine's page: the one the route names, else the sidebar's engine filter (Claude Code or OMP).
+  const settingsEngine = () => current().engine || (S.engineFilter === 'claude' ? 'claude' : 'omp');
   function buildSettings() {
+    const cl = (S.set.engine = settingsEngine()) === 'claude';
+    const pick = (e, label) => `<a class="btn sm ${S.set.engine === e ? 'primary' : 'ghost'}" href="#/settings/${e}" aria-current="${S.set.engine === e ? 'page' : 'false'}">${label}</a>`;
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>OMP settings</h1><div class="meta" id="setMeta"></div></div>
-      <div class="actions"><button class="btn sm" data-act="ompUpdate">Update OMP</button><button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div></div>
+      <div class="title-block"><h1>${cl ? 'Claude Code settings' : 'OMP settings'}</h1><div class="meta" id="setMeta"></div></div>
+      <div class="actions"><span role="group" aria-label="Engine" style="display:inline-flex;gap:4px">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}</span>${cl ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div></div>
       <div class="settings"><nav class="set-nav" id="setNav"></nav>
-        <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="Search settings and plugins" placeholder="Search settings and plugins… (e.g. approval, compaction, theme)" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
+        <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
           <label class="check"><input type="checkbox" id="setChanged" ${S.set.changed ? 'checked' : ''}> Changed only</label></div>
-          <div id="setList"><div class="working"><span class="spinner"></span> Reading OMP settings…</div></div></div></div>`;
+          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : 'OMP'} settings…</div></div></div></div>`;
     renderUpdateStatus();refreshUpdater();loadSettings();
   }
   function renderUpdateStatus() {
     const el = $('#updateStatus');
     if (!el) return;
     const u = S.ompUpdate;
-    $('[data-act="ompUpdate"]').disabled = u.status === 'running';
+    const ub = $('[data-act="ompUpdate"]'); if (ub) ub.disabled = u.status === 'running';
     el.hidden = u.status === 'idle';
     el.className = 'update-status' + (u.status === 'error' ? ' err' : '');
     if (!el.hidden) setIfChanged(el, u.status === 'running'
@@ -5429,6 +5434,8 @@
   // Settings and plugins render as soon as they arrive; the slow model list (`omp models --json`) only fills in chip labels afterwards.
   async function loadSettings() {
     claudeLoad = null; loadClaude(); if (S.claudeRaw === undefined) loadClaudeSettings(true);
+    // Claude Code's page needs none of OMP's settings, plugins or models (each re-renders when it lands).
+    if (S.set.engine === 'claude') { renderSettings(); await Promise.all([claudeLoad, claudeSettingsLoad]); return; }
     // MCP servers load on their own: the first read imports OMP's SDK, which must not hold up the rest of the page.
     api('/mcp').then(m => { S.set.mcp = m; S.set.mcpError = ''; }, e => { S.set.mcpError = e.message; }).then(() => { if (current().kind === 'settings') renderSettings(); });
     const [d, p] = await Promise.all([api('/settings').catch(e => ({ _error: e.message })), api('/plugins').catch(e => ({ _error: e.message }))]);
@@ -5445,6 +5452,12 @@
   }
   const settingGroups = d => GROUPS.map(g => g[0]).concat([...new Set(d.settings.map(x => x.group))].filter(g => !GROUPS.some(x => x[0] === g)));
   function renderSettingsChrome() {
+    if (S.set.engine === 'claude') {
+      const f = S.claudeSettings?.file;
+      $('#setMeta').innerHTML = f ? `<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(f)}" title="Copy path" aria-label="Copy path ${esc(f)}">${esc(f)}</button>` : '';
+      $('#setNav').innerHTML = '<a href="#sg-claude" data-setgroup="claude">Claude Code</a><a href="#sg-claude-settings" data-setgroup="claude-settings">settings.json</a><a href="#sg-dashboard" data-setgroup="dashboard">Notifications &amp; editor</a><a href="#sg-hotkeys" data-setgroup="hotkeys">Hotkeys</a>';
+      return;
+    }
     const d = S.set.data, plug = S.set.plugins?.plugins || [];
     const shown = d ? settingsView() : [];
     const changed = d ? d.settings.filter(x => x.modified).length : 0;
@@ -5457,6 +5470,11 @@
   }
   function renderSettings() {
     const d = S.set.data;
+    if (S.set.engine === 'claude') {
+      renderSettingsChrome();
+      keepFocus($('#setList'), () => { $('#setList').innerHTML = (claudeSection() + dashboardSection() + hotkeysSection()) || '<div class="history-note">No settings match.</div>'; });
+      return;
+    }
     if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : ''); }); return; }
     renderSettingsChrome();
     const groups = d ? (() => { const by = new Map(settingGroups(d).map(g => [g, []])); for (const x of settingsView()) (by.get(x.group) || by.set(x.group, []).get(x.group)).push(x); return [...by].filter(([, list]) => list.length).map(([g, list]) => `<section class="set-group" id="sg-${esc(g)}"><h2>${esc(groupLabel(g))}${g === 'internal' ? ' <small>used by OMP itself; change with care</small>' : ''}</h2>${list.map(settingRow).join('')}</section>`).join(''); })() : (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : '');
@@ -6496,7 +6514,7 @@
     const f = t.closest('[data-filter]');
     if (f) { S.filter = f.dataset.filter; document.querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('on', b === f)); renderList(); return; }
     const ef = t.closest('[data-engine-filter]');
-    if (ef) { S.engineFilter = ef.dataset.engineFilter; try { localStorage.setItem('omp-engine-filter', S.engineFilter); } catch {} syncEngineFilter(); renderList(); return; }
+    if (ef) { S.engineFilter = ef.dataset.engineFilter; try { localStorage.setItem('omp-engine-filter', S.engineFilter); } catch {} syncEngineFilter(); renderList(); if (current().kind === 'settings' && !current().engine && settingsEngine() !== S.set.engine) { S.view = ''; route(); } return; }
     const ep = t.closest('[data-engine-pick]');
     if (ep) { if (!ep.disabled) pickEngine(ep.dataset.enginePick); return; }
     const tl = t.closest('[data-tool]');
