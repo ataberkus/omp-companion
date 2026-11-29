@@ -1,0 +1,74 @@
+import Foundation
+
+/// Claude Code, the companion's second engine (the web's CLAUDE_MODES, CLAUDE_EFFORTS and model labels in app.js).
+public enum ClaudeCode {
+    public struct Choice: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let label: String
+    }
+
+    public static let engine = "claude"
+    public static let models: [Choice] = [
+        Choice(id: "opus", label: "Opus"),
+        Choice(id: "sonnet", label: "Sonnet"),
+        Choice(id: "haiku", label: "Haiku"),
+    ]
+    public static let efforts = ["low", "medium", "high", "xhigh", "max"]
+    public static let permissionModes: [Choice] = [
+        Choice(id: "default", label: "Ask before edits"),
+        Choice(id: "acceptEdits", label: "Accept edits"),
+        Choice(id: "plan", label: "Plan (read-only)"),
+        Choice(id: "bypassPermissions", label: "Bypass permissions"),
+    ]
+
+    /// Opus, Sonnet or Haiku for Claude's aliases; a full model id as it is.
+    public static func modelLabel(_ model: String?) -> String {
+        guard let model, !model.isEmpty else { return "Sonnet" }
+        if let alias = models.first(where: { $0.id == model }) { return alias.label }
+        return model.hasPrefix("anthropic/") ? String(model.dropFirst("anthropic/".count)) : model
+    }
+
+    /// The effort Claude Code takes (--effort), or nil for its own default; OMP's "minimal" reads as low.
+    public static func effort(_ thinking: String?) -> String? {
+        guard let thinking else { return nil }
+        if thinking == "minimal" { return "low" }
+        return efforts.contains(thinking) ? thinking : nil
+    }
+
+    public static func permissionLabel(_ mode: String) -> String {
+        permissionModes.first(where: { $0.id == mode })?.label ?? "Ask before edits"
+    }
+}
+
+/// GET /api/claude: whether the Claude Code CLI is installed, and Settings › Claude Code.
+public struct ClaudeStatus: Decodable, Hashable, Sendable {
+    public struct Prefs: Decodable, Hashable, Sendable {
+        public var defaultEngine: String?
+        public var model: String?
+        public var effort: String?
+        public var permissionMode: String?
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            defaultEngine = c.lenient(String.self, forKey: .defaultEngine)
+            model = c.lenient(String.self, forKey: .model)
+            effort = c.lenient(String.self, forKey: .effort)
+            permissionMode = c.lenient(String.self, forKey: .permissionMode)
+        }
+
+        enum CodingKeys: String, CodingKey { case defaultEngine, model, effort, permissionMode }
+    }
+
+    public var found: Bool
+    public var version: String?
+    public var prefs: Prefs?
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        found = c.lenientFlag(forKey: .found) ?? false
+        version = c.lenient(String.self, forKey: .version)
+        prefs = c.lenient(Prefs.self, forKey: .prefs)
+    }
+
+    enum CodingKeys: String, CodingKey { case found, version, prefs }
+}

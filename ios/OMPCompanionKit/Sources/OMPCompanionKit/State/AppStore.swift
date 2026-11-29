@@ -89,6 +89,8 @@ public final class AppStore {
     public private(set) var activityItems: [ActivityItem] = []
     public private(set) var cachedDiffsBySession: [String: ChangesWorktreeResponse] = [:]
     public private(set) var availableModels: [ModelEntry] = []
+    /// GET /api/claude: the Claude Code CLI and Settings › Claude Code (nil until read; New session and Claude Code sessions read it).
+    public private(set) var claudeStatus: ClaudeStatus?
     public private(set) var modelRoles: [String: String] = [:]
     public private(set) var defaultThinking: String?
     public private(set) var thinkingLevels: [String] = ["off", "minimal", "low", "medium", "high", "xhigh"]
@@ -739,6 +741,7 @@ public final class AppStore {
         cachedDiffsBySession = [:]
         cachedToolImages = [:]
         availableModels = []
+        claudeStatus = nil
         commandsBySession = [:]
         commandsByPath = [:]
         priorDroppedSteerIds = []
@@ -1082,6 +1085,13 @@ public final class AppStore {
             if let levels = resp.thinkingLevels, !levels.isEmpty {
                 thinkingLevels = levels
             }
+        }
+    }
+
+    public func refreshClaudeStatus() async {
+        guard let client = activeClient else { return }
+        if let status = try? await client.fetchClaudeStatus() {
+            claudeStatus = status
         }
     }
 

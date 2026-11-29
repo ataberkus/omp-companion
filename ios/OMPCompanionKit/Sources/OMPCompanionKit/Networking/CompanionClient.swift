@@ -400,7 +400,8 @@ public struct CompanionClient: Sendable {
         fast: Bool? = nil,
         advisor: Bool? = nil,
         draft: Bool = false,
-        launch: [String: Any]? = nil
+        launch: [String: Any]? = nil,
+        engine: String? = nil
     ) async throws -> SessionSummary {
         var body: [String: Any] = [
             "path": path,
@@ -417,7 +418,28 @@ public struct CompanionClient: Sendable {
         if let fast { body["fast"] = fast }
         if let advisor { body["advisor"] = advisor }
         if let launch, !launch.isEmpty { body["launch"] = launch }
+        // "claude": a Claude Code session (model: opus, sonnet, haiku or a full id; thinking: its --effort).
+        if let engine, !engine.isEmpty { body["engine"] = engine }
         return try await post("/api/quick-start", jsonObject: body, timeout: 120)
+    }
+
+    /// Resumes a Claude Code transcript (a history row whose engine is "claude") as a panel session.
+    public func resumeClaudeSession(
+        file: String,
+        message: String = "",
+        model: String? = nil,
+        thinking: String? = nil
+    ) async throws -> SessionSummary {
+        var body: [String: Any] = ["file": file]
+        if !message.isEmpty { body["message"] = message }
+        if let model, !model.isEmpty { body["model"] = model }
+        if let thinking, !thinking.isEmpty { body["thinking"] = thinking }
+        return try await post("/api/claude-sessions/resume", jsonObject: body, timeout: 120)
+    }
+
+    /// The Claude Code CLI's status and Settings › Claude Code (default engine, model, effort, permission mode).
+    public func fetchClaudeStatus() async throws -> ClaudeStatus {
+        try await get("/api/claude", timeout: 30)
     }
 
     public func resumeOmpSession(
@@ -557,6 +579,11 @@ public struct CompanionClient: Sendable {
         if let model, !model.isEmpty { payload["model"] = model }
         if let thinking, !thinking.isEmpty { payload["thinking"] = thinking }
         return try await sessionCommand(sessionId: sessionId, payload: payload, lean: true)
+    }
+
+    /// A Claude Code session's permission mode: default, acceptEdits, plan or bypassPermissions.
+    public func setPermissionMode(sessionId: String, mode: String) async throws -> SessionSummary {
+        try await sessionCommand(sessionId: sessionId, payload: ["type": "permission_mode", "mode": mode], lean: true)
     }
 
     public func setPref(sessionId: String, key: String, value: Any) async throws -> SessionSummary {
@@ -803,6 +830,10 @@ public struct CompanionClient: Sendable {
 
     public func previewOmpSession(file: String) async throws -> NativeSessionPreview {
         try await get("/api/omp-sessions/preview", query: [URLQueryItem(name: "file", value: file)], timeout: 30)
+    }
+
+    public func previewClaudeSession(file: String) async throws -> NativeSessionPreview {
+        try await get("/api/claude-sessions/preview", query: [URLQueryItem(name: "file", value: file)], timeout: 30)
     }
 
     public func fetchBackground(file: String, etag: String? = nil) async throws -> PollResult<BackgroundViewResponse> {

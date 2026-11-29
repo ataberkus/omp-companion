@@ -179,6 +179,15 @@ public struct NativeHistoryView: View {
                             .foregroundStyle(palette.muted)
                             .lineLimit(1)
                     }
+                    if item.isClaude {
+                        Text("Claude Code")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(palette.accentSoft, in: Capsule())
+                            .foregroundStyle(palette.accent)
+                            .lineLimit(1)
+                    }
                     if let model = item.model, !model.isEmpty {
                         Text(model)
                             .font(.caption2.monospaced())
@@ -326,7 +335,7 @@ private struct NativeSessionPreviewSheet: View {
 
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(preview?.title ?? summary.title ?? "OMP Session")
+            Text(preview?.title ?? summary.title ?? (summary.isClaude ? "Claude Code Session" : "OMP Session"))
                 .font(.headline)
                 .foregroundStyle(palette.foreground)
             if let cwd = preview?.cwd ?? summary.cwd {
@@ -397,53 +406,89 @@ private struct NativeSessionPreviewSheet: View {
 
     private var resumeBar: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Menu {
-                    Picker("Model Override", selection: $selectedModel) {
-                        Text("Keep Session Model").tag("")
-                        ForEach(store.availableModels) { m in
-                            Text(m.selector).tag(m.selector)
+            if summary.isClaude {
+                // A Claude Code transcript resumes on Claude Code: its own models and effort, no OMP flags or advisor.
+                HStack(spacing: 8) {
+                    Menu {
+                        Picker("Model", selection: $selectedModel) {
+                            Text("Keep Session Model").tag("")
+                            ForEach(ClaudeCode.models) { m in
+                                Text(m.label).tag(m.id)
+                            }
                         }
+                    } label: {
+                        Label(selectedModel.isEmpty ? "Model" : ClaudeCode.modelLabel(selectedModel), systemImage: "cpu")
+                            .font(.caption)
+                            .lineLimit(1)
                     }
-                } label: {
-                    Label(selectedModel.isEmpty ? "Model" : selectedModel, systemImage: "cpu")
-                        .font(.caption)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
 
-                Menu {
-                    Picker("Thinking", selection: $selectedThinking) {
-                        Text("Default").tag("")
-                        ForEach(store.thinkingLevels, id: \.self) { level in
-                            Text(level).tag(level)
+                    Menu {
+                        Picker("Effort", selection: $selectedThinking) {
+                            Text("Default").tag("")
+                            ForEach(ClaudeCode.efforts, id: \.self) { level in
+                                Text(level).tag(level)
+                            }
                         }
+                    } label: {
+                        Label(selectedThinking.isEmpty ? "Effort" : selectedThinking, systemImage: "brain")
+                            .font(.caption)
                     }
-                } label: {
-                    Label(selectedThinking.isEmpty ? "Effort" : selectedThinking, systemImage: "brain")
-                        .font(.caption)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+            } else {
+                HStack(spacing: 8) {
+                    Menu {
+                        Picker("Model Override", selection: $selectedModel) {
+                            Text("Keep Session Model").tag("")
+                            ForEach(store.availableModels) { m in
+                                Text(m.selector).tag(m.selector)
+                            }
+                        }
+                    } label: {
+                        Label(selectedModel.isEmpty ? "Model" : selectedModel, systemImage: "cpu")
+                            .font(.caption)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
 
-                Button {
-                    showLaunchOptions = true
-                } label: {
-                    Label("Flags", systemImage: "slider.horizontal.3")
-                        .font(.caption)
+                    Menu {
+                        Picker("Thinking", selection: $selectedThinking) {
+                            Text("Default").tag("")
+                            ForEach(store.thinkingLevels, id: \.self) { level in
+                                Text(level).tag(level)
+                            }
+                        }
+                    } label: {
+                        Label(selectedThinking.isEmpty ? "Effort" : selectedThinking, systemImage: "brain")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        showLaunchOptions = true
+                    } label: {
+                        Label("Flags", systemImage: "slider.horizontal.3")
+                            .font(.caption)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    Toggle("Advisor", isOn: $advisorEnabled)
+                        .labelsHidden()
+                        .tint(palette.accent)
+                    Text("Advisor")
+                        .font(.caption2)
+                        .foregroundStyle(palette.muted)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Spacer()
-
-                Toggle("Advisor", isOn: $advisorEnabled)
-                    .labelsHidden()
-                    .tint(palette.accent)
-                Text("Advisor")
-                    .font(.caption2)
-                    .foregroundStyle(palette.muted)
             }
 
             HStack(spacing: 8) {
@@ -486,7 +531,12 @@ private struct NativeSessionPreviewSheet: View {
         }
         if preview == nil { isLoading = true }
         do {
-            let fresh = try await client.previewOmpSession(file: file)
+            let fresh: NativeSessionPreview
+            if summary.isClaude {
+                fresh = try await client.previewClaudeSession(file: file)
+            } else {
+                fresh = try await client.previewOmpSession(file: file)
+            }
             guard !Task.isCancelled, file == summary.file else { return }
             store.rememberNativePreview(fresh, file: file, updatedAt: summary.updatedAt)
             preview = fresh
@@ -506,14 +556,24 @@ private struct NativeSessionPreviewSheet: View {
         defer { isResuming = false }
         do {
             let trimmed = followUpMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-            let session = try await client.resumeOmpSession(
-                file: summary.file,
-                message: trimmed,
-                model: selectedModel.isEmpty ? nil : selectedModel,
-                thinking: selectedThinking.isEmpty ? nil : selectedThinking,
-                advisor: advisorEnabled ? true : nil,
-                launch: launchOptions?.toDictionary()
-            )
+            let session: SessionSummary
+            if summary.isClaude {
+                session = try await client.resumeClaudeSession(
+                    file: summary.file,
+                    message: trimmed,
+                    model: selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: selectedThinking.isEmpty ? nil : selectedThinking
+                )
+            } else {
+                session = try await client.resumeOmpSession(
+                    file: summary.file,
+                    message: trimmed,
+                    model: selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: selectedThinking.isEmpty ? nil : selectedThinking,
+                    advisor: advisorEnabled ? true : nil,
+                    launch: launchOptions?.toDictionary()
+                )
+            }
             store.integrateSession(session)
             store.notificationManager.triggerHaptic(.success)
             dismiss()

@@ -71,6 +71,16 @@ extension DashboardView {
                                 .lineLimit(1)
                         }
 
+                        if item.session?.isClaude == true || item.nativeSummary?.isClaude == true {
+                            Text("Claude Code")
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(palette.accentSoft, in: Capsule())
+                                .foregroundStyle(palette.accent)
+                                .lineLimit(1)
+                        }
+
                         if item.isolated {
                             Label("worktree", systemImage: "arrow.triangle.branch")
                                 .font(.caption2.monospaced())

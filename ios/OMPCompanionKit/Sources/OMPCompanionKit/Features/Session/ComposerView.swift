@@ -136,8 +136,9 @@ public struct ComposerView: View {
         if !store.canPerformMutatingActions, store.connectionStatus != .connecting {
             return String(localized: "PC unreachable: messages wait on this phone…", bundle: .main)
         }
-        return session.isWorking
-            ? String(localized: "Steer mid-turn or queue follow-up…", bundle: .main)
+        if session.isWorking { return String(localized: "Steer mid-turn or queue follow-up…", bundle: .main) }
+        return session.isClaude
+            ? String(localized: "Message Claude Code (/ commands, @ files)…", bundle: .main)
             : String(localized: "Message OMP (/ commands, @ files)…", bundle: .main)
     }
 
@@ -251,74 +252,78 @@ public struct ComposerView: View {
                 // Top chip row: Model, Modes, Context
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        Button {
-                            showModelPicker = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "cpu")
-                                Text(shortModelLabel)
-                                    .lineLimit(1)
-                                if let th = session.thinkingChoice ?? session.thinking, !th.isEmpty {
-                                    Text("· \(th)")
-                                        .foregroundStyle(palette.muted)
+                        if session.isClaude {
+                            claudeChips
+                        } else {
+                            Button {
+                                showModelPicker = true
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "cpu")
+                                    Text(shortModelLabel)
+                                        .lineLimit(1)
+                                    if let th = session.thinkingChoice ?? session.thinking, !th.isEmpty {
+                                        Text("· \(th)")
+                                            .foregroundStyle(palette.muted)
+                                    }
                                 }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(palette.raised, in: Capsule())
+                                .foregroundStyle(palette.foreground)
+                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
                             }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.foreground)
-                            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!store.canPerformMutatingActions)
+                            .buttonStyle(.plain)
+                            .disabled(!store.canPerformMutatingActions)
 
-                        Button(action: onOpenModes) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "slider.horizontal.3")
-                                Text("Modes")
-                                if session.autoApprove == true {
-                                    Text("AUTO")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(palette.green)
+                            Button(action: onOpenModes) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "slider.horizontal.3")
+                                    Text("Modes")
+                                    if session.autoApprove == true {
+                                        Text("AUTO")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(palette.green)
+                                    }
+                                    if session.planMode?.enabled == true {
+                                        Text("PLAN")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(palette.violet)
+                                    }
+                                    if session.isVibeActive {
+                                        Text("VIBE")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(palette.cyan)
+                                    }
                                 }
-                                if session.planMode?.enabled == true {
-                                    Text("PLAN")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(palette.violet)
-                                }
-                                if session.isVibeActive {
-                                    Text("VIBE")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(palette.cyan)
-                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(palette.raised, in: Capsule())
+                                .foregroundStyle(palette.foreground)
+                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
                             }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.foreground)
-                            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+                            .buttonStyle(.plain)
 
-                        Button(action: onOpenBtw) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bubble.left.and.text.bubble.right")
-                                Text("/btw")
-                                if let cnt = session._btw?.count, cnt > 0 {
-                                    Text("\(cnt)")
-                                        .foregroundStyle(palette.accent)
+                            Button(action: onOpenBtw) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "bubble.left.and.text.bubble.right")
+                                    Text("/btw")
+                                    if let cnt = session._btw?.count, cnt > 0 {
+                                        Text("\(cnt)")
+                                            .foregroundStyle(palette.accent)
+                                    }
                                 }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(palette.raised, in: Capsule())
+                                .foregroundStyle(palette.foreground)
+                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
                             }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.foreground)
-                            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
 
                         Button {
                             Task { await sendOrQueue(Self.commitRelatedPrompt) }
@@ -669,6 +674,120 @@ public struct ComposerView: View {
         .onChange(of: store.canPerformMutatingActions) { _, online in
             // Edits made while the PC was unreachable (or a message queued then) go up as soon as it answers.
             if online, hasLocalUnpushedEdits { scheduleDraftSave() }
+        }
+    }
+
+    // MARK: - Claude Code chips
+
+    /// A Claude Code session's chips (the web composer's): model and effort, the permission mode picked directly, and
+    /// auto-approve. OMP's Modes and /btw have no Claude Code counterpart.
+    @ViewBuilder
+    private var claudeChips: some View {
+        let model = session.claudeModelID
+        let effort = ClaudeCode.effort(session.thinkingChoice)
+        let shownEffort = effort ?? ClaudeCode.effort(store.claudeStatus?.prefs?.effort)
+        let mode = session.claudePermissionMode(defaultMode: store.claudeStatus?.prefs?.permissionMode)
+        let bypass = mode == "bypassPermissions"
+
+        Menu {
+            Section("Model") {
+                ForEach(ClaudeCode.models) { m in
+                    Button {
+                        Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: m.id, thinking: nil) } }
+                    } label: {
+                        if m.id == model { Label(m.label, systemImage: "checkmark") } else { Text(m.label) }
+                    }
+                }
+            }
+            Section("Effort") {
+                Button {
+                    Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: model, thinking: "default") } }
+                } label: {
+                    if effort == nil { Label("Default", systemImage: "checkmark") } else { Text("Default") }
+                }
+                ForEach(ClaudeCode.efforts, id: \.self) { level in
+                    Button {
+                        Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: model, thinking: level) } }
+                    } label: {
+                        if effort == level { Label(level, systemImage: "checkmark") } else { Text(level) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "cpu")
+                Text(verbatim: ClaudeCode.modelLabel(model))
+                    .lineLimit(1)
+                if let shownEffort {
+                    Text(verbatim: "· \(shownEffort)")
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(palette.raised, in: Capsule())
+            .foregroundStyle(palette.foreground)
+            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+        }
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Claude model and effort")
+
+        Menu {
+            ForEach(ClaudeCode.permissionModes) { m in
+                Button {
+                    Task { await runClaudeCommand { try await $0.setPermissionMode(sessionId: session.id, mode: m.id) } }
+                } label: {
+                    if m.id == mode { Label(m.label, systemImage: "checkmark") } else { Text(m.label) }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: bypass ? "exclamationmark.shield" : "shield")
+                Text(verbatim: ClaudeCode.permissionLabel(mode))
+                    .lineLimit(1)
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(bypass ? palette.redSoft : palette.raised, in: Capsule())
+            .foregroundStyle(bypass ? palette.red : palette.foreground)
+            .overlay(Capsule().stroke(bypass ? palette.red : palette.border, lineWidth: 1))
+        }
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Permission mode: \(ClaudeCode.permissionLabel(mode))")
+
+        Button {
+            let next = session.autoApprove != true
+            Task { await runClaudeCommand { try await $0.setAutoApprove(sessionId: session.id, enabled: next) } }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.circle")
+                Text("Auto-approve")
+                if session.autoApprove == true {
+                    Text("ON")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.green)
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(palette.raised, in: Capsule())
+            .foregroundStyle(palette.foreground)
+            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel(session.autoApprove == true ? "Auto-approve on" : "Auto-approve off")
+    }
+
+    private func runClaudeCommand(_ op: (CompanionClient) async throws -> SessionSummary) async {
+        guard let client = store.activeClient else { return }
+        do {
+            store.integrateSession(try await op(client))
+        } catch {
+            store.showToast(error.localizedDescription, isError: true)
         }
     }
 

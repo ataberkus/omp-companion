@@ -22,6 +22,11 @@ public struct QuickStartSheet: View {
     @State private var advisorEnabled: Bool = false
     @State private var launchOptions: SessionLaunchOptions?
     @State private var attachments: [PendingImageAttachment] = []
+    @State private var engine: String = "omp"
+    @State private var claudeModel: String = "sonnet"
+    @State private var claudeEffort: String = ""
+    /// The engine last picked here; until there is one, Settings › Claude Code › Default engine decides.
+    @AppStorage("omp.newSessionEngine") private var lastEngine: String = ""
 
     @State private var showFolderPicker = false
     @State private var showLaunchOptions = false
@@ -36,6 +41,8 @@ public struct QuickStartSheet: View {
     public init(store: AppStore) {
         self.store = store
     }
+
+    private var isClaude: Bool { engine == ClaudeCode.engine }
 
     private var currentModelEntry: ModelEntry? {
         store.availableModels.first { $0.selector == selectedModel }
@@ -123,34 +130,71 @@ public struct QuickStartSheet: View {
                 Section("Session & Model") {
                     TextField("Session Title (optional — auto-generated from prompt)", text: $title)
 
-                    Picker("Model", selection: $selectedModel) {
-                        Text("OMP Default").tag("")
-                        ForEach(store.availableModels) { model in
-                            Text("\(model.name) (\(model.provider))").tag(model.selector)
-                        }
+                    // The engine: OMP, or Claude Code (the Claude Code CLI on the PC), as on the web's New session.
+                    Picker("Engine", selection: $engine) {
+                        Text("OMP").tag("omp")
+                        Text("Claude Code").tag(ClaudeCode.engine)
                     }
+                    .pickerStyle(.segmented)
 
-                    Picker("Reasoning Effort", selection: $selectedThinking) {
-                        Text("Auto").tag("")
-                        ForEach(availableThinkingLevels, id: \.self) { level in
-                            Text(level).tag(level)
-                        }
-                    }
-
-                    Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
-                    Toggle("Fast Mode", isOn: $fastMode)
-                    Toggle("Enable Advisor", isOn: $advisorEnabled)
-
-                    Button {
-                        showLaunchOptions = true
-                    } label: {
-                        HStack {
-                            Label("Launch Options", systemImage: "slider.horizontal.3")
-                            Spacer()
-                            let count = launchOptions?.activeCount ?? 0
-                            Text(count > 0 ? "\(count) active" : "Default")
+                    if isClaude {
+                        if store.claudeStatus?.found == false {
+                            Text("The Claude Code CLI was not found on the PC. Install it there, then try again.")
                                 .font(.caption)
-                                .foregroundStyle(count > 0 ? palette.accent : palette.muted)
+                                .foregroundStyle(palette.amber)
+                        }
+
+                        Picker("Model", selection: $claudeModel) {
+                            ForEach(ClaudeCode.models) { m in
+                                Text(m.label).tag(m.id)
+                            }
+                            if !ClaudeCode.models.contains(where: { $0.id == claudeModel }) {
+                                Text(verbatim: ClaudeCode.modelLabel(claudeModel)).tag(claudeModel)
+                            }
+                        }
+
+                        Picker("Effort", selection: $claudeEffort) {
+                            if let def = ClaudeCode.effort(store.claudeStatus?.prefs?.effort) {
+                                Text("Default (\(def))").tag("")
+                            } else {
+                                Text("Default").tag("")
+                            }
+                            ForEach(ClaudeCode.efforts, id: \.self) { level in
+                                Text(level).tag(level)
+                            }
+                        }
+
+                        Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
+                    } else {
+                        Picker("Model", selection: $selectedModel) {
+                            Text("OMP Default").tag("")
+                            ForEach(store.availableModels) { model in
+                                Text("\(model.name) (\(model.provider))").tag(model.selector)
+                            }
+                        }
+
+                        Picker("Reasoning Effort", selection: $selectedThinking) {
+                            Text("Auto").tag("")
+                            ForEach(availableThinkingLevels, id: \.self) { level in
+                                Text(level).tag(level)
+                            }
+                        }
+
+                        Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
+                        Toggle("Fast Mode", isOn: $fastMode)
+                        Toggle("Enable Advisor", isOn: $advisorEnabled)
+
+                        Button {
+                            showLaunchOptions = true
+                        } label: {
+                            HStack {
+                                Label("Launch Options", systemImage: "slider.horizontal.3")
+                                Spacer()
+                                let count = launchOptions?.activeCount ?? 0
+                                Text(count > 0 ? "\(count) active" : "Default")
+                                    .font(.caption)
+                                    .foregroundStyle(count > 0 ? palette.accent : palette.muted)
+                            }
                         }
                     }
                 }
@@ -158,7 +202,7 @@ public struct QuickStartSheet: View {
                 Section {
                     ZStack(alignment: .topLeading) {
                         if prompt.isEmpty {
-                            Text("Describe the task, bug, or feature for OMP…")
+                            (isClaude ? Text("Describe the task, bug, or feature for Claude Code…") : Text("Describe the task, bug, or feature for OMP…"))
                                 .font(.body)
                                 .foregroundStyle(palette.muted.opacity(0.6))
                                 .padding(.top, 8)
@@ -301,6 +345,13 @@ public struct QuickStartSheet: View {
                 } else if let first = store.visibleProjects.first {
                     folderPath = first.path
                 }
+                if lastEngine == "omp" || lastEngine == ClaudeCode.engine { engine = lastEngine }
+            }
+            .task {
+                await store.refreshClaudeStatus()
+                guard let prefs = store.claudeStatus?.prefs else { return }
+                if lastEngine.isEmpty, prefs.defaultEngine == ClaudeCode.engine { engine = ClaudeCode.engine }
+                if let m = prefs.model, !m.isEmpty { claudeModel = m }
             }
             .sheet(isPresented: $showFolderPicker) {
                 HostDirectoryPickerSheet(store: store, initialPath: folderPath) { chosen in
@@ -323,8 +374,8 @@ public struct QuickStartSheet: View {
                     store: store,
                     originalText: prompt,
                     path: folderPath.isEmpty ? nil : folderPath,
-                    model: selectedModel.isEmpty ? nil : selectedModel,
-                    thinking: selectedThinking.isEmpty ? nil : selectedThinking,
+                    model: isClaude || selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: isClaude || selectedThinking.isEmpty ? nil : selectedThinking,
                     images: attachments
                 ) { enhanced in
                     prompt = enhanced
@@ -436,14 +487,16 @@ public struct QuickStartSheet: View {
                 images: attachments.map(\.wireImagePart),
                 preview: previews.isEmpty ? nil : previews,
                 isolate: isolate,
-                model: selectedModel.isEmpty ? nil : selectedModel,
-                thinking: selectedThinking.isEmpty ? nil : selectedThinking,
+                model: isClaude ? claudeModel : (selectedModel.isEmpty ? nil : selectedModel),
+                thinking: isClaude ? (claudeEffort.isEmpty ? nil : claudeEffort) : (selectedThinking.isEmpty ? nil : selectedThinking),
                 autoApprove: autoApprove ? true : nil,
-                fast: fastMode ? true : nil,
-                advisor: advisorEnabled ? true : nil,
+                fast: !isClaude && fastMode ? true : nil,
+                advisor: !isClaude && advisorEnabled ? true : nil,
                 draft: asDraft,
-                launch: launchOptions?.toDictionary()
+                launch: isClaude ? nil : launchOptions?.toDictionary(),
+                engine: isClaude ? ClaudeCode.engine : nil
             )
+            lastEngine = engine
             store.integrateSession(created)
             store.notificationManager.triggerHaptic(.success)
             dismiss()

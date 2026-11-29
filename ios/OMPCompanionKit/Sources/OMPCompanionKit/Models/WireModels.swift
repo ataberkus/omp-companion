@@ -452,6 +452,13 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var workStartedAt: String?
     public var workFinishedAt: String?
     public var hidden: Bool?
+    /// "claude" for a Claude Code session (the companion's second engine); nil or "omp" for OMP.
+    public var engine: String?
+    public var claudeModel: String?
+    public var claudePermission: String?
+    public var claudeSessionId: String?
+    /// The permission mode the running claude reports (Shift+Tab on the web, the composer's menu here).
+    public var _claudeMode: String?
 
     public var fast: FastModeState?
     public var autoCompaction: Bool?
@@ -570,7 +577,12 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         rateLimitResume: AutoResumeWindow? = nil,
         connectionResume: ConnectionResumeWindow? = nil,
         _compacting: Bool? = nil,
-        _btw: [BtwRecord]? = nil
+        _btw: [BtwRecord]? = nil,
+        engine: String? = nil,
+        claudeModel: String? = nil,
+        claudePermission: String? = nil,
+        claudeSessionId: String? = nil,
+        _claudeMode: String? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -646,6 +658,11 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self.connectionResume = connectionResume
         self._compacting = _compacting
         self._btw = _btw
+        self.engine = engine
+        self.claudeModel = claudeModel
+        self.claudePermission = claudePermission
+        self.claudeSessionId = claudeSessionId
+        self._claudeMode = _claudeMode
     }
 
     // Lenient: only `id` is required. An unexpected value in any other field reads as its default instead of failing
@@ -686,6 +703,11 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         workStartedAt = c.lenient(String.self, forKey: .workStartedAt)
         workFinishedAt = c.lenient(String.self, forKey: .workFinishedAt)
         hidden = c.lenientFlag(forKey: .hidden)
+        engine = c.lenient(String.self, forKey: .engine)
+        claudeModel = c.lenient(String.self, forKey: .claudeModel)
+        claudePermission = c.lenient(String.self, forKey: .claudePermission)
+        claudeSessionId = c.lenient(String.self, forKey: .claudeSessionId)
+        _claudeMode = c.lenient(String.self, forKey: ._claudeMode)
         fast = c.lenient(FastModeState.self, forKey: .fast)
         autoCompaction = c.lenientFlag(forKey: .autoCompaction)
         modes = c.lenient(SessionModes.self, forKey: .modes)
@@ -770,6 +792,30 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
 
     public var panelKey: String { "s:\(id)" }
     public var draftKey: String { "session:\(id)" }
+
+    public var isClaude: Bool { engine == ClaudeCode.engine }
+
+    /// A Claude Code session's model: opus, sonnet, haiku or a full model id.
+    public var claudeModelID: String {
+        if let claudeModel, !claudeModel.isEmpty { return claudeModel }
+        if let model, !model.isEmpty { return model }
+        return "sonnet"
+    }
+
+    /// A Claude Code session's permission mode (the web's claudeMode): what claude reports, else the one picked, else
+    /// the session's tool approvals, else the companion's default (Settings › Claude Code), else Ask before edits.
+    public func claudePermissionMode(defaultMode: String? = nil) -> String {
+        if let m = _claudeMode, !m.isEmpty { return m }
+        if let m = claudePermission, !m.isEmpty { return m }
+        switch launch?.approvalMode {
+        case "always-ask"?: return "default"
+        case "write"?: return "acceptEdits"
+        case "yolo"?: return "bypassPermissions"
+        default: break
+        }
+        if let m = defaultMode, !m.isEmpty { return m }
+        return "default"
+    }
 }
 
 public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
@@ -1625,9 +1671,11 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var parentTitle: String?
     public var managedId: String?
     public var size: Int?
+    /// "claude" for a Claude Code transcript (~/.claude/projects); nil for OMP's own.
+    public var engine: String?
 
     enum CodingKeys: String, CodingKey {
-        case file, title, named, cwd, sessionUUID = "id", preview, model, thinking, updatedAt, createdAt, parent, parentTitle, managedId, size
+        case file, title, named, cwd, sessionUUID = "id", preview, model, thinking, updatedAt, createdAt, parent, parentTitle, managedId, size, engine
     }
 
     public init(from decoder: Decoder) throws {
@@ -1646,9 +1694,11 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
         parentTitle = c.lenient(String.self, forKey: .parentTitle)
         managedId = c.lenient(String.self, forKey: .managedId)
         size = c.lenient(Int.self, forKey: .size)
+        engine = c.lenient(String.self, forKey: .engine)
     }
 
     public var panelKey: String { "f:\(file)" }
+    public var isClaude: Bool { engine == ClaudeCode.engine }
 }
 
 public struct NativeSessionPreview: Codable, Hashable, Sendable {
