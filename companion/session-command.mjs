@@ -118,13 +118,15 @@ export function createSessionCommand(ctx){
    }
    if(body.type==='set_model'){
     const raw=typeof body.model==='string'?body.model.trim().replace(/^anthropic\//,''):'';
+    // thinking 'default' clears the session's own level: Settings › Claude Code › Default effort, else Claude's default.
     const thinking=typeof body.thinking==='string'&&body.thinking?body.thinking:'';
     if(raw&&!CLAUDE_MODEL_RE.test(raw))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');
-    if(thinking&&!THINKING.includes(thinking))throw error('Invalid thinking level.');
+    if(thinking&&thinking!=='default'&&!THINKING.includes(thinking))throw error('Invalid thinking level.');
     const runner=runners.get(s.id),live=runner?.alive&&!runner.stopping;
     // Applies from the next turn: Claude switches between turns, a running one keeps its model.
     if(raw){s.claudeModel=raw;s.model=raw;s.provider='anthropic';if(live)await runner.setModel('anthropic',raw).catch(e=>notice(s,'warning',e.message));}
-    if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;if(live)await runner.setThinking(thinking);}
+    if(thinking==='default'){delete s.thinkingChoice;delete s.thinking;if(live)await runner.setThinking();}
+    else if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;if(live)await runner.setThinking(thinking);}
     await persist(s);return s;
    }
    if(body.type==='compact'){if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for Claude Code to finish first.');const instructions=typeof body.instructions==='string'?body.instructions.trim().slice(0,5000):'';return command(s,{type:'prompt',message:'/compact'+(instructions?' '+instructions:'')});}

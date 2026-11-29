@@ -18,6 +18,7 @@ import { splitPdfRefs } from './pdfs.mjs';
 export const CLAUDE_TOOLS={Read:'read',Edit:'edit',MultiEdit:'edit',NotebookEdit:'edit',Write:'write',Bash:'bash',BashOutput:'bash',KillShell:'bash',KillBash:'bash',Grep:'grep',Glob:'glob',LS:'find',WebFetch:'web_fetch',WebSearch:'web_search',Task:'task',Agent:'task',TodoWrite:'todo',AskUserQuestion:'ask'};
 // Claude's --effort for OMP's thinking choice.
 const EFFORT={minimal:'low',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'};
+export const CLAUDE_EFFORTS=Object.keys(EFFORT);
 const MAX_LINE=16*1024*1024;
 const str=v=>typeof v==='string'?v:'';
 const NOT_FOUND='Claude Code CLI not found. Install it, then press Re-check in Settings › Claude Code.';
@@ -120,7 +121,8 @@ class ClaudeSession {
   const s=this.#s,launch=s.launch||{};
   const tools=[...new Set([...(launch.tools||[]),...this.#extraTools])];
   const mode=claudePermissionMode(launch,this.#first,s.claudePermission);
-  const effort=EFFORT[s.thinkingChoice];
+  // The session's own level, else Settings › Claude Code › Default effort, else Claude Code's own default (no --effort).
+  const effort=EFFORT[s.thinkingChoice]||EFFORT[this.#prefs?.()?.effort];
   return ['-p','--input-format=stream-json','--output-format=stream-json','--verbose','--include-partial-messages',
    '--model='+this.model,...(this.sessionId?['--resume='+this.sessionId]:[]),
    ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined},this.#first,mode),
@@ -426,7 +428,7 @@ class ClaudeSession {
  async setTodos(phases){this.#todos=phases;return {todoPhases:phases};}
  // --effort is read at startup: the next turn restarts claude with the new level.
  async setThinking(){this.#needsRestart=true;}
- // Settings › Claude Code changed code mode or the listing: both are read at startup, so the next turn restarts claude.
+ // Settings › Claude Code changed code mode, the listing or the default effort: both are read at startup, so the next turn restarts claude.
  prefsChanged(){this.#needsRestart=true;}
  async cycleThinking(){return {};}
  async cycleModel(){return {};}

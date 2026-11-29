@@ -10,6 +10,7 @@ import { now, error, exists, resolveDir, clip, syncFile } from '../util.mjs';
 import { claudeStatus, recheck, findClaude } from '../claude-cli.mjs';
 import { CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES } from '../launch.mjs';
 import { cleanTitle } from '../transcript.mjs';
+import { CLAUDE_EFFORTS } from '../claude-runner.mjs';
 import { chatImages } from '../images.mjs';
 import { chatPdfs } from '../pdfs.mjs';
 // `claude mcp list` lines: "<name>: <command or URL> - <status>".
@@ -79,9 +80,10 @@ export function claudeRoutes(ctx){
     if(body.defaultEngine!==undefined){if(!['omp','claude'].includes(body.defaultEngine))throw error('Default engine must be omp or claude.');p.defaultEngine=body.defaultEngine;}
     if(body.model!==undefined){const m=String(body.model||'').trim().replace(/^anthropic\//,'');if(!CLAUDE_MODEL_RE.test(m))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');p.model=m;}
     if(body.permissionMode!==undefined){if(body.permissionMode!==''&&!CLAUDE_PERMISSION_MODES.includes(body.permissionMode))throw error('Unknown permission mode.');p.permissionMode=body.permissionMode;}
+    if(body.effort!==undefined){if(body.effort!==''&&!CLAUDE_EFFORTS.includes(body.effort))throw error('Effort must be low, medium, high, xhigh or max.');p.effort=body.effort;}
     if(body.codeMode!==undefined){if(typeof body.codeMode!=='boolean')throw error('Code mode must be on or off.');p.codeMode=body.codeMode;}
     if(body.listing!==undefined){if(!['cli','claude-desktop','sdk-cli'].includes(body.listing))throw error('Unknown session listing.');p.listing=body.listing;}
-    const relaunch=p.codeMode!==prefs().codeMode||p.listing!==prefs().listing;
+    const relaunch=p.codeMode!==prefs().codeMode||p.listing!==prefs().listing||p.effort!==prefs().effort;
     store.claude=p;await persist([]);
     if(relaunch)for(const r of ctx.runners?.values?.()||[])r.prefsChanged?.();
     json(p);return;},
@@ -115,16 +117,19 @@ export function claudeRoutes(ctx){
    'POST /api/claude-sessions/resume':async({body,json})=>{
     const file=ctx.claudeFileParam(body.file);const row=await ctx.claudePreview(file);
     const message=typeof body.message==='string'?body.message.trim().slice(0,200000):'';const images=chatImages(body);chatPdfs(body);
+    // The effort picked on the history row (Claude's --effort); none leaves the session on the default.
+    const thinking=typeof body.thinking==='string'&&body.thinking?body.thinking:'';if(thinking&&!CLAUDE_EFFORTS.includes(thinking))throw error('Effort must be low, medium, high, xhigh or max.');
     const submitted=!!message||images.length>0||!!body.pdfs?.length;
     const send=s=>lock(s.id,()=>command(s,{type:s.status==='running'?'follow_up':'prompt',message,images,pdfs:body.pdfs,preview:body.preview},images));
     const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id);
-    if(existing){existing.hidden=false;json(submitted?await send(existing):(await persist(existing),existing));return;}
+    if(existing){existing.hidden=false;if(thinking&&thinking!==existing.thinkingChoice){existing.thinkingChoice=thinking;existing.thinking=thinking;await ctx.runners?.get(existing.id)?.setThinking?.(thinking);}json(submitted?await send(existing):(await persist(existing),existing));return;}
     if(!row.cwd||!await exists(row.cwd))throw error('The session’s folder no longer exists: '+(row.cwd||'unknown'));
     const p=await ensureProject(await resolveDir(row.cwd));
     const messages=[...row.messages,{id:'claude-resumed-'+Date.now(),role:'system',text:'Resumed from Claude Code history. Avoid prompting it here while the same session is open in a terminal.',at:now()}];
     const s=await createSession(p,{title:(row.named?row.title:cleanTitle(row.title)).slice(0,120)||'Claude Code session',messages});
     const d=prefs(),model=typeof body.model==='string'&&CLAUDE_MODEL_RE.test(body.model.replace(/^anthropic\//,''))?body.model.replace(/^anthropic\//,''):row.model&&CLAUDE_MODEL_RE.test(row.model)?row.model:d.model||'sonnet';
     Object.assign(s,{engine:'claude',claudeSessionId:row.id,claudeModel:model,model,provider:'anthropic'});
+    if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
     if(d.permissionMode)s.claudePermission=d.permissionMode;
     await persist(s);
     json(submitted?await send(s):s,201);return;},

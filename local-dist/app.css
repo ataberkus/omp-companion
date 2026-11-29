@@ -1533,3 +1533,4 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .claude-raw summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
 .claude-raw textarea{width:100%;box-sizing:border-box;min-height:220px;padding:10px 12px;font-family:var(--mono);font-size:12px;line-height:1.5;resize:vertical}
 .claude-raw-bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.claude-effort{margin-top:12px}

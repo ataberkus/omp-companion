@@ -78,7 +78,7 @@ export function sessionRoutes(ctx){
     const p=store.projects.find(p=>p.id===body.projectId);if(!p)throw error('Project not found.');const title=text(body.title,'Session title',120);const prompt=text(body.prompt,'Initial prompt',200000);
     const engine=engineParam(body);
     // Created without its prompt, which is sent once the session is a Claude Code one (createSession would start OMP for it).
-    if(engine==='claude'){const model=claudeModelParam(body);const s=await createSession(p,{title,isolate:body.isolate!==false});useClaude(s,model);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
+    if(engine==='claude'){const model=claudeModelParam(body),{thinking}=modelChoice({thinking:body.thinking});const s=await createSession(p,{title,isolate:body.isolate!==false});useClaude(s,model,thinking);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
     json(await createSession(p,{title,prompt,isolate:body.isolate!==false,model:body.model,provider:body.provider}),201);return;
    },
    // Composer drafts (debounced from every device), with their images (see drafts.mjs).
