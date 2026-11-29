@@ -44,7 +44,7 @@ const btwTurnView=t=>({question:String(t?.question||'').slice(0,20000),answer:St
 export const btwView=r=>({id:String(r.id),...btwTurnView(r),followUps:(Array.isArray(r.followUps)?r.followUps:[]).slice(-50).map(btwTurnView)});
 // Keep only what the dashboard shows from OMP's subagent registry entries.
 export const subagentView=e=>{const p=e?.progress||{};const pick=o=>Object.fromEntries(Object.entries(o||{}).filter(([,v])=>['string','number','boolean'].includes(typeof v)).map(([k,v])=>[k,typeof v==='string'?v.slice(0,300):v]));
- return {id:String(e?.id||p.id||''),agent:String(e?.agent||''),description:String(e?.description||p.description||'').slice(0,300),status:String(e?.status||p.status||''),sessionFile:e?.sessionFile||'',...(e?.remote===true?{remote:true}:{}),parentToolCallId:e?.parentToolCallId||'',lastUpdate:e?.lastUpdate||Date.now(),progress:pick(p)};};
+ return {id:String(e?.id||p.id||''),agent:String(e?.agent||''),description:String(e?.description||p.description||'').slice(0,300),status:String(e?.status||p.status||''),sessionFile:e?.sessionFile||'',...(e?.remote===true?{remote:true}:{}),...(e?.steerable===false?{steerable:false}:{}),parentToolCallId:e?.parentToolCallId||'',lastUpdate:e?.lastUpdate||Date.now(),progress:pick(p)};};
 export const goalView=g=>g?{objective:String(g.objective||'').slice(0,500),status:String(g.status||''),tokensUsed:g.tokensUsed,tokenBudget:g.tokenBudget}:undefined;
 // /loop's state (loop-host.mjs): running (repeating its prompt), waiting (for the next prompt) or paused (by Stop).
 export const loopView=v=>v&&['running','waiting','paused'].includes(v.state)?{state:v.state,description:String(v.description||'').slice(0,300),...(typeof v.prompt==='string'?{prompt:v.prompt.slice(0,2000)}:{})}:undefined;

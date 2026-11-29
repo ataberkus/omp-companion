@@ -788,6 +788,13 @@ public struct CompanionClient: Sendable {
         return r.cancelled
     }
 
+    /// Stops a subagent and says what stopped: "subagent", or "turn" when Claude Code would not stop just the subagent.
+    public func stopSubagent(sessionId: String, subagentId: String) async throws -> (cancelled: Bool, scope: String?) {
+        struct Resp: Decodable { let cancelled: Bool; let scope: String? }
+        let r: Resp = try await sessionCommand(sessionId: sessionId, payload: ["type": "subagent_cancel", "id": subagentId])
+        return (r.cancelled, r.scope)
+    }
+
     public func steerSubagent(sessionId: String, subagentId: String, message: String) async throws -> Bool {
         struct Resp: Decodable { let steered: Bool }
         let r: Resp = try await sessionCommand(sessionId: sessionId, payload: ["type": "subagent_steer", "id": subagentId, "message": message])
@@ -893,6 +900,11 @@ public struct CompanionClient: Sendable {
 
     public func fetchBackground(file: String, etag: String? = nil) async throws -> PollResult<BackgroundViewResponse> {
         try await getTagged("/api/background", query: [URLQueryItem(name: "file", value: file)], etag: etag)
+    }
+
+    /// A Claude Code session's subagents (it has no OMP session file to scan).
+    public func fetchClaudeBackground(sessionId: String, etag: String? = nil) async throws -> PollResult<BackgroundViewResponse> {
+        try await getTagged("/api/background", query: [URLQueryItem(name: "session", value: sessionId)], etag: etag)
     }
 
     public func fetchSubagentTranscript(file: String, etag: String? = nil) async throws -> PollResult<SubagentTranscriptResponse> {

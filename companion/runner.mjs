@@ -18,7 +18,7 @@ export function createRunner(ctx){
  const {omp,append,place,notice,commands,locks,dataDir,activity,persist,scheduleSave,runners,launches,subagentThoughts,stashImages,attention,slashList,rateLimitHint,connectionHint,scheduleResume,cancelResume,dropSteers}=ctx;
  // Defined by modules created after this one: called through ctx once they exist.
  // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
- const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude});
+ const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude,history:{claudeFileFor:id=>ctx.claudeFileFor?.(id),claudeProjectsDir:()=>ctx.claudeProjectsDir?.()}});
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);

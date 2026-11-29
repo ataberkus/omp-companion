@@ -1838,6 +1838,8 @@ public struct SubagentInfo: Codable, Identifiable, Hashable, Sendable {
     public var thinkingLevel: String?
     public var cost: Double?
     public var result: String?
+    /// false for a Claude Code subagent: its headless mode cannot send a running subagent a message.
+    public var steerable: Bool?
 
     public init(
         id: String,
@@ -1854,7 +1856,8 @@ public struct SubagentInfo: Codable, Identifiable, Hashable, Sendable {
         model: String? = nil,
         thinkingLevel: String? = nil,
         cost: Double? = nil,
-        result: String? = nil
+        result: String? = nil,
+        steerable: Bool? = nil
     ) {
         self.id = id
         self.agent = agent
@@ -1871,6 +1874,7 @@ public struct SubagentInfo: Codable, Identifiable, Hashable, Sendable {
         self.thinkingLevel = thinkingLevel
         self.cost = cost
         self.result = result
+        self.steerable = steerable
     }
 
     public init(from decoder: Decoder) throws {
@@ -1890,7 +1894,16 @@ public struct SubagentInfo: Codable, Identifiable, Hashable, Sendable {
         thinkingLevel = c.lenient(String.self, forKey: .thinkingLevel)
         cost = c.lenient(Double.self, forKey: .cost)
         result = c.lenient(String.self, forKey: .result)
+        steerable = c.lenientFlag(forKey: .steerable)
     }
+
+    /// A value from the live progress record (Claude Code puts model, level, cost and timing there).
+    func progressString(_ key: String) -> String? {
+        guard let v = progress?[key]?.stringValue, !v.isEmpty else { return nil }
+        return v
+    }
+
+    func progressNumber(_ key: String) -> Double? { progress?[key]?.doubleValue }
 
     public var isActive: Bool {
         let lower = status.lowercased()
@@ -2034,6 +2047,10 @@ public struct BackgroundJob: Identifiable, Hashable, Sendable {
     public var liveAgent: SubagentInfo?
 
     public var isRunning: Bool { status == "running" }
+    /// Claude Code subagents cannot be steered or messaged (send_task_message is unsupported); they can only be stopped.
+    public var isSteerable: Bool { liveAgent?.steerable != false }
+    /// The cost is the companion's estimate (Claude Code reports no per-subagent cost).
+    public var isCostEstimated: Bool { liveAgent?.progress?["costEstimated"]?.boolValue == true }
 }
 
 public struct BackgroundViewResponse: Codable, Hashable, Sendable {
@@ -2116,6 +2133,8 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                 mappedStatus = "running"
             } else if low.contains("fail") || low.contains("error") || low.contains("abort") {
                 mappedStatus = "error"
+            } else if low.contains("stop") || low.contains("cancel") || low.contains("kill") {
+                mappedStatus = "cancelled"
             } else if !a.status.isEmpty {
                 mappedStatus = "done"
             } else {
@@ -2126,8 +2145,8 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                 if mappedStatus == "running" && isLive { result[idx].status = "running" }
                 result[idx].liveAgent = a
                 if result[idx].transcript == nil, let sf = a.sessionFile, !sf.isEmpty { result[idx].transcript = sf }
-                if result[idx].model == nil, let m = a.model, !m.isEmpty { result[idx].model = m }
-                if result[idx].thinking == nil, let th = a.thinkingLevel, !th.isEmpty { result[idx].thinking = th }
+                if result[idx].model == nil, let m = a.model ?? a.progressString("model"), !m.isEmpty { result[idx].model = m }
+                if result[idx].thinking == nil, let th = a.thinkingLevel ?? a.progressString("effort"), !th.isEmpty { result[idx].thinking = th }
             } else {
                 result.append(BackgroundJob(
                     id: a.id,
@@ -2137,16 +2156,17 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                     task: nil,
                     intent: nil,
                     command: nil,
-                    status: isLive ? mappedStatus : "stale",
+                    // Claude Code's registry keeps finished subagents with their final status after the process is gone.
+                    status: isLive || (a.steerable == false && !a.status.isEmpty && mappedStatus != "running") ? mappedStatus : "stale",
                     transcript: a.sessionFile?.isEmpty == false ? a.sessionFile : nil,
                     logFile: nil,
-                    model: a.model?.isEmpty == false ? a.model : nil,
-                    thinking: a.thinkingLevel?.isEmpty == false ? a.thinkingLevel : nil,
-                    cost: a.cost,
-                    durationMs: nil,
+                    model: (a.model?.isEmpty == false ? a.model : nil) ?? a.progressString("model"),
+                    thinking: (a.thinkingLevel?.isEmpty == false ? a.thinkingLevel : nil) ?? a.progressString("effort"),
+                    cost: (a.cost ?? 0) > 0 ? a.cost : a.progressNumber("cost"),
+                    durationMs: mappedStatus == "running" ? nil : a.progressNumber("durationMs").map { Int($0) },
                     output: nil,
-                    summary: a.result,
-                    startedAt: a.startedAt,
+                    summary: (a.result?.isEmpty == false ? a.result : nil) ?? a.progressString("summary"),
+                    startedAt: a.startedAt ?? a.progressString("startedAt"),
                     finishedAt: nil,
                     liveAgent: a
                 ))
@@ -2198,6 +2218,9 @@ public struct SubagentTranscriptResponse: Codable, Hashable, Sendable {
     public var active: Bool?
     public var updatedAt: String?
     public var messages: [TranscriptMessage]
+    /// "claude" for a Claude Code subagent; steerable is false there (it can be stopped, not messaged).
+    public var engine: String?
+    public var steerable: Bool?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2210,6 +2233,8 @@ public struct SubagentTranscriptResponse: Codable, Hashable, Sendable {
         active = c.lenientFlag(forKey: .active)
         updatedAt = c.lenient(String.self, forKey: .updatedAt)
         messages = c.lossyArray(TranscriptMessage.self, forKey: .messages) ?? []
+        engine = c.lenient(String.self, forKey: .engine)
+        steerable = c.lenientFlag(forKey: .steerable)
     }
 }
 

@@ -12,9 +12,10 @@ import { THINKING, toolSummary, shellRecord, readSessionHead, treeView, userProm
 import { worktreeChanges, gitLog, gitCommit } from './git.mjs';
 import { launchOptions, agySessionArgs, CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES, claudePermissionMode } from './launch.mjs';
 // Session commands a Claude Code session refuses (OMP-only features), and OMP slash commands it does not send as text.
-const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','todos'];
+const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history'];
 const OMP_ONLY_SLASH=['goal','plan','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking'];
 import { addAntigravityCliUsage } from './antigravity-usage.mjs';
+import { claudeTodoReminder } from './claude-runner.mjs';
 export function createSessionCommand(ctx){
  const {start,append,notice,store,refresh,dataDir,execOmp,activity,persist,scheduleSave,runners,accountsChanged,autoApprove,cancelResume,dropSteers,reload,advisorStatus,titleSession,retriesStopped}=ctx;
  // Defined by modules created after this one: called through ctx once they exist.
@@ -181,8 +182,9 @@ export function createSessionCommand(ctx){
   if(body.type==='subagent_cancel'||body.type==='subagent_steer'){
    const id=text(body.id,'Subagent ID',200),runner=runners.get(s.id);
    if(!s.subagentList?.some(a=>a.id===id))throw error('This subagent is not part of this session.',404);
-   if(!runner?.alive)throw error('OMP is no longer running.',409);
-   if(body.type==='subagent_cancel'){const r=await runner.cancelSubagent(id);await refresh(s,runner);return {cancelled:r?.cancelled===true};}
+   if(!runner?.alive)throw error(s.engine==='claude'?'Claude Code is no longer running.':'OMP is no longer running.',409);
+   // Claude Code: scope 'turn' when it could not stop the subagent alone and its whole turn was stopped (claude-runner.mjs).
+   if(body.type==='subagent_cancel'){const r=await runner.cancelSubagent(id);await refresh(s,runner);return {cancelled:r?.cancelled===true,...(r?.scope?{scope:r.scope}:{})};}
    const message=text(body.message,'Message',20000);
    try{await runner.steerSubagent(id,message);}catch(e){throw error(e.message,409);}
    return {steered:true};
@@ -355,6 +357,8 @@ export function createSessionCommand(ctx){
    if(typeof r.level==='string')s.thinkingChoice=r.level;
    await refresh(s,runner);await persist(s);return s;
   }
+  // Claude Code with no process running: kept on the session, where the next runner picks the list and its reminder up.
+  if(body.type==='todos'&&s.engine==='claude'&&!runners.get(s.id)?.alive){const phases=todoPhases(body.phases);s.todos=phases;s.claudeTodosAt=Date.now();s.claudeTodoReminder=claudeTodoReminder(phases);await persist(s);return s;}
   if(body.type==='todos'){const phases=todoPhases(body.phases);const runner=await start(s);const r=await runner.setTodos(phases);s.todos=Array.isArray(r?.todoPhases)?r.todoPhases:phases;await persist(s);return s;}
   if(body.type==='launch'){
    busy();const launch=await launchOptions(body.launch,{engine:s.engine});

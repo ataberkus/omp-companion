@@ -10,10 +10,12 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { claudeSessionArgs, claudePermissionMode, maxTimeMs, CLAUDE_PERMISSION_MODES } from './launch.mjs';
 import { splitPdfRefs } from './pdfs.mjs';
 import { samePath } from './util.mjs';
+import { claudeMessages, claudeSubagentMessages, claudeSubagentsOnDisk, claudeSubagentFile, claudeLastTodos } from './claude-history.mjs';
 
 // Claude's tool names as the dashboard's tool cards know them (toolLine/keyArg in local-dist/app.js).
 export const CLAUDE_TOOLS={Read:'read',Edit:'edit',MultiEdit:'edit',NotebookEdit:'edit',Write:'write',Bash:'bash',BashOutput:'bash',KillShell:'bash',KillBash:'bash',Grep:'grep',Glob:'glob',LS:'find',WebFetch:'web_fetch',WebSearch:'web_search',Task:'task',Agent:'task',TodoWrite:'todo',AskUserQuestion:'ask'};
@@ -96,6 +98,43 @@ export function claudeTodos(todos){
  const status={pending:'pending',in_progress:'in_progress',completed:'completed'};
  return [{name:'Todos',tasks:todos.slice(0,200).map(t=>({content:str(t?.content).slice(0,2000)||'(task)',status:status[t?.status]||'pending'}))}];
 }
+// A todo list edited in the panel, told to Claude with its next message (setTodos) as the TUI tells OMP's agent
+// (todo-host.mjs reminder), in TodoWrite's own form: one list of {content, status}.
+const TODO_STATUS={pending:'pending',in_progress:'in_progress',completed:'completed',blocked:'pending',abandoned:'completed'};
+export function claudeTodoReminder(phases){
+ const todos=(Array.isArray(phases)?phases:[]).flatMap(p=>Array.isArray(p?.tasks)?p.tasks:[]).filter(t=>str(t?.content).trim())
+  .map(t=>({content:str(t.content).slice(0,2000)+(t.status==='abandoned'?' (abandoned)':''),status:TODO_STATUS[t.status]||'pending'}));
+ return ['<system-reminder>','The user manually modified the todo list (edited in the panel).','Current todo list (TodoWrite format; keep it as your todo list from now on):','',todos.length?JSON.stringify(todos,null,1):'(empty)','</system-reminder>'].join('\n');
+}
+// Claude's per-token list price is not in its stream, but each result's modelUsage gives a model's cost with its token
+// counts. Anthropic prices every token kind as a fixed multiple of the input price (output 5×, cache reads 0.1×, 5-minute
+// cache writes 1.25×, 1-hour ones 2×; web searches $0.01 each), so one result is enough to learn a model's input price.
+// A subagent's cost is that price times its own tokens: an estimate, never added to the turn's cost (claude_result).
+const UNIT_PRICE=new Map();
+const weighted=u=>(u.input||0)+5*(u.output||0)+0.1*(u.cacheRead||0)+1.25*(u.cacheWrite5m||0)+2*(u.cacheWrite1h||0);
+function learnPrices(modelUsage){
+ for(const [model,u] of Object.entries(modelUsage&&typeof modelUsage==='object'?modelUsage:{})){
+  const cost=(Number(u?.costUSD)||0)-0.01*(Number(u?.webSearchRequests)||0);
+  const w5=Number(u?.cacheCreationEphemeral5mInputTokens),w1=Number(u?.cacheCreationEphemeral1hInputTokens);
+  const w=weighted({input:Number(u?.inputTokens)||0,output:Number(u?.outputTokens)||0,cacheRead:Number(u?.cacheReadInputTokens)||0,
+   cacheWrite5m:Number.isFinite(w5)||Number.isFinite(w1)?w5||0:Number(u?.cacheCreationInputTokens)||0,cacheWrite1h:w1||0});
+  if(cost>0&&w>1000)UNIT_PRICE.set(model,cost/w);
+ }
+}
+// A message's usage block (Claude's API shape) in the counts weighted() reads.
+function usageOf(u){
+ if(!u||typeof u!=='object')return null;
+ const c=u.cache_creation||{},w5=Number(c.ephemeral_5m_input_tokens),w1=Number(c.ephemeral_1h_input_tokens);
+ return {input:Number(u.input_tokens)||0,output:Number(u.output_tokens)||0,cacheRead:Number(u.cache_read_input_tokens)||0,
+  cacheWrite5m:Number.isFinite(w5)||Number.isFinite(w1)?w5||0:Number(u.cache_creation_input_tokens)||0,cacheWrite1h:w1||0};
+}
+// Claude Code's headless mode has no way to message a subagent: it answers send_task_message with "Unsupported control
+// request subtype" (checked against Claude Code 2.1.332). Stop works (stop_task).
+export const CLAUDE_STEER_UNSUPPORTED='Claude Code cannot send a message to a subagent: its headless mode has no way to reach one (send_task_message is unsupported). Stop the subagent, or tell the main conversation what to change.';
+const SUB_MAX=50,SUB_RECORDS=3000;
+const SUB_RUNNING=/run|start/;
+// A task event's final status as the panel's: completed, failed or stopped.
+const subFinal=v=>/kill|stop|cancel|abort|interrupt/i.test(v)?'stopped':/fail|error/i.test(v)?'failed':'completed';
 // A failed turn or process in words the user can act on.
 export function claudeError(text){
  const t=String(text||'').trim();
@@ -124,10 +163,21 @@ class ClaudeSession {
  #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;
  #respawning=false;#needsRestart=false;#extraTools=[];#dropExtra=false;#quietLocal=0;#contextTokens;#contextWindow;#todos;#rate;
  #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();
- #prefs;
- constructor({cwd,s,first,onEvent,onExit,prefs}){
-  this.#prefs=prefs;this.#s=s;this.#cwd=cwd;this.#first=!!first;this.#onEvent=onEvent;this.#onExit=onExit;
+ #prefs;#history;
+ // Subagents (the Agent/Task tool), by the id of the tool call that started each: what subagents() lists and the Activity
+ // panel shows. #subByAgent: Claude's own agent id (task_id) to that tool call id.
+ #subs=new Map();#subByAgent=new Map();#projDir;
+ // A panel todo edit Claude has not been told about yet: it goes before the next message (#userMessage). #todosSeen: a
+ // TodoWrite or panel edit came in since this runner started, so the list restored from the transcript is older.
+ #todoReminder;#todosSeen=false;
+ constructor({cwd,s,first,onEvent,onExit,prefs,history}){
+  this.#prefs=prefs;this.#history=history||{};this.#s=s;this.#cwd=cwd;this.#first=!!first;this.#onEvent=onEvent;this.#onExit=onExit;
   this.model=s.claudeModel||'sonnet';this.sessionId=s.claudeSessionId||undefined;
+  // What the panel showed last, until the transcript says otherwise (#restore): refresh() writes state().todoPhases over
+  // s.todos, which an empty list would wipe.
+  if(Array.isArray(s.todos)&&s.todos.length)this.#todos=s.todos;
+  if(typeof s.claudeTodoReminder==='string'&&s.claudeTodoReminder)this.#todoReminder=s.claudeTodoReminder;
+  if(this.sessionId)void this.#restore().catch(()=>{});
   this.ready=this.#spawn();
   this.ready.catch(()=>{});
   queueMicrotask(()=>this.#emit({type:'available_commands_update',commands:CLAUDE_COMMANDS.map(c=>({...c,source:'claude'}))}));
@@ -135,12 +185,161 @@ class ClaudeSession {
  // The claude process this session runs now, if any: claude-live.mjs tells it from one open in a terminal.
  get pid(){return this.#proc?.pid;}
  #emit(f){try{this.#onEvent(f);}catch(e){console.error('Claude Code frame failed:',e);}}
+ // The session's own level, else Settings › Claude Code › Default effort, else Claude Code's own default (none).
+ #effort(){return EFFORT[this.#s.thinkingChoice]||EFFORT[this.#prefs?.()?.effort]||'';}
+ // A resumed session (after a companion restart, Resume, --resume): its todo list from the last TodoWrite in its
+ // transcript, unless the panel edited the list since (s.claudeTodosAt); and the subagents its folder has transcripts of.
+ async #restore(){
+  const id=this.sessionId,file=await this.#mainFile();
+  if(!file||this.sessionId!==id)return;
+  if(!this.#todosSeen){
+   const last=await claudeLastTodos(file).catch(()=>null),edited=Number(this.#s.claudeTodosAt)||0;
+   if(last&&!this.#todosSeen&&this.sessionId===id&&!(edited&&Date.parse(last.at)<edited)){const t=claudeTodos(last.todos);if(t)this.#todos=t;}
+  }
+  const disk=await claudeSubagentsOnDisk(file,SUB_MAX).catch(()=>[]);
+  if(this.sessionId!==id)return;
+  for(const d of disk){
+   if(this.#subs.has(d.id))continue;
+   const r=this.#subRec(d.id);
+   Object.assign(r,{agentId:d.agentId,agent:d.agent,description:d.description,model:d.model,sessionFile:d.file,status:d.stopped?'stopped':'completed',startedAt:Date.parse(d.startedAt)||Date.now(),endedAt:Date.parse(d.updatedAt)||Date.now(),restored:true});
+   this.#subByAgent.set(d.agentId,d.id);
+  }
+ }
+ // This session's transcript file (<project>/<session id>.jsonl), once Claude has written it.
+ async #mainFile(){
+  const id=this.sessionId;if(!id)return undefined;
+  if(this.#projDir){const f=path.join(this.#projDir,id+'.jsonl');try{await fs.access(f);return f;}catch{}}
+  let f;try{f=await this.#history.claudeFileFor?.(id);}catch{}
+  if(f&&this.sessionId===id){this.#projDir=path.dirname(f);return f;}
+  // Not found yet (a fresh session's file appears with its first message): Claude's folder for this cwd.
+  const root=this.#history.claudeProjectsDir?.();
+  if(root&&this.#cwd){this.#projDir=path.join(root,String(this.#cwd).replace(/[^a-zA-Z0-9]/g,'-'));return path.join(this.#projDir,id+'.jsonl');}
+  return undefined;
+ }
+ // ---- subagents ----
+ #subRec(id){
+  let r=this.#subs.get(id);
+  if(r)return r;
+  r={id,agentId:'',agent:'task',description:'',prompt:'',status:'started',startedAt:Date.now(),endedAt:0,model:'',usage:{input:0,output:0,cacheRead:0,cacheWrite5m:0,cacheWrite1h:0},
+   msgIds:new Set(),toolIds:new Set(),totalTokens:0,toolCount:0,currentTool:'',lastIntent:'',durationMs:0,summary:'',background:false,sessionFile:'',records:[],thinking:'',thinkId:''};
+  this.#subs.set(id,r);
+  // Bounded like subagentList (runner.mjs keeps the last 50): finished ones go first.
+  while(this.#subs.size>SUB_MAX){const old=[...this.#subs.values()].find(x=>!SUB_RUNNING.test(x.status))||this.#subs.values().next().value;this.#subs.delete(old.id);if(old.agentId)this.#subByAgent.delete(old.agentId);}
+  return r;
+ }
+ #subCost(r){const p=UNIT_PRICE.get(r.model);return p?p*weighted(r.usage):undefined;}
+ // A subagent as subagentView (session-views.mjs) keeps it: flat progress values only. Claude subagents cannot be
+ // steered or messaged (steerable:false hides Steer and the message box on the web and in the iOS app).
+ #subView(r){
+  const u=r.usage,tokens=Math.max(r.totalTokens,u.input+u.output+u.cacheRead+u.cacheWrite5m+u.cacheWrite1h),cost=this.#subCost(r);
+  const running=SUB_RUNNING.test(r.status);
+  return {id:r.id,agent:r.agent||'task',description:r.description,status:r.status,sessionFile:r.sessionFile,parentToolCallId:r.id,steerable:false,lastUpdate:Date.now(),
+   progress:{id:r.id,status:r.status,agentId:r.agentId,model:r.model,effort:this.#effort(),tokens,inputTokens:u.input+u.cacheRead+u.cacheWrite5m+u.cacheWrite1h,outputTokens:u.output,
+    toolCount:r.toolCount,...(running&&r.currentTool?{currentTool:r.currentTool}:{}),...(running&&r.lastIntent?{lastIntent:r.lastIntent}:{}),
+    durationMs:r.durationMs||((r.endedAt||Date.now())-r.startedAt),startedAt:new Date(r.startedAt).toISOString(),...(cost!==undefined?{cost,costEstimated:true}:{}),
+    ...(r.summary?{summary:r.summary}:{}),...(r.background?{background:true}:{})}};
+ }
+ #subEmit(r){this.#emit({type:'subagent_lifecycle',payload:this.#subView(r)});}
+ // Its transcript path (subagents/agent-<agent id>.jsonl beside the session's), once both ids are known.
+ async #subFile(r){
+  if(r.sessionFile||!r.agentId)return;
+  const main=await this.#mainFile();
+  if(!main||r.sessionFile)return;
+  r.sessionFile=claudeSubagentFile(main,r.agentId);
+  this.#subEmit(r);
+ }
+ #subStart(id,{agent,description,prompt,background}={}){
+  const known=this.#subs.has(id),r=this.#subRec(id);
+  if(agent)r.agent=agent;if(description)r.description=description.slice(0,300);if(prompt)r.prompt=prompt.slice(0,4000);if(background)r.background=true;
+  if(!known){r.status='started';this.#subEmit(r);r.status='running';}
+  else if(r.status==='started')r.status='running';
+  this.#subEmit(r);
+  return r;
+ }
+ #subEnd(r,status,summary){
+  if(!r)return;
+  if(SUB_RUNNING.test(r.status)){r.status=status;r.endedAt=r.endedAt||Date.now();}
+  if(summary&&!r.summary)r.summary=summary.slice(0,4000);
+  r.currentTool='';
+  if(r.thinking)this.#emit({type:'subagent_event',payload:{id:r.id,event:{type:'message_end',message:{role:'assistant',content:[{type:'thinking',thinking:r.thinking.slice(-40000)}],timestamp:Date.now()}}}});
+  this.#subEmit(r);
+ }
+ // Every subagent still at work stops with the process or turn that ran it (#exit, kill, /clear, restart). only: the ones
+ // that ran in the foreground of a stopped turn (background ones go on in the same process).
+ #subsStop(foregroundOnly=false){for(const r of this.#subs.values())if(SUB_RUNNING.test(r.status)&&!(foregroundOnly&&r.background))this.#subEnd(r,'stopped');}
+ #subRecord(r,j){r.records.push({type:j.type,message:j.message,uuid:str(j.uuid),timestamp:str(j.timestamp)||new Date().toISOString(),...(j.tool_use_result?{toolUseResult:j.tool_use_result}:{})});if(r.records.length>SUB_RECORDS)r.records.splice(0,r.records.length-SUB_RECORDS);}
+ // A message of a subagent (parent_tool_use_id: the tool call that started it). It never reaches the main chat: its
+ // thinking goes to the Activity panel's live reasoning (subagent_event), its tool calls to the card's progress, and all of
+ // it to the transcript Watch → opens while the subagent runs.
+ #subMessage(j){
+  const r=this.#subRec(j.parent_tool_use_id),fresh=r.status==='started';
+  if(str(j.agent_id)&&!r.agentId){r.agentId=j.agent_id;this.#subByAgent.set(r.agentId,r.id);void this.#subFile(r).catch(()=>{});}
+  if(!r.description&&str(j.task_description))r.description=j.task_description.slice(0,300);
+  if((!r.agent||r.agent==='task')&&str(j.subagent_type))r.agent=j.subagent_type;
+  if(fresh){this.#subEmit(r);r.status='running';}
+  const think=text=>{r.thinking=text.slice(-40000);this.#emit({type:'subagent_event',payload:{id:r.id,event:{type:'message_update',message:{role:'assistant',content:[{type:'thinking',thinking:r.thinking}],timestamp:Date.now()}}}});};
+  if(j.type==='stream_event'){
+   const e=j.event||{};
+   if(e.type==='message_start'){r.thinkId=str(e.message?.id)||randomUUID();r.liveThinking='';}
+   else if(e.type==='content_block_delta'&&e.delta?.type==='thinking_delta'&&e.delta.thinking){r.liveThinking=((r.liveThinking||'')+e.delta.thinking).slice(-40000);think(r.liveThinking);}
+   return;
+  }
+  if(j.type==='assistant'){
+   const m=j.message||{};
+   if(str(m.model)&&m.model!=='<synthetic>')r.model=m.model;
+   const u=usageOf(m.usage),mid=str(m.id);
+   if(u&&!(mid&&r.msgIds.has(mid))){if(mid)r.msgIds.add(mid);for(const k of Object.keys(r.usage))r.usage[k]+=u[k];}
+   this.#subRecord(r,j);
+   const blocks=Array.isArray(m.content)?m.content:[];
+   const th=blocks.filter(b=>b?.type==='thinking'&&b.thinking).map(b=>b.thinking).join('\n\n');
+   if(th){if(mid&&r.thinkId===mid&&r.thinking&&!r.liveThinking)think(r.thinking+'\n\n'+th);else think(th);r.thinkId=mid;r.liveThinking='';}
+   for(const b of blocks)if(b?.type==='tool_use'){const name=str(b.name);if(str(b.id))r.toolIds.add(b.id);r.toolCount=Math.max(r.toolCount,r.toolIds.size);r.currentTool=CLAUDE_TOOLS[name]||name;const intent=toolIntent(name,b.input)||str(b.input?.file_path)||str(b.input?.pattern)||str(b.input?.command).split('\n')[0];if(intent)r.lastIntent=intent.slice(0,300);}
+  }
+  else if(j.type==='user'){this.#subRecord(r,j);if(Array.isArray(j.message?.content)&&j.message.content.some(b=>b?.type==='tool_result'))r.currentTool='';}
+  this.#subEmit(r);
+ }
+ // Claude's task events (system task_started, task_progress, task_updated, task_notification) for its subagents; other
+ // tasks (background shells, workflows) are not subagents.
+ #task(j){
+  const tid=str(j.task_id),known=this.#subByAgent.get(tid),id=str(j.tool_use_id)||known;
+  if(!id)return;
+  if(j.subtype==='task_started'){
+   if(str(j.task_type)&&!/agent/i.test(j.task_type))return;
+   const r=this.#subStart(id,{agent:str(j.subagent_type),description:str(j.description),prompt:str(j.prompt),background:j.is_backgrounded===true});
+   if(tid&&!r.agentId){r.agentId=tid;this.#subByAgent.set(tid,id);void this.#subFile(r).catch(()=>{});}
+   return;
+  }
+  const r=this.#subs.get(id);if(!r)return;
+  if(tid&&!r.agentId){r.agentId=tid;this.#subByAgent.set(tid,id);void this.#subFile(r).catch(()=>{});}
+  const u=j.usage||{};
+  if(Number(u.total_tokens))r.totalTokens=Number(u.total_tokens);
+  if(Number(u.tool_uses))r.toolCount=Math.max(r.toolCount,Number(u.tool_uses));
+  if(Number(u.duration_ms))r.durationMs=Number(u.duration_ms);
+  if(j.subtype==='task_progress'){if(str(j.last_tool_name))r.currentTool=CLAUDE_TOOLS[j.last_tool_name]||j.last_tool_name;if(str(j.description))r.lastIntent=j.description.slice(0,300);this.#subEmit(r);return;}
+  if(j.subtype==='task_updated'){const st=str(j.patch?.status);if(Number(j.patch?.end_time))r.endedAt=Number(j.patch.end_time);if(st&&!/run|pend/i.test(st))this.#subEnd(r,subFinal(st));else this.#subEmit(r);return;}
+  if(j.subtype==='task_notification'){this.#subEnd(r,subFinal(str(j.status)),str(j.summary));}
+ }
+ // The Agent/Task tool's own result: the subagent's answer (a background one only reports that it started).
+ #subResult(b,res){
+  const r=this.#subs.get(b.tool_use_id);if(!r)return;
+  const o=res&&typeof res==='object'?res:{};
+  if(str(o.agentId)&&!r.agentId){r.agentId=o.agentId;this.#subByAgent.set(r.agentId,r.id);void this.#subFile(r).catch(()=>{});}
+  if(str(o.resolvedModel))r.model=r.model||o.resolvedModel;
+  if(/async|launch/i.test(str(o.status))){r.background=true;this.#subEmit(r);return;}
+  if(Number(o.totalTokens))r.totalTokens=Number(o.totalTokens);
+  if(Number(o.totalToolUseCount))r.toolCount=Math.max(r.toolCount,Number(o.totalToolUseCount));
+  if(Number(o.totalDurationMs))r.durationMs=Number(o.totalDurationMs);
+  // The final message's usage (its reply is the tool's result, not a message of its own in the stream).
+  const u=usageOf(o.usage);if(u&&r.status!=='stopped')for(const k of Object.keys(r.usage))r.usage[k]+=u[k];
+  const text=(Array.isArray(o.content)?o.content:resultContent(b.content)).filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n').replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>\s*/g,'').trim();
+  if(text&&!b.is_error)this.#subRecord(r,{type:'assistant',message:{role:'assistant',model:r.model,content:[{type:'text',text}]},uuid:'result-'+r.id});
+  this.#subEnd(r,b.is_error?(/interrupt|stopp|cancel/i.test(text)?'stopped':'failed'):subFinal(str(o.status)||'completed'),text);
+ }
  #args(){
   const s=this.#s,launch=s.launch||{};
   const tools=[...new Set([...(launch.tools||[]),...this.#extraTools])].filter(t=>!blockedTool(t));
   const mode=claudePermissionMode(launch,this.#first,s.claudePermission);
-  // The session's own level, else Settings › Claude Code › Default effort, else Claude Code's own default (no --effort).
-  const effort=EFFORT[s.thinkingChoice]||EFFORT[this.#prefs?.()?.effort];
+  const effort=this.#effort();
   return ['-p','--input-format=stream-json','--output-format=stream-json','--verbose','--include-partial-messages',
    '--model='+this.model,...(this.sessionId?['--resume='+this.sessionId]:[]),
    ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined},this.#first,mode),
@@ -190,6 +389,7 @@ class ClaudeSession {
   const turn=this.#turn;this.#clearTurn();
   const ask=this.#ask;this.#ask=null;
   this.alive=false;
+  this.#subsStop();
   for(const w of this.#abortWaiters.splice(0))w();
   for(const w of this.#exitWaiters.splice(0))w();
   const stopping=this.stopping||this.#killing||!!turn?.aborting||(!turn&&!ask&&code===0&&!err);
@@ -219,6 +419,8 @@ class ClaudeSession {
    catch{text+=(text?'\n':'')+'Attached PDF: '+p.name+' — '+p.path;}
   }
   if(text||!content.length)content.push({type:'text',text:text||'(attachment)'});
+  // A todo list edited in the panel since Claude last heard: told first, with this message (no turn of its own).
+  if(this.#todoReminder){content.unshift({type:'text',text:this.#todoReminder});this.#todoReminder=undefined;delete this.#s.claudeTodoReminder;}
   return {type:'user',message:{role:'user',content}};
  }
  // Restarts claude with --resume, between turns only (a change Claude could not take live).
@@ -226,6 +428,7 @@ class ClaudeSession {
   if(this.#turn)return;
   const old=this.#proc;
   if(old){this.#respawning=true;try{await new Promise(r=>{old.once('exit',r);try{old.stdin.end();}catch{}setTimeout(()=>{try{old.kill();}catch{}},3000);});}finally{this.#respawning=false;}}
+  this.#subsStop();
   this.#first=false;
   this.ready=this.#spawn();
   await this.ready;
@@ -290,7 +493,7 @@ class ClaudeSession {
  kill(){
   this.stopping=true;
   const p=this.#proc;
-  if(!p){if(this.alive){this.alive=false;this.#clearTurn();this.#ask=null;try{this.#onExit(new Error('Claude Code stopped.'),true);}catch{}}return Promise.resolve();}
+  if(!p){this.#subsStop();if(this.alive){this.alive=false;this.#clearTurn();this.#ask=null;try{this.#onExit(new Error('Claude Code stopped.'),true);}catch{}}return Promise.resolve();}
   return new Promise(resolve=>{
    this.#exitWaiters.push(resolve);
    try{p.stdin.end();}catch{}
@@ -302,7 +505,9 @@ class ClaudeSession {
  async newSession(){
   if(this.#turn)throw new Error('Wait for Claude Code to finish first.');
   this.#closeAsk();
-  this.sessionId=undefined;this.#contextTokens=undefined;this.#todos=undefined;
+  this.sessionId=undefined;this.#contextTokens=undefined;this.#todos=undefined;this.#todosSeen=true;this.#todoReminder=undefined;
+  delete this.#s.claudeTodoReminder;delete this.#s.claudeTodosAt;
+  this.#subsStop();this.#subs.clear();this.#subByAgent.clear();this.#projDir=undefined;
   this.#emit({type:'claude_init',sessionId:null,cleared:true});
   await this.#restart();
   return {cancelled:false};
@@ -333,6 +538,7 @@ class ClaudeSession {
   if(j.type==='control_request'){try{this.#write({type:'control_response',response:{subtype:'error',request_id:j.request_id,error:'Not supported by OMP Control Room.'}});}catch{}return;}
   if(j.type==='system'){
    if(j.subtype==='init'){
+    if(j.session_id&&j.session_id!==this.sessionId)this.#projDir=undefined;
     if(j.session_id)this.sessionId=j.session_id;
     // Claude works in the session's folder only: a different one means it moved (its own worktree), which Changes,
     // overlap warnings and branch tracking (all on s.cwd) would not follow.
@@ -344,11 +550,12 @@ class ClaudeSession {
    }
    else if(j.subtype==='status'&&j.status==='compacting')this.#emit({type:'auto_compaction_start'});
    else if(j.subtype==='compact_boundary')this.#emit({type:'auto_compaction_end'});
+   else if(/^task_(started|progress|updated|notification)$/.test(str(j.subtype)))this.#task(j);
    return;
   }
   if(j.type==='rate_limit_event'){this.#rate=j.rate_limit_info||{};this.#emit({type:'claude_rate',info:this.#rate});return;}
-  // A subagent's own messages (Task): its tool card shows the result.
-  if(j.parent_tool_use_id)return;
+  // A subagent's own messages (Agent/Task): kept apart from the main chat (#subMessage).
+  if(j.parent_tool_use_id){if(['stream_event','assistant','user'].includes(j.type))this.#subMessage(j);return;}
   if(j.type==='stream_event'){
    const e=j.event||{};
    if(e.type==='content_block_delta'){
@@ -365,7 +572,8 @@ class ClaudeSession {
     else if(b?.type==='thinking'&&b.thinking)this.#emit({type:'message_end',message:{role:'assistant',content:[{type:'thinking',thinking:b.thinking}],provider:'anthropic',model,stopReason:'stop'}});
     else if(b?.type==='tool_use'){
      const name=str(b.name);
-     if(name==='TodoWrite'){const t=claudeTodos(b.input?.todos);if(t)this.#todos=t;}
+     if(name==='TodoWrite'){const t=claudeTodos(b.input?.todos);if(t){this.#todos=t;this.#todosSeen=true;}}
+     if(name==='Task'||name==='Agent')this.#subStart(b.id,{agent:str(b.input?.subagent_type),description:str(b.input?.description),prompt:str(b.input?.prompt),background:b.input?.run_in_background===true});
      this.#toolNames.set(b.id,name);
      if(this.#toolNames.size>2000)this.#toolNames.delete(this.#toolNames.keys().next().value);
      this.#emit({type:'tool_execution_start',toolCallId:b.id,toolName:CLAUDE_TOOLS[name]||name,args:claudeToolArgs(name,b.input),intent:toolIntent(name,b.input)});
@@ -385,6 +593,7 @@ class ClaudeSession {
    for(const b of Array.isArray(c)?c:[]){
     if(b?.type!=='tool_result')continue;
     const name=this.#toolNames.get(b.tool_use_id)||'';this.#toolNames.delete(b.tool_use_id);
+    if(name==='Task'||name==='Agent')this.#subResult(b,j.tool_use_result);
     this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:CLAUDE_TOOLS[name]||name||'tool',isError:b.is_error===true,result:{content:resultContent(b.content)},details:b.is_error?undefined:resultDetails(name,j.tool_use_result)});
    }
    return;
@@ -396,6 +605,9 @@ class ClaudeSession {
   const total=Number(j.total_cost_usd)||0,cost=Math.max(0,total-this.#costBase);this.#costBase=Math.max(this.#costBase,total);
   const u=j.usage||{};
   const win=Object.values(j.modelUsage&&typeof j.modelUsage==='object'?j.modelUsage:{}).map(x=>Number(x?.contextWindow)||0).reduce((a,b)=>Math.max(a,b),0);if(win)this.#contextWindow=win;
+  // Subagent cost estimates for models this result priced (learnPrices).
+  const priced=new Set([...UNIT_PRICE.keys()]);learnPrices(j.modelUsage);
+  for(const r of this.#subs.values())if(r.model&&UNIT_PRICE.has(r.model)&&(!priced.has(r.model)||SUB_RUNNING.test(r.status)||r.endedAt>=Date.now()-60000))this.#subEmit(r);
   if(j.session_id)this.sessionId=j.session_id;
   this.#emit({type:'claude_result',cost,model:this.model,usage:{input:u.input_tokens||0,output:u.output_tokens||0,cacheRead:u.cache_read_input_tokens||0,cacheWrite:u.cache_creation_input_tokens||0},contextTokens:this.#contextTokens,contextWindow:this.#contextWindow,durationMs:j.duration_ms,turns:j.num_turns,sessionId:this.sessionId});
   const turn=this.#turn;
@@ -411,6 +623,7 @@ class ClaudeSession {
   this.#clearTurn();
   for(const w of this.#abortWaiters.splice(0))w();
   if(turn.aborting){
+   this.#subsStop(true);
    if(turn.timedOut){this.#emit({type:'prompt_result',id:turn.id,status:'error',error:{message:'Stopped: this turn ran past the '+this.#s.launch?.maxTime+' time limit in the launch options.'}});return;}
    this.#emit({type:'prompt_result',id:turn.id,status:'aborted',sessionSettled:true});
    if(turn.replaceWith)void this.#begin(turn.replaceWith).catch(e=>this.#emit({type:'prompt_result',id:turn.replaceWith.id,status:'error',error:{message:e.message}}));
@@ -443,7 +656,18 @@ class ClaudeSession {
    contextUsage:{tokens,contextWindow:win,percent:win&&tokens?Math.min(100,tokens/win*100):undefined},
    permissionMode:this.permissionMode,claudeSessionId:this.sessionId,rateLimit:this.#rate};
  }
- async subagents(){return {subagents:[]};}
+ async subagents(){return {subagents:[...this.#subs.values()].map(r=>this.#subView(r))};}
+ // Stop: Claude's stop_task stops one subagent and the turn goes on; when Claude refuses it (an older CLI), the turn that
+ // runs the subagent is stopped instead. {cancelled, scope: 'subagent' | 'turn'}.
+ async cancelSubagent(id){
+  const r=this.#subs.get(id);
+  if(!r||!SUB_RUNNING.test(r.status))return {cancelled:false};
+  if(r.agentId&&this.#proc){const x=await this.#control({subtype:'stop_task',task_id:r.agentId});if(!x.error){this.#subEnd(r,'stopped');return {cancelled:true,scope:'subagent'};}}
+  if(this.#turn){await this.abort({wait:false});this.#subEnd(r,'stopped');return {cancelled:true,scope:'turn'};}
+  return {cancelled:false};
+ }
+ async steerSubagent(){throw new Error(CLAUDE_STEER_UNSUPPORTED);}
+ async messageSubagent(){throw new Error(CLAUDE_STEER_UNSUPPORTED);}
  async restore(){return {};}
  async entries(){return {entries:[],leafId:null};}
  async tree(){return {tree:[]};}
@@ -452,7 +676,14 @@ class ClaudeSession {
  async branchMessages(){return {messages:[]};}
  async setSessionName(){}
  async setPref(){}
- async setTodos(phases){this.#todos=phases;return {todoPhases:phases};}
+ // A todo list edited in the panel: Claude hears of it with the next message (#userMessage), as OMP's agent does after
+ // /todo edit; kept on the session (saved) until then, so a restart in between does not lose it.
+ async setTodos(phases){
+  this.#todos=phases;this.#todosSeen=true;
+  this.#s.claudeTodosAt=Date.now();
+  this.#todoReminder=this.#s.claudeTodoReminder=claudeTodoReminder(phases);
+  return {todoPhases:phases};
+ }
  // --effort is read at startup: the next turn restarts claude with the new level.
  async setThinking(){this.#needsRestart=true;}
  // Settings › Claude Code changed code mode, the listing or the default effort: both are read at startup, so the next turn restarts claude.
@@ -482,13 +713,26 @@ class ClaudeSession {
  async loginProviders(){return {providers:[]};}
  async predictWord(){return {};}
  async predictFeedback(){}
- async subagentTranscript(){return {entries:[]};}
+ // A subagent's transcript (routes/history.mjs /api/transcript): its file, or what this runner holds of it while it runs
+ // (whichever has more). False for a file no subagent of this session has.
+ async subagentTranscript(file){
+  const r=[...this.#subs.values()].find(x=>x.sessionFile&&samePath(x.sessionFile,file));
+  if(!r)return false;
+  let disk=null;try{disk=await claudeSubagentMessages(file,r.id);}catch{}
+  const mem=r.records.length?claudeMessages(r.records,600,{sidechain:true}):[];
+  const messages=disk&&disk.messages.length>=mem.length?disk.messages:mem;
+  const cost=this.#subCost(r);
+  return {messages,title:r.description||disk?.title||'',agent:r.agent||disk?.agent||'',model:r.model||disk?.model||'',effort:this.#effort(),active:SUB_RUNNING.test(r.status),status:r.status,
+   result:SUB_RUNNING.test(r.status)?'':r.summary,...(cost!==undefined?{cost}:{}),updatedAt:disk?.updatedAt||new Date(r.endedAt||Date.now()).toISOString()};
+ }
 }
 
 // The runner factory runner.mjs uses for sessions whose engine is 'claude'.
 // prefs(): Settings › Claude Code. codeMode (on unless false) runs Claude Code's experimental code mode; with it off,
 // listing is how Claude Code records the sessions (CLAUDE_CODE_ENTRYPOINT): 'claude-desktop' (the default) as the
 // desktop app's, 'cli' as a terminal's (`claude --resume`, /resume), 'sdk-cli' (headless -p's own) hides them from both.
-export function createClaudeRunner({prefs}={}){
- return {start({cwd,s,first,onEvent,onExit}){return new ClaudeSession({cwd,s,first,onEvent,onExit,prefs});}};
+// history: claude-history.mjs's claudeFileFor(id) and claudeProjectsDir(), which find a session's transcript (todos and
+// subagents of a resumed session, subagent transcript paths).
+export function createClaudeRunner({prefs,history}={}){
+ return {start({cwd,s,first,onEvent,onExit}){return new ClaudeSession({cwd,s,first,onEvent,onExit,prefs,history});}};
 }

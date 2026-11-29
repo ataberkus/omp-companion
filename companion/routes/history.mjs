@@ -6,6 +6,7 @@ import { error, text, samePath } from '../util.mjs';
 import { IMAGE_EXT } from '../images.mjs';
 import { attachmentDir, pdfName } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages } from '../transcript.mjs';
+import { claudeSubagentMessages, claudeSubagentsOnDisk } from '../claude-history.mjs';
 export function historyRoutes(ctx){
  const {background,store,runners,subagentThoughts,toolImageDir,imageWrites,stashImages,ompBlob,sessionFileParam,ompSessionsDir,insideSessions,listNativeSessions,dataDir}=ctx;
  // Replies the dashboard polls with its last ETag (the session list every 20 s, a live session's background every 3 s, a
@@ -59,9 +60,30 @@ export function historyRoutes(ctx){
     const name=pdfName(url.searchParams.get('name')||'').slice(0,300)||'attachment.pdf';
     res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':data.length,'Content-Disposition':`inline; filename="${name.replace(/[^\x20-\x7e]|"/g,'_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});res.end(data);return;},
    // Also a session's current file outside OMP's sessions folder: a collab guest's replica of the host's transcript.
-   'GET /api/background':async r=>{const {url}=r;const asked=path.resolve(text(url.searchParams.get('file'),'File',4000));const file=store.sessions.some(s=>runners.has(s.id)&&s.sessionFile&&samePath(s.sessionFile,asked)&&asked.endsWith('.jsonl'))?asked:insideSessions(asked,['.jsonl']);const owned=store.sessions.filter(s=>s.sessionFile&&samePath(s.sessionFile,file));const runner=owned.map(s=>runners.get(s.id)).find(Boolean);const live=!!runner;
+   // ?session=<id>: a Claude Code session, which has no OMP session file: its subagents (subagentList, kept by
+   // claude-runner.mjs) with their live reasoning, model, level and estimated cost, in the reply's usual shape.
+   'GET /api/background':async r=>{const {url}=r;
+    if(url.searchParams.has('session')){const id=text(url.searchParams.get('session'),'Session',200),s=store.sessions.find(x=>x.id===id&&x.engine==='claude');if(!s)throw error('Not a Claude Code session.',404);
+     const agents=(s.subagentList||[]).map(a=>{const p=a.progress||{};return {...a,thinking:subagentThoughts.get(s.id+':'+a.id)?.text||'',model:p.model||'',thinkingLevel:p.effort||'',cost:Number(p.cost)||0,result:p.summary||'',startedAt:p.startedAt||'',...(Number(p.durationMs)?{durationMs:Number(p.durationMs)}:{})};});
+     tagged(r,{dir:'',tasks:[],agents,subagents:[],logs:[],live:runners.has(s.id),engine:'claude'});return;}
+    // A Claude Code session file opened from history: the subagents its folder (or, for older ones, the file) keeps.
+    if(ctx.isClaudeFile?.(url.searchParams.get('file'))){const file=path.resolve(url.searchParams.get('file'));
+     const agents=(await claudeSubagentsOnDisk(file)).map(a=>({id:a.id,agent:a.agent,description:a.description,status:a.stopped?'stopped':'completed',sessionFile:a.file,parentToolCallId:a.id,steerable:false,model:a.model,startedAt:a.startedAt,progress:{model:a.model,startedAt:a.startedAt}}));
+     tagged(r,{dir:'',tasks:[],agents,subagents:[],logs:[],live:false,engine:'claude'});return;}
+    const asked=path.resolve(text(url.searchParams.get('file'),'File',4000));const file=store.sessions.some(s=>runners.has(s.id)&&s.sessionFile&&samePath(s.sessionFile,asked)&&asked.endsWith('.jsonl'))?asked:insideSessions(asked,['.jsonl']);const owned=store.sessions.filter(s=>s.sessionFile&&samePath(s.sessionFile,file));const runner=owned.map(s=>runners.get(s.id)).find(Boolean);const live=!!runner;
     const own=owned[0];const bg=await background(file,runner?runner.startedAt:owned.length?Infinity:undefined,(own?.subagentList||[]).map(a=>({...a,thinking:subagentThoughts.get(own.id+':'+a.id)?.text||''})));tagged(r,{...bg,live});return;},
    'GET /api/transcript':async r=>{const {url}=r;
+    // A Claude Code session's subagent (subagents/agent-<id>.jsonl beside its transcript, or inside it for older Claude
+    // Code): from its runner while it runs (what the stream gave it may be ahead of the file), else from the file.
+    const claudeAsked=url.searchParams.get('file');
+    const claudeOwner=ctx.isClaudeFile?.(claudeAsked)&&store.sessions.find(s=>s.engine==='claude'&&s.subagentList?.some(a=>a.sessionFile&&samePath(a.sessionFile,path.resolve(claudeAsked))));
+    if(!claudeOwner&&ctx.isClaudeFile?.(claudeAsked)&&/[\\/]subagents[\\/]agent-[\w-]+\.jsonl$/.test(claudeAsked)){const file=path.resolve(claudeAsked);let d;try{d=await claudeSubagentMessages(file);}catch(e){throw error(e.message||'Transcript not found.',404);}
+     tagged(r,{engine:'claude',steerable:false,title:d.title,agent:d.agent,cwd:'',model:d.model,thinking:'',file,result:'',active:false,updatedAt:d.updatedAt,messages:d.messages});return;}
+    if(claudeOwner){const file=path.resolve(claudeAsked),entry=claudeOwner.subagentList.find(a=>a.sessionFile&&samePath(a.sessionFile,file)),runner=runners.get(claudeOwner.id);
+     let d=null;try{d=runner?.subagentTranscript?await runner.subagentTranscript(file):null;}catch{}
+     if(!d){try{d=await claudeSubagentMessages(file,entry?.id);}catch(e){throw error(e.message||'Transcript not found.',404);}}
+     const p=entry?.progress||{},active=d.active??(!!runner&&/run|start/.test(entry?.status||''));
+     tagged(r,{engine:'claude',steerable:false,title:d.title||entry?.description||'',agent:d.agent||entry?.agent||'',cwd:claudeOwner.cwd,model:d.model||p.model||'',thinking:d.effort||p.effort||'',cost:d.cost??(Number(p.cost)||undefined),file,result:d.result||'',active,updatedAt:d.updatedAt,messages:d.messages});return;}
     // A transcript in OMP's sessions folder, or one a running session's subagent roster keeps elsewhere (a collab guest's
     // copy of the host's), brought up to date first.
     let file;try{file=insideSessions(url.searchParams.get('file'),['.jsonl']);}catch(e){const asked=path.resolve(text(url.searchParams.get('file'),'File',4000));

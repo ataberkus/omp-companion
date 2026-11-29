@@ -2208,7 +2208,8 @@
     const names = [...s.matchAll(/"name"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map(m => ({ name: jsonStr(m[1]) }));
     return cmd || names.length ? { ...(cmd ? { command: jsonStr(cmd[1]) } : {}), ...(names.length ? { tasks: names } : {}) } : null;
   }
-  const subtasks = v => `<div class="subtasks">${v.map(x => `<div class="subtask"><div><b>${esc(x?.name || 'task')}</b>${x?.description ? ` <span class="muted">${esc(x.description)}</span>` : ''}</div><button class="btn sm ghost" data-subname="${esc(x?.name || '')}">Open subagent →</button></div>`).join('')}</div>`;
+  // callId: the tool call that started them (a Claude Code subagent is known by it, not by a name).
+  const subtasks = (v, callId = '') => `<div class="subtasks">${v.map(x => `<div class="subtask"><div><b>${esc(x?.name || x?.id || 'task')}</b>${x?.description ? ` <span class="muted">${esc(x.description)}</span>` : ''}</div><button class="btn sm ghost" data-subname="${esc(x?.name || '')}" data-subcall="${esc(callId)}">Open subagent →</button></div>`).join('')}</div>`;
   const shortPath = p => { const parts = String(p).split(/[\\/]/).filter(Boolean); return parts.length > 3 ? '…/' + parts.slice(-3).join('/') : String(p); };
   function keyArg(name, a) {
     if (!a) return '';
@@ -2235,7 +2236,7 @@
         if (files.length && (k === 'content' || (t.name === 'edit' && typeof v === 'string' && v.includes('\n')))) { out.push(`<details class="raw"><summary>Raw ${esc(k)}</summary>${codeBox(k, v, looksDiff(v) ? 'diff' : '')}</details>`); continue; }
         if (files.length && (k === 'path' || k === 'file_path')) continue;
         if (k === 'command' && typeof v === 'string') { out.push(codeBox(t.name === 'eval' ? 'code' : 'command', v, t.name === 'bash' ? 'bash' : '', a.async ? '<span class="tag">background</span>' : '')); continue; }
-        if (k === 'tasks' && Array.isArray(v)) { out.push(subtasks(v)); continue; }
+        if (k === 'tasks' && Array.isArray(v)) { out.push(subtasks(v, t.callId)); continue; }
         if (typeof v === 'string' && (v.includes('\n') || v.length > 120)) {
           const lang = /diff|patch/i.test(k) || looksDiff(v) || (t.name === 'edit' && /^[-+]/m.test(v)) ? 'diff' : extLang(a.path || a.file_path);
           out.push(codeBox(k, v, lang));
@@ -2250,7 +2251,7 @@
     } else if (t.args && t.args !== '{}') {
       out.push(codeBox('arguments', t.args, 'json'));
       const c = t.name === 'task' && clippedArgs(t.args);
-      if (c?.tasks) out.push(subtasks(c.tasks));
+      if (c?.tasks) out.push(subtasks(c.tasks, t.callId));
     }
     if (t.result && !(files.length && t.status !== 'error')) out.push(`<div class="result ${t.status === 'error' ? 'bad' : ''}"><div class="bar"><span>${t.status === 'error' ? 'Error' : 'Output'}</span></div><pre>${looksDiff(t.result) ? highlight(t.result, 'diff') : esc(t.result)}</pre></div>`);
     if (t.result && files.length && t.status !== 'error') out.push(`<details class="raw"><summary>Tool output</summary><pre class="fd-raw">${esc(t.result)}</pre></details>`);
@@ -2337,7 +2338,7 @@
     const open = rowOpen.has(rid) ? rowOpen.get(rid) : def;
     const bg = a?.async === true;
     const tip = [t.intent, t.ms ? fmtMs(t.ms) : ''].filter(Boolean).join(' · ');
-    const [lazy, body] = lazyHtml('r:' + rid, open, () => memo(bodyCache, [rid, t.status, t.args?.length, t.result?.length, t.result?.slice(-64), realFiles(t).map(f => f.path + ':' + (f.diff?.length || 0)).join(), t.images?.map(i => i.id).join(), diffMode()].join('|'), () => toolBody(t, a), 1000));
+    const [lazy, body] = lazyHtml('r:' + rid, open, () => memo(bodyCache, [rid, t.status, t.args?.length, t.result?.length, t.result?.slice(-64), realFiles(t).map(f => f.path + ':' + (f.diff?.length || 0)).join(), t.images?.map(i => i.id).join(), diffMode()].join('|'), () => toolBody({ ...t, callId: String(rid).replace(/^tool-/, '') }, a), 1000));
     return `<details class="row tool ${bad ? 'bad' : ''} ${edits ? 'edit' : ''}" data-rid="${esc(rid)}" data-def="${def ? 1 : 0}" ${open ? 'open' : ''}>
       <summary title="${esc(tip)}"><span class="ln">${esc(L.v)}${L.b ? ` <b>${esc(L.b)}</b>` : ''}${L.d ? ` <span class="ds">${esc(L.d)}</span>` : ''}${L.c ? ` <code>${esc(L.c.slice(0, 120))}</code>` : ''}</span>
       ${bg ? '<span class="tag">background</span>' : ''}${edits ? `<span class="fd-stat"><span class="plus">+${edits.adds}</span> <span class="minus">−${edits.dels}</span></span>` : ''}${running ? '<span class="spinner"></span>' : bad ? '<span class="bad">✕<span class="sr-only">failed</span></span>' : ''}</summary>
@@ -2969,7 +2970,8 @@
   }
   const bgFile = () => {
     const c = current();
-    if (c.kind === 'session') return S.store?.sessions.find(x => x.id === c.id)?.sessionFile || '';
+    // A Claude Code session has no OMP session file: its subagents come from /background?session=<id> (key "claude:<id>").
+    if (c.kind === 'session') { const s = S.store?.sessions.find(x => x.id === c.id); return s?.engine === 'claude' ? 'claude:' + s.id : s?.sessionFile || ''; }
     return c.kind === 'native' ? c.file : '';
   };
   // ---------- advisor ----------
@@ -3077,7 +3079,7 @@
     // Conditional (e.etag): an unchanged reply is a 304 that keeps e.data. A hidden page waits until it is shown.
     if (e.loading || (!force && (document.hidden || e.at && Date.now() - e.at < wait))) return;
     e.loading = true; S.bg.set(file, e);
-    try { const d = await api('/background?file=' + encodeURIComponent(file), undefined, { etag: e.etag ||= { tag: '' } }); if (d) e.data = d; e.error = ''; } catch (err) { e.error = err.message; }
+    try { const d = await api(file.startsWith('claude:') ? '/background?session=' + encodeURIComponent(file.slice(7)) : '/background?file=' + encodeURIComponent(file), undefined, { etag: e.etag ||= { tag: '' } }); if (d) e.data = d; e.error = ''; } catch (err) { e.error = err.message; }
     e.loading = false; e.at = Date.now();
     update();
   }
@@ -3096,11 +3098,12 @@
     // Live registry entries carry progress for subagents that are still working.
     for (const a of agents) {
       const j = jobs.find(x => x.id === a.id);
-      const status = /run|pend|start|queue/i.test(a.status) ? 'running' : /fail|error|abort/i.test(a.status) ? 'error' : a.status ? 'done' : '';
+      const status = /run|pend|start|queue/i.test(a.status) ? 'running' : /fail|error|abort/i.test(a.status) ? 'error' : /stop|cancel|kill/i.test(a.status) ? 'cancelled' : a.status ? 'done' : '';
+      const p = a.progress || {};
       // A task's transcript not on this machine (a collab guest's: the host's) is the one its roster entry names.
       // For local subagents the scan usually finds it; registry sessionFile fills the gap when the scan hasn't yet.
-      if (j) { if (status === 'running' && live) j.status = 'running'; j.live = a; if (!j.transcript && a.sessionFile) j.transcript = a.sessionFile; if (!j.model) { j.model = a.model; j.thinking = a.thinkingLevel; } }
-      else if (a.id) jobs.push({ id: a.id, type: 'task', agent: a.agent, title: a.description || a.id, status: live ? status || 'running' : 'stale', startedAt: a.startedAt || firstSeen(a.id), transcript: a.sessionFile, model: a.model, thinking: a.thinkingLevel, cost: a.cost, summary: a.result, live: a });
+      if (j) { if (status === 'running' && live) j.status = 'running'; j.live = a; if (!j.transcript && a.sessionFile) j.transcript = a.sessionFile; if (!j.model) { j.model = a.model || p.model; j.thinking = a.thinkingLevel || p.effort; } }
+      else if (a.id) jobs.push({ id: a.id, type: 'task', agent: a.agent, title: a.description || a.id, status: live || (a.steerable === false && status && status !== 'running') ? status || 'running' : 'stale', startedAt: a.startedAt || p.startedAt || firstSeen(a.id), durationMs: a.durationMs || (status !== 'running' ? p.durationMs : undefined), transcript: a.sessionFile, model: a.model || p.model, thinking: a.thinkingLevel || p.effort, cost: a.cost || p.cost, costEstimated: !!p.costEstimated, summary: a.result || p.summary, live: a });
     }
     // A registry entry newer than the reply may already have its transcript listed there: one card per subagent.
     for (const x of data?.subagents || []) if (!x.advisor && !jobs.some(j => j.id === x.name)) jobs.push({ id: x.name, type: 'task', agent: 'subagent', title: x.name, status: 'done', transcript: x.file, model: x.model, thinking: x.thinking, cost: x.cost, summary: x.result, startedAt: x.updatedAt, finishedAt: x.updatedAt });
@@ -3108,6 +3111,8 @@
   }
   const since = iso => { const ms = Date.now() - new Date(iso).getTime(); return isFinite(ms) ? fmtMs(Math.max(0, Math.round(ms / 1000) * 1000)) : ''; };
   const firstLine = s => String(s || '').split('\n').map(l => l.trim()).find(l => l && !/^#/.test(l) && !(l.endsWith(':') && l.length < 48)) || '';
+  // Why a Claude Code subagent card has no Steer (shown on the card and in its transcript).
+  const CLAUDE_NO_STEER = 'Claude Code has no way to send a message to a running subagent (its headless mode does not support send_task_message). Stop the subagent, or tell the main conversation what to change.';
   function jobCard(j) {
     const running = j.status === 'running';
     const kind = j.type === 'bash' ? 'Bash' : j.agent && j.agent !== 'task' ? `Agent · ${j.agent}` : 'Subagent';
@@ -3118,10 +3123,12 @@
     const output = j.output || j.summary || '';
     return `<div class="job ${esc(j.status)}" data-key="job:${esc(j.id)}">
       <div class="job-top"><span class="dot ${running ? 'running' : j.status === 'error' ? 'error' : j.status === 'stale' ? 'paused' : 'done'}"></span><b title="${esc(j.id)}">${esc(j.type === 'bash' ? (j.title || j.id) : j.id)}</b><span class="dur">${esc(time)}</span>${j.transcript ? `<button class="btn sm ghost job-watch" data-sub="${esc(j.transcript)}" aria-label="${running ? 'Watch' : 'Open'} subagent" title="${running ? 'Watch' : 'Open'} subagent transcript">${running ? 'Watch' : 'Open'} →</button>` : ''}</div>
-      <div class="job-sub">${esc(kind)}${j.model ? ' · ' + esc(modelLabel(j.model, j.thinking)) : ''}${j.cost ? ' · $' + j.cost.toFixed(j.cost < 0.01 ? 4 : 2) : ''}${j.status === 'stale' ? ' · no longer tracked' : j.status === 'cancelled' ? ' · cancelled' : j.status === 'error' ? ' · failed' : ''}</div>
+      <div class="job-sub">${esc(kind)}${j.model ? ' · ' + esc(modelLabel(j.model, j.thinking)) : ''}${j.cost ? ' · ' + (j.costEstimated ? '≈' : '') + '$' + j.cost.toFixed(j.cost < 0.01 ? 4 : 2) : ''}${j.status === 'stale' ? ' · no longer tracked' : j.status === 'cancelled' ? ' · cancelled' : j.status === 'error' ? ' · failed' : ''}</div>
       ${desc ? `<div class="job-desc" title="${esc(desc.slice(0, 600))}">${esc(desc.slice(0, 220))}</div>` : ''}
       ${liveLine ? `<div class="job-live" title="${esc(liveLine)}">${esc(liveLine)}</div>` : ''}
-      ${running && j.type !== 'bash' && j.live?.id && current().kind === 'session' ? `<div class="job-acts"><button class="btn sm ghost" data-substeer="${esc(j.live.id)}" aria-label="Steer subagent ${esc(j.id)}">Steer…</button><button class="btn sm ghost danger" data-substop="${esc(j.live.id)}" aria-label="Stop subagent ${esc(j.id)}">Stop</button></div>` : ''}
+      ${running && j.type !== 'bash' && j.live?.id && current().kind === 'session' ? (j.live.steerable === false
+        ? `<div class="job-acts"><button class="btn sm ghost danger" data-substop="${esc(j.live.id)}" data-subclaude="1" aria-label="Stop subagent ${esc(j.id)}" title="Stops only this subagent; the main turn keeps going">Stop subagent</button><span class="muted job-note" title="${esc(CLAUDE_NO_STEER)}">No Steer: Claude Code can't message a running subagent</span></div>`
+        : `<div class="job-acts"><button class="btn sm ghost" data-substeer="${esc(j.live.id)}" aria-label="Steer subagent ${esc(j.id)}">Steer…</button><button class="btn sm ghost danger" data-substop="${esc(j.live.id)}" aria-label="Stop subagent ${esc(j.id)}">Stop</button></div>`) : ''}
       ${running && j.live?.thinking ? `<details class="job-out job-thought" data-key="job-thought:${esc(j.id)}"><summary>Reasoning</summary><pre>${esc(j.live.thinking)}</pre></details>` : ''}
       ${j.command ? `<pre class="job-cmd">${esc(j.command.slice(0, 600))}${j.command.length > 600 ? `\n… ${j.command.length - 600} more characters` : ''}</pre>` : ''}
       ${output && !running ? `<details class="job-out"><summary>Output</summary><pre>${esc(output.slice(0, 6000))}${output.length > 6000 ? `\n… showing the first 6000 of ${output.length} characters${j.transcript ? '. Open the subagent for the full transcript.' : ''}` : ''}</pre></details>` : ''}
@@ -3189,9 +3196,10 @@
   function renderSub(file) {
     const e = S.subs.get(file);
     const parent = S.subParent.get(file);
-    const name = base(file).replace(/\.jsonl$/, '');
-    const advisor = subAdvisor(file);
     const d = e?.data;
+    const claude = d?.engine === 'claude';
+    const name = claude && d.title ? d.title : base(file).replace(/\.jsonl$/, '');
+    const advisor = subAdvisor(file);
     const active = !advisor && d && (d.active ?? Date.now() - new Date(d.updatedAt).getTime() < 120000);
     setIfChanged($('#topbar'), `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="title-block"><div class="crumb">${parent ? `<a href="${esc(parent.hash)}">← ${esc(parent.title)}</a>` : '<a href="#/new">← Home</a>'} <span>/ ${advisor ? 'advisor' : 'subagent'}</span></div>
@@ -3206,7 +3214,7 @@
     const owner = !advisor && subOwner(file);
     renderThread(d.messages || [], active ? 'running' : 'history', file, { head: `<div class="history-note">${owner ? 'Transcript' : 'Read-only transcript'} of ${advisor ? 'an advisor reviewing' : 'a subagent started by'} ${parent ? `<a href="${esc(parent.hash)}">${esc(parent.title)}</a>` : 'its parent session'}.</div>`, tail, extra: result.length, speaker: advisor ? 'Advisor' : 'OMP' });
     const line = $('#statusLine');
-    setIfChanged(line, `<span class="grow">${advisor ? 'Advisors review the parent session. Manage them from the parent chat.' : owner ? 'Messages go to this subagent, not its parent: a running one is steered, a finished one starts a new turn.' : 'Subagents run inside their parent session. Stop or steer a running one from the parent’s Activity panel.'}</span>${parent ? `<a class="btn sm" href="${esc(parent.hash)}">Back to parent</a>` : ''}`);
+    setIfChanged(line, `<span class="grow">${advisor ? 'Advisors review the parent session. Manage them from the parent chat.' : claude ? 'Claude Code subagent: Stop it from the parent’s Activity panel. Steering and messages are not available: ' + esc(CLAUDE_NO_STEER) : owner ? 'Messages go to this subagent, not its parent: a running one is steered, a finished one starts a new turn.' : 'Subagents run inside their parent session. Stop or steer a running one from the parent’s Activity panel.'}</span>${parent ? `<a class="btn sm" href="${esc(parent.hash)}">Back to parent</a>` : ''}`);
     renderSubComposer(file);
   }
   const subAdvisor = file => { const name = base(file).replace(/\.jsonl$/, ''); return name === '__advisor' || name.startsWith('__advisor.'); };
@@ -3977,9 +3985,9 @@
     update();
   }
   // ---------- subagents: stop / steer one from the Activity panel ----------
-  async function stopSubagent(id) {
-    if (!confirm(`Stop subagent ${id}? What it did so far stays in its transcript.`)) return;
-    try { const r = await sessionApi({ type: 'subagent_cancel', id }); toast(r.cancelled ? 'Subagent stopped' : 'That subagent had already finished'); }
+  async function stopSubagent(id, claude) {
+    if (!confirm(claude ? `Stop subagent ${id}? Only this subagent stops; the main turn keeps going and gets told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.` : `Stop subagent ${id}? What it did so far stays in its transcript.`)) return;
+    try { const r = await sessionApi({ type: 'subagent_cancel', id }); toast(!r.cancelled ? 'That subagent had already finished' : r.scope === 'turn' ? 'Claude Code could not stop just the subagent, so the whole turn was stopped' : 'Subagent stopped'); }
     catch (e) { toast(e.message, 'err'); }
     loadBg(bgFile(), true);
   }
@@ -6549,7 +6557,7 @@
     const of = t.closest('[data-open-file]');
     if (of) { e.preventDefault(); e.stopPropagation(); openFile(of.dataset.openFile, +of.dataset.line || 0); return; }
     const sst = t.closest('[data-substop]'), sse = t.closest('[data-substeer]');
-    if (sst) { e.preventDefault(); stopSubagent(sst.dataset.substop); return; }
+    if (sst) { e.preventDefault(); stopSubagent(sst.dataset.substop, !!sst.dataset.subclaude); return; }
     if (sse) { e.preventDefault(); openSubSteer(sse.dataset.substeer); return; }
     const wa = t.closest('[data-wtact]');
     if (wa) { worktreeAct(wa); return; }
@@ -6698,7 +6706,8 @@
     const subName = t.closest('[data-subname]');
     if (subName) {
       const e2 = S.bg.get(bgFile());
-      const j = bgJobs(e2?.data, bgSession()).find(x => x.id === subName.dataset.subname && x.transcript);
+      const { subname, subcall } = subName.dataset;
+      const j = bgJobs(e2?.data, bgSession()).find(x => x.transcript && ((subname && x.id === subname) || (subcall && (x.id === subcall || x.live?.parentToolCallId === subcall))));
       if (j) openSub(j.transcript); else { toast('That subagent transcript is not available yet.'); loadBg(bgFile(), true); }
       return;
     }

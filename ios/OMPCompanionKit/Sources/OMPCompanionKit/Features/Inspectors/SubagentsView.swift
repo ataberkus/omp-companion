@@ -14,6 +14,7 @@ public struct SubagentsView: View {
     @State private var inspectingLogJob: BackgroundJob?
     @State private var steeringJob: BackgroundJob?
     @State private var steerMessageInput: String = ""
+    @State private var stoppingJob: BackgroundJob?
 
     public init(store: AppStore, session: SessionSummary) {
         self.store = store
@@ -97,6 +98,18 @@ public struct SubagentsView: View {
                 BackgroundLogSheet(store: store, title: job.title, file: logFile)
             }
         }
+        .confirmationDialog("Stop subagent?", isPresented: Binding(
+            get: { stoppingJob != nil },
+            set: { if !$0 { stoppingJob = nil } }
+        ), titleVisibility: .visible, presenting: stoppingJob) { job in
+            Button("Stop subagent", role: .destructive) {
+                Task { await cancelJob(job) }
+                stoppingJob = nil
+            }
+            Button("Keep running", role: .cancel) { stoppingJob = nil }
+        } message: { _ in
+            Text("Only this subagent stops; the main turn keeps going and is told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.")
+        }
         .alert("Message / Steer Subagent", isPresented: Binding(
             get: { steeringJob != nil },
             set: { if !$0 { steeringJob = nil } }
@@ -148,7 +161,7 @@ public struct SubagentsView: View {
                         .lineLimit(1)
                 }
                 if let cost = job.cost, cost > 0 {
-                    Text(CompanionFormatters.formatCost(cost))
+                    Text((job.isCostEstimated ? "≈" : "") + CompanionFormatters.formatCost(cost))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(palette.muted)
                 }
@@ -183,7 +196,7 @@ public struct SubagentsView: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
-                if job.isRunning || (job.transcript != nil && session.isWorking) {
+                if job.isSteerable && (job.isRunning || (job.transcript != nil && session.isWorking)) {
                     Button {
                         steerMessageInput = ""
                         steeringJob = job
@@ -196,9 +209,9 @@ public struct SubagentsView: View {
                 if job.isRunning {
                     Spacer()
                     Button(role: .destructive) {
-                        Task { await cancelJob(job) }
+                        if job.isSteerable { Task { await cancelJob(job) } } else { stoppingJob = job }
                     } label: {
-                        Label("Cancel", systemImage: "stop.circle")
+                        Label(job.isSteerable ? "Cancel" : "Stop subagent", systemImage: "stop.circle")
                             .font(.caption.weight(.semibold))
                     }
                     .disabled(!store.canPerformMutatingActions)
@@ -206,6 +219,12 @@ public struct SubagentsView: View {
             }
             .buttonStyle(.borderless)
             .padding(.top, 2)
+
+            if !job.isSteerable && job.isRunning {
+                Text(ClaudeSubagentNote.noSteer)
+                    .font(.caption2)
+                    .foregroundStyle(palette.muted)
+            }
         }
         .padding(.vertical, 4)
     }
@@ -220,11 +239,19 @@ public struct SubagentsView: View {
     }
 
     private func loadBackground(force: Bool) async {
-        guard let client = store.activeClient, let file = session.sessionFile, !file.isEmpty else { return }
+        guard let client = store.activeClient else { return }
+        // A Claude Code session has no OMP session file: its subagents come by session id.
+        let file = session.sessionFile ?? ""
+        guard session.isClaude || !file.isEmpty else { return }
         if backgroundData == nil { isLoading = true }
         defer { isLoading = false }
         do {
-            let res = try await client.fetchBackground(file: file, etag: force ? nil : etag)
+            let res: PollResult<BackgroundViewResponse>
+            if session.isClaude {
+                res = try await client.fetchClaudeBackground(sessionId: session.id, etag: force ? nil : etag)
+            } else {
+                res = try await client.fetchBackground(file: file, etag: force ? nil : etag)
+            }
             if case .updated(let body, let nextEtag) = res {
                 backgroundData = body
                 etag = nextEtag
@@ -240,8 +267,14 @@ public struct SubagentsView: View {
     private func cancelJob(_ job: BackgroundJob) async {
         guard let client = store.activeClient else { return }
         do {
-            _ = try await client.cancelSubagent(sessionId: session.id, subagentId: job.id)
-            store.showToast(String(localized: "Cancelled subagent \(job.title)", bundle: .main))
+            let r = try await client.stopSubagent(sessionId: session.id, subagentId: job.id)
+            if !r.cancelled {
+                store.showToast(String(localized: "That subagent had already finished", bundle: .main))
+            } else if r.scope == "turn" {
+                store.showToast(String(localized: "Claude Code could not stop just the subagent, so the whole turn was stopped", bundle: .main))
+            } else {
+                store.showToast(String(localized: "Cancelled subagent \(job.title)", bundle: .main))
+            }
             await loadBackground(force: true)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
@@ -262,6 +295,11 @@ public struct SubagentsView: View {
             store.showToast(error.localizedDescription, isError: true)
         }
     }
+}
+
+/// Why a Claude Code subagent has no Steer or Message (the one Claude Code limit the panel shows).
+enum ClaudeSubagentNote {
+    static let noSteer = String(localized: "Claude Code can't send a message to a running subagent: its headless mode doesn't support it (send_task_message). Stop the subagent, or tell the main conversation what to change.", bundle: .main)
 }
 
 private struct SubagentTranscriptSheet: View {
@@ -321,7 +359,14 @@ private struct SubagentTranscriptSheet: View {
                     .padding()
                 }
 
-                if store.canPerformMutatingActions && (job.isRunning || session.status != .done) {
+                if !job.isSteerable || transcript?.steerable == false {
+                    Text(ClaudeSubagentNote.noSteer)
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                        .background(palette.surface)
+                } else if store.canPerformMutatingActions && (job.isRunning || session.status != .done) {
                     HStack(spacing: 8) {
                         TextField(job.isRunning ? "Steer subagent…" : "Message subagent…", text: $followUpText)
                             .textFieldStyle(.roundedBorder)

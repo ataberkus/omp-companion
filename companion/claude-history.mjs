@@ -27,11 +27,13 @@ function records(chunk,{cutStart=false,cutEnd=false}={}){
  const out=[];for(const l of lines){if(!l||l.length>MAX_LINE)continue;try{const v=JSON.parse(l);if(v&&typeof v==='object')out.push(v);}catch{}}
  return out;
 }
-// A user record's own words: none for tool results, meta records and the CLI's command wrappers.
-function promptText(r){
- if(r?.type!=='user'||r.isMeta||r.isSidechain)return '';
+// A user record's own words: none for tool results, meta records and the CLI's command wrappers. A subagent's records
+// (isSidechain) count only when its own transcript is read (sidechain). System reminders the panel adds to a prompt (a
+// todo list edited in the panel, claude-runner.mjs setTodos) are not part of what the user wrote.
+function promptText(r,sidechain=false){
+ if(r?.type!=='user'||r.isMeta||(r.isSidechain&&!sidechain))return '';
  const c=r.message?.content;
- const t=typeof c==='string'?c:Array.isArray(c)&&!c.some(b=>b?.type==='tool_result')?c.filter(b=>b?.type==='text').map(b=>str(b.text)).join('\n'):'';
+ const t=(typeof c==='string'?c:Array.isArray(c)&&!c.some(b=>b?.type==='tool_result')?c.filter(b=>b?.type==='text').map(b=>str(b.text)).join('\n'):'').replace(/<system-reminder>[\s\S]*?<\/system-reminder>\s*/g,'');
  const cmd=/<command-name>([^<]*)<\/command-name>/.exec(t);
  if(cmd){const args=/<command-args>([^<]*)<\/command-args>/.exec(t)?.[1]||'';return (cmd[1].trim()+' '+args.trim()).trim();}
  if(/^\s*<(local-command-|command-message|system-reminder)/.test(t)||/^Caveat: /.test(t))return '';
@@ -91,12 +93,13 @@ export async function claudeRow(file,st){
 }
 // A transcript's records as panel messages: prompts, replies, thinking and tool cards (with their results and edits).
 // live: the session is open in a terminal claude (claude-live.mjs), so a tool call of the current turn with no result yet
-// is still running there (or waiting for its approval) rather than done.
-export function claudeMessages(list,limit=150,{live=false}={}){
+// is still running there (or waiting for its approval) rather than done. sidechain: the records are one subagent's own
+// (claudeSubagentMessages), which the main conversation leaves out.
+export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
  const out=[],tools=new Map(),answered=new Set();
  const at=r=>str(r.timestamp)||new Date().toISOString();
  for(const r of list){
-  if(r.isSidechain)continue;
+  if(r.isSidechain&&!sidechain)continue;
   if(r.type==='user'){
    const c=r.message?.content;
    if(Array.isArray(c))for(const b of c){if(b?.type!=='tool_result')continue;const m=tools.get(b.tool_use_id);if(!m)continue;
@@ -105,7 +108,7 @@ export function claudeMessages(list,limit=150,{live=false}={}){
     m.tool.status=b.is_error?'error':'done';m.tool.result=clip(res,8000);
     const diff=!b.is_error&&patchDiff(r.toolUseResult?.structuredPatch);if(diff){const files=editFiles({diff,path:str(r.toolUseResult?.filePath),op:m.tool.name==='write'?'write':'edit'});if(files)m.tool.files=files;}
     m.text=toolSummary(m.tool);}
-   const t=promptText(r);
+   const t=promptText(r,sidechain);
    const hasImage=Array.isArray(c)&&c.some(b=>b?.type==='image');
    if(t||hasImage)out.push({id:str(r.uuid)||'cu-'+out.length,role:'user',text:t||'Image attached',...(hasImage?{hasImage:true}:{}),at:at(r)});
    else if(typeof c==='string'){const o=/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(c)?.[1]?.trim();if(o)out.push({id:str(r.uuid)||'cs-'+out.length,role:'system',text:clip(o,4000),at:at(r)});}
@@ -147,6 +150,72 @@ export async function claudeTranscript(file,limit=150,bytes=PREVIEW_BYTES,opts={
  const st=await fs.stat(file);
  const chunk=st.size>bytes?await readTail(file,bytes):await fs.readFile(file,'utf8');
  return claudeMessages(records(chunk,{cutStart:st.size>bytes}),limit,opts);
+}
+
+// ---- subagents (the Agent/Task tool) ----
+// Claude Code (2.1+) writes each subagent's transcript beside the session's: <project>/<session id>/subagents/agent-<agent
+// id>.jsonl, with agent-<agent id>.meta.json naming the tool call that started it (toolUseId), its type, description and
+// model. Older versions kept the records in the session file itself, marked isSidechain (with agentId when they had it).
+export const claudeSubagentFile=(mainFile,agentId)=>path.join(mainFile.replace(/\.jsonl$/,''),'subagents','agent-'+agentId+'.jsonl');
+const agentIdOf=file=>/^agent-([\w-]{1,80})\.jsonl$/.exec(path.basename(String(file||'')))?.[1]||'';
+// The session file a subagent transcript path belongs to (<project>/<session id>.jsonl).
+const mainFileOf=file=>{const dir=path.dirname(path.dirname(file));return path.join(path.dirname(dir),path.basename(dir)+'.jsonl');};
+async function readMeta(file){try{const m=JSON.parse(await fs.readFile(file.replace(/\.jsonl$/,'.meta.json'),'utf8'));return m&&typeof m==='object'?m:{};}catch{return {};}}
+// The records of one subagent in an older session file: its own agentId, else the sidechain chain whose first prompt is
+// the one its tool call (toolUseId) sent.
+async function legacySidechain(mainFile,agentId,toolUseId){
+ const st=await fs.stat(mainFile);if(st.size>COUNT_MAX)return [];
+ const all=records(await fs.readFile(mainFile,'utf8'));
+ const side=all.filter(r=>r.isSidechain);
+ if(!side.length)return [];
+ const own=side.filter(r=>str(r.agentId)===agentId);
+ if(own.length)return own;
+ let prompt='';
+ if(toolUseId)for(const r of all){if(r.isSidechain||r.type!=='assistant')continue;const b=(Array.isArray(r.message?.content)?r.message.content:[]).find(b=>b?.type==='tool_use'&&b.id===toolUseId);if(b){prompt=str(b.input?.prompt).trim();break;}}
+ if(!prompt)return [];
+ const root=side.find(r=>r.type==='user'&&!r.parentUuid&&promptText(r,true)===prompt);
+ if(!root)return [];
+ const keep=new Set([root.uuid]),out=[root];
+ for(const r of side)if(r!==root&&keep.has(r.parentUuid)){keep.add(r.uuid);out.push(r);}
+ return out;
+}
+// One subagent's transcript as panel messages, with what its records say about it: {messages, title, agent, model,
+// updatedAt}. file: its subagents/agent-<id>.jsonl path (also for an older session that kept it inside the session file).
+export async function claudeSubagentMessages(file,toolUseId,limit=600){
+ const agentId=agentIdOf(file);if(!agentId)throw error('Not a Claude Code subagent transcript.',404);
+ let list,st;
+ try{st=await fs.stat(file);const chunk=st.size>PREVIEW_BYTES?await readTail(file,PREVIEW_BYTES):await fs.readFile(file,'utf8');list=records(chunk,{cutStart:st.size>PREVIEW_BYTES});}
+ catch{const main=mainFileOf(file);try{st=await fs.stat(main);}catch{throw error('Transcript not found.',404);}list=await legacySidechain(main,agentId,toolUseId);if(!list.length)throw error('Transcript not found.',404);}
+ const meta=await readMeta(file);
+ let model=str(meta.model),updatedAt='';
+ for(let i=list.length-1;i>=0;i--){const r=list[i];if(!updatedAt&&str(r.timestamp))updatedAt=r.timestamp;if(!model&&r.type==='assistant'&&str(r.message?.model)&&r.message.model!=='<synthetic>')model=r.message.model;if(updatedAt&&model)break;}
+ return {messages:claudeMessages(list,limit,{sidechain:true}),title:str(meta.description),agent:str(meta.agentType),model,toolUseId:str(meta.toolUseId)||toolUseId||'',stopped:meta.stoppedByUser===true,updatedAt:updatedAt||st.mtime.toISOString()};
+}
+// The subagents a session's folder has transcripts for, oldest first: {id (the tool call that started it), agentId,
+// agent, description, model, stopped, file, startedAt, updatedAt}. Workflow agents (subagents/workflows/) are left out.
+export async function claudeSubagentsOnDisk(mainFile,max=50){
+ const dir=path.join(mainFile.replace(/\.jsonl$/,''),'subagents');
+ const names=(await fs.readdir(dir).catch(()=>[])).filter(n=>agentIdOf(n));
+ const out=[];
+ // Older Claude Code kept subagents inside the session file (isSidechain records with their agentId).
+ if(!names.length){let st;try{st=await fs.stat(mainFile);}catch{return out;}if(st.size>COUNT_MAX)return out;
+  const by=new Map();for(const r of records(await fs.readFile(mainFile,'utf8').catch(()=>''))){if(!r.isSidechain||!str(r.agentId))continue;const a=by.get(r.agentId)||{first:r,last:r,model:''};a.last=r;if(!a.model&&r.type==='assistant'&&str(r.message?.model)&&r.message.model!=='<synthetic>')a.model=r.message.model;by.set(r.agentId,a);}
+  for(const [id,a] of by)out.push({id:'agent-'+id,agentId:id,agent:'task',description:promptText(a.first,true).split('\n')[0].slice(0,120),model:a.model,stopped:false,file:claudeSubagentFile(mainFile,id),startedAt:str(a.first.timestamp)||st.mtime.toISOString(),updatedAt:str(a.last.timestamp)||st.mtime.toISOString()});
+  return out.sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt)).slice(-max);}
+ await Promise.all(names.map(async n=>{const f=path.join(dir,n);let st;try{st=await fs.stat(f);}catch{return;}const m=await readMeta(f);
+  out.push({id:str(m.toolUseId)||'agent-'+agentIdOf(n),agentId:agentIdOf(n),agent:str(m.agentType)||'task',description:str(m.description),model:str(m.model),stopped:m.stoppedByUser===true,file:f,startedAt:new Date(st.birthtimeMs||st.mtimeMs).toISOString(),updatedAt:st.mtime.toISOString()});}));
+ return out.sort((a,b)=>a.updatedAt.localeCompare(b.updatedAt)||a.file.localeCompare(b.file)).slice(-max);
+}
+// The last todo list the main conversation wrote (TodoWrite), streamed: {todos, at}, or null.
+export async function claudeLastTodos(file){
+ const st=await fs.stat(file);if(st.size>COUNT_MAX)return null;
+ let last=null,rest='';
+ const take=l=>{if(l.length>MAX_LINE||!l.includes('"TodoWrite"')||l.slice(0,600).includes('"isSidechain":true'))return;let r;try{r=JSON.parse(l);}catch{return;}
+  if(r?.type!=='assistant'||r.isSidechain)return;
+  for(const b of Array.isArray(r.message?.content)?r.message.content:[])if(b?.type==='tool_use'&&b.name==='TodoWrite'&&Array.isArray(b.input?.todos))last={todos:b.input.todos,at:str(r.timestamp)};};
+ for await(const chunk of createReadStream(file,{encoding:'utf8',highWaterMark:1<<20})){const parts=(rest+chunk).split('\n');rest=parts.pop();if(rest.length>MAX_LINE)rest='';for(const l of parts)take(l);}
+ if(rest)take(rest);
+ return last;
 }
 
 export function createClaudeHistory(ctx){
