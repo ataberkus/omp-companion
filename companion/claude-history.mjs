@@ -168,6 +168,6 @@ export function createClaudeHistory(ctx){
   });
  }
  // Settings › Claude Code (store.mjs keeps it valid): new sessions, Resume and the engine switch start from it.
- const claudeDefaults=()=>store.claude||{defaultEngine:'omp',model:'sonnet',permissionMode:''};
+ const claudeDefaults=()=>store.claude||{defaultEngine:'omp',model:'sonnet',permissionMode:'',entrypoint:'cli'};
  return {claudeDefaults,listClaudeSessions,claudeFileParam,isClaudeFile,claudeFileFor,claudePreview,importClaude,flushClaudeHeads:flush,claudeProjectsDir:()=>root};
 }

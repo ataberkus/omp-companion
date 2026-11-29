@@ -107,8 +107,9 @@ class ClaudeSession {
  #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;
  #respawning=false;#needsRestart=false;#extraTools=[];#dropExtra=false;#quietLocal=0;#contextTokens;#contextWindow;#todos;#rate;
  #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();
- constructor({cwd,s,first,onEvent,onExit}){
-  this.#s=s;this.#cwd=cwd;this.#first=!!first;this.#onEvent=onEvent;this.#onExit=onExit;
+ #entrypoint;
+ constructor({cwd,s,first,onEvent,onExit,entrypoint}){
+  this.#entrypoint=entrypoint;this.#s=s;this.#cwd=cwd;this.#first=!!first;this.#onEvent=onEvent;this.#onExit=onExit;
   this.model=s.claudeModel||'sonnet';this.sessionId=s.claudeSessionId||undefined;
   this.ready=this.#spawn();
   this.ready.catch(()=>{});
@@ -133,6 +134,8 @@ class ClaudeSession {
    const env={...process.env,NO_COLOR:'1',FORCE_COLOR:'0'};
    // A companion started from a Claude Code terminal must not make its sessions look nested.
    delete env.CLAUDECODE;delete env.CLAUDE_CODE_ENTRYPOINT;
+   // Without one, a headless (-p) run is recorded as 'sdk-cli', which Claude Code's resume lists leave out.
+   const ep=this.#entrypoint?.();env.CLAUDE_CODE_ENTRYPOINT=['cli','claude-desktop','sdk-cli'].includes(ep)?ep:'cli';
    let child;
    try{child=spawn(bin.command,[...bin.prefix,...this.#args()],{cwd:this.#cwd,env,stdio:['pipe','pipe','pipe'],windowsHide:true});}
    catch(e){this.alive=false;return reject(new Error('Could not start Claude Code: '+e.message));}
@@ -447,6 +450,8 @@ class ClaudeSession {
 }
 
 // The runner factory runner.mjs uses for sessions whose engine is 'claude'.
-export function createClaudeRunner(){
- return {start({cwd,s,first,onEvent,onExit}){return new ClaudeSession({cwd,s,first,onEvent,onExit});}};
+// entrypoint(): how Claude Code records the sessions (CLAUDE_CODE_ENTRYPOINT): 'cli' lists them in `claude --resume` and
+// /resume like a terminal session, 'claude-desktop' as the desktop app's, 'sdk-cli' (headless -p's own) hides them there.
+export function createClaudeRunner({entrypoint}={}){
+ return {start({cwd,s,first,onEvent,onExit}){return new ClaudeSession({cwd,s,first,onEvent,onExit,entrypoint});}};
 }

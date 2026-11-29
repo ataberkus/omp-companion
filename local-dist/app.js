@@ -1503,9 +1503,9 @@
   const claudeRow = n => n?.engine === 'claude';
   function claudeSection() {
     const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (q.length && !q.every(w => 'claude code cli engine default model permission mode login logged mcp servers version path re-check'.includes(w))) return '';
+    if (q.length && !q.every(w => 'claude code cli engine default model permission mode login logged mcp servers version path re-check resume listing desktop terminal settings.json thinking compact output style transcripts allow ask deny tools folders'.includes(w))) return '';
     const c = S.claude, p = c?.prefs || {};
-    if (S.set.changed && !(p.defaultEngine === 'claude' || (p.model && p.model !== 'sonnet') || p.permissionMode)) return '';
+    if (S.set.changed && !(p.defaultEngine === 'claude' || (p.model && p.model !== 'sonnet') || p.permissionMode || (p.entrypoint && p.entrypoint !== 'cli'))) return '';
     if (!c) { loadClaude(); return '<section class="set-group" id="sg-claude"><h2>Claude Code <small>second engine</small></h2><div class="working"><span class="spinner"></span> Looking for the Claude Code CLI…</div></section>'; }
     const row = (id, name, desc, ctl) => `<div class="set-row"><div class="set-info"><div class="set-name" id="cl-${id}-name">${name}</div><div class="set-desc">${desc}</div></div><div class="set-ctl">${ctl}</div></div>`;
     const login = c.login ? (c.login.loggedIn ? 'Logged in' + (c.login.method ? ' · ' + esc(c.login.method) : '') + (c.login.plan ? ' · ' + esc(c.login.plan) : '') : 'Not logged in. Run <code>claude</code> once in a terminal to log in.') : 'Unknown';
@@ -1519,8 +1519,57 @@
       ${row('engine', 'Default engine', 'The engine New session starts with until you pick another there (it remembers your last pick).', `<select data-claudepref="defaultEngine" aria-labelledby="cl-engine-name"><option value="omp" ${p.defaultEngine !== 'claude' ? 'selected' : ''}>OMP</option><option value="claude" ${p.defaultEngine === 'claude' ? 'selected' : ''}>Claude Code</option></select>`)}
       ${row('model', 'Default model', 'opus, sonnet, haiku or a full model id, for new Claude Code sessions.', `<input data-claudepref="model" aria-labelledby="cl-model-name" list="claudeModels" value="${esc(p.model || 'sonnet')}" spellcheck="false" autocomplete="off" maxlength="80"><datalist id="claudeModels"><option value="opus"><option value="sonnet"><option value="haiku"></datalist>`)}
       ${row('mode', 'Default permission mode', 'What Claude Code may do without asking. Launch options’ tool approvals win for a session that sets them; Shift+Tab in a session’s composer cycles it.', `<select data-claudepref="permissionMode" aria-labelledby="cl-mode-name"><option value="" ${!p.permissionMode ? 'selected' : ''}>Follow tool approvals (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${p.permissionMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
+      ${row('listing', 'Sessions show up in', 'How Claude Code records the sessions started here, so you can resume them elsewhere. Applies when a session’s claude process next starts.', `<select data-claudepref="entrypoint" aria-labelledby="cl-listing-name"><option value="cli" ${(p.entrypoint || 'cli') === 'cli' ? 'selected' : ''}>Claude Code’s resume list (claude --resume, /resume)</option><option value="claude-desktop" ${p.entrypoint === 'claude-desktop' ? 'selected' : ''}>Claude desktop app</option><option value="sdk-cli" ${p.entrypoint === 'sdk-cli' ? 'selected' : ''}>Hidden there (headless runs)</option></select>`)}
       ${row('mcp', 'MCP servers', mcp, `<button class="btn sm" data-act="claudeMcp" ${S.claudeMcp?.loading || !c.found ? 'disabled' : ''}>${S.claudeMcp?.loading ? 'Checking…' : 'Check servers'}</button>`)}
+      ${claudeSettingsHtml(row)}
     </section>`;
+  }
+// Claude Code's own settings.json (shared with its terminal and desktop app): a form for well-known keys and a raw editor.
+  S.claudeSettings = null; let claudeSettingsLoad = null;
+  function loadClaudeSettings(force) {
+    if (claudeSettingsLoad && !force) return claudeSettingsLoad;
+    claudeSettingsLoad = api('/claude/settings').then(d => { S.claudeSettings = d; }, e => { S.claudeSettings = { error: e.message }; })
+      .then(() => { claudeSettingsLoad = null; if (current().kind === 'settings') renderSettings(); });
+    return claudeSettingsLoad;
+  }
+  async function saveClaudeSetting(body, done) {
+    try { S.claudeSettings = await api('/claude/settings', { base: S.claudeSettings?.base || '', ...body }); S.claudeRaw = undefined; toast(done || 'Saved Claude Code settings.json'); }
+    catch (e) { toast(e.message, 'err'); if (/changed settings\.json/.test(e.message)) await loadClaudeSettings(true); }
+    renderSettings();
+  }
+  function claudeSettingValue(el) {
+    const k = el.dataset.claudeset;
+    if (el.type === 'checkbox') return el.checked;
+    if (el.tagName === 'TEXTAREA') return el.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+    if (k === 'cleanupPeriodDays') return el.value.trim() === '' ? null : Number(el.value);
+    return el.value.trim();
+  }
+  function claudeSettingsHtml(row) {
+    const cs = S.claudeSettings;
+    if (!cs) { loadClaudeSettings(); return '<div class="working"><span class="spinner"></span> Reading Claude Code’s settings.json…</div>'; }
+    if (cs.error) return `<div class="ul-err">${esc(cs.error)}</div>`;
+    const v = cs.settings || {}, pm = v.permissions || {}, dis = cs.invalid ? 'disabled' : '';
+    const list = k => esc((Array.isArray(pm[k]) ? pm[k] : []).join('\n'));
+    const ta = (k, ph) => `<textarea data-claudeset="permissions.${k}" aria-labelledby="cl-p${k}-name" rows="3" spellcheck="false" placeholder="${ph}" ${dis}>${list(k)}</textarea>`;
+    const raw = S.claudeRaw ?? cs.text;
+    return `<h3 class="set-sub" id="sg-claude-settings">Claude Code settings <small><code class="ellipsis" title="${esc(cs.file)}">${esc(cs.file)}</code></small></h3>
+      <p class="set-desc">These apply to Claude Code everywhere: these sessions, a terminal and the desktop app. A session reads them when it starts.</p>
+      ${cs.invalid ? `<div class="ul-err">${esc(cs.invalid)} Fix it below in Edit settings.json.</div>` : ''}
+      ${row('smodel', 'Model', 'Claude Code’s default model (model). Panel sessions pass their own --model, so this is for terminal and desktop sessions.', `<input data-claudeset="model" aria-labelledby="cl-smodel-name" list="claudeModels" value="${esc(v.model || '')}" placeholder="Claude Code’s default" spellcheck="false" autocomplete="off" maxlength="80" ${dis}>`)}
+      ${row('smode', 'Default permission mode', 'permissions.defaultMode: the mode Claude Code starts in (Shift+Tab cycles it). Settings › Claude Code › Default permission mode above wins for panel sessions that set one.', `<select data-claudeset="permissions.defaultMode" aria-labelledby="cl-smode-name" ${dis}><option value="" ${!pm.defaultMode ? 'selected' : ''}>Not set (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${pm.defaultMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
+      ${row('sthink', 'Extended thinking', 'alwaysThinkingEnabled: think before answering by default.', `<label class="check"><input type="checkbox" data-claudeset="alwaysThinkingEnabled" aria-labelledby="cl-sthink-name" ${v.alwaysThinkingEnabled ? 'checked' : ''} ${dis}> On</label>`)}
+      ${row('scompact', 'Auto-compact', 'autoCompactEnabled: compact the conversation when the context fills up.', `<label class="check"><input type="checkbox" data-claudeset="autoCompactEnabled" aria-labelledby="cl-scompact-name" ${v.autoCompactEnabled !== false ? 'checked' : ''} ${dis}> On</label>`)}
+      ${row('sstyle', 'Output style', 'outputStyle: for example Default, Explanatory or Learning, or one of your own.', `<input data-claudeset="outputStyle" aria-labelledby="cl-sstyle-name" list="claudeStyles" value="${esc(v.outputStyle || '')}" placeholder="Default" spellcheck="false" maxlength="60" ${dis}><datalist id="claudeStyles"><option value="Default"><option value="Explanatory"><option value="Learning"></datalist>`)}
+      ${row('sclean', 'Keep transcripts', 'cleanupPeriodDays: Claude Code deletes sessions older than this many days (default 30).', `<input type="number" min="1" max="36500" step="1" data-claudeset="cleanupPeriodDays" aria-labelledby="cl-sclean-name" value="${esc(v.cleanupPeriodDays ?? '')}" placeholder="30" ${dis}>`)}
+      ${row('pallow', 'Allowed tools', 'permissions.allow: rules Claude Code runs without asking, one per line, e.g. Bash(npm test:*) or Edit.', ta('allow', 'Bash(npm test:*)'))}
+      ${row('pask', 'Always ask', 'permissions.ask: rules that always ask first, one per line.', ta('ask', 'Bash(git push:*)'))}
+      ${row('pdeny', 'Denied tools', 'permissions.deny: rules Claude Code may never run, one per line, e.g. Read(./.env).', ta('deny', 'Read(./.env)'))}
+      ${row('padditionalDirectories', 'Extra folders', 'permissions.additionalDirectories: folders outside the project Claude Code may work in, one per line.', ta('additionalDirectories', 'D:/shared'))}
+      <details class="claude-raw" ${S.claudeRaw !== undefined || cs.invalid ? 'open' : ''}><summary>Edit settings.json</summary>
+        <p class="set-desc">The whole file, including keys the form above does not show (env, hooks, plugins…). It must stay a JSON object; the previous version is kept as settings.json.omp-backup.</p>
+        <textarea id="claudeRaw" rows="14" spellcheck="false" aria-label="Claude Code settings.json">${esc(raw)}</textarea>
+        <div class="claude-raw-bar"><button class="btn sm" data-act="claudeRawSave">Save settings.json</button>${S.claudeRaw !== undefined ? '<button class="btn sm ghost" data-act="claudeRawReset">Discard changes</button>' : ''}<button class="btn sm ghost" data-act="claudeSettingsReload">Reload</button></div>
+      </details>`;
   }
   async function saveClaudePref(key, value) {
     if (key === 'model' && !CLAUDE_MODEL_RE.test(value)) { toast('Use opus, sonnet, haiku or a full model id.', 'err'); renderSettings(); return; }
@@ -5342,7 +5391,7 @@
 
   // Settings and plugins render as soon as they arrive; the slow model list (`omp models --json`) only fills in chip labels afterwards.
   async function loadSettings() {
-    claudeLoad = null; loadClaude();
+    claudeLoad = null; loadClaude(); if (S.claudeRaw === undefined) loadClaudeSettings(true);
     // MCP servers load on their own: the first read imports OMP's SDK, which must not hold up the rest of the page.
     api('/mcp').then(m => { S.set.mcp = m; S.set.mcpError = ''; }, e => { S.set.mcpError = e.message; }).then(() => { if (current().kind === 'settings') renderSettings(); });
     const [d, p] = await Promise.all([api('/settings').catch(e => ({ _error: e.message })), api('/plugins').catch(e => ({ _error: e.message }))]);
@@ -6485,6 +6534,9 @@
     else if (act === 'continueOmp' || act === 'continueClaude') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) continueEngine(s, act === 'continueOmp' ? 'omp' : 'claude'); }
     else if (act === 'claudeRecheck') { toast('Looking for the Claude Code CLI…'); loadClaude(true).then(d => toast(d.found ? `Found Claude Code${d.version ? ' ' + d.version : ''}` : 'Claude Code CLI not found', d.found ? undefined : 'err')); }
     else if (act === 'claudeMcp') checkClaudeMcp();
+    else if (act === 'claudeRawSave') { const t = $('#claudeRaw')?.value ?? ''; try { const v = JSON.parse(t); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('settings.json must be a JSON object.'); } catch (err) { toast(err.message.startsWith('settings.json') ? err.message : 'Not valid JSON: ' + err.message, 'err'); return; } saveClaudeSetting({ text: t }); }
+    else if (act === 'claudeRawReset') { S.claudeRaw = undefined; renderSettings(); }
+    else if (act === 'claudeSettingsReload') { S.claudeRaw = undefined; loadClaudeSettings(true); }
     else if (act === 'claudeImport') { closeMenu(a.closest('.menu')); toast('Importing into OMP…'); api('/claude-sessions/import', { file: c.file }, { timeout: 150000 }).then(async r => { await refreshNative(); toast('Imported into OMP history'); location.hash = itemHash('f:' + r.file); }).catch(err => toast(err.message, 'err')); }
     else if (act === 'usageChat') { closeUsage(); toast('Checking usage…'); sessionAction({ type: 'prompt', message: '/usage' }, { timeout: 70000 }); }
     else if (act === 'notifyEnable') askNotify();
@@ -6835,6 +6887,7 @@
   // Moving the caret off the end hides the suggestion; returning brings it back.
   document.addEventListener('selectionchange', () => { if (ghost) renderGhost(); });
   document.addEventListener('input', e => {
+    if (e.target.id === 'claudeRaw') { S.claudeRaw = e.target.value; return; }
     const t = e.target;
     if (t.id === 'input') {
       // A hand edit makes a restored draft's Redo, and an unapplied offer, stale; Undo of the result itself still applies.
@@ -6862,6 +6915,7 @@
   });
   document.addEventListener('change', e => {
     if (e.target.dataset?.claudepref) { saveClaudePref(e.target.dataset.claudepref, e.target.value.trim()); return; }
+    if (e.target.dataset?.claudeset) { saveClaudeSetting({ set: { [e.target.dataset.claudeset]: claudeSettingValue(e.target) } }); return; }
     if (e.target.dataset?.pluginPin != null) { const k = e.target.dataset.pluginPin; if (e.target.checked) S.hiddenPlugins.delete(k); else S.hiddenPlugins.add(k); try { localStorage.setItem('omp-hidden-plugins', JSON.stringify([...S.hiddenPlugins])); } catch {} update(); return; }
     if (e.target.matches?.('[data-advset]')) { advisorAction(e.target.checked ? 'on' : 'off'); return; }
     if (e.target.matches?.('[data-advhidden]')) { S.advHidden = e.target.checked; try { localStorage.setItem('omp-adv-hidden', S.advHidden ? '1' : '0'); } catch {} e.target.closest('.adv-menu')?.querySelectorAll('[data-advreviews],[data-advimportant]').forEach(x => { x.disabled = S.advHidden; }); S.lastSig = ''; update(); return; }

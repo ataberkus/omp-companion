@@ -75,7 +75,7 @@ export async function openStore(ctx){
  store.ui={groupOrder:uiKeys(store.ui?.groupOrder),collapsed:uiKeys(store.ui?.collapsed)};
  // Settings › Claude Code: the engine New session starts on, and a Claude Code session's model and permission mode ('' follows
  // the launch options' approval mode).
- {const c=store.claude||{};store.claude={defaultEngine:c.defaultEngine==='claude'?'claude':'omp',model:typeof c.model==='string'&&/^[\w.:-]{1,80}$/.test(c.model)?c.model:'sonnet',permissionMode:['default','acceptEdits','plan','bypassPermissions'].includes(c.permissionMode)?c.permissionMode:''};}
+ {const c=store.claude||{};store.claude={defaultEngine:c.defaultEngine==='claude'?'claude':'omp',model:typeof c.model==='string'&&/^[\w.:-]{1,80}$/.test(c.model)?c.model:'sonnet',permissionMode:['default','acceptEdits','plan','bypassPermissions'].includes(c.permissionMode)?c.permissionMode:'',entrypoint:['cli','claude-desktop','sdk-cli'].includes(c.entrypoint)?c.entrypoint:'cli'};}
  for(const p of store.projects){if(!projectColor(p.color))p.color=colors[store.projects.indexOf(p)%colors.length];if(p.hidden!==true)delete p.hidden;}
  for(const s of store.sessions){finishWork(s,s.updatedAt||now());delete s._streamId;delete s._thinkId;delete s._compacting;delete s.uiRequests;if(['running','queued'].includes(s.status)){s.status='paused';s.error=undefined;}for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';}
  // Event saves are batched: within 300 ms when a session's status changed, else within 5 s (streamed text, tool output,
