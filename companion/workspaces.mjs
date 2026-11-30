@@ -27,7 +27,12 @@ export function createWorkspaces(ctx){
   if(!await exists(p.path))return false;
   const branch=await currentBranch(p.path);let changed=false;
   if(p.branch!==branch){p.branch=branch;changed=true;}
-  for(const s of store.sessions)if(s.projectId===p.id&&!s.isolated&&s.branch!==branch){s.branch=branch;changed=true;}
+  for(const s of store.sessions)if(s.projectId===p.id&&!s.isolated&&s.branch!==branch){
+   // A Claude Code session never changes branches (claude-runner.mjs GIT_GUARD_COMMAND): if the folder's branch changed
+   // while one runs, say so once in it, in case the guard was got round or the change was made outside the panel.
+   if(s.engine==='claude'&&runners.get(s.id)?.alive&&s.branch&&s._branchWarned!==branch){s._branchWarned=branch;append(s,'system',`The project folder’s branch changed from ${s.branch} to ${branch||'a detached HEAD'} while this Claude Code session was running. Panel sessions don’t create or switch branches; if you didn’t do this, switch back in a terminal with: git switch ${s.branch}`);scheduleSave(s);}
+   s.branch=branch;changed=true;
+  }
   return changed;
  }
  // At most every 15 s, from dashboard polls; never blocks the poll, and saves only when a branch changed.
