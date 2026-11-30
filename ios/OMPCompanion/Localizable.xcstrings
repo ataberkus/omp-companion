@@ -177,6 +177,17 @@
         }
       }
     },
+    "%lld failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld başarısız"
+          }
+        }
+      }
+    },
     "%lld files": {
       "extractionState": "manual",
       "localizations": {
@@ -1152,6 +1163,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ana ajan dökümünü kesintiye uğratmadan veya kirletmeden geçerli oturum hakkında ana akış dışı sorular sorun."
+          }
+        }
+      }
+    },
+    "Asked": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sordu"
           }
         }
       }
@@ -2905,6 +2927,17 @@
         }
       }
     },
+    "Delegated": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devretti"
+          }
+        }
+      }
+    },
     "Delete": {
       "extractionState": "manual",
       "localizations": {
@@ -3422,6 +3455,17 @@
         }
       }
     },
+    "Edited": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düzenledi"
+          }
+        }
+      }
+    },
     "Effort": {
       "extractionState": "manual",
       "localizations": {
@@ -3814,6 +3858,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hızlı Mod"
+          }
+        }
+      }
+    },
+    "Fetched": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Getirdi"
           }
         }
       }
@@ -7096,6 +7151,17 @@
         }
       }
     },
+    "Ran": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çalıştırdı"
+          }
+        }
+      }
+    },
     "Ran /%@": {
       "extractionState": "manual",
       "localizations": {
@@ -7107,6 +7173,17 @@
         }
       }
     },
+    "Ran code": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kod çalıştırdı"
+          }
+        }
+      }
+    },
     "Re-run (%@)": {
       "extractionState": "manual",
       "localizations": {
@@ -7114,6 +7191,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yeniden Çalıştır (%@)"
+          }
+        }
+      }
+    },
+    "Read": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Okudu"
           }
         }
       }
@@ -8555,6 +8643,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "Oturumlarda ara… (in:çalışma-alanı)"
+          }
+        }
+      }
+    },
+    "Searched": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aradı"
+          }
+        }
+      }
+    },
+    "Searched the web for": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web'de aradı:"
           }
         }
       }
@@ -10374,6 +10484,17 @@
         }
       }
     },
+    "Thought": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Düşündü"
+          }
+        }
+      }
+    },
     "Timeframe": {
       "extractionState": "manual",
       "localizations": {
@@ -10792,6 +10913,17 @@
         }
       }
     },
+    "Updated the plan": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Planı güncelledi"
+          }
+        }
+      }
+    },
     "Updates & Host Power": {
       "extractionState": "manual",
       "localizations": {
@@ -10902,6 +11034,17 @@
         }
       }
     },
+    "Used": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kullandı"
+          }
+        }
+      }
+    },
     "User": {
       "extractionState": "manual",
       "localizations": {
@@ -11008,6 +11151,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yeniden denemeden önce birkaç saniye bekleyin."
+          }
+        }
+      }
+    },
+    "Waited": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bekledi"
           }
         }
       }
@@ -11331,6 +11485,17 @@
         }
       }
     },
+    "Wrote": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yazdı"
+          }
+        }
+      }
+    },
     "YOLO (no prompts)": {
       "extractionState": "manual",
       "localizations": {
@@ -11397,6 +11562,61 @@
         }
       }
     },
+    "a task": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bir görev"
+          }
+        }
+      }
+    },
+    "delegated %lld tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld görev devretti"
+          }
+        }
+      }
+    },
+    "delegated a task": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bir görev devretti"
+          }
+        }
+      }
+    },
+    "edited %lld files": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dosya düzenledi"
+          }
+        }
+      }
+    },
+    "edited 1 file": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 dosya düzenledi"
+          }
+        }
+      }
+    },
     "exit %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -11459,6 +11679,94 @@
           "stringUnit": {
             "state": "translated",
             "value": "çakışma"
+          }
+        }
+      }
+    },
+    "ran %lld commands": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld komut çalıştırdı"
+          }
+        }
+      }
+    },
+    "ran a command": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bir komut çalıştırdı"
+          }
+        }
+      }
+    },
+    "read %lld files": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dosya okudu"
+          }
+        }
+      }
+    },
+    "read 1 file": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 dosya okudu"
+          }
+        }
+      }
+    },
+    "searched code": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kodda aradı"
+          }
+        }
+      }
+    },
+    "searched the web": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "web'de aradı"
+          }
+        }
+      }
+    },
+    "thought": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "düşündü"
+          }
+        }
+      }
+    },
+    "used %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ kullandı"
           }
         }
       }

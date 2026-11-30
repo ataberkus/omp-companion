@@ -29,6 +29,8 @@ public struct TranscriptView: View {
     @State private var tailLimit = TranscriptView.tailPageSize
     private static let tailPageSize = 40
     @State private var steerEditDraft: String = ""
+    /// Activity groups the reader opened or closed, by their first message; the rest follow `live`.
+    @State private var activityOpen: [String: Bool] = [:]
     /// The last scroll offset seen, kept out of view state so scrolling does not re-render the transcript every frame.
     @State private var scrollTracker = TranscriptScrollTracker()
     private static let scrollSpace = "transcript-scroll"
@@ -98,9 +100,15 @@ public struct TranscriptView: View {
                                 .buttonStyle(.plain)
                                 .foregroundStyle(palette.accent)
                             }
-                            ForEach(messages.suffix(tailLimit)) { msg in
-                                messageRow(msg)
-                                    .id(msg.id)
+                            ForEach(TranscriptPart.parts(of: messages.suffix(tailLimit))) { part in
+                                switch part {
+                                case .message(let msg):
+                                    messageRow(msg)
+                                        .id(msg.id)
+                                case .activity(let group):
+                                    activityGroup(group)
+                                        .id(part.id)
+                                }
                             }
                         }
 
@@ -130,6 +138,7 @@ public struct TranscriptView: View {
                 .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
                 .onChange(of: session.id) { _, _ in
                     scrollTracker.lastOffset = nil
+                    activityOpen = [:]
                     isPinnedToBottom = true
                     unreadCount = 0
                     lastObservedCount = messages.count
@@ -253,6 +262,29 @@ public struct TranscriptView: View {
         session.isClaude
             ? String(localized: "Claude Code is working…", bundle: .main)
             : String(localized: "OMP is working…", bundle: .main)
+    }
+
+    /// Tool calls and thoughts between two messages, folded into one line as on the web; the running one starts open.
+    private func activityGroup(_ group: [TranscriptMessage]) -> some View {
+        let key = group.first?.id ?? ""
+        let live = session.isWorking && group.last?.id == messages.last?.id
+        return ActivityGroupView(
+            store: store,
+            sessionCwd: session.cwd,
+            messages: group,
+            live: live,
+            holdOpenWhenSettled: !isPinnedToBottom,
+            onSettledWhileHeld: {
+                if activityOpen[key] == nil { activityOpen[key] = true }
+            },
+            isOpen: Binding(
+                get: { activityOpen[key] ?? live },
+                set: { activityOpen[key] = $0 }
+            ),
+            onTapImage: { data, title in
+                lightboxImage = LightboxImagePayload(title: title, data: data)
+            }
+        )
     }
 
     @ViewBuilder
@@ -977,6 +1009,36 @@ public struct BtwSideSheet: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+// MARK: - Transcript parts
+
+/// A row of the transcript: a message, or a run of tool calls and thoughts shown as one activity group.
+private enum TranscriptPart: Identifiable {
+    case message(TranscriptMessage)
+    case activity([TranscriptMessage])
+
+    var id: String {
+        switch self {
+        case .message(let msg): return msg.id
+        case .activity(let group): return "activity-" + (group.first?.id ?? "")
+        }
+    }
+
+    static func parts<C: Collection>(of messages: C) -> [TranscriptPart] where C.Element == TranscriptMessage {
+        var out: [TranscriptPart] = []
+        var run: [TranscriptMessage] = []
+        for msg in messages {
+            if msg.role == .tool || msg.role == .thinking {
+                run.append(msg)
+                continue
+            }
+            if !run.isEmpty { out.append(.activity(run)); run = [] }
+            out.append(.message(msg))
+        }
+        if !run.isEmpty { out.append(.activity(run)) }
+        return out
     }
 }
 

@@ -24,7 +24,14 @@ struct ToolExecutionCard: View {
     private let tool: ToolRecord
     private let summary: ToolCallSummary
 
-    init(store: AppStore, sessionCwd: String, message: TranscriptMessage, onTapImage: @escaping (Data, String) -> Void) {
+    /// `initiallyExpanded` overrides the default (open when the call has images, diffs or failed).
+    init(
+        store: AppStore,
+        sessionCwd: String,
+        message: TranscriptMessage,
+        initiallyExpanded: Bool? = nil,
+        onTapImage: @escaping (Data, String) -> Void
+    ) {
         self.store = store
         self.sessionCwd = sessionCwd
         self.message = message
@@ -33,7 +40,7 @@ struct ToolExecutionCard: View {
         self.tool = tool
         self.summary = ToolCallSummary(tool: tool, fallbackText: message.text)
         let hasVisuals = !(tool.images?.isEmpty ?? true) || !(tool.files?.isEmpty ?? true)
-        self._isExpanded = State(initialValue: hasVisuals || tool.status == "error")
+        self._isExpanded = State(initialValue: initiallyExpanded ?? (hasVisuals || tool.status == "error"))
     }
 
     var body: some View {
