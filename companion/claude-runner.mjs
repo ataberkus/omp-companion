@@ -25,6 +25,15 @@ export const CLAUDE_TOOLS={Read:'read',Edit:'edit',MultiEdit:'edit',NotebookEdit
 const EFFORT={minimal:'low',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'};
 export const CLAUDE_EFFORTS=Object.keys(EFFORT);
 const MAX_LINE=16*1024*1024;
+// Delivery of a message written to Claude (#deliver). Each one carries its own uuid, and Claude reports what becomes of
+// it in command_lifecycle frames: 'queued' when read, 'started' when a turn takes it, then a terminal state ('refused',
+// 'discarded' or 'cancelled' before it started mean it will not run). Claude can also take a message into its queue and
+// start no turn for it (a message written as the turn before it ends): the session would show the turn running forever
+// with nothing arriving. So a message whose turn has not started after START_WAIT_MS of silence from Claude is taken back
+// from Claude's queue (cancel_async_message) and written again, RESENDS times at most; one Claude cannot give back, or that
+// still starts nothing, is reported as not delivered once START_LIMIT_MS have passed since it was first written.
+const START_WAIT_MS=30000,START_LIMIT_MS=120000,RESENDS=1;
+const NOT_STARTED='Claude Code did not start a turn for this message, so it was not delivered. Send it again.';
 // Claude Code's own branch/worktree system, which a panel session never uses: isolation is the companion's alone
 // (New session's "Isolated git worktree": an omp-web/<id> branch in ~/.omp-web/worktrees/<session id>, workspaces.mjs
 // createSession), or none, and then Claude works in the project folder on its current branch. Claude's system has three
@@ -203,6 +212,9 @@ class ClaudeSession {
  #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;
  #respawning=false;#needsRestart=false;#extraTools=[];#dropExtra=false;#quietLocal=0;#contextTokens;#contextWindow;#todos;#rate;
  #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();#editInputs=new Map();
+ // #delivery: the message last written to Claude whose turn has not started yet (#deliver). #lifecycle: this process
+ // reports command_lifecycle frames (Claude Code builds that do not are followed by their turn's output instead).
+ #delivery=null;#lifecycle=false;
  #prefs;#history;
  // Subagents (the Agent/Task tool), by the id of the tool call that started each: what subagents() lists and the Activity
  // panel shows. #subByAgent: Claude's own agent id (task_id) to that tool call id.
@@ -414,7 +426,7 @@ class ClaudeSession {
    let child;
    try{child=spawn(bin.command,[...bin.prefix,...this.#args()],{cwd:this.#cwd,env,stdio:['pipe','pipe','pipe'],windowsHide:true});}
    catch(e){this.alive=false;return reject(new Error('Could not start Claude Code: '+e.message));}
-   this.#proc=child;this.#buf='';this.#stderr='';this.#costBase=0;
+   this.#proc=child;this.#buf='';this.#stderr='';this.#costBase=0;this.#lifecycle=false;
    child.once('spawn',()=>resolve());
    child.once('error',e=>{const why=e.code==='ENOENT'?NOT_FOUND:'Could not start Claude Code: '+e.message;reject(new Error(why));this.#exit(child,null,null,new Error(why));});
    child.stdout.setEncoding('utf8').on('data',d=>{if(this.#proc!==child)return;this.#buf+=d;let i;while((i=this.#buf.indexOf('\n'))>=0){const line=this.#buf.slice(0,i);this.#buf=this.#buf.slice(i+1);this.#line(line);}if(this.#buf.length>MAX_LINE)this.#buf='';});
@@ -484,7 +496,7 @@ class ClaudeSession {
   if(this.#dropExtra){this.#dropExtra=false;this.#extraTools=[];this.#needsRestart=true;}
   if(this.#needsRestart||!this.#proc){this.#needsRestart=false;await this.#restart();}
  }
- #clearTurn(){const t=this.#turn;if(!t)return;clearTimeout(t.timer);for(const x of t.stopTimers)clearTimeout(x);this.#turn=null;}
+ #clearTurn(){this.#clearDelivery();const t=this.#turn;if(!t)return;clearTimeout(t.timer);for(const x of t.stopTimers)clearTimeout(x);this.#turn=null;}
  async #begin(input){
   await this.#ensure();
   const msg=await this.#userMessage(input);
@@ -494,7 +506,59 @@ class ClaudeSession {
   const limit=maxTimeMs(this.#s.launch?.maxTime);
   if(limit>0)turn.timer=setTimeout(()=>{if(this.#turn===turn){turn.timedOut=true;void this.abort({wait:false});}},limit);
   this.#emit({type:'agent_start'});
-  this.#write(msg);
+  // Not written (Claude's input closed): no turn is left behind, or the next message would wait for its end unseen.
+  try{this.#deliver(turn,input,msg);}catch(e){if(this.#turn===turn)this.#clearTurn();throw e;}
+ }
+ // Writes a user message under a fresh uuid and watches for the turn it starts (START_WAIT_MS above). first: when the
+ // message was first written, kept across its resends.
+ #deliver(turn,input,msg,attempt=0,first=Date.now()){
+  const uuid=randomUUID();
+  this.#write({...msg,uuid});
+  this.#clearDelivery();
+  const d={turn,input,msg,uuid,attempt,first,queued:false,cancelling:false};
+  d.timer=setTimeout(()=>void this.#unstarted(d),START_WAIT_MS);
+  this.#delivery=d;
+ }
+ #clearDelivery(){const d=this.#delivery;if(!d)return;clearTimeout(d.timer);this.#delivery=null;}
+ // Claude is at work on a turn. With lifecycle frames that turn may be another one (a background task's notice) with the
+ // message still queued behind it: Claude is busy, not stuck, so the wait starts over. Without them, it is the message's.
+ #busy(){
+  const d=this.#delivery;if(!d)return;
+  if(!this.#lifecycle){this.#clearDelivery();return;}
+  clearTimeout(d.timer);d.timer=setTimeout(()=>void this.#unstarted(d),START_WAIT_MS);
+ }
+ // No turn started for the message: taken back from Claude's queue and written again, or reported as not delivered.
+ async #unstarted(d){
+  const turn=d.turn;
+  if(this.#delivery!==d||this.#turn!==turn||turn.aborting)return;
+  d.cancelling=true;
+  const r=await this.#control({subtype:'cancel_async_message',message_uuid:d.uuid});
+  if(this.#delivery!==d||this.#turn!==turn||turn.aborting)return;
+  d.cancelling=false;
+  if(r.response?.cancelled===true){
+   // Out of Claude's queue: it cannot run twice.
+   if(d.attempt>=RESENDS)return this.#undelivered(d,NOT_STARTED);
+   try{this.#deliver(turn,d.input,d.msg,d.attempt+1,d.first);}catch(e){this.#undelivered(d,'Claude Code could not take this message: '+e.message+' It was not delivered. Send it again.');}
+   return;
+  }
+  // Not in the queue: taken for a turn still being set up (MCP servers connecting), never read, or a Claude Code that
+  // does not know the request. Waited for up to START_LIMIT_MS.
+  if(Date.now()-d.first<START_LIMIT_MS){d.timer=setTimeout(()=>void this.#unstarted(d),START_WAIT_MS);return;}
+  this.#undelivered(d,NOT_STARTED);
+ }
+ // The message will not run: its turn ends in an error that says so, and the message is marked not delivered
+ // (claude_undelivered, runner.mjs). Claude may still hold it, so the next message starts a fresh process (--resume)
+ // where it cannot run unasked.
+ #undelivered(d,why){
+  const turn=d.turn;
+  if(this.#delivery===d)this.#clearDelivery();
+  if(this.#turn!==turn||turn.aborting)return;
+  this.#clearTurn();
+  for(const w of this.#abortWaiters.splice(0))w();
+  this.#needsRestart=true;
+  const own=splitPdfRefs(String(d.input?.message??'')).text;
+  this.#emit({type:'claude_undelivered',text:own,hasImage:Array.isArray(d.input?.images)&&d.input.images.length>0});
+  this.#emit({type:'prompt_result',id:turn.id,status:'error',error:{message:why}});
  }
  // OMP commands the companion sends on its own (titles, advisor, account pins) mean nothing to Claude: never sent as text.
  #internal(message){return /^\/(advisor|rename|session)(\s|$)/.test(String(message||'').trim());}
@@ -584,6 +648,8 @@ class ClaudeSession {
   if(j.type==='control_response'){const r=j.response||{},p=this.#controls.get(r.request_id);if(p){this.#controls.delete(r.request_id);clearTimeout(p.timer);p.resolve(r.subtype==='success'?{response:r.response}:{error:String(r.error||'Claude Code refused the request.')});}return;}
   // Claude asking its host (a permission prompt tool, hooks): none is registered here.
   if(j.type==='control_request'){try{this.#write({type:'control_response',response:{subtype:'error',request_id:j.request_id,error:'Not supported by OMP Control Room.'}});}catch{}return;}
+  if(j.type==='command_lifecycle'){this.#lifecycle=true;this.#lifecycleFrame(j);return;}
+  if(j.type==='stream_event'||j.type==='assistant'||j.type==='user'||j.type==='system')this.#busy();
   if(j.type==='system'){
    if(j.subtype==='init'){
     if(j.session_id&&j.session_id!==this.sessionId)this.#projDir=undefined;
@@ -650,6 +716,16 @@ class ClaudeSession {
   }
   if(j.type==='result')this.#result(j);
  }
+ // What became of the message last written (#deliver), by its uuid.
+ #lifecycleFrame(j){
+  const d=this.#delivery;
+  if(!d||j.command_uuid!==d.uuid)return;
+  if(j.state==='queued'){d.queued=true;return;}
+  if(j.state==='started'||j.state==='completed'){this.#clearDelivery();return;}
+  // Taken back by #unstarted (it writes the message again), or swept by a Stop: no failure of delivery.
+  if(d.cancelling||this.#turn?.aborting)return;
+  if(['refused','discarded','cancelled'].includes(j.state))this.#undelivered(d,'Claude Code did not take this message (it reported it '+j.state+'), so it was not delivered. Send it again.');
+ }
  #result(j){
   // total_cost_usd adds up over the process's life: a turn costs the difference from the last result.
   const total=Number(j.total_cost_usd)||0,cost=Math.max(0,total-this.#costBase);this.#costBase=Math.max(this.#costBase,total);
@@ -662,6 +738,11 @@ class ClaudeSession {
   this.#emit({type:'claude_result',cost,model:this.model,usage:{input:u.input_tokens||0,output:u.output_tokens||0,cacheRead:u.cache_read_input_tokens||0,cacheWrite:u.cache_creation_input_tokens||0},contextTokens:this.#contextTokens,contextWindow:this.#contextWindow,durationMs:j.duration_ms,turns:j.num_turns,sessionId:this.sessionId});
   const turn=this.#turn;
   if(!turn)return;
+  // A result that names the messages it answered, none of them the one still waiting for its turn: another turn's
+  // (a background task's notice), and the message is still queued behind it.
+  const d=this.#delivery,answered=Array.isArray(j.user_message_uuids)?j.user_message_uuids:null;
+  if(d&&d.turn===turn&&answered&&!answered.includes(d.uuid)&&j.user_message_uuid!==d.uuid)return;
+  this.#clearDelivery();
   turn.pending--;
   // Messages Claude still has queued (still_queued after a stop): their results end the turn.
   if(turn.pending>0)return;
@@ -676,7 +757,7 @@ class ClaudeSession {
   if(this.#turn!==turn)return;
   if(msg&&!turn.aborting){
    try{
-    this.#write(msg);
+    this.#deliver(turn,input,msg);
     this.#emit({type:'message_start',message:{role:'user',content:[{type:'text',text:splitPdfRefs(String(input?.message??'')).text}]}});
     return;
    }catch{}
