@@ -4,7 +4,8 @@
 // message_end, tool_execution_start/end, prompt_result. Frames only runner.mjs's Claude branch reads start with "claude_".
 //
 // Claude keeps one process across turns: each user message written to stdin is one turn, answered by one "result".
-// A message written while a turn runs is queued by Claude and runs as the next turn (a steer here). Stop sends Claude's
+// A message written while a turn runs is queued by Claude and runs as the next turn; a steer is therefore held by the runner
+// and written when the turn's result arrives, so it can still be cancelled or edited until then. Stop sends Claude's
 // interrupt control request, then SIGINT, then kills the process. Model and permission mode change through control
 // requests; when Claude refuses one, the process restarts with --resume before the next turn.
 import { spawn } from 'node:child_process';
@@ -462,7 +463,8 @@ class ClaudeSession {
  async #begin(input){
   await this.#ensure();
   const msg=await this.#userMessage(input);
-  const turn={id:input.id,pending:1,steers:[],startedAt:Date.now(),stopTimers:[]};
+  // held: steers sent while the turn runs (steer), kept here until the turn ends so they can be cancelled or edited.
+  const turn={id:input.id,pending:1,held:[],startedAt:Date.now(),stopTimers:[]};
   this.#turn=turn;
   const limit=maxTimeMs(this.#s.launch?.maxTime);
   if(limit>0)turn.timer=setTimeout(()=>{if(this.#turn===turn){turn.timedOut=true;void this.abort({wait:false});}},limit);
@@ -480,10 +482,11 @@ class ClaudeSession {
   await this.#begin(input);
   return {id:input?.id,agentInvoked:true};
  }
+ // Claude would queue a message written now and run it after this turn anyway: held until the turn's result (#sendHeld),
+ // Claude reads it at the same point, and until then it can be taken back (removeQueued).
  async steer(input){
   if(!this.#turn)return this.prompt(input);
-  const msg=await this.#userMessage(input);
-  this.#write(msg);this.#turn.pending++;this.#turn.steers.push(String(input?.message??''));
+  this.#turn.held.push(input);
   return {id:input?.id};
  }
  followUp(input){return this.steer(input);}
@@ -500,6 +503,7 @@ class ClaudeSession {
   if(!turn){if(this.#ask)this.#closeAsk(true);return Promise.resolve();}
   if(!turn.aborting){
    turn.aborting=true;
+   // still_queued counts messages written to Claude; held steers never were, and are not sent after a stop (#result).
    void this.#control({subtype:'interrupt'}).then(r=>{const q=r?.response?.still_queued;if(Array.isArray(q)&&this.#turn===turn)turn.pending=1+q.length;});
    const proc=this.#proc;
    turn.stopTimers.push(setTimeout(()=>{if(this.#turn===turn&&this.#proc===proc){try{proc.kill('SIGINT');}catch{}}},4000));
@@ -634,13 +638,29 @@ class ClaudeSession {
   const turn=this.#turn;
   if(!turn)return;
   turn.pending--;
-  if(turn.pending>0){
-   if(turn.aborting)return;
-   // The next queued message (a steer) is the turn Claude starts now.
-   const next=turn.steers.shift();
-   if(next!==undefined)this.#emit({type:'message_start',message:{role:'user',content:[{type:'text',text:splitPdfRefs(next).text}]}});
-   return;
+  // Messages Claude still has queued (still_queued after a stop): their results end the turn.
+  if(turn.pending>0)return;
+  // A held steer is the turn Claude starts now; a stopped turn sends none (the session marks them dropped).
+  if(!turn.aborting&&turn.held.length){turn.pending++;void this.#sendHeld(turn,turn.held.shift(),j);return;}
+  this.#settle(turn,j);
+ }
+ // Writes a held steer once the turn before it ended. Its user message is built only now: it takes the pending todo
+ // reminder (#userMessage), which a cancelled steer must leave for the next message.
+ async #sendHeld(turn,input,j){
+  let msg;try{msg=await this.#userMessage(input);}catch{}
+  if(this.#turn!==turn)return;
+  if(msg&&!turn.aborting){
+   try{
+    this.#write(msg);
+    this.#emit({type:'message_start',message:{role:'user',content:[{type:'text',text:splitPdfRefs(String(input?.message??'')).text}]}});
+    return;
+   }catch{}
   }
+  // Not sent (stopped meanwhile, or Claude's input closed): the turn ends with the result it already has.
+  turn.pending--;
+  this.#settle(turn,j);
+ }
+ #settle(turn,j){
   this.#clearTurn();
   for(const w of this.#abortWaiters.splice(0))w();
   if(turn.aborting){
@@ -729,7 +749,16 @@ class ClaudeSession {
  }
  async compact(instructions){await this.prompt({id:randomUUID(),message:'/compact'+(instructions?' '+instructions:'')});return {};}
  async stopCommands(){}
- async removeQueued(){return {};}
+ // Cancel or edit a steer (session-command.mjs): only one still held (steer) can be taken back; one already written to
+ // Claude cannot. text is the steer's message as sent, its PDFs' "Attached PDF:" lines included (omp.mjs removeQueued).
+ async removeQueued(text,queue){
+  const held=this.#turn?.held;
+  if(queue!=='steering'||!held?.length)return {removed:false};
+  const i=held.findIndex(x=>String(x?.message??'')===String(text??''));
+  if(i<0)return {removed:false};
+  held.splice(i,1);
+  return {removed:true};
+ }
  async abortBash(){}
  async loginProviders(){return {providers:[]};}
  async predictWord(){return {};}

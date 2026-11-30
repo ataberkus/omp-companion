@@ -257,16 +257,16 @@ export function createSessionCommand(ctx){
    if(m.steer==='dropped')throw error('This steer was not delivered.');
    if(body.type==='edit_steer'&&m.hasImage)throw error('Steers with images can only be cancelled.');
    if(body.type==='edit_steer'&&m.pdfs?.length)throw error('Steers with PDFs can only be cancelled.');
-   const runner=runners.get(s.id);
+   const runner=runners.get(s.id),agent=s.engine==='claude'?'Claude Code':'OMP';
    // OMP queued the text as sent: the user's own (none for an attachment-only steer) with its PDFs' lines.
    const own=(m.hasImage&&m.text==='Image attached')||(m.pdfs?.length&&m.text==='PDF attached')?'':m.text;
    const r=m.steer==='pending'&&runner?.alive?await runner.removeQueued(withPdfRefs(own,m.pdfs),'steering'):null;
    if(!r?.removed){
-    if(m.steer==='pending'&&!runner?.alive)throw error('OMP is no longer running.');
+    if(m.steer==='pending'&&!runner?.alive)throw error(agent+' is no longer running.');
     // Delivery can win the cancel request before its transcript echo arrives.
     if(m.steer==='pending')m.steer='received';
-    if(body.type==='cancel_steer')notice(s,'info','OMP has already started delivering this steer; it can no longer be cancelled.');
-    await persist(s);if(body.type==='edit_steer')throw error('OMP already read this steer.');
+    if(body.type==='cancel_steer')notice(s,'info',agent+' has already started delivering this steer; it can no longer be cancelled.');
+    await persist(s);if(body.type==='edit_steer')throw error(agent+' already read this steer.');
     return s;
    }
    // RPC events can reorder the transcript while removal is awaiting its reply.
