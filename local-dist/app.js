@@ -572,15 +572,22 @@
   const lsList = k => { try { const a = JSON.parse(localStorage.getItem(UI_LS[k]) || '[]'); return Array.isArray(a) ? a.filter(x => typeof x === 'string') : []; } catch { return []; } };
   S.uiLocal = {};
   const uiGet = k => { const l = S.uiLocal[k]; if (l) return l.v; const v = S.store?.ui?.[k]; return Array.isArray(v) ? v : lsList(k); };
-  function uiSet(k, v) {
-    S.uiLocal[k] = { v, at: Date.now() };
-    api('/ui', { [k]: v }).catch(e => toast(e.message, 'err'));
+  // `body`: what the companion is sent, by default the whole list. Its reply, the list as saved (with other devices'
+  // changes too), is shown from then on unless a newer change here is on its way; a state asked for after the reply
+  // (`after`, a stateSeq) has the change, so syncUi then lets the store's list show.
+  function uiSet(k, v, body = { [k]: v }) {
+    const l = S.uiLocal[k] = { v, at: Date.now() };
+    api('/ui', body).then(ui => {
+      if (S.uiLocal[k] !== l) return;
+      l.after = stateSeq;
+      if (Array.isArray(ui?.[k]) && JSON.stringify(ui[k]) !== JSON.stringify(v)) { l.v = ui[k]; renderList(); }
+    }, e => toast(e.message, 'err'));
   }
   // After each state: drop local overrides the companion now reflects (or that are stale), and migrate this browser's layout once.
   function syncUi() {
     const ui = S.store?.ui;
     if (!ui) return;
-    for (const k of Object.keys(S.uiLocal)) { const l = S.uiLocal[k]; if (JSON.stringify(ui[k]) === JSON.stringify(l.v) || Date.now() - l.at > 15000) delete S.uiLocal[k]; }
+    for (const k of Object.keys(S.uiLocal)) { const l = S.uiLocal[k]; if (JSON.stringify(ui[k]) === JSON.stringify(l.v) || stateShown > l.after || Date.now() - l.at > 15000) delete S.uiLocal[k]; }
     for (const k of Object.keys(UI_LS)) if (ui[k] === null && !S.uiLocal[k]) uiSet(k, lsList(k));
   }
   // Rank (normalized key -> index) for `keys`; keys not saved yet go on top, in the order given, and are saved. Once OMP's
@@ -613,10 +620,12 @@
     renderList();
     toast('Workspaces ordered by last used');
   }
+  // Sent as this one change (collapse / expand), not the whole list: the companion applies it to the list as saved, so a
+  // header click on another device that this dashboard has not seen yet survives, and theirs can't undo this one.
   function toggleCollapsed(key) {
-    const c = new Set(uiGet('collapsed'));
-    c.has(key) ? c.delete(key) : c.add(key);
-    uiSet('collapsed', [...c]);
+    const c = new Set(uiGet('collapsed')), shut = !c.has(key);
+    shut ? c.add(key) : c.delete(key);
+    uiSet('collapsed', [...c], { [shut ? 'collapse' : 'expand']: [key] });
     renderList();
   }
   // Focus: the sidebar shows one workspace (normalized folder), until cleared. Saved in this browser.

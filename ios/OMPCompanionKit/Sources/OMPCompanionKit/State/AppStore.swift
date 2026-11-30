@@ -1530,6 +1530,9 @@ public final class AppStore {
     public func toggleGroupCollapsed(_ key: String, legacyProjectID: String? = nil) async {
         var next = effectiveCollapsed
         let wasCollapsed = isGroupCollapsed(key, legacyProjectID: legacyProjectID)
+        let expand = next.filter {
+            SidebarLayoutHelper.isCollapsedMatch($0, groupKey: key, legacyProjectID: legacyProjectID)
+        }
         next.removeAll {
             SidebarLayoutHelper.isCollapsedMatch($0, groupKey: key, legacyProjectID: legacyProjectID)
         }
@@ -1537,7 +1540,7 @@ public final class AppStore {
             next.append(key)
         }
         notificationManager.triggerHaptic(.selection)
-        await saveUILayout(collapsed: next, revertOnFailure: true)
+        await saveUILayout(collapsed: next, change: (collapse: wasCollapsed ? [] : [key], expand: expand), revertOnFailure: true)
     }
 
     public func setAllGroupsCollapsed(_ collapsed: Bool, keys: [String]) async {
@@ -1547,17 +1550,20 @@ public final class AppStore {
             uniquingKeysWith: { first, _ in first }
         )
         var next = effectiveCollapsed
+        var expand: [String] = []
         for key in keys {
             let legacyID = projectsByPathNorm[SidebarLayoutHelper.normalizePathKey(key)]
-            next.removeAll {
-                SidebarLayoutHelper.isCollapsedMatch($0, groupKey: key, legacyProjectID: legacyID)
+            let match = { (stored: String) in
+                SidebarLayoutHelper.isCollapsedMatch(stored, groupKey: key, legacyProjectID: legacyID)
             }
+            expand += next.filter(match)
+            next.removeAll(where: match)
             if collapsed {
                 next.append(key)
             }
         }
         notificationManager.triggerHaptic(.selection)
-        await saveUILayout(collapsed: next, revertOnFailure: true)
+        await saveUILayout(collapsed: next, change: (collapse: collapsed ? keys : [], expand: expand), revertOnFailure: true)
     }
 
     public func moveGroup(key: String, beforeKey: String?, visibleKeys: [String]) async {
@@ -1600,7 +1606,9 @@ public final class AppStore {
         await saveUILayout(groupOrder: result.order, revertOnFailure: false)
     }
 
-    public func saveUILayout(groupOrder: [String]? = nil, collapsed: [String]? = nil, revertOnFailure: Bool = true) async {
+    /// `change`: the collapsed keys added and removed, sent instead of the whole `collapsed` list (which only shows here at
+    /// once), so the companion applies them to its list as saved and another device's change since is kept.
+    public func saveUILayout(groupOrder: [String]? = nil, collapsed: [String]? = nil, change: (collapse: [String], expand: [String])? = nil, revertOnFailure: Bool = true) async {
         guard let client = activeClient else {
             if revertOnFailure {
                 showToast(String(localized: "Not connected to companion host.", bundle: .main), isError: true)
@@ -1628,7 +1636,19 @@ public final class AppStore {
         snapshot.ui = nextUI
 
         do {
-            let saved = try await client.saveUI(groupOrder: groupOrder, collapsed: collapsed)
+            var saved = try await client.saveUI(
+                groupOrder: groupOrder,
+                collapsed: change == nil ? collapsed : nil,
+                collapse: change?.collapse,
+                expand: change?.expand
+            )
+            // A companion from before collapse/expand ignores them and answers with its list unchanged: send the whole list.
+            if let change, let collapsed {
+                let got = Set(saved.collapsed ?? [])
+                if !change.collapse.allSatisfy(got.contains) || change.expand.contains(where: { got.contains($0) && !change.collapse.contains($0) }) {
+                    saved = try await client.saveUI(collapsed: collapsed)
+                }
+            }
             guard hostID == activeHostID else { return }
             var merged = snapshot.ui ?? saved
             if groupOrder != nil {

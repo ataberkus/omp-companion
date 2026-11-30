@@ -342,10 +342,14 @@ public struct CompanionClient: Sendable {
         return try await post("/api/projects/update", jsonObject: body)
     }
 
-    public func saveUI(groupOrder: [String]? = nil, collapsed: [String]? = nil) async throws -> SidebarUI {
+    /// `collapse` / `expand`: group keys the companion adds to or takes out of its collapsed list as saved now (a header
+    /// tap), so a tap on another device this one has not seen yet is not undone, as a whole `collapsed` list would.
+    public func saveUI(groupOrder: [String]? = nil, collapsed: [String]? = nil, collapse: [String]? = nil, expand: [String]? = nil) async throws -> SidebarUI {
         var body: [String: Any] = [:]
         if let groupOrder { body["groupOrder"] = groupOrder }
         if let collapsed { body["collapsed"] = collapsed }
+        if let collapse { body["collapse"] = collapse }
+        if let expand { body["expand"] = expand }
         return try await post("/api/ui", jsonObject: body)
     }
 
