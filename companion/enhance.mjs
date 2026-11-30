@@ -1,5 +1,5 @@
-// Enhance prompt: model choice, argv and stdin for the one-shot read-only `omp -p`, output cleanup, and the
-// per-companion jobs the dashboard polls.
+// Enhance prompt: model choice, argv and stdin for the one-shot read-only `omp -p` (or `claude -p` for a Claude Code
+// session), output cleanup, and the per-companion jobs the dashboard polls.
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -9,6 +9,8 @@ import { createInterface } from 'node:readline';
 import { exists, now, error, text, contentText, resolveDir, antigravityFailure } from './util.mjs';
 import { IMAGE_EXT, chatImages } from './images.mjs';
 import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompts.mjs';
+import { findClaude, claudeEnv } from './claude-cli.mjs';
+import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
 // One deadline for an enhance run, owned by the server's watchdog (it names the timeout). A slow model at a high
 // reasoning level plus a dozen lookups spends minutes, so OMP's own --max-time sits above the watchdog and only covers a
 // companion whose event loop never runs the timer: that path ends with exit 1 and empty stderr, `OMP exited (1)`.
@@ -49,6 +51,14 @@ export function claudeEnhanceSelector(selector,available){
 export function enhanceArgs({model,thinking,overlay,system,guard,images}){
  return ['-p','--mode','json','--no-session','--no-title','--no-skills','--no-extensions','--no-rules','--no-lsp','--tools=read,grep,glob','--approval-mode=always-ask',`--max-time=${ENHANCE_MAX_TIME_S}`,
   `--config=${overlay}`,`-e`,guard,...(model?[`--model=${model}`]:[]),...(thinking?[`--thinking=${thinking}`]:[]),`--system-prompt=${system}`,...images.map(f=>'@'+f)];
+}
+// A Claude Code session's enhance runs on Claude Code itself (its login, its model and effort): a one-shot `claude -p` with
+// only Read, Grep and Glob, --restricted (no user or project settings, hooks or plugins; file tools kept inside the
+// repository), no MCP servers, skills or saved session. The guard hook (ENHANCE_CLAUDE_GUARD) holds the lookup budget.
+export function claudeEnhanceArgs({model,effort,system,guard}){
+ return ['-p','--input-format=stream-json','--output-format=stream-json','--verbose','--restricted','--tools=Read,Grep,Glob','--allowedTools=Read,Grep,Glob',
+  '--permission-mode=dontAsk','--strict-mcp-config','--disable-slash-commands','--no-session-persistence',...(model?['--model='+model]:[]),...(effort?['--effort='+effort]:[]),
+  '--system-prompt-file='+system,'--settings='+JSON.stringify({hooks:{PreToolUse:[{matcher:'.*',hooks:[{type:'command',command:hookCommand(guard),timeout:15}]}]}})];
 }
 // The last 6 turns, each run of assistant messages reduced to its last (the reply the user saw). Clips keep both ends: the
 // start holds the ask or context, the end of a reply its options and question; the latest reply gets the most room.
@@ -109,9 +119,10 @@ export function createEnhance(ctx){
   const cwd=s?s.cwd:await resolveDir(body.path);
   const images=chatImages(body);
   if([...enhanceJobs.values()].filter(j=>j.status==='running').length>=3)throw error('Wait for the running enhance to finish.',409);
+  if(s?.engine==='claude')return startClaudeEnhance({s,cwd,draft,images,mode,checks});
   const choice=s?null:modelChoice(body);
   let selector=s?(s.modelSelector||(s.provider&&s.model&&s.model!=='OMP default'?`${s.provider}/${s.model}`:'')):choice.selector;
-  if(s?.engine==='claude'||/^anthropic\/(?!claude-)/.test(selector||'')){
+  if(/^anthropic\/(?!claude-)/.test(selector||'')){
    const models=await (ctx.listModels?.()??Promise.resolve(ctx.modelCache?.data)).catch(()=>ctx.modelCache?.data);
    selector=claudeEnhanceSelector(selector,models?.models?.map(m=>m.selector))||'';
   }
@@ -143,6 +154,37 @@ export function createEnhance(ctx){
    // OMP prints the error first and a "Run `omp …`" hint after it; skip warnings (e.g. MCP connect failures). A run that
    // died with nothing on stderr (a provider that never answered) reports the reason its frames carried, not the code.
    else Object.assign(job,{status:'error',error:err?.message||relayed||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||failure||`OMP exited (${code}).`});
+   delete job.child;job.finishedAt=now();
+   await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
+   setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
+   resolve();};
+   child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
+  return {id,model:job.model,mode};
+ }
+ // Claude Code session: `claude -p` in stream-json, the draft (and its images, as image blocks) in one user message on stdin.
+ async function startClaudeEnhance({s,cwd,draft,images,mode,checks}){
+  const bin=ctx.options.claudeBin||findClaude();
+  if(!bin)throw error('Claude Code CLI not found. Install it, then press Re-check in Settings › Claude Code.');
+  const model=s.claudeModel||s.model||'sonnet',effort=EFFORT[s.thinkingChoice]||'';
+  const id=randomUUID(),dir=path.join(dataDir,'enhance',id);
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  const job={id,sessionId:s.id,status:'running',step:'',model:`Claude Code · ${model}`,mode,text:'',error:'',dir};
+  const env=withRuntimePath(claudeEnv({[ENHANCE_LOOKUP_ENV]:String(ENHANCE_MODES[mode].lookups),OMP_ENHANCE_LOOKUP_FILE:path.join(dir,'lookups')}));  const child=spawn(bin.command,[...(bin.prefix||[]),...claudeEnhanceArgs({model,effort,system:enhanceSystemFile(mode,checks),guard:ctx.enhanceClaudeGuard})],{cwd,env,stdio:['pipe','pipe','pipe'],windowsHide:true});
+  job.child=child;enhanceJobs.set(id,job);
+  let stderr='',answer='',failure='';
+  const content=[{type:'text',text:enhanceInput(draft,s.messages??[])},...images.map(img=>({type:'image',source:{type:'base64',media_type:img.mimeType,data:img.data}}))];
+  child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify({type:'user',message:{role:'user',content}})+'\n','utf8');
+  child.stderr.on('data',b=>{stderr=(stderr+b).slice(-8000);});
+  createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{let f;try{f=JSON.parse(line);}catch{return;}
+   if(f.type==='assistant')for(const b of f.message?.content||[]){if(b?.type==='tool_use'){const i=b.input||{};job.step=stepLabel(String(b.name||'').toLowerCase(),{path:i.file_path??i.path,pattern:i.pattern},cwd);}}
+   else if(f.type==='result'){if(f.subtype==='success'&&!f.is_error)answer=String(f.result||'');else failure=String(f.result||f.errors?.join?.('; ')||f.subtype||'').trim();}});
+  const timer=setTimeout(()=>{job.timedOut=true;child.kill();},ENHANCE_TIMEOUT_MS);timer.unref();
+  job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);
+   const out=cleanEnhanced(answer);
+   if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
+   else if(job.stopped)job.status='cancelled';
+   else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
+   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Claude Code CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Claude Code exited (${code}).`)});
    delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();

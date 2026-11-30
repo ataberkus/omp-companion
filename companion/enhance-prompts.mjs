@@ -213,6 +213,27 @@ export const ENHANCE_LOOKUP_ENV='OMP_ENHANCE_LOOKUP_LIMIT';
 // absolute paths or symlinks out); no .env files, no grep through gitignored files; at most the mode's lookups
 // (OMP_ENHANCE_LOOKUP_LIMIT, default 12), blocked attempts included.
 // OMP blocks the call when a tool_call handler throws or times out, so the guard fails closed.
+// The same limits for a Claude Code session's enhance (`claude -p`, run as a PreToolUse hook): --restricted already keeps
+// Read, Grep and Glob inside the repository, so the hook counts lookups (one file per run, OMP_ENHANCE_LOOKUP_FILE) and
+// refuses .env files. Exit 2 blocks the call and hands stderr to the model.
+export const ENHANCE_CLAUDE_GUARD=String.raw`import * as fs from 'node:fs';
+import * as path from 'node:path';
+const LIMIT = Number(process.env.OMP_ENHANCE_LOOKUP_LIMIT) || 9, COUNT = process.env.OMP_ENHANCE_LOOKUP_FILE;
+const SECRET = /^\.env(?:\.(?!example$|sample$|template$|dist$)[^\\/]*)?$/i;
+const block = why => { process.stderr.write(why); process.exit(2); };
+let raw = '';
+process.stdin.on('data', c => raw += c).on('end', () => {
+ let j = {}; try { j = JSON.parse(raw); } catch {}
+ const tool = String(j.tool_name || ''), input = j.tool_input || {};
+ if (!['Read', 'Grep', 'Glob'].includes(tool)) block('Enhance guard: ' + tool + ' is not available here.');
+ let calls = 0; try { calls = Number(fs.readFileSync(COUNT, 'utf8')) || 0; } catch {}
+ if (COUNT) try { fs.writeFileSync(COUNT, String(calls + 1)); } catch {}
+ if (calls >= LIMIT) block('Enhance guard: the lookup limit is used up; write the prompt with what you found.');
+ for (const p of [input.file_path, input.path, input.glob, input.pattern && tool === 'Glob' ? input.pattern : null])
+  if (typeof p === 'string' && SECRET.test(path.basename(p))) block('Enhance guard: .env files are not looked up.');
+ process.exit(0);
+});
+`;
 export const ENHANCE_GUARD=String.raw`import * as fs from 'node:fs';
 import * as path from 'node:path';
 const LIMIT = Number(process.env.OMP_ENHANCE_LOOKUP_LIMIT) || 9, ALLOWED = new Set(['read', 'grep', 'glob']);
