@@ -239,7 +239,7 @@ test('finishing a worktree whose folder was deleted by hand: delete drops git\'s
   assert.equal(app().store.sessions.find(x => x.id === 'w').hidden, true);
 });
 
-test('Push to main: merge with commit first commits the worktree\'s uncommitted changes on its branch', async t => {
+test('Merge into main: merge with commit first commits the worktree\'s uncommitted changes on its branch', async t => {
   const { root, wt, command } = await setup(t);
   await writeFile(join(wt, 'feature.txt'), 'feature\n');
   await writeFile(join(wt, 'a.txt'), 'edited\n');

@@ -375,8 +375,8 @@ test('the Tools page polls its jobs by revision: unchanged ones keep what is hel
   assert.equal(cli().at(-1), '/api/cli?revs=1&catalog=0&have=j1.4,j2.1');
 });
 
-// ---------- composer: Push to <base> ----------
-test('Push to <base> names the project folder’s branch from the store, without asking git for the worktree status', async () => {
+// ---------- composer: Merge into <base> ----------
+test('Merge into <base> names the project folder’s branch from the store, without asking git for the worktree status', async () => {
   for (const [branch, base] of [['develop', 'develop'], ['detached', 'main'], ['workspace', 'main'], [undefined, 'main']]) {
     const s1 = session('s1', [reply('m1', 'done')], { projectId: 'p1', isolated: true, branch: 'omp-web/abcd1234', queuedMessages: [] });
     const app = boot({ respond: url => {
@@ -384,23 +384,25 @@ test('Push to <base> names the project folder’s branch from the store, without
       if (url.includes('/command')) return { body: s1 };
     } });
     await flush();
-    assert.match(app.els.get('commitSlot').innerHTML, new RegExp(`>Push to ${base}</button>`), String(branch));
-    await app.click('pushMain');
+    assert.match(app.els.get('commitSlot').innerHTML, new RegExp(`>Merge into ${base}</button>`), String(branch));
+    await app.click('mergeMain');
     const sent = app.calls.filter(c => c.body?.type);
     assert.deepEqual(sent.map(c => c.body.type), ['prompt'], 'no worktree_status');
     assert.match(sent[0].body.message, new RegExp(`merge omp-web/abcd1234 into ${base} in the project folder`));
+    assert.match(sent[0].body.message, /Do not push\./);
+    assert.doesNotMatch(sent[0].body.message, /push again|push .* to the remote/);
   }
 });
 
-test('Push to <base> of a hidden workspace’s session asks git once: the companion does not refresh a hidden folder’s branch', async () => {
+test('Merge into <base> of a hidden workspace’s session asks git once: the companion does not refresh a hidden folder’s branch', async () => {
   const s1 = session('s1', [reply('m1', 'done')], { projectId: 'p1', isolated: true, branch: 'omp-web/abcd1234', queuedMessages: [] });
   const app = boot({ respond: (url, call) => {
     if (url.startsWith('/api/state')) return { body: { ...store([s1]), projects: [{ id: 'p1', name: 'proj', path: '/project', branch: 'main', color: 'x', hidden: true }] } };
     if (url.includes('/command')) return { body: call.body.type === 'worktree_status' ? { base: 'release/2.0' } : s1 };
   } });
   await flush(); await app.poll();
-  assert.match(app.els.get('commitSlot').innerHTML, />Push to release\/2\.0<\/button>/, 'the folder’s branch, not the store’s stale one');
-  await app.click('pushMain');
+  assert.match(app.els.get('commitSlot').innerHTML, />Merge into release\/2\.0<\/button>/, 'the folder’s branch, not the store’s stale one');
+  await app.click('mergeMain');
   const sent = app.calls.filter(c => c.body?.type);
   assert.deepEqual(sent.map(c => c.body.type), ['worktree_status', 'prompt'], 'one lookup per page');
   assert.match(sent[1].body.message, /merge omp-web\/abcd1234 into release\/2\.0 in the project folder/);

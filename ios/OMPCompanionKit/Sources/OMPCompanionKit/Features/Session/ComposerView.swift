@@ -170,12 +170,12 @@ public struct ComposerView: View {
     /// The web's `COMMIT_RELATED`.
     private static let commitRelatedPrompt = "Commit only the changes related to your work in this session. Leave unrelated changes in this folder uncommitted. Use a clear commit message and report the commit."
 
-    /// The web's `PUSH_TO_BASE`.
-    private static func pushToBasePrompt(branch: String, base: String) -> String {
-        "Commit this worktree's changes on its branch \(branch) with a clear commit message. Then merge \(branch) into \(base) in the project folder where \(base) is checked out (find it with `git worktree list`), and push \(base) to the remote. If the merge conflicts, resolve every conflict yourself, keeping the intent of both sides (read the conflicting changes on each side; don't just take one side wholesale), check the result still builds/passes the repo's existing checks where practical, then complete the merge commit. If the push is rejected because the remote \(base) moved ahead, pull it into \(base) (merge, resolving conflicts the same way) and push again. Only stop and tell me if a conflict can't be resolved without a decision from me. Report the commits, the merge (and any conflicts you resolved and how) and the push result."
+    /// The web's `MERGE_INTO_BASE`.
+    private static func mergeIntoBasePrompt(branch: String, base: String) -> String {
+        "Commit this worktree's changes on its branch \(branch) with a clear commit message. Then merge \(branch) into \(base) in the project folder where \(base) is checked out (find it with `git worktree list`). Do not push. If the merge conflicts, resolve every conflict yourself, keeping the intent of both sides (read the conflicting changes on each side; don't just take one side wholesale), check the result still builds/passes the repo's existing checks where practical, then complete the merge commit. Leave \(base) ready to push: fetch the remote, and if the remote \(base) moved ahead, merge it into \(base) (resolving conflicts the same way) so a plain push would be accepted, but still don't push. Only stop and tell me if a conflict can't be resolved without a decision from me. Report the commits and the merge (and any conflicts you resolved and how), and confirm \(base) has not been pushed."
     }
 
-    /// The omp-web/ branch of an isolated session, which "Push to <base>" merges; nil hides the button (web `pushButton`).
+    /// The omp-web/ branch of an isolated session, which "Merge into <base>" merges; nil hides the button (web `mergeButton`).
     private var pushableBranch: String? {
         guard session.isolated == true, let branch = session.branch, branch.hasPrefix("omp-web/") else { return nil }
         return branch
@@ -358,11 +358,11 @@ public struct ComposerView: View {
                         if let branch = pushableBranch {
                             let base = pushBase
                             Button {
-                                Task { await sendOrQueue(Self.pushToBasePrompt(branch: branch, base: base)) }
+                                Task { await sendOrQueue(Self.mergeIntoBasePrompt(branch: branch, base: base)) }
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "arrow.triangle.merge")
-                                    Text("Push to \(base)")
+                                    Text("Merge into \(base)")
                                         .lineLimit(1)
                                 }
                                 .font(.caption2.weight(.semibold))
@@ -374,10 +374,10 @@ public struct ComposerView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(isSending || !store.canComposePrompts)
-                            .accessibilityLabel("Push to \(base)")
+                            .accessibilityLabel("Merge into \(base)")
                             .accessibilityHint(quickPromptQueues
-                                ? "Asks OMP to commit this worktree's changes on \(branch), merge it into \(base), resolving any conflicts, and push \(base) (queued until it finishes)"
-                                : "Asks OMP to commit this worktree's changes on \(branch), merge it into \(base), resolving any conflicts, and push \(base)")
+                                ? "Asks OMP to commit this worktree's changes on \(branch) and merge it into \(base), resolving any conflicts, leaving \(base) ready to push without pushing it (queued until it finishes)"
+                                : "Asks OMP to commit this worktree's changes on \(branch) and merge it into \(base), resolving any conflicts, leaving \(base) ready to push without pushing it")
                         }
 
                         Button {

@@ -3897,7 +3897,7 @@
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.readOnly = !!enhancing;
     const slot = $('#enhanceSlot'); if (slot) setIfChanged(slot, enhanceButton(S.view, input.value));
-    const commitSlot = $('#commitSlot'); if (commitSlot) setIfChanged(commitSlot, s ? `<button class="btn sm ghost" data-act="commitRelated" type="button" title="Ask OMP to commit only the changes from its work in this session${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${sending ? 'disabled' : ''}>Commit related changes</button>${pushButton(s)}` : '');
+    const commitSlot = $('#commitSlot'); if (commitSlot) setIfChanged(commitSlot, s ? `<button class="btn sm ghost" data-act="commitRelated" type="button" title="Ask OMP to commit only the changes from its work in this session${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${sending ? 'disabled' : ''}>Commit related changes</button>${mergeButton(s)}` : '');
     hint.textContent = hintText;
     setIfChanged(buttons, btns);
     line.className = 'status-line' + (s?.status === 'error' || (s?.draft && S.enhanceFail.has(S.view)) ? ' err' : '');
@@ -4040,21 +4040,22 @@
     const cwd = sid ? S.store?.sessions.find(x => x.id === sid)?.cwd : c.kind === 'native' ? S.native.find(x => x.file === c.file)?.cwd : c.kind === 'sub' ? S.subs.get(c.file)?.data?.cwd : c.kind === 'changes' ? S.native.find(x => x.file === c.parent.slice(2))?.cwd : '';
     api('/open-file', { path, ...(line ? { line } : {}), ...(cwd ? { cwd } : {}) }).then(r => toast(r.editor === 'reveal' ? `Showing ${baseName(r.path)} in its folder` : `Opened ${baseName(r.path)}${line ? ':' + line : ''}`), e => toast(e.message, 'err'));
   }
-  // Composer "Push to <base>": like "Commit related changes", it sends OMP a prompt (or queues it as a follow-up while
-  // OMP is working) asking it to commit the worktree's changes on the omp-web/ branch, merge that into the branch checked
-  // out in the project folder and push it. The base is that folder's branch as the store has it (the companion reads it
-  // again every 15 s), not a worktree_status run (7 git processes) per session; a detached HEAD or a folder outside git
-  // names none. The companion skips hidden workspaces' folders, so their sessions still ask git once per page.
+  // Composer "Merge into <base>": like "Commit related changes", it sends OMP a prompt (or queues it as a follow-up while
+  // OMP is working) asking it to commit the worktree's changes on the omp-web/ branch and merge that into the branch
+  // checked out in the project folder, leaving it ready to push without pushing it. The base is that folder's branch as
+  // the store has it (the companion reads it again every 15 s), not a worktree_status run (7 git processes) per session;
+  // a detached HEAD or a folder outside git names none. The companion skips hidden workspaces' folders, so their sessions
+  // still ask git once per page.
   S.wtBase = new Map();
   const pushBase = s => {
     const p = projectOf(s);
     if (p?.hidden) { if (!S.wtBase.has(s.id)) { S.wtBase.set(s.id, ''); api(`/sessions/${encodeURIComponent(s.id)}/command`, { type: 'worktree_status' }).then(st => { S.wtBase.set(s.id, st.base || ''); update(); }, () => {}); } return S.wtBase.get(s.id); }
     const b = p?.branch || ''; return b === 'detached' || b === 'workspace' ? '' : b;
   };
-  function pushButton(s) {
+  function mergeButton(s) {
     if (!s.isolated || !s.branch?.startsWith('omp-web/')) return '';
     const base = pushBase(s) || 'main';
-    return `<button class="btn sm ghost" data-act="pushMain" type="button" title="Ask OMP to commit this worktree's changes on ${esc(s.branch)}, merge it into ${esc(base)} (the branch checked out in the project folder), resolving any conflicts, and push ${esc(base)}${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${S.sending.has('session:' + s.id) ? 'disabled' : ''}>Push to ${esc(base)}</button>`;
+    return `<button class="btn sm ghost" data-act="mergeMain" type="button" title="Ask OMP to commit this worktree's changes on ${esc(s.branch)} and merge it into ${esc(base)} (the branch checked out in the project folder), resolving any conflicts, leaving ${esc(base)} ready to push without pushing it${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${S.sending.has('session:' + s.id) ? 'disabled' : ''}>Merge into ${esc(base)}</button>`;
   }
   // ---------- finish an isolated session's worktree ----------
   function wtBody(s, st) {
@@ -4136,7 +4137,7 @@
   // Replies that are not the session (branch_messages, stats, tree, ...) are the same either way.
   const sessionApi = (body, opts) => api(`/sessions/${current().id}/command?lean=1`, body, opts);
   const COMMIT_RELATED = 'Commit only the changes related to your work in this session. Leave unrelated changes in this folder uncommitted. Use a clear commit message and report the commit.';
-  const PUSH_TO_BASE = (branch, base) => `Commit this worktree's changes on its branch ${branch} with a clear commit message. Then merge ${branch} into ${base} in the project folder where ${base} is checked out (find it with \`git worktree list\`), and push ${base} to the remote. If the merge conflicts, resolve every conflict yourself, keeping the intent of both sides (read the conflicting changes on each side; don't just take one side wholesale), check the result still builds/passes the repo's existing checks where practical, then complete the merge commit. If the push is rejected because the remote ${base} moved ahead, pull it into ${base} (merge, resolving conflicts the same way) and push again. Only stop and tell me if a conflict can't be resolved without a decision from me. Report the commits, the merge (and any conflicts you resolved and how) and the push result.`;
+  const MERGE_INTO_BASE = (branch, base) => `Commit this worktree's changes on its branch ${branch} with a clear commit message. Then merge ${branch} into ${base} in the project folder where ${base} is checked out (find it with \`git worktree list\`). Do not push. If the merge conflicts, resolve every conflict yourself, keeping the intent of both sides (read the conflicting changes on each side; don't just take one side wholesale), check the result still builds/passes the repo's existing checks where practical, then complete the merge commit. Leave ${base} ready to push: fetch the remote, and if the remote ${base} moved ahead, merge it into ${base} (resolving conflicts the same way) so a plain push would be accepted, but still don't push. Only stop and tell me if a conflict can't be resolved without a decision from me. Report the commits and the merge (and any conflicts you resolved and how), and confirm ${base} has not been pushed.`;
   // Sends a prompt to session `id`, or queues it as a follow-up while OMP is working.
   function sendOrQueue(id, message) {
     const s = S.store?.sessions.find(x => x.id === id), view = 'session:' + id;
@@ -6913,7 +6914,7 @@
     else if (act === 'btwHistory') btwHistory(c.id);
     else if (act === 'btwCancel') { const st = btwState(c.id); sessionApi({ type: 'btw_cancel', ...(st.topic ? { recordId: st.topic } : {}) }).then(refresh, err => toast(err.message, 'err')); }
     else if (act === 'commitRelated') sendOrQueue(c.id, COMMIT_RELATED);
-    else if (act === 'pushMain') { const s = S.store?.sessions.find(x => x.id === c.id); if (s?.branch) sendOrQueue(c.id, PUSH_TO_BASE(s.branch, pushBase(s) || 'main')); }
+    else if (act === 'mergeMain') { const s = S.store?.sessions.find(x => x.id === c.id); if (s?.branch) sendOrQueue(c.id, MERGE_INTO_BASE(s.branch, pushBase(s) || 'main')); }
     else if (act === 'abortRetry') sessionAction({ type: 'abort_retry' });
     else if (act === 'abortBash') sessionAction({ type: 'abort_bash' });
     else if (act === 'dismissUrl') { S.urlDismissed = a.dataset.id; update(); }
