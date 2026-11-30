@@ -29,6 +29,11 @@ public struct TranscriptView: View {
     @State private var tailLimit = TranscriptView.tailPageSize
     private static let tailPageSize = 40
     @State private var steerEditDraft: String = ""
+    /// The last scroll offset seen, kept out of view state so scrolling does not re-render the transcript every frame.
+    @State private var scrollTracker = TranscriptScrollTracker()
+    private static let scrollSpace = "transcript-scroll"
+    /// Within this many points of the end counts as reading the latest output.
+    private static let pinSlack: CGFloat = 32
 
     public init(
         store: AppStore,
@@ -106,35 +111,25 @@ public struct TranscriptView: View {
                         Color.clear
                             .frame(height: 2)
                             .id("transcript-bottom")
-                            .onAppear {
-                                isPinnedToBottom = true
-                                unreadCount = 0
-                            }
-                            .onDisappear {
-                                isPinnedToBottom = false
-                            }
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
+                    .modifier(LegacyTranscriptScrollProbe(tracker: scrollTracker, space: Self.scrollSpace, onScroll: trackScroll))
                 }
+                .coordinateSpace(.named(Self.scrollSpace))
+                // Follow new output only while pinned to the end. Pinning comes from the scroll position itself: the old
+                // drag gesture missed short scrolls, and the bottom marker's onAppear/onDisappear never fired in an eager
+                // stack, so a reader scrolled up through earlier edits was yanked back down by the next streamed token.
+                .modifier(TranscriptScrollFollow(pinned: isPinnedToBottom, tracker: scrollTracker, onScroll: trackScroll))
                 // A fresh scroll view per session, opened at the bottom by the anchor. Reusing one across sessions and
                 // jumping with scrollTo before the lazy rows were measured left it mid-transcript, past its real end, so it
                 // would not scroll down until scrolled up first.
                 .id(session.id)
-                .defaultScrollAnchor(.bottom)
                 // Scrolling or tapping the transcript puts the keyboard away.
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8)
-                        .onChanged { value in
-                            // Downward drag pulls earlier messages into view -> yield auto-scroll immediately
-                            if value.translation.height > 12 {
-                                isPinnedToBottom = false
-                            }
-                        }
-                )
                 .onChange(of: session.id) { _, _ in
+                    scrollTracker.lastOffset = nil
                     isPinnedToBottom = true
                     unreadCount = 0
                     lastObservedCount = messages.count
@@ -209,6 +204,19 @@ public struct TranscriptView: View {
                 editingSteerMessage = nil
             }
             Button("Cancel", role: .cancel) { editingSteerMessage = nil }
+        }
+    }
+
+    /// Pins at the end and unpins as soon as the reader scrolls up away from it. New output only grows the content below
+    /// the visible part, so it never lowers the offset; a lower offset away from the end can only be the reader.
+    private func trackScroll(offset: CGFloat, distanceFromBottom: CGFloat) {
+        let previous = scrollTracker.lastOffset
+        scrollTracker.lastOffset = offset
+        if distanceFromBottom <= Self.pinSlack {
+            if !isPinnedToBottom { isPinnedToBottom = true }
+            if unreadCount != 0 { unreadCount = 0 }
+        } else if isPinnedToBottom, let previous, offset < previous - 1 {
+            isPinnedToBottom = false
         }
     }
 
@@ -968,6 +976,74 @@ public struct BtwSideSheet: View {
             await store.forceSync()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - Scroll following
+
+/// Mutable scroll bookkeeping the transcript reads but never renders from.
+private final class TranscriptScrollTracker {
+    var lastOffset: CGFloat?
+    var viewportHeight: CGFloat = 0
+}
+
+private struct TranscriptScrollSample: Equatable {
+    var offset: CGFloat
+    var distanceFromBottom: CGFloat
+}
+
+/// Opens the transcript at the bottom and reports its scroll position. On iOS 18 the bottom anchor also holds the end in
+/// view as the content grows, but only while pinned: anchoring size changes to the bottom unconditionally moved the text
+/// under a reader who had scrolled up.
+private struct TranscriptScrollFollow: ViewModifier {
+    let pinned: Bool
+    let tracker: TranscriptScrollTracker
+    let onScroll: (CGFloat, CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(pinned ? .bottom : nil, for: .sizeChanges)
+                .onScrollGeometryChange(for: TranscriptScrollSample.self) { geometry in
+                    TranscriptScrollSample(
+                        offset: geometry.visibleRect.minY,
+                        distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY
+                    )
+                } action: { _, sample in
+                    onScroll(sample.offset, sample.distanceFromBottom)
+                }
+        } else {
+            content
+                .defaultScrollAnchor(.bottom)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    tracker.viewportHeight = height
+                }
+        }
+    }
+}
+
+/// iOS 17 has no scroll geometry callback, so the content reports its own frame in the scroll view's space instead.
+private struct LegacyTranscriptScrollProbe: ViewModifier {
+    let tracker: TranscriptScrollTracker
+    let space: String
+    let onScroll: (CGFloat, CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+        } else {
+            content
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(space))
+                } action: { frame in
+                    guard tracker.viewportHeight > 0 else { return }
+                    onScroll(-frame.minY, frame.maxY - tracker.viewportHeight)
+                }
         }
     }
 }
