@@ -1504,6 +1504,7 @@
   const claudeModelLabelFull = (m, t) => { const e = claudeEffortShown(t); return claudeModelLabel(m) + (e ? ' · ' + e : ''); };
   const claudeModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Claude model and effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(claudeModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
   const claudeBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Claude Code" title="Claude Code session">Claude Code</span>';
+  const ompBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: OMP" title="OMP session">OMP</span>';
   // The model picker of a Claude Code session, New session with Claude Code, or a Claude Code history row: Claude's aliases or
   // a full model id. A change while idle applies to the next turn.
   function openClaudeModel(target) {
@@ -1923,7 +1924,7 @@
     const idle = s.status !== 'running' && s.status !== 'queued';
     const pref = (key, on, label, yes = true, no = false) => `<button data-pref="${key}" data-value="${esc(JSON.stringify(on ? no : yes))}" aria-pressed="${!!on}"><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>${esc(label)}</button>`;
     const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block">${cc ? `<div class="title-line">${claudeBadge()}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>` : `<h1 title="${esc(s.title)}">${esc(s.title)}</h1>`}${metaHtml(p?.path || s.cwd, extra)}</div>
+      <div class="title-block"><div class="title-line">${cc ? claudeBadge() : ompBadge()}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${metaHtml(p?.path || s.cwd, extra)}</div>
       <div class="actions">${btn.join('')}
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
           ${phoneMenuItems(s)}
@@ -2001,7 +2002,7 @@
     const title = n?.title || pv?.title || 'OMP session';
     const cwd = n?.cwd || pv?.cwd || '', live = ompLiveOf(file);
     const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1 title="${esc(title)}">${esc(title)}</h1>${metaHtml(cwd, `${live ? liveBadge(live, true) : '<span class="pill">OMP history</span>'}${forkedFrom(n)}${n?.model ? `<span>◆ ${esc(modelLabel(n.model, n.thinking))}</span>` : ''}${contextMeta(pv?.contextTokens, modelInfo(n?.model || pv?.model)?.contextWindow)}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
+      <div class="title-block"><div class="title-line">${ompBadge()}<h1 title="${esc(title)}">${esc(title)}</h1></div>${metaHtml(cwd, `${live ? liveBadge(live, true) : '<span class="pill">OMP history</span>'}${forkedFrom(n)}${n?.model ? `<span>◆ ${esc(modelLabel(n.model, n.thinking))}</span>` : ''}${contextMeta(pv?.contextTokens, modelInfo(n?.model || pv?.model)?.contextWindow)}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
       <div class="actions">${live ? takeoverButton(live) : ''}${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}
         <button class="btn sm" data-act="newHere" aria-label="New session here">＋ <span class="lbl">New here</span></button>
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
