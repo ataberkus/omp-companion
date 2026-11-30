@@ -1542,6 +1542,7 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .set-sub{margin:18px 0 4px;font-size:14px;font-weight:650;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0}
 .set-sub small{min-width:0;max-width:100%;font-weight:400;color:var(--muted)}
 #sg-claude .set-ctl textarea{width:min(100%,340px);min-height:72px;padding:8px 10px;font-family:var(--mono);font-size:12px}
+@media (max-width:820px),(pointer:coarse){#sg-claude .set-ctl .check{min-height:44px}}
 .claude-raw{margin-top:14px;border:1px solid var(--border);border-radius:8px;padding:10px 12px}
 .claude-raw summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center}
 .claude-raw textarea{width:100%;box-sizing:border-box;min-height:220px;padding:10px 12px;font-family:var(--mono);font-size:12px;line-height:1.5;resize:vertical}
