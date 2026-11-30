@@ -224,7 +224,7 @@ public struct TranscriptView: View {
             ProgressView()
                 .controlSize(.small)
                 .tint(palette.accent)
-            Text(session._task ?? session._bash ?? (session._compacting == true ? "Compacting conversation…" : "OMP is working…"))
+            Text(session._task ?? session._bash ?? (session._compacting == true ? "Compacting conversation…" : workingLabel))
                 .font(.caption)
                 .foregroundStyle(palette.muted)
             if let tps = session.tps, tps > 0 {
@@ -238,6 +238,13 @@ public struct TranscriptView: View {
         .padding(.vertical, 8)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+    }
+
+    /// Names the engine running the turn, like the web client's `speaker` (Claude Code or OMP).
+    private var workingLabel: String {
+        session.isClaude
+            ? String(localized: "Claude Code is working…", bundle: .main)
+            : String(localized: "OMP is working…", bundle: .main)
     }
 
     @ViewBuilder

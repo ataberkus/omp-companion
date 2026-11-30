@@ -1827,6 +1827,17 @@
         }
       }
     },
+    "Claude Code is working…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code çalışıyor…"
+          }
+        }
+      }
+    },
     "Claude model and effort": {
       "extractionState": "manual",
       "localizations": {
@@ -6058,6 +6069,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "OMP bu oturumda bir terminalde çalışıyor. Şimdi devralmak onu orada hemen kapatır ve üzerinde olduğu adımı yarıda keser."
+          }
+        }
+      }
+    },
+    "OMP is working…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP çalışıyor…"
           }
         }
       }
