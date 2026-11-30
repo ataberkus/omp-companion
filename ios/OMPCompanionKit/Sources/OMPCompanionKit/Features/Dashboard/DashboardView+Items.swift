@@ -293,7 +293,7 @@ extension DashboardView {
             engine: engineFilter,
             search: searchText,
             focus: focusedWorkspaceNorm,
-            groupOrder: store.effectiveGroupOrder
+            groupOrder: store.effectiveGroupOrder(engine: engineFilter)
         )
     }
 
@@ -366,7 +366,7 @@ extension DashboardView {
             )
         }
 
-        let order = store.effectiveGroupOrder
+        let order = store.effectiveGroupOrder(engine: engineFilter)
         var rankByNorm: [String: Int] = [:]
         for raw in order {
             let norm = SidebarLayoutHelper.normalizePathKey(raw)

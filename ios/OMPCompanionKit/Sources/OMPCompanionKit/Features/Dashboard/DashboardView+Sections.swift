@@ -147,7 +147,7 @@ extension DashboardView {
                         guard let sourceKey else { return false }
                         store.notificationManager.triggerHaptic(.lightTap)
                         Task {
-                            await store.moveGroup(key: sourceKey, beforeKey: nil, visibleKeys: groups.map(\.key))
+                            await store.moveGroup(key: sourceKey, beforeKey: nil, visibleKeys: groups.map(\.key), engine: engineFilter)
                         }
                         return true
                     } isTargeted: { targeted in
@@ -262,7 +262,7 @@ extension DashboardView {
                 if groupBy == .project {
                     Button {
                         let keys = recentGroupOrderKeys
-                        Task { await store.sortGroupsByRecent(keysByRecency: keys) }
+                        Task { await store.sortGroupsByRecent(keysByRecency: keys, engine: engineFilter) }
                     } label: {
                         Label("Recent", systemImage: "arrow.up.arrow.down")
                             .font(.caption.weight(.semibold))

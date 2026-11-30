@@ -21,8 +21,12 @@ public struct WorkspacesView: View {
         self.store = store
     }
 
+    /// Workspaces lists every engine's folders, so it shows and edits the All engines order; the OMP and Claude Code
+    /// sidebar filters keep their own.
+    private static let orderEngine = "all"
+
     private var displayedProjects: [WorkspaceProject] {
-        store.orderedProjects(includeHidden: showHiddenProjects)
+        store.orderedProjects(includeHidden: showHiddenProjects, engine: Self.orderEngine)
     }
 
     private var displayedProjectPaths: [String] {
@@ -234,26 +238,26 @@ public struct WorkspacesView: View {
         .accessibilityAction(named: "Move up") {
             guard store.canPerformMutatingActions, let idx, idx > 0 else { return }
             Task {
-                await store.moveGroup(key: project.path, beforeKey: displayedProjects[idx - 1].path, visibleKeys: displayedProjectPaths)
+                await store.moveGroup(key: project.path, beforeKey: displayedProjects[idx - 1].path, visibleKeys: displayedProjectPaths, engine: Self.orderEngine)
             }
         }
         .accessibilityAction(named: "Move down") {
             guard store.canPerformMutatingActions, let idx, idx < displayedProjects.count - 1 else { return }
             let nextAfter: String? = (idx + 2 < displayedProjects.count) ? displayedProjects[idx + 2].path : nil
             Task {
-                await store.moveGroup(key: project.path, beforeKey: nextAfter, visibleKeys: displayedProjectPaths)
+                await store.moveGroup(key: project.path, beforeKey: nextAfter, visibleKeys: displayedProjectPaths, engine: Self.orderEngine)
             }
         }
         .accessibilityAction(named: "Move to top") {
             guard store.canPerformMutatingActions else { return }
             Task {
-                await store.moveGroup(key: project.path, beforeKey: displayedProjects.first?.path, visibleKeys: displayedProjectPaths)
+                await store.moveGroup(key: project.path, beforeKey: displayedProjects.first?.path, visibleKeys: displayedProjectPaths, engine: Self.orderEngine)
             }
         }
         .accessibilityAction(named: "Move to bottom") {
             guard store.canPerformMutatingActions else { return }
             Task {
-                await store.moveGroup(key: project.path, beforeKey: nil, visibleKeys: displayedProjectPaths)
+                await store.moveGroup(key: project.path, beforeKey: nil, visibleKeys: displayedProjectPaths, engine: Self.orderEngine)
             }
         }
 
@@ -287,7 +291,7 @@ public struct WorkspacesView: View {
                     }
                     store.notificationManager.triggerHaptic(.lightTap)
                     Task {
-                        await store.moveGroup(key: draggedPath, beforeKey: project.path, visibleKeys: displayedProjectPaths)
+                        await store.moveGroup(key: draggedPath, beforeKey: project.path, visibleKeys: displayedProjectPaths, engine: Self.orderEngine)
                     }
                     return true
                 } isTargeted: { targeted in
@@ -327,12 +331,12 @@ public struct WorkspacesView: View {
         var reordered = displayedProjects.map(\.path)
         reordered.move(fromOffsets: offsets, toOffset: destination)
         let displayedNorms = Set(reordered.map(SidebarLayoutHelper.normalizePathKey))
-        let existingExtras = store.effectiveGroupOrder.filter {
+        let existingExtras = store.effectiveGroupOrder(engine: Self.orderEngine).filter {
             !displayedNorms.contains(SidebarLayoutHelper.normalizePathKey($0))
         }
         let merged = reordered + existingExtras
         store.notificationManager.triggerHaptic(.lightTap)
-        Task { await store.updateProjectsOrder(merged) }
+        Task { await store.updateProjectsOrder(merged, engine: Self.orderEngine) }
     }
 }
 

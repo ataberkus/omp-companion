@@ -103,7 +103,8 @@ public struct DashboardView: View {
                   focusedWorkspaceNorm.isEmpty else { return }
             await store.reconcileGroupOrderIfNeeded(
                 visibleKeys: visibleProjectOrderKeys,
-                presentNormalizedKeys: presentNormalizedWorkspaceKeys
+                presentNormalizedKeys: presentNormalizedWorkspaceKeys,
+                engine: engineFilter
             )
         }
         .task(id: "\(draggingGroupNormKey ?? "")|\(dropTargetGroupNormKey ?? "")|\(isDropTargetBottom)") {
@@ -174,7 +175,7 @@ public struct DashboardView: View {
                     if groupBy == .project {
                         Button {
                             let keys = recentGroupOrderKeys
-                            Task { await store.sortGroupsByRecent(keysByRecency: keys) }
+                            Task { await store.sortGroupsByRecent(keysByRecency: keys, engine: engineFilter) }
                         } label: {
                             Label("Order by Last Used", systemImage: "arrow.up.arrow.down")
                         }

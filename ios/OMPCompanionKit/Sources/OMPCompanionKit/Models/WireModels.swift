@@ -314,9 +314,49 @@ public struct OrderEdit: Codable, Hashable, Sendable {
     public var n: Int
 }
 
+/// Sidebar layout shared by every device. Each engine filter (`all` / `omp` / `claude`) has its own workspace order, so
+/// Recent or a dragged header in one leaves the others alone: `groupOrder` is All engines' (and the single order saved
+/// before orders were per engine); an engine's own order shows `groupOrder` until it is first saved.
 public struct SidebarUI: Codable, Hashable, Sendable {
     public var groupOrder: [String]?
+    public var groupOrderOmp: [String]?
+    public var groupOrderClaude: [String]?
     public var collapsed: [String]?
+
+    /// The order the engine filter `engine` shows: its own as saved, else All engines'.
+    public func order(forEngine engine: String) -> [String]? {
+        switch engine {
+        case "omp": return groupOrderOmp ?? groupOrder
+        case "claude": return groupOrderClaude ?? groupOrder
+        default: return groupOrder
+        }
+    }
+
+    /// The order saved for `engine` alone (nil: not saved yet).
+    public func savedOrder(forEngine engine: String) -> [String]? {
+        switch engine {
+        case "omp": return groupOrderOmp
+        case "claude": return groupOrderClaude
+        default: return groupOrder
+        }
+    }
+
+    public mutating func setOrder(_ order: [String]?, forEngine engine: String) {
+        switch engine {
+        case "omp": groupOrderOmp = order
+        case "claude": groupOrderClaude = order
+        default: groupOrder = order
+        }
+    }
+
+    /// The wire field holding `engine`'s order (POST /api/ui).
+    public static func orderField(forEngine engine: String) -> String {
+        switch engine {
+        case "omp": return "groupOrderOmp"
+        case "claude": return "groupOrderClaude"
+        default: return "groupOrder"
+        }
+    }
 }
 
 public struct WorkspaceProject: Codable, Identifiable, Hashable, Sendable {

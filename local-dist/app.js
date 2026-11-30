@@ -590,33 +590,40 @@
     for (const k of Object.keys(S.uiLocal)) { const l = S.uiLocal[k]; if (JSON.stringify(ui[k]) === JSON.stringify(l.v) || stateShown > l.after || Date.now() - l.at > 15000) delete S.uiLocal[k]; }
     for (const k of Object.keys(UI_LS)) if (ui[k] === null && !S.uiLocal[k]) uiSet(k, lsList(k));
   }
+  // One workspace order per engine filter (All engines / OMP / Claude Code): ⇅ Recent or a dragged header in one tab
+  // leaves the others' order alone. All engines keeps `groupOrder`, the order saved before orders were per engine; an
+  // engine's own order starts as a copy of it until that engine's is first saved.
+  const ORDER_KEY = { all: 'groupOrder', omp: 'groupOrderOmp', claude: 'groupOrderClaude' };
+  const orderKey = () => ORDER_KEY[S.engineFilter] || 'groupOrder';
+  const orderGet = () => { const k = orderKey(); return k === 'groupOrder' || S.uiLocal[k] || Array.isArray(S.store?.ui?.[k]) ? uiGet(k) : uiGet('groupOrder'); };
   // Rank (normalized key -> index) for `keys`; keys not saved yet go on top, in the order given, and are saved. Once OMP's
   // history has loaded, folders with no session left anywhere (`present`) leave the saved order.
   function groupOrder(keys, present) {
-    const saved = uiGet('groupOrder'), kept = S.nativeReady ? saved.filter(k => present.has(norm(k))) : saved;
+    const saved = orderGet(), kept = S.nativeReady ? saved.filter(k => present.has(norm(k))) : saved;
     const known = new Set(kept.map(norm)), fresh = [];
     for (const k of keys) if (!known.has(norm(k))) { known.add(norm(k)); fresh.push(k); }
     const order = [...fresh, ...kept], rank = new Map();
-    if (fresh.length || kept.length !== saved.length) uiSet('groupOrder', order);
+    if (fresh.length || kept.length !== saved.length) uiSet(orderKey(), order);
     order.forEach(k => rank.has(norm(k)) || rank.set(norm(k), rank.size));
     return rank;
   }
-  // Move group `key` in front of group `beforeKey` (null: to the end).
+  // Move group `key` in front of group `beforeKey` (null: to the end), in the shown engine's order.
   function moveGroup(key, beforeKey) {
-    const order = uiGet('groupOrder').filter(k => norm(k) !== norm(key));
+    const order = orderGet().filter(k => norm(k) !== norm(key));
     const i = beforeKey == null ? -1 : order.findIndex(k => norm(k) === norm(beforeKey));
     order.splice(i < 0 ? order.length : i, 0, key);
-    uiSet('groupOrder', order);
+    uiSet(orderKey(), order);
     renderList();
   }
-  // Group by Project › ⇅ Recent: the workspace order becomes last-used first, by the newest session each header shows
-  // (the time its row shows, updatedAt), so rows outside the sidebar's filters (history, archived, another engine) do not
-  // move a header. Saved like a dragged order, so headers still stay put while sessions update until it is pressed again.
+  // Group by Project › ⇅ Recent: the shown engine's workspace order becomes last-used first, by the newest session each
+  // header shows (the time its row shows, updatedAt), so rows outside the sidebar's filters (history, archived, another
+  // engine) do not move a header. Saved like a dragged order, so headers still stay put while sessions update until it is
+  // pressed again.
   function sortGroupsByRecent() {
     const last = new Map();
     for (const it of sidebarItems(items())) { const k = norm(it.cwd), t = Date.parse(it.updatedAt) || 0; if (!last.has(k) || t > last.get(k).t) last.set(k, { t, cwd: it.cwd }); }
     const recent = [...last.values()].sort((a, b) => b.t - a.t).map(x => x.cwd), seen = new Set(recent.map(norm));
-    uiSet('groupOrder', [...recent, ...uiGet('groupOrder').filter(k => !seen.has(norm(k)))]);
+    uiSet(orderKey(), [...recent, ...orderGet().filter(k => !seen.has(norm(k)))]);
     renderList();
     toast('Workspaces ordered by last used');
   }

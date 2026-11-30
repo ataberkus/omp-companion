@@ -241,7 +241,8 @@ extension DashboardView {
                             await store.moveGroup(
                                 key: group.key,
                                 beforeKey: groups.first?.key,
-                                visibleKeys: groups.map(\.key)
+                                visibleKeys: groups.map(\.key),
+                                engine: engineFilter
                             )
                         }
                     } label: {
@@ -250,7 +251,7 @@ extension DashboardView {
                     Button {
                         let prev = groups[idx - 1]
                         Task {
-                            await store.moveGroup(key: group.key, beforeKey: prev.key, visibleKeys: groups.map(\.key))
+                            await store.moveGroup(key: group.key, beforeKey: prev.key, visibleKeys: groups.map(\.key), engine: engineFilter)
                         }
                     } label: {
                         Label("Move up", systemImage: "arrow.up")
@@ -260,14 +261,14 @@ extension DashboardView {
                     Button {
                         let nextAfter: String? = (idx + 2 < groups.count) ? groups[idx + 2].key : nil
                         Task {
-                            await store.moveGroup(key: group.key, beforeKey: nextAfter, visibleKeys: groups.map(\.key))
+                            await store.moveGroup(key: group.key, beforeKey: nextAfter, visibleKeys: groups.map(\.key), engine: engineFilter)
                         }
                     } label: {
                         Label("Move down", systemImage: "arrow.down")
                     }
                     Button {
                         Task {
-                            await store.moveGroup(key: group.key, beforeKey: nil, visibleKeys: groups.map(\.key))
+                            await store.moveGroup(key: group.key, beforeKey: nil, visibleKeys: groups.map(\.key), engine: engineFilter)
                         }
                     } label: {
                         Label("Move to bottom", systemImage: "arrow.down.to.line")
@@ -292,20 +293,20 @@ extension DashboardView {
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Move to top") {
             guard canReorder else { return }
-            Task { await store.moveGroup(key: group.key, beforeKey: groups.first?.key, visibleKeys: groups.map(\.key)) }
+            Task { await store.moveGroup(key: group.key, beforeKey: groups.first?.key, visibleKeys: groups.map(\.key), engine: engineFilter) }
         }
         .accessibilityAction(named: "Move up") {
             guard canReorder, let idx, idx > 0 else { return }
-            Task { await store.moveGroup(key: group.key, beforeKey: groups[idx - 1].key, visibleKeys: groups.map(\.key)) }
+            Task { await store.moveGroup(key: group.key, beforeKey: groups[idx - 1].key, visibleKeys: groups.map(\.key), engine: engineFilter) }
         }
         .accessibilityAction(named: "Move down") {
             guard canReorder, let idx, idx < groups.count - 1 else { return }
             let nextAfter: String? = (idx + 2 < groups.count) ? groups[idx + 2].key : nil
-            Task { await store.moveGroup(key: group.key, beforeKey: nextAfter, visibleKeys: groups.map(\.key)) }
+            Task { await store.moveGroup(key: group.key, beforeKey: nextAfter, visibleKeys: groups.map(\.key), engine: engineFilter) }
         }
         .accessibilityAction(named: "Move to bottom") {
             guard canReorder else { return }
-            Task { await store.moveGroup(key: group.key, beforeKey: nil, visibleKeys: groups.map(\.key)) }
+            Task { await store.moveGroup(key: group.key, beforeKey: nil, visibleKeys: groups.map(\.key), engine: engineFilter) }
         }
 
         if canReorder && !group.normKey.isEmpty {
@@ -339,7 +340,7 @@ extension DashboardView {
                     }
                     store.notificationManager.triggerHaptic(.lightTap)
                     Task {
-                        await store.moveGroup(key: draggedKey, beforeKey: group.key, visibleKeys: groups.map(\.key))
+                        await store.moveGroup(key: draggedKey, beforeKey: group.key, visibleKeys: groups.map(\.key), engine: engineFilter)
                     }
                     return true
                 } isTargeted: { targeted in

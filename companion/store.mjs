@@ -70,9 +70,11 @@ export async function openStore(ctx){
  // Where "Open in editor" opens files (Settings › Open in editor).
  if(!EDITOR_CHOICES.includes(store.editor))store.editor='auto';
  // Sidebar layout shared by every device: project-group order and collapsed group keys (`cwd || label`). null = not saved
- // yet, so the first dashboard to load uploads the order its browser kept before this was synced.
+ // yet, so the first dashboard to load uploads the order its browser kept before this was synced. Each engine filter has
+ // its own order: groupOrder (All engines, and the single order saved before), groupOrderOmp, groupOrderClaude; an
+ // engine's order that is null shows groupOrder until it is saved.
  const uiKeys=v=>Array.isArray(v)?[...new Set(v.filter(k=>typeof k==='string'&&k&&k.length<=4096))].slice(0,500):null;
- store.ui={groupOrder:uiKeys(store.ui?.groupOrder),collapsed:uiKeys(store.ui?.collapsed)};
+ store.ui={groupOrder:uiKeys(store.ui?.groupOrder),groupOrderOmp:uiKeys(store.ui?.groupOrderOmp),groupOrderClaude:uiKeys(store.ui?.groupOrderClaude),collapsed:uiKeys(store.ui?.collapsed)};
  // Settings › Claude Code: the engine New session starts on, and a Claude Code session's model and permission mode ('' follows
  // the launch options' approval mode).
  {const c=store.claude||{};store.claude={defaultEngine:c.defaultEngine==='claude'?'claude':'omp',model:typeof c.model==='string'&&/^[\w.:-]{1,80}$/.test(c.model)?c.model:'sonnet',permissionMode:['default','acceptEdits','plan','bypassPermissions'].includes(c.permissionMode)?c.permissionMode:'',listing:['cli','claude-desktop','sdk-cli'].includes(c.listing)?c.listing:'claude-desktop',codeMode:c.codeMode!==false,effort:['minimal','low','medium','high','xhigh','max'].includes(c.effort)?c.effort:''};}

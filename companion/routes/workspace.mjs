@@ -26,12 +26,12 @@ export function workspaceRoutes(ctx){
     if(body.refreshBranch===true)await refreshBranch(p);
     await persist([]);json(p);return;
    },
-   // Sidebar layout (project order, collapsed groups), shared by every device; each field replaces the saved list.
+   // Sidebar layout (project order per engine filter, collapsed groups), shared by every device; each field replaces the saved list.
    // collapse / expand: group keys to add to or take out of the collapsed list as saved now. A header click sends only its
    // own change: a whole list from a device that had not yet seen another one's click would undo it (last writer wins).
    // Over the cap, the oldest collapsed keys go, never the one just added.
    'POST /api/ui':async({body,json})=>{
-    for(const k of ['groupOrder','collapsed'])if(body[k]!==undefined){const v=uiKeys(body[k]);if(!v)throw error(`${k} must be a list of group keys.`);store.ui[k]=v;}
+    for(const k of ['groupOrder','groupOrderOmp','groupOrderClaude','collapsed'])if(body[k]!==undefined){const v=uiKeys(body[k]);if(!v)throw error(`${k} must be a list of group keys.`);store.ui[k]=v;}
     const add=body.collapse===undefined?[]:uiKeys(body.collapse),drop=body.expand===undefined?[]:uiKeys(body.expand);
     if(!add||!drop)throw error(`${add?'expand':'collapse'} must be a list of group keys.`);
     if(add.length||drop.length){const out=new Set([...add,...drop]);store.ui.collapsed=[...(store.ui.collapsed||[]).filter(k=>!out.has(k)),...add].slice(-500);}

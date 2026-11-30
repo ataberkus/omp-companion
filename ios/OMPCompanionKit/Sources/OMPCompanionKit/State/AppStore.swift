@@ -145,7 +145,8 @@ public final class AppStore {
     private var nativePreviewCache: [String: NativePreviewCacheEntry] = [:]
     private var lastCacheSaveAt: Date = .distantPast
     public private(set) var hasReceivedLiveSnapshotForHost = false
-    private var localGroupOrderOverride: UILocalOverride?
+    /// Pending group-order changes, by engine filter (`all` / `omp` / `claude`): each filter has its own order.
+    private var localGroupOrderOverrides: [String: UILocalOverride] = [:]
     private var localCollapsedOverride: UILocalOverride?
     private var uiMutationSeq: UInt64 = 0
     private var priorSessionAttention: [String: PriorSessionAttention] = [:]
@@ -340,8 +341,15 @@ public final class AppStore {
         snapshot.projects.filter { $0.hidden == true }
     }
 
-    public var effectiveGroupOrder: [String] {
-        localGroupOrderOverride?.value ?? snapshot.ui?.groupOrder ?? []
+    /// The workspace order engine filter `engine` (`all` / `omp` / `claude`) shows. Each filter keeps its own, so Recent or a
+    /// dragged header under one leaves the others alone; an engine's order is All engines' until it is first saved.
+    public func effectiveGroupOrder(engine: String) -> [String] {
+        let engine = Self.orderEngine(engine)
+        return localGroupOrderOverrides[engine]?.value ?? snapshot.ui?.order(forEngine: engine) ?? []
+    }
+
+    private static func orderEngine(_ engine: String) -> String {
+        engine == "omp" || engine == "claude" ? engine : "all"
     }
 
     public var effectiveCollapsed: [String] {
@@ -354,9 +362,10 @@ public final class AppStore {
         }
     }
 
-    public func orderedProjects(includeHidden: Bool = false) -> [WorkspaceProject] {
+    /// Workspaces in engine filter `engine`'s order (`all` where no engine filter applies: Workspaces, Quick Start).
+    public func orderedProjects(includeHidden: Bool = false, engine: String = "all") -> [WorkspaceProject] {
         let base = includeHidden ? snapshot.projects : visibleProjects
-        return SidebarLayoutHelper.orderedProjects(projects: base, groupOrder: effectiveGroupOrder)
+        return SidebarLayoutHelper.orderedProjects(projects: base, groupOrder: effectiveGroupOrder(engine: engine))
     }
 
     public func isSessionUnseen(_ session: SessionSummary) -> Bool {
@@ -745,7 +754,7 @@ public final class AppStore {
         commandsBySession = [:]
         commandsByPath = [:]
         priorDroppedSteerIds = []
-        localGroupOrderOverride = nil
+        localGroupOrderOverrides = [:]
         localCollapsedOverride = nil
         uiMutationSeq = 0
         unseenSessionIDs = []
@@ -1521,10 +1530,10 @@ public final class AppStore {
         cachedDiffsBySession[sessionID] = diff
     }
 
-    public func updateProjectsOrder(_ order: [String], collapsed: [String]? = nil) async {
+    public func updateProjectsOrder(_ order: [String], engine: String, collapsed: [String]? = nil) async {
         let projectsByID = Dictionary(snapshot.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let normalizedOrder = order.map { projectsByID[$0]?.path ?? $0 }
-        await saveUILayout(groupOrder: normalizedOrder, collapsed: collapsed, revertOnFailure: true)
+        await saveUILayout(groupOrder: normalizedOrder, engine: engine, collapsed: collapsed, revertOnFailure: true)
     }
 
     public func toggleGroupCollapsed(_ key: String, legacyProjectID: String? = nil) async {
@@ -1566,49 +1575,53 @@ public final class AppStore {
         await saveUILayout(collapsed: next, change: (collapse: collapsed ? keys : [], expand: expand), revertOnFailure: true)
     }
 
-    public func moveGroup(key: String, beforeKey: String?, visibleKeys: [String]) async {
+    public func moveGroup(key: String, beforeKey: String?, visibleKeys: [String], engine: String) async {
         let nextOrder = SidebarLayoutHelper.moveGroup(
             key: key,
             beforeKey: beforeKey,
-            currentOrder: effectiveGroupOrder,
+            currentOrder: effectiveGroupOrder(engine: engine),
             visibleKeys: visibleKeys
         )
-        await saveUILayout(groupOrder: nextOrder, revertOnFailure: true)
+        await saveUILayout(groupOrder: nextOrder, engine: engine, revertOnFailure: true)
     }
 
     /// Group by Project › Recent (as the web sidebar's ⇅ Recent): `keysByRecency` are the shown workspace groups' keys,
-    /// newest shown session first (`DashboardView.recentGroupOrderKeys`); the rest of the saved order follows. Saved as the
-    /// group order, like a drag, so it syncs to every dashboard and stays until changed.
-    public func sortGroupsByRecent(keysByRecency: [String]) async {
+    /// newest shown session first (`DashboardView.recentGroupOrderKeys`); the rest of engine filter `engine`'s saved order
+    /// follows. Saved as that filter's group order, like a drag, so it syncs to every dashboard and stays until changed;
+    /// the other engine filters keep their own order.
+    public func sortGroupsByRecent(keysByRecency: [String], engine: String) async {
         let seen = Set(keysByRecency.map(SidebarLayoutHelper.normalizePathKey))
         // Legacy project-id entries name a workspace by id; drop those of the workspaces now placed.
         let idToNorm = Dictionary(
             snapshot.projects.map { ($0.id, SidebarLayoutHelper.normalizePathKey($0.path)) },
             uniquingKeysWith: { first, _ in first }
         )
-        let rest = effectiveGroupOrder.filter { raw in
+        let rest = effectiveGroupOrder(engine: engine).filter { raw in
             !seen.contains(SidebarLayoutHelper.normalizePathKey(raw)) && !(idToNorm[raw].map(seen.contains) ?? false)
         }
         notificationManager.triggerHaptic(.selection)
-        await saveUILayout(groupOrder: keysByRecency + rest, revertOnFailure: true)
+        await saveUILayout(groupOrder: keysByRecency + rest, engine: engine, revertOnFailure: true)
     }
 
-    public func reconcileGroupOrderIfNeeded(visibleKeys: [String], presentNormalizedKeys: Set<String>) async {
+    public func reconcileGroupOrderIfNeeded(visibleKeys: [String], presentNormalizedKeys: Set<String>, engine: String) async {
         guard hasReceivedLiveSnapshotForHost, canPerformMutatingActions else { return }
+        let current = effectiveGroupOrder(engine: engine)
         let result = SidebarLayoutHelper.reconcileGroupOrder(
-            saved: effectiveGroupOrder,
+            saved: current,
             visibleKeys: visibleKeys,
             presentNormalizedKeys: presentNormalizedKeys,
             projects: snapshot.projects,
             allowPrune: hasLoadedNativeSessions
         )
-        guard result.didChange, result.order != effectiveGroupOrder else { return }
-        await saveUILayout(groupOrder: result.order, revertOnFailure: false)
+        guard result.didChange, result.order != current else { return }
+        await saveUILayout(groupOrder: result.order, engine: engine, revertOnFailure: false)
     }
 
     /// `change`: the collapsed keys added and removed, sent instead of the whole `collapsed` list (which only shows here at
     /// once), so the companion applies them to its list as saved and another device's change since is kept.
-    public func saveUILayout(groupOrder: [String]? = nil, collapsed: [String]? = nil, change: (collapse: [String], expand: [String])? = nil, revertOnFailure: Bool = true) async {
+    /// `groupOrder` is saved as engine filter `engine`'s order; the other filters' orders are left as they are.
+    public func saveUILayout(groupOrder: [String]? = nil, engine: String = "all", collapsed: [String]? = nil, change: (collapse: [String], expand: [String])? = nil, revertOnFailure: Bool = true) async {
+        let engine = Self.orderEngine(engine)
         guard let client = activeClient else {
             if revertOnFailure {
                 showToast(String(localized: "Not connected to companion host.", bundle: .main), isError: true)
@@ -1617,7 +1630,7 @@ public final class AppStore {
         }
         let hostID = activeHostID
         let prevUI = snapshot.ui
-        let prevOrderOverride = localGroupOrderOverride
+        let prevOrderOverride = localGroupOrderOverrides[engine]
         let prevCollapsedOverride = localCollapsedOverride
 
         uiMutationSeq &+= 1
@@ -1626,8 +1639,8 @@ public final class AppStore {
 
         var nextUI = snapshot.ui ?? SidebarUI()
         if let groupOrder {
-            localGroupOrderOverride = UILocalOverride(value: groupOrder, updatedAt: now, seq: mySeq)
-            nextUI.groupOrder = groupOrder
+            localGroupOrderOverrides[engine] = UILocalOverride(value: groupOrder, updatedAt: now, seq: mySeq)
+            nextUI.setOrder(groupOrder, forEngine: engine)
         }
         if let collapsed {
             localCollapsedOverride = UILocalOverride(value: collapsed, updatedAt: now, seq: mySeq)
@@ -1638,6 +1651,7 @@ public final class AppStore {
         do {
             var saved = try await client.saveUI(
                 groupOrder: groupOrder,
+                engine: engine,
                 collapsed: change == nil ? collapsed : nil,
                 collapse: change?.collapse,
                 expand: change?.expand
@@ -1652,12 +1666,14 @@ public final class AppStore {
             guard hostID == activeHostID else { return }
             var merged = snapshot.ui ?? saved
             if groupOrder != nil {
-                if localGroupOrderOverride?.seq == mySeq {
-                    merged.groupOrder = saved.groupOrder
-                    localGroupOrderOverride = UILocalOverride(value: saved.groupOrder ?? groupOrder ?? [], updatedAt: Date(), seq: mySeq)
+                if localGroupOrderOverrides[engine]?.seq == mySeq {
+                    merged.setOrder(saved.savedOrder(forEngine: engine) ?? groupOrder, forEngine: engine)
+                    localGroupOrderOverrides[engine] = UILocalOverride(value: saved.savedOrder(forEngine: engine) ?? groupOrder ?? [], updatedAt: Date(), seq: mySeq)
                 }
-            } else {
-                merged.groupOrder = saved.groupOrder ?? merged.groupOrder
+            }
+            // The other filters' orders as the companion saved them (all of them when no order was sent).
+            for other in ["all", "omp", "claude"] where groupOrder == nil || other != engine {
+                merged.setOrder(saved.savedOrder(forEngine: other) ?? merged.savedOrder(forEngine: other), forEngine: other)
             }
             if collapsed != nil {
                 if localCollapsedOverride?.seq == mySeq {
@@ -1673,9 +1689,9 @@ public final class AppStore {
             guard hostID == activeHostID else { return }
             if revertOnFailure {
                 var revertedUI = snapshot.ui ?? prevUI ?? SidebarUI()
-                if groupOrder != nil && localGroupOrderOverride?.seq == mySeq {
-                    localGroupOrderOverride = prevOrderOverride
-                    revertedUI.groupOrder = prevOrderOverride?.value ?? prevUI?.groupOrder
+                if groupOrder != nil && localGroupOrderOverrides[engine]?.seq == mySeq {
+                    localGroupOrderOverrides[engine] = prevOrderOverride
+                    revertedUI.setOrder(prevOrderOverride?.value ?? prevUI?.savedOrder(forEngine: engine), forEngine: engine)
                 }
                 if collapsed != nil && localCollapsedOverride?.seq == mySeq {
                     localCollapsedOverride = prevCollapsedOverride
@@ -1689,11 +1705,11 @@ public final class AppStore {
 
     private func reconcileLocalUIOverrides() {
         let now = Date()
-        if let orderOverride = localGroupOrderOverride {
-            let serverOrder = snapshot.ui?.groupOrder ?? []
+        for (engine, orderOverride) in localGroupOrderOverrides {
+            let serverOrder = snapshot.ui?.order(forEngine: engine) ?? []
             let matches = serverOrder.map(SidebarLayoutHelper.normalizePathKey) == orderOverride.value.map(SidebarLayoutHelper.normalizePathKey)
             if matches || now.timeIntervalSince(orderOverride.updatedAt) > 15 {
-                localGroupOrderOverride = nil
+                localGroupOrderOverrides[engine] = nil
             }
         }
         if let collapsedOverride = localCollapsedOverride {
@@ -1703,9 +1719,9 @@ public final class AppStore {
                 localCollapsedOverride = nil
             }
         }
-        if let orderOverride = localGroupOrderOverride {
+        for (engine, orderOverride) in localGroupOrderOverrides {
             var ui = snapshot.ui ?? SidebarUI()
-            ui.groupOrder = orderOverride.value
+            ui.setOrder(orderOverride.value, forEngine: engine)
             snapshot.ui = ui
         }
         if let collapsedOverride = localCollapsedOverride {

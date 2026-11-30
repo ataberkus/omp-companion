@@ -344,9 +344,10 @@ public struct CompanionClient: Sendable {
 
     /// `collapse` / `expand`: group keys the companion adds to or takes out of its collapsed list as saved now (a header
     /// tap), so a tap on another device this one has not seen yet is not undone, as a whole `collapsed` list would.
-    public func saveUI(groupOrder: [String]? = nil, collapsed: [String]? = nil, collapse: [String]? = nil, expand: [String]? = nil) async throws -> SidebarUI {
+    /// `groupOrder` is saved as the order of engine filter `engine` (`all` / `omp` / `claude`).
+    public func saveUI(groupOrder: [String]? = nil, engine: String = "all", collapsed: [String]? = nil, collapse: [String]? = nil, expand: [String]? = nil) async throws -> SidebarUI {
         var body: [String: Any] = [:]
-        if let groupOrder { body["groupOrder"] = groupOrder }
+        if let groupOrder { body[SidebarUI.orderField(forEngine: engine)] = groupOrder }
         if let collapsed { body["collapsed"] = collapsed }
         if let collapse { body["collapse"] = collapse }
         if let expand { body["expand"] = expand }
