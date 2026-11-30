@@ -98,7 +98,16 @@ async function boot(t, { config = '', omp = {}, session = {} } = {}) {
 }
 
 test('enhance model resolution order', () => {
-  const { enhanceModel } = internals;
+  const { enhanceModel, claudeEnhanceSelector } = internals;
+  const list = ['anthropic/claude-opus-4-5', 'anthropic/claude-opus-4-5-20251101', 'anthropic/claude-opus-4-6', 'anthropic/claude-sonnet-4-5', 'openrouter/anthropic/claude-haiku-4.5', 'anthropic/claude-3-5-haiku-20241022'];
+  assert.equal(claudeEnhanceSelector('anthropic/opus', list), 'anthropic/claude-opus-4-6');
+  assert.equal(claudeEnhanceSelector('anthropic/opus[1m]', list), 'anthropic/claude-opus-4-6');
+  assert.equal(claudeEnhanceSelector('anthropic/sonnet', list), 'anthropic/claude-sonnet-4-5');
+  assert.equal(claudeEnhanceSelector('anthropic/haiku', list), 'openrouter/anthropic/claude-haiku-4.5');
+  assert.equal(claudeEnhanceSelector('anthropic/claude-opus-4-5', list), 'anthropic/claude-opus-4-5');
+  assert.equal(claudeEnhanceSelector('anthropic/claude-opus-4-5-2025', list), 'anthropic/claude-opus-4-5-20251101');
+  assert.equal(claudeEnhanceSelector('anthropic/default', list), null);
+  assert.equal(claudeEnhanceSelector('anthropic/opus', undefined), null);
   assert.deepEqual(enhanceModel({ enhance: 'x/y:low', default: 'a/b' }, 'p/m'), { model: '@enhance', thinking: null, label: 'x/y:low' });
   assert.deepEqual(enhanceModel({ enhance: 'x/y:low' }, 'p/m', 'high'), { model: '@enhance', thinking: null, label: 'x/y:low' });
   assert.deepEqual(enhanceModel({ default: 'a/b' }, 'p/m'), { model: 'p/m', thinking: null, label: 'p/m' });

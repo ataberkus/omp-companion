@@ -26,6 +26,23 @@ export function enhanceModel(roles,selector,thinking='',available){
  if(selector)return {model:selector,thinking:thinking||null,label:selector};
  return {model:null,thinking:thinking||null,label:roles?.default||'OMP default'};
 }
+// A Claude Code session keeps Claude Code's model names (opus, sonnet, haiku, opus[1m], or a full id), so its selector reads
+// anthropic/opus, which OMP does not know ("Model not found"). Resolve it to the newest model of that family in OMP's list
+// (any provider serving claude-<family>; on a tie the anthropic provider, then the undated id); no family or no list: null
+// (OMP's default model) rather than a run that fails.
+export function claudeEnhanceSelector(selector,available){
+ const list=(available||[]).filter(Boolean);
+ if(list.includes(selector))return selector;
+ const name=String(selector||'').replace(/^anthropic\//,'').replace(/\[[^\]]*\]$/,'').toLowerCase();
+ const exact=list.filter(sel=>sel.split('/').pop().toLowerCase().startsWith(name)&&/^claude-/.test(name));
+ const family=name.match(/opus|sonnet|haiku|fable/)?.[0];
+ const pool=exact.length?exact:family?list.filter(sel=>new RegExp(`(^|[/-])claude-(?:[\\d.-]+-)?${family}\\b`,'i').test(sel)):[];
+ if(!pool.length)return null;
+ const version=sel=>(sel.split('/').pop().match(/\d+/g)||[]).filter(n=>n.length<8).map(Number);
+ const rank=(a,b)=>{const va=version(a),vb=version(b);for(let i=0;i<Math.max(va.length,vb.length);i++){const d=(vb[i]??-1)-(va[i]??-1);if(d)return d;}
+  return (b.startsWith('anthropic/')-a.startsWith('anthropic/'))||a.length-b.length;};
+ return pool.sort(rank)[0];
+}
 // The draft never goes in argv (stdin only): no quoting hazards and no Windows 32K command-line limit.
 // --system-prompt replaces OMP's coding-agent prompt; the guard extension (-e loads even under --no-extensions) confines
 // lookups to the repository and the lookup budget.
@@ -93,7 +110,11 @@ export function createEnhance(ctx){
   const images=chatImages(body);
   if([...enhanceJobs.values()].filter(j=>j.status==='running').length>=3)throw error('Wait for the running enhance to finish.',409);
   const choice=s?null:modelChoice(body);
-  const selector=s?(s.modelSelector||(s.provider&&s.model&&s.model!=='OMP default'?`${s.provider}/${s.model}`:'')):choice.selector;
+  let selector=s?(s.modelSelector||(s.provider&&s.model&&s.model!=='OMP default'?`${s.provider}/${s.model}`:'')):choice.selector;
+  if(s?.engine==='claude'||/^anthropic\/(?!claude-)/.test(selector||'')){
+   const models=await (ctx.listModels?.()??Promise.resolve(ctx.modelCache?.data)).catch(()=>ctx.modelCache?.data);
+   selector=claudeEnhanceSelector(selector,models?.models?.map(m=>m.selector))||'';
+  }
   const pick=enhanceModel((await modelRoles()).roles,selector,s?(s.thinking||s.thinkingChoice||''):choice.thinking,ctx.modelCache?.data.models.map(m=>m.selector));
   const id=randomUUID(),dir=path.join(dataDir,'enhance',id);
   const files=[];
