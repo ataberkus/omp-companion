@@ -402,10 +402,16 @@ kbd{font:11px var(--mono);padding:1px 5px;border:1px solid var(--border);border-
 .question-cancel{margin-top:8px}
 .questions:has([data-askform]){max-height:min(62vh,560px)}
 .questions:has([data-uicustom]){max-height:min(72vh,640px)}
-.custom-panel{margin:10px 0 0;padding:8px 10px;max-height:min(52vh,460px);overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:8px;font:12px/1.35 var(--mono);color:var(--fg);white-space:pre;outline:none}
+/* The PTY is resized to this max-height (panelCells), so the panel always fills it: size it to what the window leaves
+   after the header, composer and about 200px of chat, between 8 and 27 rows. */
+.custom-panel{margin:10px 0 0;padding:8px 10px;max-height:clamp(160px,calc(100vh - 700px),460px);max-height:clamp(160px,calc(100dvh - 700px),460px);overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:8px;font:12px/1.35 var(--mono);color:var(--fg);white-space:pre;outline:none}
 .custom-panel:focus{border-color:var(--field)}
+/* Keys, text field and Close share one row when the width allows, wrapping on narrow screens. */
+.question:has(>.custom-panel){display:flex;flex-wrap:wrap;align-items:center;column-gap:7px}
+.question:has(>.custom-panel)>:is(strong,.custom-panel){flex:1 0 100%}
 .custom-keys{flex-wrap:wrap}
-.question .custom-text{display:flex;gap:7px;margin-top:8px}
+.question .custom-keys{margin-top:8px}
+.question .custom-text{display:flex;flex:1 1 220px;gap:7px;margin-top:8px}
 .question .custom-text input{flex:1;min-width:0;padding:6px 10px;font-size:13px}
 .ask-q{margin:0;padding:0;border:0;min-width:0}
 .ask-q+.ask-q{margin-top:14px}
