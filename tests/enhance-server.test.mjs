@@ -172,7 +172,7 @@ test('lockdown overlay pins every write-capable feature off and turns off every 
   for (const p of ['agents-md', 'claude', 'claude-md', 'codex', 'cursor', 'gemini', 'github', 'mcp-json', 'native', 'vscode', 'windsurf']) assert.ok(providers.includes(p), p);
 });
 
-test('lookup guard keeps the enhancer inside the repository and within 12 lookups', async t => {
+test('lookup guard keeps the enhancer inside the repository and within 9 lookups', async t => {
   const root = await mkdtemp(join(tmpdir(), 'enh-guard-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repo = join(root, 'repo');
@@ -186,8 +186,8 @@ test('lookup guard keeps the enhancer inside the repository and within 12 lookup
   for (const [tool, input] of [['read', { path: 'src/a.ts:10-20' }], ['glob', { path: 'src/**/*.ts' }], ['grep', { pattern: 'x' }], ['read', { path: '.env.example' }]]) assert.equal(await decide(tool, input), 'allow', JSON.stringify(input));
   for (const [tool, input] of [['read', { path: '../other/a.ts' }], ['read', { path: 'src/../../x' }], ['read', { path: join(root, 'guard.mjs') }], ['read', { path: '~/.ssh/id_rsa' }], ['read', { path: 'https://example.com' }], ['read', { path: 'skill://x' }], ['glob', { path: 'src;../*' }], ['grep', { pattern: 'x', path: '..' }], ['grep', { pattern: 'x', gitignore: false }], ['read', { path: '.env' }], ['read', { path: 'src/.env.local' }], ['edit', { path: 'src/a.ts' }], ['bash', { command: 'ls' }]]) assert.equal(await decide(tool, input), 'block', `${tool} ${JSON.stringify(input)}`);
   let handler; guard({ on: (_, h) => { handler = h; } });
-  const run = []; for (let i = 0; i < 14; i++) run.push(await decide('read', { path: 'src/a.ts' }, handler));
-  assert.deepEqual(run, [...Array(12).fill('allow'), 'block', 'block']);
+  const run = []; for (let i = 0; i < 11; i++) run.push(await decide('read', { path: 'src/a.ts' }, handler));
+  assert.deepEqual(run, [...Array(9).fill('allow'), 'block', 'block']);
 });
 
 test('the guard takes its lookup budget from OMP_ENHANCE_LOOKUP_LIMIT', async t => {
@@ -216,7 +216,7 @@ test('each mode runs its own system prompt and lookup budget; the saved mode is 
     assert.deepEqual(r, { mode, prompt: internals.ENHANCE_MODES[mode].system({}), lookups: String(internals.ENHANCE_MODES[mode].lookups) });
     assert.equal((await run({ mode, tests: true, smoke: true })).prompt, internals.ENHANCE_MODES[mode].system({ tests: true, smoke: true }));
   }
-  assert.deepEqual(await run({ mode: 'notest' }), { mode: 'full', prompt: internals.ENHANCE_MODES.full.system({}), lookups: '12' }, 'the old notest mode runs full');
+  assert.deepEqual(await run({ mode: 'notest' }), { mode: 'full', prompt: internals.ENHANCE_MODES.full.system({}), lookups: '9' }, 'the old notest mode runs full');
   assert.equal((await run({})).mode, 'full');
   assert.equal((await call('/enhance-mode', { mode: 'fast' })).status, 200);
   assert.equal((await run({})).mode, 'fast');
