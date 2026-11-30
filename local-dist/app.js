@@ -1757,7 +1757,7 @@
   }
   function claudeSection() {
     const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (q.length && !q.every(w => 'claude code cli engine default model effort permission mode code-mode login logged mcp servers version path re-check resume listing desktop terminal settings.json thinking compact output style transcripts allow ask deny tools folders'.includes(w))) return '';
+    if (q.length && !q.every(w => 'claude code cli engine default model effort permission mode code-mode login logged mcp servers version path re-check resume listing desktop terminal settings.json thinking compact output style transcripts allow ask deny tools folders workflows dynamic workflow size agents subagents ultracode keyword trigger interface language spinner tips reduce motion animations status line statusline command git instructions commit .gitignore files picker project .mcp.json approve method updates channel release reset enableworkflows workflowsizeguideline workflowkeywordtriggerenabled spinnertipsenabled prefersreducedmotion statusline.command includegitinstructions respectgitignore enableallprojectmcpservers forceloginmethod autoupdateschannel'.includes(w))) return '';
     const c = S.claude, p = c?.prefs || {};
     if (S.set.changed && !(p.defaultEngine === 'claude' || (p.model && p.model !== 'sonnet') || p.permissionMode || (p.listing && p.listing !== 'claude-desktop') || p.codeMode === false || p.effort)) return '';
     if (!c) { loadClaude(); return '<section class="set-group" id="sg-claude"><h2>Claude Code <small>second engine</small></h2><div class="working"><span class="spinner"></span> Looking for the Claude Code CLI…</div></section>'; }
@@ -1807,6 +1807,12 @@
     const v = cs.settings || {}, pm = v.permissions || {}, dis = cs.invalid ? 'disabled' : '';
     const list = k => esc((Array.isArray(pm[k]) ? pm[k] : []).join('\n'));
     const ta = (k, ph) => `<textarea data-claudeset="permissions.${k}" aria-labelledby="cl-p${k}-name" rows="3" spellcheck="false" placeholder="${ph}" ${dis}>${list(k)}</textarea>`;
+    const tog = (id, key, on) => `<label class="check"><input type="checkbox" data-claudeset="${key}" aria-labelledby="cl-${id}-name" ${on ? 'checked' : ''} ${dis}> On</label>`;
+    const sel = (id, key, opts) => `<select data-claudeset="${key}" aria-labelledby="cl-${id}-name" ${dis}><option value="" ${opts.some(([o]) => o === v[key]) ? '' : 'selected'}>Claude Code’s default</option>${opts.map(([o, l]) => `<option value="${o}" ${v[key] === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    // Reset removes the row's keys (shown only while one is set), so Claude Code's own default applies again.
+    const reset = (name, ...keys) => keys.some(k => k.split('.').reduce((o, p) => o?.[p], v) !== undefined) ? `<button class="btn sm ghost" data-act="claudeSetReset" data-keys="${keys.join(' ')}" aria-label="Reset ${esc(name)}" ${dis}>Reset</button>` : '';
+    const pro = /^pro$/i.test(S.claude?.login?.plan || '');
+    const wfEnvOff = Object.entries(v.env && typeof v.env === 'object' ? v.env : {}).some(([k, x]) => k.toUpperCase() === 'CLAUDE_CODE_DISABLE_WORKFLOWS' && /^(1|true|yes|on)$/i.test(String(x).trim()));
     const raw = S.claudeRaw ?? cs.text;
     return `<h3 class="set-sub" id="sg-claude-settings">Claude Code settings <small><code class="ellipsis" title="${esc(cs.file)}">${esc(cs.file)}</code></small></h3>
       <p class="set-desc">These apply to Claude Code everywhere: these sessions, a terminal and the desktop app. A session reads them when it starts.</p>
@@ -1821,6 +1827,22 @@
       ${row('pask', 'Always ask', 'permissions.ask: rules that always ask first, one per line.', ta('ask', 'Bash(git push:*)'))}
       ${row('pdeny', 'Denied tools', 'permissions.deny: rules Claude Code may never run, one per line, e.g. Read(./.env).', ta('deny', 'Read(./.env)'))}
       ${row('padditionalDirectories', 'Extra folders', 'permissions.additionalDirectories: folders outside the project Claude Code may work in, one per line.', ta('additionalDirectories', 'D:/shared'))}
+      <h3 class="set-sub">Workflows &amp; agents</h3>
+      ${row('sworkflows', 'Dynamic workflows', `enableWorkflows: lets Claude run a task as a dynamic workflow that splits it over many subagents working in parallel, which uses tokens quickly (/workflows shows and stops them). Default: on, off on Pro plans. A session reads it when it starts.${wfEnvOff ? ' The env block sets CLAUDE_CODE_DISABLE_WORKFLOWS, which keeps them off.' : ''}`, tog('sworkflows', 'enableWorkflows', v.disableWorkflows === true ? false : v.enableWorkflows ?? !pro) + reset('Dynamic workflows', 'enableWorkflows', 'disableWorkflows'))}
+      ${row('swfsize', 'Dynamic workflow size', `workflowSizeGuideline: how many agents a dynamic workflow should aim for. A guideline, not a limit. Default: medium${pro ? ' (small on your Pro plan)' : ', small on Pro plans'}.`, sel('swfsize', 'workflowSizeGuideline', [['small', 'Small: fewer than 5 agents'], ['medium', 'Medium: fewer than 10'], ['large', 'Large: fewer than 50'], ['unrestricted', 'No guideline']]) + reset('Dynamic workflow size', 'workflowSizeGuideline'))}
+      ${row('sultracode', 'Ultracode keyword', 'workflowKeywordTriggerEnabled: the word “ultracode” in a prompt runs that turn as a dynamic workflow (default on).', tog('sultracode', 'workflowKeywordTriggerEnabled', v.workflowKeywordTriggerEnabled !== false) + reset('Ultracode keyword', 'workflowKeywordTriggerEnabled'))}
+      <h3 class="set-sub">Interface</h3>
+      ${row('slang', 'Language', 'language: the language Claude answers and takes voice dictation in, e.g. japanese or spanish.', `<input data-claudeset="language" aria-labelledby="cl-slang-name" value="${esc(typeof v.language === 'string' ? v.language : '')}" placeholder="Claude Code’s default" spellcheck="false" autocomplete="off" maxlength="40" ${dis}>` + reset('Language', 'language'))}
+      ${row('stips', 'Show tips', 'spinnerTipsEnabled: show tips while Claude is working (default on).', tog('stips', 'spinnerTipsEnabled', v.spinnerTipsEnabled !== false) + reset('Show tips', 'spinnerTipsEnabled'))}
+      ${row('smotion', 'Reduce motion', 'prefersReducedMotion: turn off the spinner shimmer, flashes and other animations (default off).', tog('smotion', 'prefersReducedMotion', v.prefersReducedMotion === true) + reset('Reduce motion', 'prefersReducedMotion'))}
+      ${row('sstatus', 'Status line command', 'statusLine.command: a shell command whose output Claude Code shows under the prompt in a terminal. Clearing it removes the whole statusLine.', `<input data-claudeset="statusLine.command" aria-labelledby="cl-sstatus-name" value="${esc(typeof v.statusLine?.command === 'string' ? v.statusLine.command : '')}" placeholder="None" spellcheck="false" autocomplete="off" maxlength="2000" ${dis}>` + reset('Status line command', 'statusLine.command'))}
+      <h3 class="set-sub">Git &amp; files</h3>
+      ${row('sgitinstr', 'Git instructions', 'includeGitInstructions: give Claude its built-in commit and pull request instructions (default on).', tog('sgitinstr', 'includeGitInstructions', v.includeGitInstructions !== false) + reset('Git instructions', 'includeGitInstructions'))}
+      ${row('sgitignore', 'Respect .gitignore', 'respectGitignore: the @ file picker leaves out files .gitignore ignores (default on).', tog('sgitignore', 'respectGitignore', v.respectGitignore !== false) + reset('Respect .gitignore', 'respectGitignore'))}
+      <h3 class="set-sub">MCP, login &amp; updates</h3>
+      ${row('smcpall', 'Approve project MCP servers', 'enableAllProjectMcpServers: start every MCP server a project’s .mcp.json lists without asking (default off).', tog('smcpall', 'enableAllProjectMcpServers', v.enableAllProjectMcpServers === true) + reset('Approve project MCP servers', 'enableAllProjectMcpServers'))}
+      ${row('sloginmethod', 'Login method', 'forceLoginMethod: the only way Claude Code offers to log in. Claude Code’s default offers all of them.', sel('sloginmethod', 'forceLoginMethod', [['claudeai', 'Claude subscription'], ['console', 'Console (API billing)'], ['gateway', 'Cloud gateway']]) + reset('Login method', 'forceLoginMethod'))}
+      ${row('supdates', 'Update channel', 'autoUpdatesChannel: which releases Claude Code updates itself to (default latest).', sel('supdates', 'autoUpdatesChannel', [['latest', 'Latest'], ['stable', 'Stable'], ['rc', 'Release candidates']]) + reset('Update channel', 'autoUpdatesChannel'))}
       <details class="claude-raw" ${S.claudeRaw !== undefined || cs.invalid ? 'open' : ''}><summary>Edit settings.json</summary>
         <p class="set-desc">The whole file, including keys the form above does not show (env, hooks, plugins…). It must stay a JSON object; the previous version is kept as settings.json.omp-backup.</p>
         <textarea id="claudeRaw" rows="14" spellcheck="false" aria-label="Claude Code settings.json">${esc(raw)}</textarea>
@@ -6844,6 +6866,7 @@
     else if (act === 'claudeMcp') checkClaudeMcp();
     else if (act === 'claudeRawSave') { const t = $('#claudeRaw')?.value ?? ''; try { const v = JSON.parse(t); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('settings.json must be a JSON object.'); } catch (err) { toast(err.message.startsWith('settings.json') ? err.message : 'Not valid JSON: ' + err.message, 'err'); return; } saveClaudeSetting({ text: t }); }
     else if (act === 'claudeRawReset') { S.claudeRaw = undefined; renderSettings(); }
+    else if (act === 'claudeSetReset') saveClaudeSetting({ set: Object.fromEntries(a.dataset.keys.split(' ').map(k => [k, null])) });
     else if (act === 'claudeSettingsReload') { S.claudeRaw = undefined; loadClaudeSettings(true); }
     else if (act === 'claudeImport') { closeMenu(a.closest('.menu')); toast('Importing into OMP…'); api('/claude-sessions/import', { file: c.file }, { timeout: 150000 }).then(async r => { await refreshNative(); toast('Imported into OMP history'); location.hash = itemHash('f:' + r.file); }).catch(err => toast(err.message, 'err')); }
     else if (act === 'usageChat') { closeUsage(); toast('Checking usage…'); sessionAction({ type: 'prompt', message: '/usage' }, { timeout: 70000 }); }
@@ -7238,7 +7261,8 @@
   });
   document.addEventListener('change', e => {
     if (e.target.dataset?.claudepref) { saveClaudePref(e.target.dataset.claudepref, e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim()); return; }
-    if (e.target.dataset?.claudeset) { saveClaudeSetting({ set: { [e.target.dataset.claudeset]: claudeSettingValue(e.target) } }); return; }
+    // Dynamic workflows: like /config, turning it on or off also clears the older disableWorkflows, which would win.
+    if (e.target.dataset?.claudeset) { const k = e.target.dataset.claudeset; saveClaudeSetting({ set: { [k]: claudeSettingValue(e.target), ...(k === 'enableWorkflows' ? { disableWorkflows: null } : {}) } }); return; }
     if (e.target.dataset?.pluginPin != null) { const k = e.target.dataset.pluginPin; if (e.target.checked) S.hiddenPlugins.delete(k); else S.hiddenPlugins.add(k); try { localStorage.setItem('omp-hidden-plugins', JSON.stringify([...S.hiddenPlugins])); } catch {} update(); return; }
     if (e.target.matches?.('[data-permselect]')) { const sel = e.target; sessionAction({ type: 'permission_mode', mode: sel.value }).then(ok => { if (!ok) sel.value = sel.dataset.mode; }); return; }
     if (e.target.matches?.('[data-advset]')) { advisorAction(e.target.checked ? 'on' : 'off'); return; }

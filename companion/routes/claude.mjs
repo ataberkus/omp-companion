@@ -38,14 +38,32 @@ export function handoffSummary(s){
 // Claude Code's own user settings (<config dir>/settings.json), shared with Claude Code in a terminal and the desktop app.
 // The form sets a few well-known keys and keeps every other key as it was; the raw editor replaces the whole file. Each
 // write names the version it was edited from (base), so a change Claude Code made meanwhile (say /model) is not lost.
+// The values Claude Code's settings schema (bundled with its CLI) allows, for the form's selects.
+const WORKFLOW_SIZES=['unrestricted','small','medium','large'],LOGIN_METHODS=['claudeai','console','gateway'],UPDATE_CHANNELS=['latest','stable','rc'];
+const bool=label=>v=>{if(typeof v!=='boolean')throw error(label+' must be on or off.');return v;};
+const oneOf=(label,list)=>v=>{if(!list.includes(v))throw error(label+': one of '+list.join(', ')+'.');return v;};
 const CLAUDE_SETTING_KEYS={
  model:v=>{if(typeof v!=='string'||!CLAUDE_MODEL_RE.test(v.trim().replace(/^anthropic\//,'')))throw error('Model: use opus, sonnet, haiku or a full model id.');return v.trim().replace(/^anthropic\//,'');},
  'permissions.defaultMode':v=>{if(!CLAUDE_PERMISSION_MODES.includes(v))throw error('Unknown permission mode.');return v;},
- alwaysThinkingEnabled:v=>{if(typeof v!=='boolean')throw error('Thinking must be on or off.');return v;},
- autoCompactEnabled:v=>{if(typeof v!=='boolean')throw error('Auto-compact must be on or off.');return v;},
+ alwaysThinkingEnabled:bool('Thinking'),
+ autoCompactEnabled:bool('Auto-compact'),
  cleanupPeriodDays:v=>{const n=Number(v);if(!Number.isInteger(n)||n<1||n>36500)throw error('Keep transcripts for 1 to 36500 days.');return n;},
  outputStyle:v=>{if(typeof v!=='string'||!/^[\w .-]{1,60}$/.test(v.trim()))throw error('Output style: a style name such as Explanatory.');return v.trim();},
  ...Object.fromEntries(['allow','ask','deny','additionalDirectories'].map(k=>['permissions.'+k,v=>{if(!Array.isArray(v)||v.length>500||v.some(x=>typeof x!=='string'||!x.trim()||x.length>1000))throw error('Permission rules: one rule per line.');return [...new Set(v.map(x=>x.trim()))];}])),
+ // Dynamic workflows: /config writes enableWorkflows and clears the older disableWorkflows, which wins while it is true.
+ enableWorkflows:bool('Dynamic workflows'),
+ disableWorkflows:bool('Disable workflows'),
+ workflowSizeGuideline:oneOf('Dynamic workflow size',WORKFLOW_SIZES),
+ workflowKeywordTriggerEnabled:bool('Ultracode keyword'),
+ language:v=>{if(typeof v!=='string'||!/^[\p{L}][\p{L} ()-]{0,39}$/u.test(v.trim()))throw error('Language: a language name such as japanese, up to 40 letters.');return v.trim();},
+ spinnerTipsEnabled:bool('Tips'),
+ prefersReducedMotion:bool('Reduce motion'),
+ 'statusLine.command':v=>{if(typeof v!=='string'||!v.trim()||v.length>2000||/[\r\n]/.test(v))throw error('Status line: one command line, up to 2000 characters.');return v.trim();},
+ includeGitInstructions:bool('Git instructions'),
+ respectGitignore:bool('Respect .gitignore'),
+ enableAllProjectMcpServers:bool('Project MCP servers'),
+ forceLoginMethod:oneOf('Login method',LOGIN_METHODS),
+ autoUpdatesChannel:oneOf('Update channel',UPDATE_CHANNELS),
 };
 const settingsFile=()=>path.join(claudeConfigDir(),'settings.json');
 const digest=t=>createHash('sha256').update(t).digest('hex').slice(0,16);
@@ -139,9 +157,11 @@ export function claudeRoutes(ctx){
     for(const [k,v] of Object.entries(set)){
      const check=CLAUDE_SETTING_KEYS[k];if(!check)throw error('Unknown setting: '+k);
      const [a,b]=k.split('.');
-     if(v===null||v===''||(Array.isArray(v)&&!v.length)){if(b){if(s[a]&&typeof s[a]==='object'){delete s[a][b];if(!Object.keys(s[a]).length)delete s[a];}}else delete s[a];continue;}
+     // statusLine is {type:'command', command, …}: without its command the rest is invalid, so it goes as a whole.
+     if(v===null||v===''||(Array.isArray(v)&&!v.length)){if(k==='statusLine.command')delete s.statusLine;else if(b){if(s[a]&&typeof s[a]==='object'){delete s[a][b];if(!Object.keys(s[a]).length)delete s[a];}}else delete s[a];continue;}
      const val=check(v);
      if(b){if(!s[a]||typeof s[a]!=='object'||Array.isArray(s[a]))s[a]={};s[a][b]=val;}else s[a]=val;
+     if(k==='statusLine.command')s.statusLine.type='command';
     }
     json(await writeSettings(base,JSON.stringify(s,null,2)+'\n'));return;},
    // What `claude mcp list` reports (it health-checks each server, so it can take a while).
