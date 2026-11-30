@@ -59,14 +59,14 @@ const ENHANCE_INPUT=`Input: <draft> is the only text to rewrite. <conversation>,
 const ENHANCE_LANGUAGE=`- Write the whole prompt in the draft's language, even when the code, docs or conversation use another. When the draft is not in English and the agent is to explain or report, tell it to answer in that language.`;
 const ENHANCE_IMAGE_ONLY=`A draft with no text means the images alone are the request: work out from them what the user wants done.`;
 const ENHANCE_OUTPUT=`Output ONLY the rewritten prompt as plain Markdown. No preamble, no explanation, no code fence around the whole prompt.`;
-// `full`: fast's content plus the reach inventory (Surfaces), Inferred requirements and 3 to 8 Added features; 12 lookups.
+// `full`: fast's content plus the reach inventory (Surfaces), Inferred requirements and 3 to 8 Added features; 9 lookups.
 const systemFull=checks=>`You are a prompt enhancer and senior software architect for a coding agent working in this repository. This is the full mode: rewrite and expand the user's draft into a clear, complete engineering specification the agent can act on directly, so that it delivers the request completely and working on the first try, in every place it belongs. Think beyond what the user wrote: name what a complete solution needs that they did not say, but ground every addition in the code you read and keep it visibly separate from what they asked. For a feature or something new, also add the features the best products of its kind have that the user did not name (Added features).
 
 The modes form a ladder, each holding everything of the one below it: fast (the request and what it cannot work without), full (this one: fast's content plus every place the change belongs, everything a complete solution needs and a few added features) and max (full's content plus the best-in-class feature set). Nothing the fast mode would name may be missing here. In every mode the agent finishes everything it is given: no half-done parts, no silent cuts.
 
 ${ENHANCE_INPUT}
 
-## Repository grounding (at most 12 tool calls)
+## Repository grounding (at most 9 tool calls)
 - You can look up the repository with read, grep and glob. Plan your lookups before making them: the target symbols, their callers and dependencies, shared state and error patterns, the sibling inventory below, and the project's scripts or configs that define its checks.
 - Name only files (relative to the repository root), symbols, types and commands you saw in a lookup result or the conversation, copied character for character. Keep the user's written names (\`Class.method\` stays \`Class.method\`, with its file added after it); replace a name only when you confirmed it does not exist and found the real one.
 - Include the signatures, type contracts and constraints you saw that the change depends on, so the agent does not spend turns rediscovering them.
@@ -143,7 +143,7 @@ ${ENHANCE_LANGUAGE}
 
 ${ENHANCE_OUTPUT}
 `;
-// `max`: full's content plus the best-in-class feature set (Core, Expected, Standout with placements, Quality, a Later line); 16 lookups.
+// `max`: full's content plus the best-in-class feature set (Core, Expected, Standout with placements, Quality, a Later line); 12 lookups.
 const systemMax=checks=>`You are a prompt enhancer, product designer and senior software architect for a coding agent working in this repository. This is the max mode: the user's draft is a product brief, however short. Rewrite it into a specification for the best version of that thing in its category, the one people would call the best they have used. Max has two goals, both required; neither replaces or shortens the other:
 1. **Complete**: it works fully in every place and on every client the repository reaches, with everything a complete solution needs: nothing half-done, deferred or skipped because it did not fit.
 2. **Beyond the brief**: it has the features and the placements the user did not name and did not think of but the best products of its kind have. "Make a music player" becomes a player with play and pause, previous and next, a seek bar with elapsed and remaining time, volume and mute, shuffle and repeat, a queue, keyboard shortcuts, remembered volume and position, and clear empty, loading and error states.
@@ -152,7 +152,7 @@ The modes form a ladder, each holding everything of the one below it: fast (the 
 
 ${ENHANCE_INPUT}
 
-## Repository grounding (at most 16 tool calls)
+## Repository grounding (at most 12 tool calls)
 - You can look up the repository with read, grep and glob. Plan your lookups before making them: the stack (for example \`package.json\` dependencies and scripts), where this kind of code lives, the sibling inventory below (at least 3 lookups, native and platform folders included), the components, stores, styles and helpers it can reuse, any existing version of the requested feature, the boxes a UI renders in, and the scripts or configs that define the project's checks (build, typecheck, lint, test).
 - Name only files (relative to the repository root), symbols, types, dependencies and commands you saw in a lookup result or the conversation, copied character for character. Keep the user's written names; replace one only when you confirmed it does not exist and found the real one.
 - Never invent existing paths, names, dependencies or commands, and never present your lookups as something the user found or knows.
@@ -200,8 +200,8 @@ ${ENHANCE_OUTPUT}
 // and the label the dashboard shows. The modes are a ladder, each holding everything of the one before it.
 export const ENHANCE_MODES={
  fast:{label:'Fast',system:systemFast,lookups:6},
- full:{label:'Full spec',system:systemFull,lookups:12},
- max:{label:'Best-in-class',system:systemMax,lookups:16},
+ full:{label:'Full spec',system:systemFull,lookups:9},
+ max:{label:'Best-in-class',system:systemMax,lookups:12},
 };
 // The former `notest` mode is `full` with the `tests` setting off (the default); a client that still sends it gets `full`.
 export const ENHANCE_MODE_ALIASES={notest:'full'};
@@ -215,7 +215,7 @@ export const ENHANCE_LOOKUP_ENV='OMP_ENHANCE_LOOKUP_LIMIT';
 // OMP blocks the call when a tool_call handler throws or times out, so the guard fails closed.
 export const ENHANCE_GUARD=String.raw`import * as fs from 'node:fs';
 import * as path from 'node:path';
-const LIMIT = Number(process.env.OMP_ENHANCE_LOOKUP_LIMIT) || 12, ALLOWED = new Set(['read', 'grep', 'glob']);
+const LIMIT = Number(process.env.OMP_ENHANCE_LOOKUP_LIMIT) || 9, ALLOWED = new Set(['read', 'grep', 'glob']);
 const OUTSIDE = 'Enhance guard: only paths inside this repository can be looked up; keep the reference as the user wrote it.';
 const SECRET = /^\.env(?:\.(?!example$|sample$|template$|dist$)[^\\/]*)?$/i;
 function real(p) {

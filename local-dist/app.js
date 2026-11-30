@@ -1210,8 +1210,8 @@
   // (S.store.enhanceTests / enhanceSmoke) apply to every mode.
   const ENHANCE_MODES = [
     ['fast', 'Fast', 'Lean prompt: the request, what the agent can\'t work without, and every place the change must reach (sibling screens, platforms, native folders). Up to 6 lookups.'],
-    ['full', 'Full spec', 'Everything in Fast plus a complete spec: the surfaces it touches, inferred requirements, and added features the best products of the kind have. Up to 12 lookups.'],
-    ['max', 'Best-in-class', 'Everything in Full spec, complete everywhere, plus the full feature set the best products of its kind have, including the ones you didn\'t name and where each one goes. Up to 16 lookups.'],
+    ['full', 'Full spec', 'Everything in Fast plus a complete spec: the surfaces it touches, inferred requirements, and added features the best products of the kind have. Up to 9 lookups.'],
+    ['max', 'Best-in-class', 'Everything in Full spec, complete everywhere, plus the full feature set the best products of its kind have, including the ones you didn\'t name and where each one goes. Up to 12 lookups.'],
   ];
   const enhanceModeLabel = mode => (ENHANCE_MODES.find(m => m[0] === mode) || ENHANCE_MODES[1])[1];
   // The composer's lasting enhance control: Undo restores the pre-enhance draft, Redo puts the result back, and an offer
