@@ -16,7 +16,7 @@ import { treeView } from './transcript.mjs';
 import { addInstallDirs, shutdownCommand, restartHandoff, editorUrl } from './system.mjs';
 import { gitDiffFiles } from './git.mjs';
 import { launchOptions, launchArgs, agySessionArgs, AGY_PROMPT, AGY_TOOLS, claudeSessionArgs, claudePermissionMode, CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES } from './launch.mjs';
-import { ENHANCE_OVERLAY, ENHANCE_SYSTEM, ENHANCE_GUARD, ENHANCE_MODES } from './enhance-prompts.mjs';
+import { ENHANCE_OVERLAY, ENHANCE_SYSTEM, ENHANCE_GUARD, ENHANCE_CLAUDE_GUARD, ENHANCE_MODES } from './enhance-prompts.mjs';
 import { createEnhance, claudeEnhanceSelector, enhanceModel, enhanceArgs, enhanceInput, stepLabel, cleanEnhanced, ENHANCE_TIMEOUT_MS } from './enhance.mjs';
 import { createScreen, screenCommands } from './screen.mjs';
 import { createOriginCheck, tailnetAddress, tailscaleKeeper, tailscaleSelf, portBusy } from './network.mjs';
@@ -73,15 +73,15 @@ export async function createCompanion(options={}){
  await fs.mkdir(dataDir,{recursive:true,mode:0o700});
  if(!password)token=await savedToken(dataDir,token);
  // One system prompt file per Enhance mode and tests/smoke setting (enhance-system.md is `full` with both off).
- const enhanceOverlay=path.join(dataDir,'enhance-overlay.yml'),enhanceGuard=path.join(dataDir,'enhance-guard.mjs');
+ const enhanceOverlay=path.join(dataDir,'enhance-overlay.yml'),enhanceGuard=path.join(dataDir,'enhance-guard.mjs'),enhanceClaudeGuard=path.join(dataDir,'enhance-claude-guard.mjs');
  const enhanceSystemFile=(m,{tests=false,smoke=false}={})=>path.join(dataDir,`enhance-system${m==='full'?'':`-${m}`}${tests?'-tests':''}${smoke?'-smoke':''}.md`);
- await syncFile(enhanceOverlay,ENHANCE_OVERLAY);await syncFile(enhanceGuard,ENHANCE_GUARD);
+ await syncFile(enhanceOverlay,ENHANCE_OVERLAY);await syncFile(enhanceGuard,ENHANCE_GUARD);await syncFile(enhanceClaudeGuard,ENHANCE_CLAUDE_GUARD);
  for(const m of Object.keys(ENHANCE_MODES))for(const tests of [false,true])for(const smoke of [false,true])await syncFile(enhanceSystemFile(m,{tests,smoke}),ENHANCE_MODES[m].system({tests,smoke}));
  // The `notest` mode is `full` now; its old prompt file goes.
  await fs.rm(path.join(dataDir,'enhance-system-notest.md'),{force:true});
  // Shared state of this companion. Each module below adds its functions (and getters for state it owns); a module
  // calls one created after it through ctx. Kept per companion: tests run several in one process.
- const ctx={options,password,token,exposeToken,publicHosts,dataDir,ompEntry,ompSource,ompExecutable,ompPrefix,execOmp,omp,enhanceOverlay,enhanceSystemFile,enhanceGuard};
+ const ctx={options,password,token,exposeToken,publicHosts,dataDir,ompEntry,ompSource,ompExecutable,ompPrefix,execOmp,omp,enhanceOverlay,enhanceSystemFile,enhanceGuard,enhanceClaudeGuard};
  const use=api=>Object.defineProperties(ctx,Object.getOwnPropertyDescriptors(api));
  use(await openStore(ctx));
  use(await createDrafts(ctx));

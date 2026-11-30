@@ -24,7 +24,7 @@ import { claudeMessages, claudeSubagentMessages, claudeSubagentsOnDisk, claudeSu
 // Claude's tool names as the dashboard's tool cards know them (toolLine/keyArg in local-dist/app.js).
 export const CLAUDE_TOOLS={Read:'read',Edit:'edit',MultiEdit:'edit',NotebookEdit:'edit',Write:'write',Bash:'bash',BashOutput:'bash',KillShell:'bash',KillBash:'bash',Grep:'grep',Glob:'glob',LS:'find',WebFetch:'web_fetch',WebSearch:'web_search',Task:'task',Agent:'task',TodoWrite:'todo',AskUserQuestion:'ask'};
 // Claude's --effort for OMP's thinking choice.
-const EFFORT={minimal:'low',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'};
+export const EFFORT={minimal:'low',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'};
 export const CLAUDE_EFFORTS=Object.keys(EFFORT);
 const MAX_LINE=16*1024*1024;
 // Delivery of a message written to Claude (#deliver). Each one carries its own uuid, and Claude reports what becomes of
@@ -62,7 +62,15 @@ const blockedTool=t=>CLAUDE_BLOCKED_TOOLS.includes(String(t).replace(/\(.*$/,'')
 const GUARD_SCRIPT=fileURLToPath(new URL('./claude-git-guard.mjs',import.meta.url)).replace(/\\/g,'/');
 const RUNTIME=path.basename(process.execPath).replace(/\.exe$/i,'');
 const quote=s=>s.includes("'")?'"'+s+'"':"'"+s+"'";
-export const GIT_GUARD_COMMAND=(/^[\w.-]+$/.test(RUNTIME)?RUNTIME:quote(process.execPath.replace(/\\/g,'/')))+' '+quote(GUARD_SCRIPT);
+export const hookCommand=script=>(/^[\w.-]+$/.test(RUNTIME)?RUNTIME:quote(process.execPath.replace(/\\/g,'/')))+' '+quote(script.replace(/\\/g,'/'));
+export const GIT_GUARD_COMMAND=hookCommand(GUARD_SCRIPT);
+// Puts the runtime hookCommand names by its bare name on PATH, findable however the companion was started (last, so it
+// never shadows the user's own node or bun).
+export function withRuntimePath(env){
+ const pathKey=Object.keys(env).find(k=>k.toUpperCase()==='PATH')||'PATH',runtimeDir=path.dirname(process.execPath);
+ if(!String(env[pathKey]||'').split(path.delimiter).some(d=>samePath(d,runtimeDir)))env[pathKey]=[env[pathKey],runtimeDir].filter(Boolean).join(path.delimiter);
+ return env;
+}
 // The settings every Claude Code session starts with (one --settings, which code mode's env joins): no worktree may be
 // created (exit 1 fails WorktreeCreate in bash, cmd and PowerShell alike), background isolation stays off, and no shell
 // command may create or switch a branch or worktree (GIT_GUARD_COMMAND).
@@ -466,8 +474,7 @@ class ClaudeSession {
    const env=claudeEnv();
    // The runtime GIT_GUARD_COMMAND names by its bare name, findable however the companion was started (last, so it
    // never shadows the user's own node or bun).
-   const pathKey=Object.keys(env).find(k=>k.toUpperCase()==='PATH')||'PATH',runtimeDir=path.dirname(process.execPath);
-   if(!String(env[pathKey]||'').split(path.delimiter).some(d=>samePath(d,runtimeDir)))env[pathKey]=[env[pathKey],runtimeDir].filter(Boolean).join(path.delimiter);
+   withRuntimePath(env);
    // Code mode runs headless only as an SDK entrypoint ('sdk-cli'); without it the session is recorded as the listing
    // setting says ('claude-desktop', the default, or 'cli'), which Claude Code's resume lists show.
    delete env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE;delete env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE_RESTART;delete env.CLAUDE_CODE_EXPERIMENTAL_CODE_MODE_RESTARTED_FROM;

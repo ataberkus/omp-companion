@@ -46,6 +46,23 @@ process.stdin.on('end', () => {
   emit({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: '\`\`\`\\nENHANCED ' + draft + '\\n\`\`\`' }] } });
 });`;
 
+// Fake `claude -p`: records argv, stdin and the guard's env, then reads one file and answers in stream-json like Claude Code.
+const FAKE_CLAUDE = dir => `import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+const out = ${JSON.stringify(dir)};
+writeFileSync(join(out, 'claude-argv.json'), JSON.stringify(process.argv.slice(2)));
+writeFileSync(join(out, 'claude-env.json'), JSON.stringify({ limit: process.env.OMP_ENHANCE_LOOKUP_LIMIT, file: process.env.OMP_ENHANCE_LOOKUP_FILE, key: process.env.ANTHROPIC_API_KEY ?? null }));
+let input = '';
+process.stdin.setEncoding('utf8').on('data', d => { input += d; }).on('end', () => {
+  writeFileSync(join(out, 'claude-stdin.json'), input, 'utf8');
+  const emit = e => process.stdout.write(JSON.stringify(e) + '\\n');
+  const msg = JSON.parse(input).message, draft = msg.content[0].text.split('<draft>\\n')[1].split('\\n')[0];
+  emit({ type: 'system', subtype: 'init' });
+  emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Read', input: { file_path: join(process.cwd(), 'src', 'a.js') } }] } });
+  if (draft.includes('CFAIL')) { emit({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' }); process.exitCode = 1; return; }
+  emit({ type: 'result', subtype: 'success', is_error: false, result: 'CLAUDE ' + draft + ' images=' + (msg.content.length - 1) });
+});`;
+
 // Fake OMP session: `prompt` drops a marker, then answers after 300 ms; state reports a session file that holds
 // only a header (no user message). `fail` makes OMP exit at start-up.
 const FAKE_OMP = (dir, { fail = false } = {}) => {
@@ -66,7 +83,7 @@ const FAKE_OMP = (dir, { fail = false } = {}) => {
   });
 };
 
-async function boot(t, { config = '', omp = {}, session = {} } = {}) {
+async function boot(t, { config = '', omp = {}, session = {}, claude = false } = {}) {
   // The companion keeps folders as fs.realpath gives them: it expands 8.3 short names (CI's TEMP is C:\Users\RUNNER~1\...)
   // and resolves macOS's temp folder, a symlink (/var/folders/… is /private/var/folders/…).
   const dir = await realpath(await mkdtemp(join(tmpdir(), 'omp-enhance-')));
@@ -78,11 +95,12 @@ async function boot(t, { config = '', omp = {}, session = {} } = {}) {
   await writeFile(join(dir, 'agent', 'config.yml'), config);
   const enh = join(dir, 'enh.mjs');
   await writeFile(enh, FAKE_ENHANCER(dir));
+  if (claude) await writeFile(join(dir, 'claude.mjs'), FAKE_CLAUDE(dir));
   const ompHost = FAKE_OMP(dir, omp);
   const now = new Date().toISOString();
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'project', path: dir, name: 'Project' }], sessions: [{ id: 'session', projectId: 'project', title: 'Chat', status: 'paused', cwd: dir, model: 'OMP default', native: false, messages: [{ id: 'm1', role: 'user', text: 'earlier question', at: now }], todos: [], createdAt: now, updatedAt: now, ...session }], activity: [] }));
   const start = async () => {
-    state.app = await createCompanion({ dataDir: dir, ompSessionsDir: dir, ompCommand: process.execPath, omp: ompHost, enhancePrefix: [enh] });
+    state.app = await createCompanion({ dataDir: dir, ompSessionsDir: dir, ompCommand: process.execPath, omp: ompHost, enhancePrefix: [enh], ...(claude ? { claudeBin: { command: process.execPath, prefix: [join(dir, 'claude.mjs')] } } : {}) });
     state.app.server.listen(0, '127.0.0.1');
     await once(state.app.server, 'listening');
     state.base = `http://127.0.0.1:${state.app.server.address().port}/api`;
@@ -490,4 +508,51 @@ test('startup cleanup keeps a draft whose transcript already has a user message 
 
 test('a result that is only a bare fence counts as empty', () => {
   for (const t of ['```', '```md', '  ```  ', '```\n```']) assert.equal(internals.cleanEnhanced(t), '', JSON.stringify(t));
+});
+
+test('a Claude Code session enhances through claude -p, not OMP', async t => {
+  process.env.ANTHROPIC_API_KEY = 'leak';
+  t.after(() => { delete process.env.ANTHROPIC_API_KEY; });
+  const { dir, call, settle } = await boot(t, { claude: true, session: { engine: 'claude', claudeModel: 'opus', model: 'opus', provider: 'anthropic', thinkingChoice: 'high' } });
+  const r = await call('/enhance', { session: 'session', text: 'add logout', mode: 'fast', images: [image] });
+  assert.equal(r.status, 202, JSON.stringify(r.body));
+  assert.equal(r.body.model, 'Claude Code · opus');
+  const job = await settle(r.body.id);
+  assert.equal(job.status, 'done', job.error);
+  assert.equal(job.text, 'CLAUDE add logout images=1');
+  assert.equal(await exists(join(dir, 'argv.json')), false, 'OMP enhancer must not run');
+  const argv = JSON.parse(await readFile(join(dir, 'claude-argv.json'), 'utf8'));
+  for (const a of ['-p', '--restricted', '--tools=Read,Grep,Glob', '--model=opus', '--effort=high', '--strict-mcp-config', '--no-session-persistence']) assert.ok(argv.includes(a), a);
+  assert.ok(argv.some(a => a.startsWith('--system-prompt-file=') && a.endsWith('enhance-system-fast.md')));
+  const settings = JSON.parse(argv.find(a => a.startsWith('--settings=')).slice(11));
+  assert.match(settings.hooks.PreToolUse[0].hooks[0].command, /enhance-claude-guard\.mjs/);
+  const env = JSON.parse(await readFile(join(dir, 'claude-env.json'), 'utf8'));
+  assert.equal(env.limit, '6');
+  assert.equal(env.key, null, 'inherited Anthropic keys never reach claude');
+  const stdin = JSON.parse(await readFile(join(dir, 'claude-stdin.json'), 'utf8'));
+  assert.match(stdin.message.content[0].text, /<conversation>\nUser: earlier question/);
+  assert.equal(stdin.message.content[1].source.media_type, 'image/png');
+  const failed = await settle((await call('/enhance', { session: 'session', text: 'CFAIL' })).body.id);
+  assert.equal(failed.status, 'error');
+  assert.equal(failed.error, 'Not logged in · Please run /login');
+});
+
+test('the Claude enhance guard counts lookups and refuses .env files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-cguard-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { ENHANCE_CLAUDE_GUARD } = await import('../companion/enhance-prompts.mjs');
+  const guard = join(dir, 'g.mjs');
+  await writeFile(guard, ENHANCE_CLAUDE_GUARD);
+  const run = (input, tool = 'Read') => new Promise(resolve => {
+    const c = execFile(process.execPath, [guard], { env: { ...process.env, OMP_ENHANCE_LOOKUP_LIMIT: '2', OMP_ENHANCE_LOOKUP_FILE: join(dir, 'n') } }, (e, so, se) => resolve({ code: e ? e.code : 0, err: se }));
+    c.stdin.end(JSON.stringify({ tool_name: tool, tool_input: input }));
+  });
+  assert.equal((await run({ file_path: 'a.js' })).code, 0);
+  const env = await run({ file_path: 'sub/.env.local' });
+  assert.equal(env.code, 2);
+  assert.match(env.err, /\.env/);
+  assert.equal((await run({}, 'Bash')).code, 2);
+  const spent = await run({ file_path: 'b.js' });
+  assert.equal(spent.code, 2);
+  assert.match(spent.err, /limit/);
 });
