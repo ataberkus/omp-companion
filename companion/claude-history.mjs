@@ -13,7 +13,7 @@ import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { error, text, clip, replaceFile } from './util.mjs';
 import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './transcript.mjs';
-import { CLAUDE_TOOLS, claudeToolArgs, patchDiff } from './claude-runner.mjs';
+import { CLAUDE_TOOLS, CLAUDE_EDITS, claudeToolArgs, claudeEditDetails } from './claude-runner.mjs';
 import { ompSources } from './omp-sdk.mjs';
 
 const HEAD_BYTES=128*1024,CWD_SCAN_BYTES=64*1024*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
@@ -96,7 +96,7 @@ export async function claudeRow(file,st){
 // is still running there (or waiting for its approval) rather than done. sidechain: the records are one subagent's own
 // (claudeSubagentMessages), which the main conversation leaves out.
 export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
- const out=[],tools=new Map(),answered=new Set();
+ const out=[],tools=new Map(),answered=new Set(),inputs=new Map();
  const at=r=>str(r.timestamp)||new Date().toISOString();
  for(const r of list){
   if(r.isSidechain&&!sidechain)continue;
@@ -106,7 +106,7 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
     answered.add(b.tool_use_id);
     const res=typeof b.content==='string'?b.content:Array.isArray(b.content)?b.content.filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n'):'';
     m.tool.status=b.is_error?'error':'done';m.tool.result=clip(res,8000);
-    const diff=!b.is_error&&patchDiff(r.toolUseResult?.structuredPatch);if(diff){const files=editFiles({diff,path:str(r.toolUseResult?.filePath),op:m.tool.name==='write'?'write':'edit'});if(files)m.tool.files=files;}
+    const files=!b.is_error&&editFiles(claudeEditDetails(inputs.get(b.tool_use_id)?.name,inputs.get(b.tool_use_id)?.input,r.toolUseResult));if(files)m.tool.files=files;
     m.text=toolSummary(m.tool);}
    const t=promptText(r,sidechain);
    const hasImage=Array.isArray(c)&&c.some(b=>b?.type==='image');
@@ -121,7 +121,8 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
     if(b?.type==='text'&&str(b.text).trim())out.push({id,role:'assistant',text:b.text.slice(-100000),...(model?{model}:{}),at:at(r)});
     else if(b?.type==='thinking'&&str(b.thinking).trim())out.push({id,role:'thinking',text:b.thinking.slice(-40000),at:at(r)});
     else if(b?.type==='tool_use'){const name=str(b.name),tool=toolRecord(CLAUDE_TOOLS[name]||name,claudeToolArgs(name,b.input),['Bash','Task','Agent'].includes(name)?str(b.input?.description):'');tool.status='done';
-     const msg={id:'tool-'+b.id,role:'tool',text:toolSummary(tool),tool,at:at(r)};tools.set(b.id,msg);out.push(msg);}
+     const msg={id:'tool-'+b.id,role:'tool',text:toolSummary(tool),tool,at:at(r)};tools.set(b.id,msg);out.push(msg);
+     inputs.set(b.id,{name,input:CLAUDE_EDITS.has(name)?b.input:undefined});}
    });
   }
  }
