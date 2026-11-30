@@ -1,22 +1,26 @@
-# Every push to main (and a manual run of this workflow on main) builds the Windows NSIS installer and publishes it
-# as GitHub release v<version>; then the macOS apps (Apple silicon, then Intel) are built and added to the same release.
+# Every push to main (and a manual run of this workflow on main) builds OMP Control Room for Windows, Apple silicon and
+# Intel Macs side by side and publishes them as GitHub release v<version>.
 # Pushes that only touch README.md, docs/ or .github/ files other than this workflow don't release.
 # The version is <major>.<minor> from src-tauri/tauri.conf.json plus a patch that counts releases of that major.minor:
-# the first is X.Y.0, then X.Y.1, X.Y.2… (one more than the highest existing vX.Y.* tag). It is written into
-# tauri.conf.json, package.json and src-tauri/Cargo.toml in the runner's checkout only; nothing is committed back. To
-# change major or minor, commit the new X.Y.0 in those three files. The job fails instead of publishing when an
-# existing v* tag is already higher.
-# The build uses src-tauri/tauri.release.conf.json, so the installer is also the signed update package: the release
-# carries OMP Control Room_<version>_x64-setup.exe, its .sig and latest.json, the file installed apps check
-# (plugins.updater.endpoints) to find and install the newest release from the tray. The macOS jobs add each Mac's .dmg
-# and its update package (.app.tar.gz and .sig), and their platforms to latest.json. Signing needs two repository
-# secrets (Settings > Secrets and variables > Actions): TAURI_SIGNING_PRIVATE_KEY, the contents of the private key
-# matching plugins.updater.pubkey, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, its password (empty for a key without one).
-# Without the key the job fails before building instead of publishing a release installed apps can't update to.
-# The Windows job also packs the in-app updater's archives (scripts/pack-update.mjs: the app, and the runtime that
-# node_modules and Bun make), signs them with the same key, uploads them and adds them to latest.json as
-# platforms["windows-x86_64-fast"]; installed Windows apps update from those without running the installer. The last
-# job adds that entry again after the macOS jobs rewrote latest.json.
+# the first is X.Y.0, then X.Y.1, X.Y.2… (one more than the highest existing vX.Y.* tag). The "version" job works it out
+# and each build writes it into tauri.conf.json, package.json and src-tauri/Cargo.toml in its runner's checkout only
+# (scripts/release-manifest.mjs version); nothing is committed back. To change major or minor, commit the new X.Y.0 in
+# those three files. The run fails instead of publishing when an existing v* tag is already higher.
+#
+# The builds use src-tauri/tauri.release.conf.json, so the installers are also the signed update packages. No build
+# touches the release: each keeps its files as a run artifact, and the "publish" job creates the release from them in
+# one go, with the latest.json installed apps check (plugins.updater.endpoints), written by
+# scripts/release-manifest.mjs: the Windows installer and its .sig, each Mac's .dmg and .app.tar.gz with its .sig, and
+# platforms["windows-x86_64-fast"], the in-app updater's archives (scripts/pack-update.mjs: the app, and the runtime
+# that node_modules and Bun make), which installed Windows apps update from without running the installer.
+# "publish" waits for Windows, Apple silicon and the tests; the Intel Mac (the slowest build, on runners that can be
+# queued for a long time) is added to the published release and its latest.json by "intel" once it is done. A failed
+# Mac build leaves its platform out instead of holding the release back; a failed Windows build or test publishes
+# nothing.
+# Signing needs two repository secrets (Settings > Secrets and variables > Actions): TAURI_SIGNING_PRIVATE_KEY, the
+# contents of the private key matching plugins.updater.pubkey, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, its password
+# (empty for a key without one). Without the key the run fails before building instead of publishing a release
+# installed apps can't update to.
 name: Release
 
 on:
@@ -38,9 +42,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  windows:
+  version:
     if: github.ref == 'refs/heads/main'
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -48,41 +52,20 @@ jobs:
 
       # Before anything slow: a release without the updater signature would not reach installed apps.
       - name: Check the updater signing key
-        shell: pwsh
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
-          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
-            Write-Error 'The repository secret TAURI_SIGNING_PRIVATE_KEY is not set. Add the updater private key (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) under Settings > Secrets and variables > Actions; see the header of this workflow.'
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The repository secret TAURI_SIGNING_PRIVATE_KEY is not set. Add the updater private key (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD) under Settings > Secrets and variables > Actions; see the header of this workflow."
             exit 1
-          }
+          fi
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      # build.rs copies this Bun into the installer: it is the runtime the app ships with.
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.3.14
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - run: npm ci
-
-      - name: Set the release version
+      - name: Work out the release version
         id: version
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $confPath = 'src-tauri/tauri.conf.json'
-          $pkgPath = 'package.json'
-          $cargoPath = 'src-tauri/Cargo.toml'
 
           $base = [version](Get-Content $confPath -Raw | ConvertFrom-Json).version
 
@@ -106,102 +89,95 @@ jobs:
             $cmp = ([version]$latest).CompareTo([version]$version)
             # Equal is only a re-run on the commit that tag points at; anything else would not be newer.
             if ($cmp -gt 0 -or ($cmp -eq 0 -and $tags[$latest] -ne $env:GITHUB_SHA)) {
-              Write-Error "Release v$version would not be newer than the existing tag v$latest. Raise major/minor in $confPath, $cargoPath and $pkgPath."
+              Write-Error "Release v$version would not be newer than the existing tag v$latest. Raise major/minor in $confPath, src-tauri/Cargo.toml and package.json."
               exit 1
             }
           }
 
-          # Replace the version fields in place so the files keep their formatting and line endings.
-          function Set-Version([string]$path, [string]$pattern, [string]$replacement) {
-            $text = Get-Content $path -Raw
-            $regex = [regex]::new($pattern, 'Multiline')
-            if (-not $regex.IsMatch($text)) { Write-Error "No version field found in $path"; exit 1 }
-            Set-Content $path -Value $regex.Replace($text, $replacement, 1) -NoNewline
-          }
-          Set-Version $confPath '^(\s*"version"\s*:\s*)"[^"]*"' "`${1}`"$version`""
-          Set-Version $pkgPath '^(  "version"\s*:\s*)"[^"]*"' "`${1}`"$version`""
-          Set-Version $cargoPath '^(version\s*=\s*)"[^"]*"' "`${1}`"$version`""
-
-          $conf = (Get-Content $confPath -Raw | ConvertFrom-Json).version
-          $pkg = (Get-Content $pkgPath -Raw | ConvertFrom-Json).version
-          $cargo = (Select-String -Path $cargoPath -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
-          if ($conf -ne $version -or $pkg -ne $version -or $cargo -ne $version) {
-            Write-Error "Version not applied: tauri.conf.json $conf, package.json $pkg, Cargo.toml $cargo (expected $version)"
-            exit 1
-          }
           Write-Output "Releasing v$version (previous tag: $(if ($latest) { "v$latest" } else { 'none' }))"
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      # tauri.release.conf.json turns on createUpdaterArtifacts: the setup .exe is signed with the key below, and the
-      # action uploads its .sig and a latest.json pointing at it.
-      - uses: tauri-apps/tauri-action@v0
+  # The test suite, beside the builds instead of before them; "publish" waits for it.
+  tests:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - run: npm ci
+
+      - run: node --test --test-concurrency=1 "tests/*.test.mjs"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # build.rs copies this Bun into the installer: it is the runtime the app ships with.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - run: node scripts/release-manifest.mjs version "${{ needs.version.outputs.version }}"
+
+      # tauri.release.conf.json turns on createUpdaterArtifacts: the setup .exe is signed with the updater key.
+      - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tauriScript: npx tauri
-          args: --config src-tauri/tauri.release.conf.json
-          tagName: v${{ steps.version.outputs.version }}
-          releaseName: OMP Control Room v${{ steps.version.outputs.version }}
-          releaseBody: See the commits since the previous release.
-          releaseDraft: false
-          prerelease: false
+        run: npx tauri build --config src-tauri/tauri.release.conf.json
 
       - name: Pack the in-app update archives
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: node scripts/pack-update.mjs pack --out omp-update
+        run: node scripts/pack-update.mjs pack --out dist
 
-      - name: Publish them and list them in latest.json
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ steps.version.outputs.version }}
-          BASE: https://github.com/${{ github.repository }}/releases/download/v${{ steps.version.outputs.version }}/
+      - name: Collect the release files
+        shell: bash
         run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          gh release upload $env:TAG (Get-ChildItem omp-update -File).FullName --clobber
-          gh release download $env:TAG --pattern latest.json --dir manifest --clobber
-          node scripts/pack-update.mjs manifest manifest/latest.json omp-update/omp-update-windows-x86_64.json $env:BASE
-          gh release upload $env:TAG manifest/latest.json --clobber
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe src-tauri/target/release/bundle/nsis/*-setup.exe.sig dist/
+          ls -la dist
 
-  # The macOS jobs rewrite latest.json; add the Windows in-app update entry again (idempotent), also when a Mac build failed.
-  fast-manifest:
-    needs: [windows, macos]
-    if: always() && needs.windows.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: List the in-app update archives in latest.json
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ needs.windows.outputs.version }}
-          BASE: https://github.com/${{ github.repository }}/releases/download/v${{ needs.windows.outputs.version }}/
-        run: |
-          set -euo pipefail
-          gh release download "$TAG" --pattern latest.json --pattern omp-update-windows-x86_64.json --dir manifest --clobber
-          node scripts/pack-update.mjs manifest manifest/latest.json manifest/omp-update-windows-x86_64.json "$BASE"
-          gh release upload "$TAG" manifest/latest.json --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
 
-  # The Mac builds of the same commit, added to the release the Windows job published, under its version.
-  macos:
-    needs: windows
-    name: macOS ${{ matrix.name }}
-    strategy:
-      # One at a time: each job adds its platform to the release's latest.json, and jobs running side by side would
-      # overwrite each other's.
-      max-parallel: 1
-      matrix:
-        include:
-          # Each architecture builds on its own kind of Mac: build.rs bundles the runner's Bun, and npm ci installs OMP's
-          # native modules for the runner's CPU.
-          - { name: Apple silicon, runner: macos-latest }
-          - { name: Intel, runner: macos-15-intel }
-    runs-on: ${{ matrix.runner }}
-    steps:
+  # Each architecture builds on its own kind of Mac: build.rs bundles the runner's Bun, and npm ci installs OMP's
+  # native modules for the runner's CPU. Two jobs with the same steps (not a matrix) so "publish" can wait for Apple
+  # silicon alone.
+  macos-arm:
+    needs: version
+    name: macOS Apple silicon
+    runs-on: macos-latest
+    steps: &macos-steps
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -221,40 +197,105 @@ jobs:
 
       - run: npm ci
 
-      # The version the Windows job computed and released, written the same way (runner's checkout only).
-      - name: Set the release version
-        env:
-          VERSION: ${{ needs.windows.outputs.version }}
-        run: |
-          node -e '
-            const fs = require("fs"), v = process.env.VERSION;
-            if (!/^\d+\.\d+\.\d+$/.test(v || "")) throw new Error(`No release version from the Windows job: "${v}"`);
-            for (const [file, re] of [["src-tauri/tauri.conf.json", /^(\s*"version"\s*:\s*)"[^"]*"/m], ["package.json", /^(  "version"\s*:\s*)"[^"]*"/m], ["src-tauri/Cargo.toml", /^(version\s*=\s*)"[^"]*"/m]]) {
-              const text = fs.readFileSync(file, "utf8");
-              if (!re.test(text)) throw new Error(`No version field found in ${file}`);
-              fs.writeFileSync(file, text.replace(re, `$1"${v}"`));
-            }
-            console.log(`Building v${v}`);
-          '
-
-      - run: node --test --test-concurrency=1 "tests/*.test.mjs"
+      - run: node scripts/release-manifest.mjs version "${{ needs.version.outputs.version }}"
 
       # Spotlight indexes the disk image tauri build mounts to make the .dmg; on the slower Intel runner that kept the
       # image busy past hdiutil's detach timeout ("timeout for DiskArbitration expired").
       - name: Keep Spotlight off disk images
         run: sudo mdutil -a -i off || echo "mdutil could not turn indexing off on every volume; continuing"
 
-      # Ad-hoc signed (bundle.macOS.signingIdentity "-"); the update package is signed with the updater key below.
-      - uses: tauri-apps/tauri-action@v0
+      # Ad-hoc signed (bundle.macOS.signingIdentity "-"); the update package is signed with the updater key.
+      - name: Build
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --config src-tauri/tauri.release.conf.json
+
+      # Both Macs make "<product>.app.tar.gz": the architecture goes into its name, as tauri-action named it.
+      - name: Collect the release files
+        run: |
+          arch=$([ "$RUNNER_ARCH" = ARM64 ] && echo aarch64 || echo x64)
+          bundle=src-tauri/target/release/bundle
+          mkdir dist
+          cp "$bundle"/dmg/*.dmg dist/
+          for f in "$bundle"/macos/*.app.tar.gz; do
+            name=$(basename "$f" .app.tar.gz)
+            cp "$f" "dist/${name}_$arch.app.tar.gz"
+            cp "$f.sig" "dist/${name}_$arch.app.tar.gz.sig"
+          done
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
         with:
-          tauriScript: npx tauri
-          args: --config src-tauri/tauri.release.conf.json
-          tagName: v${{ needs.windows.outputs.version }}
-          releaseName: OMP Control Room v${{ needs.windows.outputs.version }}
-          releaseBody: See the commits since the previous release.
-          releaseDraft: false
-          prerelease: false
+          name: release-macos-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  macos-intel:
+    needs: version
+    name: macOS Intel
+    runs-on: macos-15-intel
+    steps: *macos-steps
+
+  publish:
+    needs: [version, tests, windows, macos-arm]
+    if: always() && needs.version.result == 'success' && needs.tests.result == 'success' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Every build finished so far (Intel too, when it was quicker).
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BASE: https://github.com/${{ github.repository }}/releases/download/v${{ needs.version.outputs.version }}/
+        run: |
+          set -euo pipefail
+          # A re-run on a commit already released adds to that release's manifest.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release download "$TAG" --pattern latest.json --clobber || true
+            node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE"
+            gh release upload "$TAG" dist/* latest.json --clobber
+          else
+            node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE"
+            # gh creates the release as a draft, uploads every file, then publishes it: installed apps never see a
+            # release without its latest.json.
+            gh release create "$TAG" dist/* latest.json --target "$GITHUB_SHA" \
+              --title "OMP Control Room $TAG" --notes "See the commits since the previous release."
+          fi
+          ls dist >> "$GITHUB_STEP_SUMMARY"
+
+  # The Intel Mac, added to the published release and its latest.json (idempotent; harmless when "publish" had it).
+  intel:
+    needs: [version, publish, macos-intel]
+    if: always() && needs.publish.result == 'success' && needs.macos-intel.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos-X64
+          path: dist
+
+      - name: Add the Intel Mac to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BASE: https://github.com/${{ github.repository }}/releases/download/v${{ needs.version.outputs.version }}/
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern latest.json --clobber
+          node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE"
+          gh release upload "$TAG" dist/* latest.json --clobber

@@ -1,0 +1,85 @@
+// Release helpers for .github/workflows/release.yml (they work locally too).
+//
+//   node scripts/release-manifest.mjs version <x.y.z>
+//     writes the release version into src-tauri/tauri.conf.json, package.json and src-tauri/Cargo.toml (the runner's
+//     checkout only; nothing is committed back)
+//
+//   node scripts/release-manifest.mjs manifest <latest.json> <dir> <version> <base url>
+//     renames the files in <dir> as GitHub names release assets (spaces become dots), then adds every platform it
+//     finds there to <latest.json> (created, or started over when it is for another version):
+//       *_x64-setup.exe + .sig          windows-x86_64, windows-x86_64-nsis
+//       *_aarch64.app.tar.gz + .sig     darwin-aarch64, darwin-aarch64-app
+//       *_x64.app.tar.gz + .sig         darwin-x86_64, darwin-x86_64-app
+//       omp-update-windows-x86_64.json  windows-x86_64-fast (scripts/pack-update.mjs)
+//     the same keys and URLs tauri-action wrote before the jobs ran side by side. Idempotent: the Intel job runs it
+//     again on the published latest.json to add its platform.
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mergeManifest } from './pack-update.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const NOTES = 'See the commits since the previous release.';
+
+export function setVersion(version, dir = root) {
+  if (!/^\d+\.\d+\.\d+$/.test(version || '')) throw new Error(`Not a release version: "${version}"`);
+  for (const [file, re] of [
+    ['src-tauri/tauri.conf.json', /^(\s*"version"\s*:\s*)"[^"]*"/m],
+    ['package.json', /^(  "version"\s*:\s*)"[^"]*"/m],
+    ['src-tauri/Cargo.toml', /^(version\s*=\s*)"[^"]*"/m],
+  ]) {
+    const full = path.join(dir, file);
+    const text = fs.readFileSync(full, 'utf8');
+    if (!re.test(text)) throw new Error(`No version field found in ${file}`);
+    fs.writeFileSync(full, text.replace(re, (_, lead) => `${lead}"${version}"`));
+  }
+}
+
+const PLATFORMS = [
+  [/_x64-setup\.exe$/, ['windows-x86_64', 'windows-x86_64-nsis']],
+  [/_aarch64\.app\.tar\.gz$/, ['darwin-aarch64', 'darwin-aarch64-app']],
+  [/_x64\.app\.tar\.gz$/, ['darwin-x86_64', 'darwin-x86_64-app']],
+];
+
+export function buildManifest(latest, dir, version, baseUrl, now = new Date()) {
+  const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+  for (const name of fs.readdirSync(dir)) {
+    if (name.includes(' ')) fs.renameSync(path.join(dir, name), path.join(dir, name.replaceAll(' ', '.')));
+  }
+  const files = fs.readdirSync(dir);
+  const out = latest?.version === version ? latest : { version, notes: NOTES, pub_date: now.toISOString(), platforms: {} };
+  out.platforms ??= {};
+  for (const [re, keys] of PLATFORMS) {
+    const matches = files.filter(f => re.test(f));
+    if (matches.length > 1) throw new Error(`More than one file for ${keys[0]}: ${matches.join(', ')}`);
+    if (!matches.length) continue;
+    const [file] = matches;
+    if (!files.includes(`${file}.sig`)) throw new Error(`${file} has no .sig: installed apps would refuse it.`);
+    const entry = { signature: fs.readFileSync(path.join(dir, `${file}.sig`), 'utf8').trim(), url: new URL(encodeURIComponent(file), base).href };
+    for (const key of keys) out.platforms[key] = { ...entry };
+  }
+  const fragment = path.join(dir, 'omp-update-windows-x86_64.json');
+  if (fs.existsSync(fragment)) mergeManifest(out, JSON.parse(fs.readFileSync(fragment, 'utf8')), base);
+  if (!Object.keys(out.platforms).length) throw new Error(`No release files found in ${dir}`);
+  return out;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [cmd, ...args] = process.argv.slice(2);
+  try {
+    if (cmd === 'version') {
+      setVersion(args[0]);
+      console.log(`release-manifest: version ${args[0]}`);
+    } else if (cmd === 'manifest') {
+      const [latestFile, dir, version, baseUrl] = args;
+      if (!latestFile || !dir || !version || !baseUrl) throw new Error('usage: release-manifest.mjs manifest <latest.json> <dir> <version> <base url>');
+      const latest = fs.existsSync(latestFile) ? JSON.parse(fs.readFileSync(latestFile, 'utf8')) : null;
+      const out = buildManifest(latest, dir, version, baseUrl);
+      fs.writeFileSync(latestFile, JSON.stringify(out, null, 2));
+      console.log(`release-manifest: ${latestFile} lists ${Object.keys(out.platforms).join(', ')} for ${version}`);
+    } else throw new Error('usage: release-manifest.mjs version <x.y.z> | manifest <latest.json> <dir> <version> <base url>');
+  } catch (e) {
+    console.error(`release-manifest: ${e.message}`);
+    process.exit(1);
+  }
+}
