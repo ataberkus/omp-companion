@@ -190,13 +190,12 @@ struct KaTeXTypography: Equatable {
     static func heading(level: Int, palette: OMPPalette, muted: Bool = false) -> KaTeXTypography {
         let style: FontStyleToken
         switch level {
-        case 1: style = .title3
-        case 2: style = .headline
-        case 3: style = .subheadline
-        default: style = .callout
+        case 1: style = .title2
+        case 2: style = .title3
+        default: style = .headline
         }
         return KaTeXTypography(
-            fontSize: preferredPointSize(style, fallback: level == 1 ? 20 : 17),
+            fontSize: preferredPointSize(style, fallback: level == 1 ? 22 : level == 2 ? 20 : 17),
             fontWeight: 600,
             lineHeight: 1.32,
             foreground: muted ? palette.muted : palette.foreground
@@ -214,7 +213,7 @@ struct KaTeXTypography: Equatable {
 
     static func tableCell(isHeader: Bool, palette: OMPPalette) -> KaTeXTypography {
         KaTeXTypography(
-            fontSize: preferredPointSize(.caption1, fallback: 12),
+            fontSize: preferredPointSize(.subheadline, fallback: 15),
             fontWeight: isHeader ? 600 : 400,
             lineHeight: 1.4,
             foreground: palette.foreground
@@ -222,7 +221,7 @@ struct KaTeXTypography: Equatable {
     }
 
     private enum FontStyleToken {
-        case body, title3, headline, subheadline, callout, caption1
+        case body, title2, title3, headline, subheadline
     }
 
     private static func preferredPointSize(_ token: FontStyleToken, fallback: CGFloat) -> CGFloat {
@@ -230,11 +229,10 @@ struct KaTeXTypography: Equatable {
         let style: UIFont.TextStyle
         switch token {
         case .body: style = .body
+        case .title2: style = .title2
         case .title3: style = .title3
         case .headline: style = .headline
         case .subheadline: style = .subheadline
-        case .callout: style = .callout
-        case .caption1: style = .caption1
         }
         return UIFont.preferredFont(forTextStyle: style).pointSize
         #else

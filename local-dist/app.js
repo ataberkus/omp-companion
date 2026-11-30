@@ -233,13 +233,13 @@
       if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/))) { out += `<h${m[1].length}>${inline(m[2].trimEnd().replace(/(^|\s)#+$/, '').trim())}</h${m[1].length}>`; i++; continue; }
       if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { out += '<hr>'; i++; continue; }
       if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        const head = cells(line);
+        const start = i, head = cells(line);
         const align = cells(lines[i + 1]).map(c => c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : '');
         i += 2;
         const rows = [];
         while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
         const td = (tag, c, j) => `<${tag}${align[j] ? ` style="text-align:${align[j]}"` : ''}>${inline(c)}</${tag}>`;
-        out += `<div class="table-wrap"><table><thead><tr>${head.map((c, j) => td('th', c, j)).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map((_, j) => td('td', r[j] || '', j)).join('')}</tr>`).join('')}</tbody></table></div>`;
+        out += `<div class="table-block" data-md="${esc(lines.slice(start, i).join('\n'))}"><button type="button" class="copy" data-copy aria-label="Copy table as Markdown">Copy</button><div class="table-wrap"><table><thead><tr>${head.map((c, j) => td('th', c, j)).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map((_, j) => td('td', r[j] || '', j)).join('')}</tr>`).join('')}</tbody></table></div></div>`;
         continue;
       }
       if (/^\s*>/.test(line)) {
@@ -462,7 +462,8 @@
     t.remove(); done(ok);
   }
   // A code block's or display formula's Copy button: the code, or the formula's TeX source.
-  const copyBlock = btn => { const m = btn.closest('.math-block'); if (m) copy(m.dataset.tex, 'LaTeX copied'); else copy(btn.closest('.codeblock').querySelector('code').textContent, 'Code copied'); };
+  // A Markdown table's button copies the table's source lines.
+  const copyBlock = btn => { const tb = btn.closest('.table-block'); if (tb) { copy(tb.dataset.md, 'Table copied'); return; } const m = btn.closest('.math-block'); if (m) copy(m.dataset.tex, 'LaTeX copied'); else copy(btn.closest('.codeblock').querySelector('code').textContent, 'Code copied'); };
 
   // ---------- data model ----------
   const panelSessions = () => (S.store?.sessions || []).filter(s => !s.hidden);

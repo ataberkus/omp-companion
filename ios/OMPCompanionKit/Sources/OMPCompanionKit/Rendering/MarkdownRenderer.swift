@@ -34,8 +34,10 @@ public enum MarkdownBlock: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Column alignment from a GFM separator row: `:--` leading, `:-:` center, `--:` trailing.
+/// Column alignment from a GFM separator row: `:--` leading, `:-:` center, `--:` trailing, `---` unspecified (leading
+/// for text, trailing for a column of numbers).
 public enum MarkdownTableAlignment: Equatable, Sendable {
+    case unspecified
     case leading
     case center
     case trailing
@@ -154,7 +156,11 @@ public enum MarkdownParser {
                 while i < lines.count {
                     let rt = lines[i].trimmingCharacters(in: .whitespaces)
                     if rt.isEmpty || !rt.contains("|") { break }
-                    rows.append(splitTableRow(rt))
+                    // One cell per header, as the web draws it: short rows padded, long ones cut.
+                    let cells = splitTableRow(rt)
+                    rows.append(cells.count >= headers.count
+                        ? Array(cells.prefix(headers.count))
+                        : cells + Array(repeating: "", count: headers.count - cells.count))
                     i += 1
                 }
                 blocks.append(.table(id: makeId(), headers: headers, rows: rows, alignments: alignments))
@@ -326,7 +332,8 @@ public enum MarkdownParser {
         splitTableRow(line).map { cell in
             if cell.hasPrefix(":") && cell.hasSuffix(":") { return .center }
             if cell.hasSuffix(":") { return .trailing }
-            return .leading
+            if cell.hasPrefix(":") { return .leading }
+            return .unspecified
         }
     }
 
@@ -544,12 +551,13 @@ public enum MarkdownParser {
         )) ?? AttributedString(text)
         for run in attr.runs {
             if run.inlinePresentationIntent?.contains(.code) == true {
-                attr[run.range].font = .system(.callout, design: .monospaced)
-                attr[run.range].foregroundColor = palette.accent
+                attr[run.range].font = Font.system(.subheadline, design: .monospaced)
+                attr[run.range].foregroundColor = palette.foreground
                 attr[run.range].backgroundColor = palette.codeBackground
             } else if run.link != nil {
-                attr[run.range].foregroundColor = palette.accent
-                attr[run.range].underlineStyle = .single
+                attr[run.range].foregroundColor = palette.cyan
+            } else if run.inlinePresentationIntent?.contains(.strikethrough) == true {
+                attr[run.range].foregroundColor = palette.muted
             }
         }
         for (index, rendered) in math.enumerated() {
@@ -1114,7 +1122,7 @@ private struct MarkdownBlockRow: View {
         case .blockquote(_, let children):
             HStack(alignment: .top, spacing: 10) {
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(palette.accentLine)
+                    .fill(palette.borderStrong)
                     .frame(width: 3)
                 MarkdownBlockList(blocks: children, muted: true, spacing: 6)
             }
@@ -1126,7 +1134,7 @@ private struct MarkdownBlockRow: View {
                     HStack(alignment: .top, spacing: 8) {
                         if let checked = item.checked {
                             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                .foregroundStyle(checked ? palette.green : palette.muted)
+                                .foregroundStyle(checked ? palette.accent : palette.muted)
                                 .font(.callout)
                                 .padding(.top, 2)
                                 .accessibilityLabel(checked ? "Done" : "Not done")
@@ -1146,74 +1154,23 @@ private struct MarkdownBlockRow: View {
             }
 
         case .table(_, let headers, let rows, let alignments):
-            ScrollView(.horizontal, showsIndicators: true) {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                    GridRow {
-                        ForEach(Array(headers.enumerated()), id: \.offset) { cIdx, h in
-                            tableCell(h, column: cIdx, alignments: alignments, isHeader: true)
-                        }
-                    }
-                    Divider()
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        GridRow {
-                            ForEach(Array(0..<max(headers.count, row.count)), id: \.self) { cIdx in
-                                let cell = cIdx < row.count ? row[cIdx] : ""
-                                tableCell(cell, column: cIdx, alignments: alignments, isHeader: false)
-                            }
-                        }
-                    }
-                }
-                .padding(10)
-            }
-            .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border, lineWidth: 1))
+            MarkdownTableView(table: MarkdownTableModel(headers: headers, rows: rows, alignments: alignments))
 
         case .thematicBreak:
-            Divider().overlay(palette.borderStrong)
-        }
-    }
-
-    @ViewBuilder
-    private func tableCell(_ content: String, column: Int, alignments: [MarkdownTableAlignment], isHeader: Bool) -> some View {
-        if MarkdownParser.containsMath(content) {
-            KaTeXInlineView(
-                rawMarkdown: content,
-                htmlBody: MarkdownParser.renderInlineHTML(content),
-                typography: .tableCell(isHeader: isHeader, palette: palette),
-                intrinsicWidth: true
-            )
-            .gridColumnAlignment(columnAlignment(alignments, column))
-        } else {
-            Text(MarkdownParser.renderInline(content, palette: palette))
-                .font(isHeader ? .caption.weight(.semibold) : .caption)
-                .foregroundStyle(palette.foreground)
-                .multilineTextAlignment(textAlignment(alignments, column))
-                .gridColumnAlignment(columnAlignment(alignments, column))
-        }
-    }
-
-    private func columnAlignment(_ alignments: [MarkdownTableAlignment], _ column: Int) -> HorizontalAlignment {
-        switch column < alignments.count ? alignments[column] : .leading {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
-        }
-    }
-
-    private func textAlignment(_ alignments: [MarkdownTableAlignment], _ column: Int) -> TextAlignment {
-        switch column < alignments.count ? alignments[column] : .leading {
-        case .leading: return .leading
-        case .center: return .center
-        case .trailing: return .trailing
+            Rectangle()
+                .fill(palette.border)
+                .frame(height: 1)
+                .padding(.vertical, 8)
+                .accessibilityHidden(true)
         }
     }
 
     private func headingFont(_ level: Int) -> Font {
         switch level {
-        case 1: return .title3
-        case 2: return .headline
-        case 3: return .subheadline
-        default: return .callout
+        case 1: return .title2
+        case 2: return .title3
+        case 3: return .headline
+        default: return .body
         }
     }
 }

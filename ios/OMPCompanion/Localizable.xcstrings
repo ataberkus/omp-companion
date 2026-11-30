@@ -287,6 +287,17 @@
         }
       }
     },
+    "%lld rows · %lld columns": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld satır · %2$lld sütun"
+          }
+        }
+      }
+    },
     "%lld sessions": {
       "extractionState": "manual",
       "localizations": {
@@ -2102,6 +2113,17 @@
         }
       }
     },
+    "Columns: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sütunlar: %@"
+          }
+        }
+      }
+    },
     "Comment on Line %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -2681,6 +2703,39 @@
           "stringUnit": {
             "state": "translated",
             "value": "Yanıtı Kopyala"
+          }
+        }
+      }
+    },
+    "Copy Table": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabloyu kopyala"
+          }
+        }
+      }
+    },
+    "Copy Table as Markdown": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabloyu Markdown olarak kopyala"
+          }
+        }
+      }
+    },
+    "Copy Table as TSV": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabloyu TSV olarak kopyala"
           }
         }
       }
@@ -6315,6 +6370,17 @@
         }
       }
     },
+    "Open Table Full Screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabloyu tam ekran aç"
+          }
+        }
+      }
+    },
     "Open Terminal": {
       "extractionState": "manual",
       "localizations": {
@@ -9252,6 +9318,17 @@
         }
       }
     },
+    "Show all %lld rows": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld satırın tümünü göster"
+          }
+        }
+      }
+    },
     "Show all workspaces": {
       "extractionState": "manual",
       "localizations": {
@@ -10073,6 +10150,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "TLS / HTTP aktarımı engellendi"
+          }
+        }
+      }
+    },
+    "Table": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tablo"
+          }
+        }
+      }
+    },
+    "Table, %lld rows, %lld columns": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tablo, %1$lld satır, %2$lld sütun"
           }
         }
       }

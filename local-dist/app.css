@@ -338,13 +338,23 @@ kbd{font:11px var(--mono);padding:1px 5px;border:1px solid var(--border);border-
 .md .math-block.pending .math-src{display:block;padding:8px 12px;white-space:pre-wrap;background:var(--codeblock-bg)}
 .md .math-src{padding:0;border:0;background:none}
 .md .katex-error{font:.88em var(--mono);color:var(--red)!important;text-decoration:underline dashed;text-underline-offset:3px;cursor:help;overflow-wrap:anywhere}
+/* A Markdown table's Copy button: over the header's end on hover, under the table on touch (as the math block's). */
+.md .table-block{position:relative}
+.md .table-block:last-child>.table-wrap{margin-bottom:0}
+.md .table-block>.copy{position:absolute;top:4px;right:4px;z-index:1;border:1px solid var(--border);background:var(--card);color:var(--muted);cursor:pointer;font:12px var(--sans);padding:2px 8px;border-radius:6px;opacity:0;transition:opacity .12s;user-select:none;-webkit-user-select:none}
+.md .table-block:hover>.copy,.md .table-block>.copy:focus-visible{opacity:1}
+.md .table-block>.copy:hover{background:var(--hover);color:var(--fg)}
 @media (hover:none),(pointer:coarse){
+  .md .table-block{display:flex;flex-direction:column;margin:0 0 .9em}
+  .md .table-block>.table-wrap{margin-bottom:0}
+  .md .table-block:last-child{margin-bottom:0}
+  .md .table-block>.copy{position:static;order:2;align-self:flex-end;opacity:1;min-height:44px;min-width:44px;padding:0 12px;border-color:transparent;background:none}
   .md .math-block{display:flex;flex-direction:column}
   .md .math-block .copy{position:static;order:2;align-self:flex-end;opacity:1;min-height:44px;padding:0 12px;border-color:transparent;background:none}
 }
 /* A \tag sits at the display's right edge, over a formula wider than a phone; there it follows the formula instead. */
 @media (max-width:820px){.md .math-scroll .katex-display>.katex>.katex-html>.katex-tag{position:static;margin-left:1em}}
-@media (prefers-reduced-motion:reduce){.md .math-block .copy{transition:none}}
+@media (prefers-reduced-motion:reduce){.md .math-block .copy,.md .table-block>.copy{transition:none}}
 /* Formula size sheet: opened from Σ in the sidebar footer (beside the theme toggle on phones) or ⋯ › Formula size… on
    phones. It sits outside the drawer, so on a phone the drawer closes and the thread's formulas grow behind it. Desktop:
    a card above the sidebar footer. Phones: a bottom sheet with a thumb-sized slider and 44px buttons. */
