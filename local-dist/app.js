@@ -1756,29 +1756,30 @@
     catch { return false; }
   }
   function claudeSection() {
-    const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (q.length && !q.every(w => 'claude code cli engine default model effort permission mode code-mode login logged mcp servers version path re-check resume listing desktop terminal settings.json thinking compact output style transcripts allow ask deny tools folders workflows dynamic workflow size agents subagents ultracode keyword trigger interface language spinner tips reduce motion animations status line statusline command git instructions commit .gitignore files picker project .mcp.json approve method updates channel release reset enableworkflows workflowsizeguideline workflowkeywordtriggerenabled spinnertipsenabled prefersreducedmotion statusline.command includegitinstructions respectgitignore enableallprojectmcpservers forceloginmethod autoupdateschannel'.includes(w))) return '';
-    const c = S.claude, p = c?.prefs || {};
-    if (S.set.changed && !(p.defaultEngine === 'claude' || (p.model && p.model !== 'sonnet') || p.permissionMode || (p.listing && p.listing !== 'claude-desktop') || p.codeMode === false || p.effort)) return '';
-    if (!c) { loadClaude(); return '<section class="set-group" id="sg-claude"><h2>Claude Code <small>second engine</small></h2><div class="working"><span class="spinner"></span> Looking for the Claude Code CLI…</div></section>'; }
-    const row = (id, name, desc, ctl) => `<div class="set-row"><div class="set-info"><div class="set-name" id="cl-${id}-name">${name}</div><div class="set-desc">${desc}</div></div><div class="set-ctl">${ctl}</div></div>`;
+    const q = settingsQuery(), c = S.claude, p = c?.prefs || {};
+    if (!c) { loadClaude(); return !q.length || matchesQuery('claude code second engine cli', q) ? '<section class="set-group" id="sg-claude"><h2>Claude Code <small>second engine</small></h2><div class="working"><span class="spinner"></span> Looking for the Claude Code CLI…</div></section>' : ''; }
+    // Each row filters itself by the search (its name, description and keys) and by Changed only (opts.changed);
+    // opts.text replaces the description in the match when it carries text that is not the setting's (session titles).
+    const row = (id, name, desc, ctl, keys = '', opts = {}) => rowShown(`claude ${name} ${opts.text ?? desc} ${keys}`, opts.changed) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="cl-${id}-name">${name}</div><div class="set-desc">${desc}</div></div><div class="set-ctl">${ctl}</div></div>` : '';
     const login = c.login ? (c.login.loggedIn ? 'Logged in' + (c.login.method ? ' · ' + esc(c.login.method) : '') + (c.login.plan ? ' · ' + esc(c.login.plan) : '') : 'Not logged in. Run <code>claude</code> once in a terminal to log in.') : 'Unknown';
     const mcpList = S.claudeMcp?.servers || null, last = c.mcp;
     const mcp = mcpList ? (mcpList.length ? '<ul class="claude-mcp">' + mcpList.map(m => `<li><span class="dot ${m.ok ? 'done' : 'error'}" aria-hidden="true"></span><b>${esc(m.name)}</b> <span class="muted" title="${esc(m.target)}">${esc(m.status)}</span></li>`).join('') + '</ul>' : 'No MCP servers are configured for Claude Code.')
       : last?.servers?.length ? `Loaded by <i>${esc(last.title || 'the last Claude Code session')}</i>: ${last.servers.map(m => `<span class="tag">${esc(m.name)}${m.status && m.status !== 'connected' ? ' · ' + esc(m.status) : ''}</span>`).join(' ')}`
       : 'Which MCP servers a Claude Code session loads (claude mcp list). They are shared with Claude Code in a terminal.';
-    return `<section class="set-group" id="sg-claude"><h2>Claude Code <small>second engine · Claude Code’s own CLI</small></h2>
-      ${row('cli', 'Claude Code CLI', c.found ? `<code class="ellipsis" title="${esc(c.path || '')}">${esc(c.path || '')}</code>${c.version ? ' · ' + esc(c.version) : ''}` : 'Claude Code CLI not found. Install it, then press Re-check.', '<button class="btn sm" data-act="claudeRecheck">Re-check</button>')}
-      ${row('login', 'Login', login, '')}
-      ${row('engine', 'Default engine', 'The engine New session starts with until you pick another there (it remembers your last pick).', `<select data-claudepref="defaultEngine" aria-labelledby="cl-engine-name"><option value="omp" ${p.defaultEngine !== 'claude' ? 'selected' : ''}>OMP</option><option value="claude" ${p.defaultEngine === 'claude' ? 'selected' : ''}>Claude Code</option></select>`)}
-      ${row('model', 'Default model', 'opus, sonnet, haiku or a full model id, for new Claude Code sessions.', `<input data-claudepref="model" aria-labelledby="cl-model-name" list="claudeModels" value="${esc(p.model || 'sonnet')}" spellcheck="false" autocomplete="off" maxlength="80"><datalist id="claudeModels"><option value="opus"><option value="sonnet"><option value="haiku"></datalist>`)}
-      ${row('effort', 'Default effort', 'Claude Code’s --effort for sessions that have not picked one in their model menu. Claude Code’s own default leaves it out. A change applies from each session’s next turn.', `<select data-claudepref="effort" aria-labelledby="cl-effort-name"><option value="" ${claudeEffortOf(p.effort) ? '' : 'selected'}>Claude Code’s default</option>${CLAUDE_EFFORTS.map(e => `<option value="${e}" ${claudeEffortOf(p.effort) === e ? 'selected' : ''}>${e}</option>`).join('')}</select>`)}
-      ${row('mode', 'Default permission mode', 'What Claude Code may do without asking. Launch options’ tool approvals win for a session that sets them; Shift+Tab in a session’s composer cycles it.', `<select data-claudepref="permissionMode" aria-labelledby="cl-mode-name"><option value="" ${!p.permissionMode ? 'selected' : ''}>Follow tool approvals (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${p.permissionMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
-      ${row('codemode', 'Code mode (experimental)', 'Claude Code’s experimental code mode: Claude works through scripts that call its tools, so sessions begun in code mode (the desktop app’s, say) resume here as they were. Headless, Claude Code allows it only for SDK-style runs, so these sessions are left out of its resume lists while it is on. A change applies from each session’s next turn.', `<label class="check"><input type="checkbox" data-claudepref="codeMode" aria-labelledby="cl-codemode-name" ${p.codeMode !== false ? 'checked' : ''}> On</label>`)}
-      ${row('listing', 'Sessions show up in', p.codeMode !== false ? 'With code mode off: how Claude Code records the sessions started here, so you can resume them elsewhere. While code mode is on they are recorded as headless runs.' : 'How Claude Code records the sessions started here, so you can resume them elsewhere. A change applies from each session’s next turn.', `<select data-claudepref="listing" aria-labelledby="cl-listing-name" ${p.codeMode !== false ? 'disabled' : ''}><option value="claude-desktop" ${(p.listing || 'claude-desktop') === 'claude-desktop' ? 'selected' : ''}>Claude desktop app</option><option value="cli" ${p.listing === 'cli' ? 'selected' : ''}>Terminal: claude --resume and /resume</option><option value="sdk-cli" ${p.listing === 'sdk-cli' ? 'selected' : ''}>Hidden (headless runs)</option></select>`)}
-      ${row('mcp', 'MCP servers', mcp, `<button class="btn sm" data-act="claudeMcp" ${S.claudeMcp?.loading || !c.found ? 'disabled' : ''}>${S.claudeMcp?.loading ? 'Checking…' : 'Check servers'}</button>`)}
-      ${claudeSettingsHtml(row)}
-    </section>`;
+    const mcpNames = 'Which MCP servers a Claude Code session loads. ' + (mcpList || last?.servers || []).map(m => m.name + ' ' + (m.status || '')).join(' ');
+    const rows = [
+      row('cli', 'Claude Code CLI', c.found ? `<code class="ellipsis" title="${esc(c.path || '')}">${esc(c.path || '')}</code>${c.version ? ' · ' + esc(c.version) : ''}` : 'Claude Code CLI not found. Install it, then press Re-check.', '<button class="btn sm" data-act="claudeRecheck">Re-check</button>', 'cli version path re-check recheck install binary'),
+      row('login', 'Login', login, '', 'login logged account plan subscription method'),
+      row('engine', 'Default engine', 'The engine New session starts with until you pick another there (it remembers your last pick).', `<select data-claudepref="defaultEngine" aria-labelledby="cl-engine-name"><option value="omp" ${p.defaultEngine !== 'claude' ? 'selected' : ''}>OMP</option><option value="claude" ${p.defaultEngine === 'claude' ? 'selected' : ''}>Claude Code</option></select>`, 'engine default omp new session', { changed: p.defaultEngine === 'claude' }),
+      row('model', 'Default model', 'opus, sonnet, haiku or a full model id, for new Claude Code sessions.', `<input data-claudepref="model" aria-labelledby="cl-model-name" list="claudeModels" value="${esc(p.model || 'sonnet')}" spellcheck="false" autocomplete="off" maxlength="80"><datalist id="claudeModels"><option value="opus"><option value="sonnet"><option value="haiku"></datalist>`, 'model opus sonnet haiku', { changed: p.model && p.model !== 'sonnet' }),
+      row('effort', 'Default effort', 'Claude Code’s --effort for sessions that have not picked one in their model menu. Claude Code’s own default leaves it out. A change applies from each session’s next turn.', `<select data-claudepref="effort" aria-labelledby="cl-effort-name"><option value="" ${claudeEffortOf(p.effort) ? '' : 'selected'}>Claude Code’s default</option>${CLAUDE_EFFORTS.map(e => `<option value="${e}" ${claudeEffortOf(p.effort) === e ? 'selected' : ''}>${e}</option>`).join('')}</select>`, 'effort reasoning thinking ' + CLAUDE_EFFORTS.join(' '), { changed: !!p.effort }),
+      row('mode', 'Default permission mode', 'What Claude Code may do without asking. Launch options’ tool approvals win for a session that sets them; Shift+Tab in a session’s composer cycles it.', `<select data-claudepref="permissionMode" aria-labelledby="cl-mode-name"><option value="" ${!p.permissionMode ? 'selected' : ''}>Follow tool approvals (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${p.permissionMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, 'permission mode approvals ' + CLAUDE_MODES.flat().join(' '), { changed: !!p.permissionMode }),
+      row('codemode', 'Code mode (experimental)', 'Claude Code’s experimental code mode: Claude works through scripts that call its tools, so sessions begun in code mode (the desktop app’s, say) resume here as they were. Headless, Claude Code allows it only for SDK-style runs, so these sessions are left out of its resume lists while it is on. A change applies from each session’s next turn.', `<label class="check"><input type="checkbox" data-claudepref="codeMode" aria-labelledby="cl-codemode-name" ${p.codeMode !== false ? 'checked' : ''}> On</label>`, 'code mode code-mode codemode experimental scripts headless sdk', { changed: p.codeMode === false }),
+      row('listing', 'Sessions show up in', p.codeMode !== false ? 'With code mode off: how Claude Code records the sessions started here, so you can resume them elsewhere. While code mode is on they are recorded as headless runs.' : 'How Claude Code records the sessions started here, so you can resume them elsewhere. A change applies from each session’s next turn.', `<select data-claudepref="listing" aria-labelledby="cl-listing-name" ${p.codeMode !== false ? 'disabled' : ''}><option value="claude-desktop" ${(p.listing || 'claude-desktop') === 'claude-desktop' ? 'selected' : ''}>Claude desktop app</option><option value="cli" ${p.listing === 'cli' ? 'selected' : ''}>Terminal: claude --resume and /resume</option><option value="sdk-cli" ${p.listing === 'sdk-cli' ? 'selected' : ''}>Hidden (headless runs)</option></select>`, 'sessions listing resume desktop app terminal hidden headless', { changed: !!p.listing && p.listing !== 'claude-desktop' }),
+      row('mcp', 'MCP servers', mcp, `<button class="btn sm" data-act="claudeMcp" ${S.claudeMcp?.loading || !c.found ? 'disabled' : ''}>${S.claudeMcp?.loading ? 'Checking…' : 'Check servers'}</button>`, 'mcp servers claude mcp list check status', { text: mcpNames }),
+    ].join(''), settings = claudeSettingsHtml(row);
+    if (!rows && !settings) return '';
+    return `<section class="set-group" id="sg-claude"><h2>Claude Code <small>second engine · Claude Code’s own CLI</small></h2>${rows}${settings}</section>`;
   }
 // Claude Code's own settings.json (shared with its terminal and desktop app): a form for well-known keys and a raw editor.
   S.claudeSettings = null; let claudeSettingsLoad = null;
@@ -1801,53 +1802,70 @@
     return el.value.trim();
   }
   function claudeSettingsHtml(row) {
-    const cs = S.claudeSettings;
-    if (!cs) { loadClaudeSettings(); return '<div class="working"><span class="spinner"></span> Reading Claude Code’s settings.json…</div>'; }
+    const cs = S.claudeSettings, q = settingsQuery();
+    if (!cs) { loadClaudeSettings(); return !q.length || matchesQuery('claude code settings.json', q) ? '<div class="working"><span class="spinner"></span> Reading Claude Code’s settings.json…</div>' : ''; }
     if (cs.error) return `<div class="ul-err">${esc(cs.error)}</div>`;
     const v = cs.settings || {}, pm = v.permissions || {}, dis = cs.invalid ? 'disabled' : '';
     const list = k => esc((Array.isArray(pm[k]) ? pm[k] : []).join('\n'));
     const ta = (k, ph) => `<textarea data-claudeset="permissions.${k}" aria-labelledby="cl-p${k}-name" rows="3" spellcheck="false" placeholder="${ph}" ${dis}>${list(k)}</textarea>`;
     const tog = (id, key, on) => `<label class="check"><input type="checkbox" data-claudeset="${key}" aria-labelledby="cl-${id}-name" ${on ? 'checked' : ''} ${dis}> On</label>`;
     const sel = (id, key, opts) => `<select data-claudeset="${key}" aria-labelledby="cl-${id}-name" ${dis}><option value="" ${opts.some(([o]) => o === v[key]) ? '' : 'selected'}>Claude Code’s default</option>${opts.map(([o, l]) => `<option value="${o}" ${v[key] === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-    // Reset removes the row's keys (shown only while one is set), so Claude Code's own default applies again.
-    const reset = (name, ...keys) => keys.some(k => k.split('.').reduce((o, p) => o?.[p], v) !== undefined) ? `<button class="btn sm ghost" data-act="claudeSetReset" data-keys="${keys.join(' ')}" aria-label="Reset ${esc(name)}" ${dis}>Reset</button>` : '';
+    // A row counts as changed while one of its keys is set; Reset (shown only then) removes them, so Claude Code's own default applies again.
+    const has = (...keys) => keys.some(k => k.split('.').reduce((o, p) => o?.[p], v) !== undefined);
+    const reset = (name, ...keys) => has(...keys) ? `<button class="btn sm ghost" data-act="claudeSetReset" data-keys="${keys.join(' ')}" aria-label="Reset ${esc(name)}" ${dis}>Reset</button>` : '';
     const pro = /^pro$/i.test(S.claude?.login?.plan || '');
     const wfEnvOff = Object.entries(v.env && typeof v.env === 'object' ? v.env : {}).some(([k, x]) => k.toUpperCase() === 'CLAUDE_CODE_DISABLE_WORKFLOWS' && /^(1|true|yes|on)$/i.test(String(x).trim()));
     const raw = S.claudeRaw ?? cs.text;
-    return `<h3 class="set-sub" id="sg-claude-settings">Claude Code settings <small><code class="ellipsis" title="${esc(cs.file)}">${esc(cs.file)}</code></small></h3>
-      <p class="set-desc">These apply to Claude Code everywhere: these sessions, a terminal and the desktop app. A session reads them when it starts.</p>
-      ${cs.invalid ? `<div class="ul-err">${esc(cs.invalid)} Fix it below in Edit settings.json.</div>` : ''}
-      ${row('smodel', 'Model', 'Claude Code’s default model (model). Panel sessions pass their own --model, so this is for terminal and desktop sessions.', `<input data-claudeset="model" aria-labelledby="cl-smodel-name" list="claudeModels" value="${esc(v.model || '')}" placeholder="Claude Code’s default" spellcheck="false" autocomplete="off" maxlength="80" ${dis}>`)}
-      ${row('smode', 'Default permission mode', 'permissions.defaultMode: the mode Claude Code starts in (Shift+Tab cycles it). Settings › Claude Code › Default permission mode above wins for panel sessions that set one.', `<select data-claudeset="permissions.defaultMode" aria-labelledby="cl-smode-name" ${dis}><option value="" ${!pm.defaultMode ? 'selected' : ''}>Not set (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${pm.defaultMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`)}
-      ${row('sthink', 'Extended thinking', 'alwaysThinkingEnabled: think before answering by default.', `<label class="check"><input type="checkbox" data-claudeset="alwaysThinkingEnabled" aria-labelledby="cl-sthink-name" ${v.alwaysThinkingEnabled ? 'checked' : ''} ${dis}> On</label>`)}
-      ${row('scompact', 'Auto-compact', 'autoCompactEnabled: compact the conversation when the context fills up.', `<label class="check"><input type="checkbox" data-claudeset="autoCompactEnabled" aria-labelledby="cl-scompact-name" ${v.autoCompactEnabled !== false ? 'checked' : ''} ${dis}> On</label>`)}
-      ${row('sstyle', 'Output style', 'outputStyle: for example Default, Explanatory or Learning, or one of your own.', `<input data-claudeset="outputStyle" aria-labelledby="cl-sstyle-name" list="claudeStyles" value="${esc(v.outputStyle || '')}" placeholder="Default" spellcheck="false" maxlength="60" ${dis}><datalist id="claudeStyles"><option value="Default"><option value="Explanatory"><option value="Learning"></datalist>`)}
-      ${row('sclean', 'Keep transcripts', 'cleanupPeriodDays: Claude Code deletes sessions older than this many days (default 30).', `<input type="number" min="1" max="36500" step="1" data-claudeset="cleanupPeriodDays" aria-labelledby="cl-sclean-name" value="${esc(v.cleanupPeriodDays ?? '')}" placeholder="30" ${dis}>`)}
-      ${row('pallow', 'Allowed tools', 'permissions.allow: rules Claude Code runs without asking, one per line, e.g. Bash(npm test:*) or Edit.', ta('allow', 'Bash(npm test:*)'))}
-      ${row('pask', 'Always ask', 'permissions.ask: rules that always ask first, one per line.', ta('ask', 'Bash(git push:*)'))}
-      ${row('pdeny', 'Denied tools', 'permissions.deny: rules Claude Code may never run, one per line, e.g. Read(./.env).', ta('deny', 'Read(./.env)'))}
-      ${row('padditionalDirectories', 'Extra folders', 'permissions.additionalDirectories: folders outside the project Claude Code may work in, one per line.', ta('additionalDirectories', 'D:/shared'))}
-      <h3 class="set-sub">Workflows &amp; agents</h3>
-      ${row('sworkflows', 'Dynamic workflows', `enableWorkflows: lets Claude run a task as a dynamic workflow that splits it over many subagents working in parallel, which uses tokens quickly (/workflows shows and stops them). Default: on, off on Pro plans. A session reads it when it starts.${wfEnvOff ? ' The env block sets CLAUDE_CODE_DISABLE_WORKFLOWS, which keeps them off.' : ''}`, tog('sworkflows', 'enableWorkflows', v.disableWorkflows === true ? false : v.enableWorkflows ?? !pro) + reset('Dynamic workflows', 'enableWorkflows', 'disableWorkflows'))}
-      ${row('swfsize', 'Dynamic workflow size', `workflowSizeGuideline: how many agents a dynamic workflow should aim for. A guideline, not a limit. Default: medium${pro ? ' (small on your Pro plan)' : ', small on Pro plans'}.`, sel('swfsize', 'workflowSizeGuideline', [['small', 'Small: fewer than 5 agents'], ['medium', 'Medium: fewer than 10'], ['large', 'Large: fewer than 50'], ['unrestricted', 'No guideline']]) + reset('Dynamic workflow size', 'workflowSizeGuideline'))}
-      ${row('sultracode', 'Ultracode keyword', 'workflowKeywordTriggerEnabled: the word “ultracode” in a prompt runs that turn as a dynamic workflow (default on).', tog('sultracode', 'workflowKeywordTriggerEnabled', v.workflowKeywordTriggerEnabled !== false) + reset('Ultracode keyword', 'workflowKeywordTriggerEnabled'))}
-      <h3 class="set-sub">Interface</h3>
-      ${row('slang', 'Language', 'language: the language Claude answers and takes voice dictation in, e.g. japanese or spanish.', `<input data-claudeset="language" aria-labelledby="cl-slang-name" value="${esc(typeof v.language === 'string' ? v.language : '')}" placeholder="Claude Code’s default" spellcheck="false" autocomplete="off" maxlength="40" ${dis}>` + reset('Language', 'language'))}
-      ${row('stips', 'Show tips', 'spinnerTipsEnabled: show tips while Claude is working (default on).', tog('stips', 'spinnerTipsEnabled', v.spinnerTipsEnabled !== false) + reset('Show tips', 'spinnerTipsEnabled'))}
-      ${row('smotion', 'Reduce motion', 'prefersReducedMotion: turn off the spinner shimmer, flashes and other animations (default off).', tog('smotion', 'prefersReducedMotion', v.prefersReducedMotion === true) + reset('Reduce motion', 'prefersReducedMotion'))}
-      ${row('sstatus', 'Status line command', 'statusLine.command: a shell command whose output Claude Code shows under the prompt in a terminal. Clearing it removes the whole statusLine.', `<input data-claudeset="statusLine.command" aria-labelledby="cl-sstatus-name" value="${esc(typeof v.statusLine?.command === 'string' ? v.statusLine.command : '')}" placeholder="None" spellcheck="false" autocomplete="off" maxlength="2000" ${dis}>` + reset('Status line command', 'statusLine.command'))}
-      <h3 class="set-sub">Git &amp; files</h3>
-      ${row('sgitinstr', 'Git instructions', 'includeGitInstructions: give Claude its built-in commit and pull request instructions (default on).', tog('sgitinstr', 'includeGitInstructions', v.includeGitInstructions !== false) + reset('Git instructions', 'includeGitInstructions'))}
-      ${row('sgitignore', 'Respect .gitignore', 'respectGitignore: the @ file picker leaves out files .gitignore ignores (default on).', tog('sgitignore', 'respectGitignore', v.respectGitignore !== false) + reset('Respect .gitignore', 'respectGitignore'))}
-      <h3 class="set-sub">MCP, login &amp; updates</h3>
-      ${row('smcpall', 'Approve project MCP servers', 'enableAllProjectMcpServers: start every MCP server a project’s .mcp.json lists without asking (default off).', tog('smcpall', 'enableAllProjectMcpServers', v.enableAllProjectMcpServers === true) + reset('Approve project MCP servers', 'enableAllProjectMcpServers'))}
-      ${row('sloginmethod', 'Login method', 'forceLoginMethod: the only way Claude Code offers to log in. Claude Code’s default offers all of them.', sel('sloginmethod', 'forceLoginMethod', [['claudeai', 'Claude subscription'], ['console', 'Console (API billing)'], ['gateway', 'Cloud gateway']]) + reset('Login method', 'forceLoginMethod'))}
-      ${row('supdates', 'Update channel', 'autoUpdatesChannel: which releases Claude Code updates itself to (default latest).', sel('supdates', 'autoUpdatesChannel', [['latest', 'Latest'], ['stable', 'Stable'], ['rc', 'Release candidates']]) + reset('Update channel', 'autoUpdatesChannel'))}
+    // A settings.json row: matched also by its JSON keys, changed while one of them is set.
+    const srow = (id, name, desc, ctl, keys, ...json) => row(id, name, desc, ctl, `settings.json ${json.join(' ')} ${keys}`, { changed: has(...json) });
+    const sub = (title, rows) => rows.join('') ? `<h3 class="set-sub">${title}</h3>${rows.join('')}` : '';
+    // The raw editor stays while it holds unsaved text or the file is invalid (it is where that gets fixed).
+    const rawShown = S.claudeRaw !== undefined || cs.invalid || !S.set.changed && matchesQuery('claude code settings.json raw edit json file env hooks plugins backup', q);
+    const invalid = cs.invalid ? `<div class="ul-err">${esc(cs.invalid)} Fix it below in Edit settings.json.</div>` : '';
+    const rows = [
+      [
+        srow('smodel', 'Model', 'Claude Code’s default model (model). Panel sessions pass their own --model, so this is for terminal and desktop sessions.', `<input data-claudeset="model" aria-labelledby="cl-smodel-name" list="claudeModels" value="${esc(v.model || '')}" placeholder="Claude Code’s default" spellcheck="false" autocomplete="off" maxlength="80" ${dis}>`, 'opus sonnet haiku', 'model'),
+        srow('smode', 'Default permission mode', 'permissions.defaultMode: the mode Claude Code starts in (Shift+Tab cycles it). Settings › Claude Code › Default permission mode above wins for panel sessions that set one.', `<select data-claudeset="permissions.defaultMode" aria-labelledby="cl-smode-name" ${dis}><option value="" ${!pm.defaultMode ? 'selected' : ''}>Not set (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${pm.defaultMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, 'permission mode ' + CLAUDE_MODES.flat().join(' '), 'permissions.defaultMode'),
+        srow('sthink', 'Extended thinking', 'alwaysThinkingEnabled: think before answering by default.', `<label class="check"><input type="checkbox" data-claudeset="alwaysThinkingEnabled" aria-labelledby="cl-sthink-name" ${v.alwaysThinkingEnabled ? 'checked' : ''} ${dis}> On</label>`, 'thinking extended think', 'alwaysThinkingEnabled'),
+        srow('scompact', 'Auto-compact', 'autoCompactEnabled: compact the conversation when the context fills up.', `<label class="check"><input type="checkbox" data-claudeset="autoCompactEnabled" aria-labelledby="cl-scompact-name" ${v.autoCompactEnabled !== false ? 'checked' : ''} ${dis}> On</label>`, 'compact context auto-compact', 'autoCompactEnabled'),
+        srow('sstyle', 'Output style', 'outputStyle: for example Default, Explanatory or Learning, or one of your own.', `<input data-claudeset="outputStyle" aria-labelledby="cl-sstyle-name" list="claudeStyles" value="${esc(v.outputStyle || '')}" placeholder="Default" spellcheck="false" maxlength="60" ${dis}><datalist id="claudeStyles"><option value="Default"><option value="Explanatory"><option value="Learning"></datalist>`, 'output style explanatory learning', 'outputStyle'),
+        srow('sclean', 'Keep transcripts', 'cleanupPeriodDays: Claude Code deletes sessions older than this many days (default 30).', `<input type="number" min="1" max="36500" step="1" data-claudeset="cleanupPeriodDays" aria-labelledby="cl-sclean-name" value="${esc(v.cleanupPeriodDays ?? '')}" placeholder="30" ${dis}>`, 'transcripts cleanup days delete history sessions', 'cleanupPeriodDays'),
+        srow('pallow', 'Allowed tools', 'permissions.allow: rules Claude Code runs without asking, one per line, e.g. Bash(npm test:*) or Edit.', ta('allow', 'Bash(npm test:*)'), 'permissions allow tools rules', 'permissions.allow'),
+        srow('pask', 'Always ask', 'permissions.ask: rules that always ask first, one per line.', ta('ask', 'Bash(git push:*)'), 'permissions ask tools rules', 'permissions.ask'),
+        srow('pdeny', 'Denied tools', 'permissions.deny: rules Claude Code may never run, one per line, e.g. Read(./.env).', ta('deny', 'Read(./.env)'), 'permissions deny tools rules', 'permissions.deny'),
+        srow('padditionalDirectories', 'Extra folders', 'permissions.additionalDirectories: folders outside the project Claude Code may work in, one per line.', ta('additionalDirectories', 'D:/shared'), 'permissions folders directories', 'permissions.additionalDirectories'),
+      ].join(''),
+      sub('Workflows &amp; agents', [
+        srow('sworkflows', 'Dynamic workflows', `enableWorkflows: lets Claude run a task as a dynamic workflow that splits it over many subagents working in parallel, which uses tokens quickly (/workflows shows and stops them). Default: on, off on Pro plans. A session reads it when it starts.${wfEnvOff ? ' The env block sets CLAUDE_CODE_DISABLE_WORKFLOWS, which keeps them off.' : ''}`, tog('sworkflows', 'enableWorkflows', v.disableWorkflows === true ? false : v.enableWorkflows ?? !pro) + reset('Dynamic workflows', 'enableWorkflows', 'disableWorkflows'), 'agents subagents parallel', 'enableWorkflows', 'disableWorkflows'),
+        srow('swfsize', 'Dynamic workflow size', `workflowSizeGuideline: how many agents a dynamic workflow should aim for. A guideline, not a limit. Default: medium${pro ? ' (small on your Pro plan)' : ', small on Pro plans'}.`, sel('swfsize', 'workflowSizeGuideline', [['small', 'Small: fewer than 5 agents'], ['medium', 'Medium: fewer than 10'], ['large', 'Large: fewer than 50'], ['unrestricted', 'No guideline']]) + reset('Dynamic workflow size', 'workflowSizeGuideline'), 'workflows agents subagents guideline', 'workflowSizeGuideline'),
+        srow('sultracode', 'Ultracode keyword', 'workflowKeywordTriggerEnabled: the word “ultracode” in a prompt runs that turn as a dynamic workflow (default on).', tog('sultracode', 'workflowKeywordTriggerEnabled', v.workflowKeywordTriggerEnabled !== false) + reset('Ultracode keyword', 'workflowKeywordTriggerEnabled'), 'ultracode keyword trigger prompt', 'workflowKeywordTriggerEnabled'),
+      ]),
+      sub('Interface', [
+        srow('slang', 'Language', 'language: the language Claude answers and takes voice dictation in, e.g. japanese or spanish.', `<input data-claudeset="language" aria-labelledby="cl-slang-name" value="${esc(typeof v.language === 'string' ? v.language : '')}" placeholder="Claude Code’s default" spellcheck="false" autocomplete="off" maxlength="40" ${dis}>` + reset('Language', 'language'), 'language voice dictation', 'language'),
+        srow('stips', 'Show tips', 'spinnerTipsEnabled: show tips while Claude is working (default on).', tog('stips', 'spinnerTipsEnabled', v.spinnerTipsEnabled !== false) + reset('Show tips', 'spinnerTipsEnabled'), 'spinner tips', 'spinnerTipsEnabled'),
+        srow('smotion', 'Reduce motion', 'prefersReducedMotion: turn off the spinner shimmer, flashes and other animations (default off).', tog('smotion', 'prefersReducedMotion', v.prefersReducedMotion === true) + reset('Reduce motion', 'prefersReducedMotion'), 'reduce motion animations spinner', 'prefersReducedMotion'),
+        srow('sstatus', 'Status line command', 'statusLine.command: a shell command whose output Claude Code shows under the prompt in a terminal. Clearing it removes the whole statusLine.', `<input data-claudeset="statusLine.command" aria-labelledby="cl-sstatus-name" value="${esc(typeof v.statusLine?.command === 'string' ? v.statusLine.command : '')}" placeholder="None" spellcheck="false" autocomplete="off" maxlength="2000" ${dis}>` + reset('Status line command', 'statusLine.command'), 'status line statusline command', 'statusLine.command'),
+      ]),
+      sub('Git &amp; files', [
+        srow('sgitinstr', 'Git instructions', 'includeGitInstructions: give Claude its built-in commit and pull request instructions (default on).', tog('sgitinstr', 'includeGitInstructions', v.includeGitInstructions !== false) + reset('Git instructions', 'includeGitInstructions'), 'git instructions commit pull request', 'includeGitInstructions'),
+        srow('sgitignore', 'Respect .gitignore', 'respectGitignore: the @ file picker leaves out files .gitignore ignores (default on).', tog('sgitignore', 'respectGitignore', v.respectGitignore !== false) + reset('Respect .gitignore', 'respectGitignore'), '.gitignore git ignore files picker', 'respectGitignore'),
+      ]),
+      sub('MCP, login &amp; updates', [
+        srow('smcpall', 'Approve project MCP servers', 'enableAllProjectMcpServers: start every MCP server a project’s .mcp.json lists without asking (default off).', tog('smcpall', 'enableAllProjectMcpServers', v.enableAllProjectMcpServers === true) + reset('Approve project MCP servers', 'enableAllProjectMcpServers'), 'mcp servers project .mcp.json approve', 'enableAllProjectMcpServers'),
+        srow('sloginmethod', 'Login method', 'forceLoginMethod: the only way Claude Code offers to log in. Claude Code’s default offers all of them.', sel('sloginmethod', 'forceLoginMethod', [['claudeai', 'Claude subscription'], ['console', 'Console (API billing)'], ['gateway', 'Cloud gateway']]) + reset('Login method', 'forceLoginMethod'), 'login method subscription console gateway', 'forceLoginMethod'),
+        srow('supdates', 'Update channel', 'autoUpdatesChannel: which releases Claude Code updates itself to (default latest).', sel('supdates', 'autoUpdatesChannel', [['latest', 'Latest'], ['stable', 'Stable'], ['rc', 'Release candidates']]) + reset('Update channel', 'autoUpdatesChannel'), 'updates channel release latest stable', 'autoUpdatesChannel'),
+      ]),
+    ].join('') + (rawShown ? `
       <details class="claude-raw" ${S.claudeRaw !== undefined || cs.invalid ? 'open' : ''}><summary>Edit settings.json</summary>
         <p class="set-desc">The whole file, including keys the form above does not show (env, hooks, plugins…). It must stay a JSON object; the previous version is kept as settings.json.omp-backup.</p>
         <textarea id="claudeRaw" rows="14" spellcheck="false" aria-label="Claude Code settings.json">${esc(raw)}</textarea>
         <div class="claude-raw-bar"><button class="btn sm" data-act="claudeRawSave">Save settings.json</button>${S.claudeRaw !== undefined ? '<button class="btn sm ghost" data-act="claudeRawReset">Discard changes</button>' : ''}<button class="btn sm ghost" data-act="claudeSettingsReload">Reload</button></div>
-      </details>`;
+      </details>` : '');
+    // Nothing matched: no heading, only the invalid-file error, which shows whatever the search.
+    if (!rows) return invalid;
+    return `<h3 class="set-sub" id="sg-claude-settings">Claude Code settings <small><code class="ellipsis" title="${esc(cs.file)}">${esc(cs.file)}</code></small></h3>
+      <p class="set-desc">These apply to Claude Code everywhere: these sessions, a terminal and the desktop app. A session reads them when it starts.</p>
+      ${invalid}${rows}`;
   }
   async function saveClaudePref(key, value) {
     if (key === 'model' && !CLAUDE_MODEL_RE.test(value)) { toast('Use opus, sonnet, haiku or a full model id.', 'err'); renderSettings(); return; }
@@ -5710,16 +5728,28 @@
   }
   // OMP files the model role map under "internal", but it is the setting people look for first.
   const placeSettings = d => { for (const x of d.settings) if (MODEL_MAPS.has(x.key)) x.group = x.key === 'modelRoles' ? 'model' : 'tasks'; d.settings.sort((a, b) => (b.key === 'modelRoles') - (a.key === 'modelRoles')); return d; };
+  // Settings search: the query's words; a row matches when its text (tags dropped) holds every one of them.
+  function settingsQuery() { return S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean); }
+  function matchesQuery(text, q = settingsQuery()) {
+    if (!q.length) return true;
+    const t = String(text ?? '').replace(/<[^>]*>/g, ' ').replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e])).toLowerCase();
+    return q.every(w => t.includes(w));
+  }
+  // A row of a hand-built section (Claude Code, Notifications, Enhance): shown when the search matches its text and,
+  // with Changed only on, when it differs from its default.
+  const rowShown = (text, changed) => (!S.set.changed || !!changed) && matchesQuery(text);
   function settingsView() {
-    const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return (S.set.data?.settings || []).filter(x => (!S.set.changed || x.modified) && (!q.length || q.every(w => (x.key + ' ' + x.description + ' ' + human(x.key) + ' ' + (x.options || []).join(' ')).toLowerCase().includes(w))));
+    const q = settingsQuery();
+    return (S.set.data?.settings || []).filter(x => (!S.set.changed || x.modified) && matchesQuery(x.key + ' ' + x.description + ' ' + human(x.key) + ' ' + (x.options || []).join(' '), q));
   }
   const settingGroups = d => GROUPS.map(g => g[0]).concat([...new Set(d.settings.map(x => x.group))].filter(g => !GROUPS.some(x => x[0] === g)));
-  function renderSettingsChrome() {
+  // claudeHtml: the Claude Code page's rendered HTML, so its menu dims the sections the search or Changed only left out.
+  function renderSettingsChrome(claudeHtml = '') {
     if (S.set.engine === 'claude') {
+      const nav = (id, label) => `<a href="#sg-${id}" data-setgroup="${id}" class="${claudeHtml.includes(`id="sg-${id}"`) ? '' : 'dim'}">${label}</a>`;
       const f = S.claudeSettings?.file;
       $('#setMeta').innerHTML = f ? `<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(f)}" title="Copy path" aria-label="Copy path ${esc(f)}">${esc(f)}</button>` : '';
-      $('#setNav').innerHTML = '<a href="#sg-claude" data-setgroup="claude">Claude Code</a><a href="#sg-claude-settings" data-setgroup="claude-settings">settings.json</a><a href="#sg-dashboard" data-setgroup="dashboard">Notifications &amp; editor</a><a href="#sg-hotkeys" data-setgroup="hotkeys">Hotkeys</a>';
+      $('#setNav').innerHTML = nav('claude', 'Claude Code') + nav('claude-settings', 'settings.json') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
       return;
     }
     const d = S.set.data, plug = S.set.plugins?.plugins || [];
@@ -5735,8 +5765,9 @@
   function renderSettings() {
     const d = S.set.data;
     if (S.set.engine === 'claude') {
-      renderSettingsChrome();
-      keepFocus($('#setList'), () => { $('#setList').innerHTML = (claudeSection() + dashboardSection() + hotkeysSection()) || '<div class="history-note">No settings match.</div>'; });
+      const html = claudeSection() + dashboardSection() + hotkeysSection();
+      renderSettingsChrome(html);
+      keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
       return;
     }
     if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : ''); }); return; }
@@ -5745,7 +5776,7 @@
     keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + enhanceSection() + pluginsSection() + mcpSection() + (groups || (d ? '<div class="history-note">No settings match.</div>' : '')); });
   }
   function hotkeysSection() {
-    const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean), h = hotkeys();
+    const q = settingsQuery(), h = hotkeys();
     const rows = HOTKEYS.filter(([a, label, desc]) => !q.length || q.every(w => ('hotkeys keyboard shortcuts ' + label + ' ' + desc + ' ' + h[a]).toLowerCase().includes(w))).filter(([a, , , def]) => !S.set.changed || h[a] !== def);
     if (!rows.length) return '';
     return `<section class="set-group" id="sg-hotkeys"><h2>Hotkeys <small>composer, while OMP is working · saved in this browser</small></h2><p class="set-desc">Comma-separated, e.g. <code>Ctrl+Enter, Alt+Q</code>. Modifiers: Ctrl, Alt, Shift, Meta/Cmd. Keys: a letter, digit, Enter, Space, Tab, Up/Down/Left/Right, Esc or F1–F12. Leave empty to turn off. Plain Enter always steers. Some browsers keep Ctrl+Q or Cmd+Q for themselves.</p>`
@@ -5759,44 +5790,43 @@
   // ✨ Enhance: the model is OMP's `enhance` role (same entry as the Model roles row, picked with its own level);
   // without one it follows the composer's model and reasoning level.
   function enhanceSection() {
-    const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (q.length && !q.every(w => 'enhance prompt enhancer model reasoning thinking level mode full spec fast max best write new tests testing allow smoke runs browser app'.includes(w))) return '';
     const roles = S.set.data?.settings.find(s => s.key === 'modelRoles'), role = roles?.value?.enhance || '';
     const mode = S.store?.enhanceMode || 'full', tests = !!S.store?.enhanceTests, smoke = !!S.store?.enhanceSmoke;
-    if (S.set.changed && !role && mode === 'full' && !tests && !smoke) return '';
     const r = splitSel(role), label = role ? modelLabel(r.sel, r.thinking) || role : "Composer's model";
     const levels = S.models?.thinkingLevels || ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
     // With a role, the row edits the role's `:level` suffix; no suffix means OMP's default level (shown, not offered).
     const lv = r.thinking;
     const opts = !lv ? [['', 'OMP default'], ...levels.map(l => [l, l])] : (levels.includes(lv) ? levels : [lv, ...levels]).map(l => [l, l]);
-    return `<section class="set-group" id="sg-enhance"><h2>✨ Enhance <small>prompt enhancer</small></h2>
-      <div class="set-row ${mode !== 'full' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-mode-name">Mode${mode !== 'full' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">${esc(ENHANCE_MODES.find(m => m[0] === mode)?.[2] || '')} Used by ✨ and Ctrl+Shift+E, saved by the companion.</div>${mode !== 'full' ? '<div class="set-def">Default: <code>Full spec</code></div>' : ''}</div>
-        <div class="set-ctl"><select data-enhmode aria-labelledby="enh-mode-name">${ENHANCE_MODES.map(([v, t]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>
-      <div class="set-row ${tests ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-tests-name">Write new tests${tests ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">The enhanced prompt asks the agent to add tests for the new behaviour. Off: it only runs the repo's existing typecheck, lint, tests or build. Applies to every mode.</div>${tests ? '<div class="set-def">Default: <code>off</code></div>' : ''}</div>
-        <div class="set-ctl"><label class="switch"><input type="checkbox" data-enhtests aria-labelledby="enh-tests-name" ${tests ? 'checked' : ''}><span></span></label></div></div>
-      <div class="set-row ${smoke ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-smoke-name">Allow smoke runs${smoke ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">The enhanced prompt lets the agent start the app, a dev server or a browser once to check the change. These runs can freeze the computer. Off: no smoke runs. Applies to every mode.</div>${smoke ? '<div class="set-def">Default: <code>off</code></div>' : ''}</div>
-        <div class="set-ctl"><label class="switch"><input type="checkbox" data-enhsmoke aria-labelledby="enh-smoke-name" ${smoke ? 'checked' : ''}><span></span></label></div></div>
-      <div class="set-row ${role ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-model-name">Model${role ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Composer's model: the model of the session (or New session) you enhance in. A picked model is saved as OMP's <code>enhance</code> model role, together with its reasoning level.</div></div>
-        <div class="set-ctl">${roles ? `<button class="model-chip" data-mmkey="modelRoles" data-mmname="enhance" title="${esc(role || "Composer's model")}" aria-label="Enhance model: ${esc(label)}"><span aria-hidden="true">◆</span> <span>${esc(label)}</span> <span aria-hidden="true">▾</span></button>${role ? `<button class="btn sm ghost" data-mmdel="modelRoles" data-mmname="enhance">Use composer's model</button>` : ''}` : '<span class="muted">Needs OMP settings</span>'}</div></div>
-      <div class="set-row"><div class="set-info"><div class="set-name" id="enh-think-name">Reasoning level</div><div class="set-desc">${role ? `Saved with the <code>enhance</code> model role${lv ? '' : '. None set: OMP\'s default level applies, which may be slow. Pick one'}.` : "The composer's reasoning level: the level picked for the session (or New session) you enhance in."}</div></div>
-        <div class="set-ctl">${role ? `<select data-enhthinking aria-labelledby="enh-think-name">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === lv ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '<span class="muted">Composer\'s level</span>'}</div></div></section>`;
+    const k = 'enhance prompt enhancer ';
+    const rows = [
+      rowShown(k + 'Mode full spec fast max best ' + ENHANCE_MODES.map(m => m[0] + ' ' + m[1]).join(' '), mode !== 'full') ? `<div class="set-row ${mode !== 'full' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-mode-name">Mode${mode !== 'full' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">${esc(ENHANCE_MODES.find(m => m[0] === mode)?.[2] || '')} Used by ✨ and Ctrl+Shift+E, saved by the companion.</div>${mode !== 'full' ? '<div class="set-def">Default: <code>Full spec</code></div>' : ''}</div>
+        <div class="set-ctl"><select data-enhmode aria-labelledby="enh-mode-name">${ENHANCE_MODES.map(([v, t]) => `<option value="${v}" ${v === mode ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>` : '',
+      rowShown(k + 'Write new tests testing typecheck lint build', tests) ? `<div class="set-row ${tests ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-tests-name">Write new tests${tests ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">The enhanced prompt asks the agent to add tests for the new behaviour. Off: it only runs the repo's existing typecheck, lint, tests or build. Applies to every mode.</div>${tests ? '<div class="set-def">Default: <code>off</code></div>' : ''}</div>
+        <div class="set-ctl"><label class="switch"><input type="checkbox" data-enhtests aria-labelledby="enh-tests-name" ${tests ? 'checked' : ''}><span></span></label></div></div>` : '',
+      rowShown(k + 'Allow smoke runs app dev server browser', smoke) ? `<div class="set-row ${smoke ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-smoke-name">Allow smoke runs${smoke ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">The enhanced prompt lets the agent start the app, a dev server or a browser once to check the change. These runs can freeze the computer. Off: no smoke runs. Applies to every mode.</div>${smoke ? '<div class="set-def">Default: <code>off</code></div>' : ''}</div>
+        <div class="set-ctl"><label class="switch"><input type="checkbox" data-enhsmoke aria-labelledby="enh-smoke-name" ${smoke ? 'checked' : ''}><span></span></label></div></div>` : '',
+      rowShown(k + 'Model role composer', !!role) ? `<div class="set-row ${role ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="enh-model-name">Model${role ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Composer's model: the model of the session (or New session) you enhance in. A picked model is saved as OMP's <code>enhance</code> model role, together with its reasoning level.</div></div>
+        <div class="set-ctl">${roles ? `<button class="model-chip" data-mmkey="modelRoles" data-mmname="enhance" title="${esc(role || "Composer's model")}" aria-label="Enhance model: ${esc(label)}"><span aria-hidden="true">◆</span> <span>${esc(label)}</span> <span aria-hidden="true">▾</span></button>${role ? `<button class="btn sm ghost" data-mmdel="modelRoles" data-mmname="enhance">Use composer's model</button>` : ''}` : '<span class="muted">Needs OMP settings</span>'}</div></div>` : '',
+      rowShown(k + 'Reasoning level thinking', !!role) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="enh-think-name">Reasoning level</div><div class="set-desc">${role ? `Saved with the <code>enhance</code> model role${lv ? '' : '. None set: OMP\'s default level applies, which may be slow. Pick one'}.` : "The composer's reasoning level: the level picked for the session (or New session) you enhance in."}</div></div>
+        <div class="set-ctl">${role ? `<select data-enhthinking aria-labelledby="enh-think-name">${opts.map(([v, t]) => `<option value="${esc(v)}" ${v === lv ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>` : '<span class="muted">Composer\'s level</span>'}</div></div>` : '',
+    ].join('');
+    return rows ? `<section class="set-group" id="sg-enhance"><h2>✨ Enhance <small>prompt enhancer</small></h2>${rows}</section>` : '';
   }
   // Notifications (this browser's permission) and the editor "Open in editor" uses (saved by the companion).
   const EDITOR_LABELS = [['auto', 'Automatic (first found: VS Code, Cursor, Windsurf)'], ['vscode', 'VS Code'], ['vscode-insiders', 'VS Code Insiders'], ['cursor', 'Cursor'], ['windsurf', 'Windsurf'], ['reveal', 'Show in folder']];
   function dashboardSection() {
-    const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (q.length && !q.every(w => 'notifications desktop alerts title badge open in editor vscode cursor windsurf folder pair ios mobile app qr tailscale'.includes(w))) return '';
     const ed = S.store?.editor || 'auto';
-    if (S.set.changed && ed === 'auto') return '';
     const perm = isDesktop ? 'desktop' : typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
     const state = { desktop: 'The desktop app shows Windows notifications while its window is in the background.', unsupported: 'This browser has no notifications here (plain-HTTP LAN pages are not allowed to show them).', granted: 'On: this browser notifies you while the tab is in the background or shows another session.', denied: 'Blocked in this browser’s site settings. Allow notifications for this page there to turn them on.', default: 'Off: allow them to be told when a session finishes, fails or asks a question.' }[perm];
-    return `<section class="set-group" id="sg-dashboard"><h2>Notifications &amp; editor <small>dashboard</small></h2>
-      <div class="set-row"><div class="set-info"><div class="set-name" id="dash-notify-name">Notifications</div><div class="set-desc">${esc(state)} The tab title always counts sessions waiting for you, e.g. <code>(2) OMP Control Room</code>.</div></div>
-        <div class="set-ctl">${perm === 'default' ? '<button class="btn sm" data-act="notifyEnable" aria-describedby="dash-notify-name">Allow notifications</button>' : `<span class="muted">${perm === 'granted' ? 'On' : perm === 'desktop' ? 'Desktop app' : perm === 'denied' ? 'Blocked' : 'Unavailable'}</span>`}</div></div>
-      <div class="set-row ${ed !== 'auto' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-editor-name">Open in editor${ed !== 'auto' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Where file links in diffs and tool calls open, on the computer running the companion. Editors open through their <code>vscode://</code>-style links; Show in folder selects the file in the file manager.</div>${ed !== 'auto' ? '<div class="set-def">Default: <code>Automatic</code></div>' : ''}</div>
-        <div class="set-ctl"><select data-editor aria-labelledby="dash-editor-name">${EDITOR_LABELS.map(([v, t]) => `<option value="${v}" ${v === ed ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>
-      <div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
-        <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div></section>`;
+    const rows = [
+      rowShown('dashboard Notifications desktop alerts tab title badge sessions waiting ' + state, false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-notify-name">Notifications</div><div class="set-desc">${esc(state)} The tab title always counts sessions waiting for you, e.g. <code>(2) OMP Control Room</code>.</div></div>
+        <div class="set-ctl">${perm === 'default' ? '<button class="btn sm" data-act="notifyEnable" aria-describedby="dash-notify-name">Allow notifications</button>' : `<span class="muted">${perm === 'granted' ? 'On' : perm === 'desktop' ? 'Desktop app' : perm === 'denied' ? 'Blocked' : 'Unavailable'}</span>`}</div></div>` : '',
+      rowShown('dashboard Open in editor vscode cursor windsurf reveal show in folder file manager links diffs ' + EDITOR_LABELS.map(e => e[1]).join(' '), ed !== 'auto') ? `<div class="set-row ${ed !== 'auto' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-editor-name">Open in editor${ed !== 'auto' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Where file links in diffs and tool calls open, on the computer running the companion. Editors open through their <code>vscode://</code>-style links; Show in folder selects the file in the file manager.</div>${ed !== 'auto' ? '<div class="set-def">Default: <code>Automatic</code></div>' : ''}</div>
+        <div class="set-ctl"><select data-editor aria-labelledby="dash-editor-name">${EDITOR_LABELS.map(([v, t]) => `<option value="${v}" ${v === ed ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>` : '',
+      rowShown('dashboard Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
+        <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div>` : '',
+    ].join('');
+    return rows ? `<section class="set-group" id="sg-dashboard"><h2>Notifications &amp;amp; editor <small>dashboard</small></h2>${rows}</section>` : '';
   }
   function qrSvg(text) {
     const bytes = new TextEncoder().encode(text);
@@ -6024,7 +6054,7 @@
     let inner;
     if (!p) inner = S.set.pluginError ? `<div class="msg system err"><div class="bubble">${esc(S.set.pluginError)}</div></div>` : '<div class="working"><span class="spinner"></span> Reading OMP plugins…</div>';
     else {
-      const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const q = settingsQuery();
       const match = x => !q.length || q.every(w => (x.id + ' ' + (x.description || '') + ' ' + (x.version || '')).toLowerCase().includes(w));
       const installed = p.plugins.filter(match);
       const known = new Set(p.plugins.map(x => pluginBase(x.id).toLowerCase()));
@@ -6059,7 +6089,7 @@
     if (!m) inner = S.set.mcpError ? `<div class="msg system err"><div class="bubble">${esc(S.set.mcpError)}</div></div>` : '<div class="working"><span class="spinner"></span> Reading OMP MCP servers…</div>';
     else if (!m.servers.length) inner = `<div class="history-note"><span>No MCP servers configured. Add one with <code>/mcp add</code> in a session, or in <code>${esc(m.userFile || '~/.omp/agent/mcp.json')}</code> or a project's <code>.mcp.json</code>.</span></div>`;
     else {
-      const q = S.set.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const q = settingsQuery();
       const match = x => !q.length || q.every(w => [x.name, x.command, ...(x.args || []), x.url, x.source.path, x.source.providerName, x.project?.name].filter(Boolean).join(' ').toLowerCase().includes(w));
       const groups = new Map();
       for (const x of m.servers.filter(match)) { const g = x.project ? `Project ${x.project.name}` : 'User'; (groups.get(g) || groups.set(g, []).get(g)).push(x); }
