@@ -92,8 +92,48 @@ export function claudeToolArgs(name,input){
   default:return i;
  }
 }
-// The line a tool card shows under its name: Bash's and a Task's own description.
-const toolIntent=(name,input)=>['Bash','Task','Agent'].includes(name)?str(input?.description):'';
+// A code-mode REPL script that asks the user (tools.AskUserQuestion(...)) is shown as the question it is, not as "REPL".
+const REPL_ASK=/\btools\s*\.\s*AskUserQuestion\s*\(/;
+export const claudeToolName=(name,input)=>name==='REPL'&&REPL_ASK.test(str(input?.code))?'ask':CLAUDE_TOOLS[name]||name;
+// What a question call asks, for its tool line: its questions' headers (else the questions), from the input or, for a
+// REPL script, from its header: / question: string literals.
+function askIntent(name,input){
+ let parts=[];
+ if(name==='AskUserQuestion'){const qs=Array.isArray(input?.questions)?input.questions:[];parts=qs.map(q=>str(q?.header)||str(q?.question));}
+ else if(claudeToolName(name,input)==='ask'){
+  const lit=key=>[...str(input?.code).matchAll(new RegExp('\\b'+key+'\\s*:\\s*(["\'`])((?:\\\\.|(?!\\1)[^\\\\])*)\\1','g'))].map(m=>m[2]);
+  parts=lit('header');if(!parts.length)parts=lit('question');
+ }
+ const text=parts.filter(Boolean).join(' · ');
+ return text.length>300?text.slice(0,300)+'…':text;
+}
+// The line a tool card shows under its name: Bash's and a Task's own description, or what a question asks.
+export const toolIntent=(name,input)=>['Bash','Task','Agent'].includes(name)?str(input?.description):askIntent(name,input);
+// AskUserQuestion's questions ({question, header, options:[{label, description, preview}], multiSelect}) as the panel's
+// ask card questions (runner.mjs askQuestion). Labels stay exact: the answer names them back to Claude. Claude marks its
+// suggested option with a "(Recommended)" label.
+export function claudeAskQuestions(input){
+ const list=Array.isArray(input?.questions)?input.questions.slice(0,20):[];
+ return list.map((x,i)=>{
+  const options=(Array.isArray(x?.options)?x.options:[]).filter(o=>typeof o?.label==='string'&&o.label).slice(0,50)
+   .map(o=>({label:o.label,...(str(o.description)?{description:o.description}:{}),...(str(o.preview)?{preview:o.preview}:{})}));
+  const rec=options.findIndex(o=>/\(recommended\)\s*$/i.test(o.label));
+  return {id:'q'+i,question:str(x?.question)||str(x?.header)||'Question',...(str(x?.header)?{header:x.header}:{}),multi:x?.multiSelect===true,options,...(rec>=0?{recommended:rec}:{})};
+ });
+}
+// The card's answers ({id, selectedOptions, customInput}, session-views.mjs askAnswers) as AskUserQuestion's answers:
+// each question's own text to its picked labels and typed answer, comma-separated as Claude joins a multi-select.
+export function claudeAskAnswers(input,answers){
+ const list=Array.isArray(input?.questions)?input.questions:[],out={};
+ claudeAskQuestions(input).forEach((q,i)=>{
+  const a=(Array.isArray(answers)?answers:[]).find(x=>x?.id===q.id);
+  const parts=[...(Array.isArray(a?.selectedOptions)?a.selectedOptions:[]),str(a?.customInput).trim()].filter(v=>typeof v==='string'&&v);
+  const key=str(list[i]?.question)||q.question;
+  if(parts.length)out[key]=parts.join(', ');
+ });
+ return out;
+}
+const ASK_DECLINED='The user dismissed the questions without answering them.';
 // Claude's structured patch hunks as OMP's line-numbered diff (" N|ctx", "-N|old", "+N|new").
 export function patchDiff(hunks){
  if(!Array.isArray(hunks)||!hunks.length)return '';
@@ -212,6 +252,9 @@ class ClaudeSession {
  #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;
  #respawning=false;#needsRestart=false;#extraTools=[];#dropExtra=false;#quietLocal=0;#contextTokens;#contextWindow;#todos;#rate;
  #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();#editInputs=new Map();
+ // Claude's questions to the user (AskUserQuestion through can_use_tool, #hostRequest) waiting on their card: card id to
+ // {requestId, input, proc}. Apart from #ask (the permission card after a turn): a question comes while a turn runs.
+ #questions=new Map();
  // #delivery: the message last written to Claude whose turn has not started yet (#deliver). #lifecycle: this process
  // reports command_lifecycle frames (Claude Code builds that do not are followed by their turn's output instead).
  #delivery=null;#lifecycle=false;
@@ -345,7 +388,7 @@ class ClaudeSession {
    const blocks=Array.isArray(m.content)?m.content:[];
    const th=blocks.filter(b=>b?.type==='thinking'&&b.thinking).map(b=>b.thinking).join('\n\n');
    if(th){if(mid&&r.thinkId===mid&&r.thinking&&!r.liveThinking)think(r.thinking+'\n\n'+th);else think(th);r.thinkId=mid;r.liveThinking='';}
-   for(const b of blocks)if(b?.type==='tool_use'){const name=str(b.name);if(str(b.id))r.toolIds.add(b.id);r.toolCount=Math.max(r.toolCount,r.toolIds.size);r.currentTool=CLAUDE_TOOLS[name]||name;const intent=toolIntent(name,b.input)||str(b.input?.file_path)||str(b.input?.pattern)||str(b.input?.command).split('\n')[0];if(intent)r.lastIntent=intent.slice(0,300);}
+   for(const b of blocks)if(b?.type==='tool_use'){const name=str(b.name);if(str(b.id))r.toolIds.add(b.id);r.toolCount=Math.max(r.toolCount,r.toolIds.size);r.currentTool=claudeToolName(name,b.input);const intent=toolIntent(name,b.input)||str(b.input?.file_path)||str(b.input?.pattern)||str(b.input?.command).split('\n')[0];if(intent)r.lastIntent=intent.slice(0,300);}
   }
   else if(j.type==='user'){this.#subRecord(r,j);if(Array.isArray(j.message?.content)&&j.message.content.some(b=>b?.type==='tool_result'))r.currentTool='';}
   this.#subEmit(r);
@@ -402,6 +445,9 @@ class ClaudeSession {
    // Lets the session switch to Bypass permissions later (Shift+Tab, the menu) without a restart; on its own it changes
    // nothing: the mode stays as --permission-mode says.
    '--allow-dangerously-skip-permissions',
+   // Permission prompts reach this host as can_use_tool control requests (#hostRequest): AskUserQuestion's questions go to
+   // the user's card; without a host, Claude Code refuses them unasked.
+   '--permission-prompt-tool=stdio',
    // CLAUDE_SETTINGS, plus code mode (experimental), which Claude Code takes headless only from --settings, never the
    // shell's environment.
    '--settings='+JSON.stringify({...CLAUDE_SETTINGS,...(this.#codeMode()?{env:{CLAUDE_CODE_EXPERIMENTAL_CODE_MODE:'1'}}:{})})];
@@ -442,14 +488,16 @@ class ClaudeSession {
   this.#proc=undefined;
   for(const [,p] of this.#controls){clearTimeout(p.timer);p.resolve({error:'Claude Code exited.'});}
   this.#controls.clear();
+  const asking=!!this.#ask||this.#questions.size>0;
+  this.#closeQuestions();
   if(this.#respawning)return;
   const turn=this.#turn;this.#clearTurn();
-  const ask=this.#ask;this.#ask=null;
+  this.#ask=null;
   this.alive=false;
   this.#subsStop();
   for(const w of this.#abortWaiters.splice(0))w();
   for(const w of this.#exitWaiters.splice(0))w();
-  const stopping=this.stopping||this.#killing||!!turn?.aborting||(!turn&&!ask&&code===0&&!err);
+  const stopping=this.stopping||this.#killing||!!turn?.aborting||(!turn&&!asking&&code===0&&!err);
   const tail=this.#stderr.trim().split('\n').slice(-6).join('\n');
   const why=err?.message||claudeError(tail||('Claude Code exited with '+(signal?'signal '+signal:'code '+code)+'.'));
   if(turn?.aborting)this.#emit({type:'prompt_result',id:turn.id,status:'aborted',sessionSettled:true});
@@ -483,6 +531,7 @@ class ClaudeSession {
  // Restarts claude with --resume, between turns only (a change Claude could not take live).
  async #restart(){
   if(this.#turn)return;
+  this.#closeQuestions();
   const old=this.#proc;
   if(old){this.#respawning=true;try{await new Promise(r=>{old.once('exit',r);try{old.stdin.end();}catch{}setTimeout(()=>{try{old.kill();}catch{}},3000);});}finally{this.#respawning=false;}}
   this.#subsStop();
@@ -589,7 +638,9 @@ class ClaudeSession {
  // Stop: Claude's interrupt request; SIGINT when the turn has not ended 4 s later; a kill 3 s after that.
  abort({wait=true}={}){
   const turn=this.#turn;
-  if(!turn){if(this.#ask)this.#closeAsk(true);return Promise.resolve();}
+  if(!turn){if(this.#ask)this.#closeAsk(true);this.#closeQuestions();return Promise.resolve();}
+  // A question still open would hold the turn: Claude hears it was dismissed, and its card goes.
+  this.#closeQuestions();
   if(!turn.aborting){
    turn.aborting=true;
    // still_queued counts messages written to Claude; held steers never were, and are not sent after a stop (#result).
@@ -602,8 +653,40 @@ class ClaudeSession {
   return new Promise(r=>{this.#abortWaiters.push(r);setTimeout(r,9000);});
  }
  #closeAsk(stopped){const q=this.#ask;if(!q)return;this.#ask=null;this.#emit({type:'extension_ui_request',id:randomUUID(),method:'cancel',targetId:q.id});if(stopped)this.#emit({type:'prompt_result',id:q.promptId,status:'aborted',sessionSettled:true});}
+ // Withdraws every open question card; Claude, while the process that asked still runs, hears each was dismissed.
+ #closeQuestions(){for(const id of [...this.#questions.keys()])this.#closeQuestion(id);}
+ #closeQuestion(id,reply=true){
+  const q=this.#questions.get(id);if(!q)return;
+  this.#questions.delete(id);
+  this.#emit({type:'extension_ui_request',id:randomUUID(),method:'cancel',targetId:id});
+  if(reply)this.#hostReply(q,{behavior:'deny',message:ASK_DECLINED});
+ }
+ // A success control_response to one of Claude's control requests, only to the process that sent it.
+ #hostReply(q,response){
+  if(!q.proc||q.proc!==this.#proc)return;
+  try{this.#write({type:'control_response',response:{subtype:'success',request_id:q.requestId,response}});}catch{}
+ }
+ // Claude asking its host. can_use_tool for AskUserQuestion becomes the user's question card (autoApprove never answers
+ // it). Any other tool is refused as Claude refuses it with no host: the call lands in the result's permission_denials,
+ // and #settle offers Allow once / Always allow / Deny (or autoApprove allows it) as before. Other requests (hooks,
+ // elicitations, dialogs) have no handler here.
+ #hostRequest(j){
+  const r=j.request||{},requestId=str(j.request_id);
+  if(r.subtype==='can_use_tool'&&requestId){
+   const q={requestId,input:r.input,proc:this.#proc};
+   if(r.tool_name!=='AskUserQuestion'){this.#hostReply(q,{behavior:'deny',message:'Permission to use '+(str(r.tool_name)||'this tool')+' has not been granted.'});return;}
+   const questions=claudeAskQuestions(r.input);
+   if(!questions.length){this.#hostReply(q,{behavior:'deny',message:'AskUserQuestion needs at least one question.'});return;}
+   const id=randomUUID();
+   this.#questions.set(id,q);
+   this.#emit({type:'extension_ui_request',id,method:'ask',questions});
+   return;
+  }
+  try{this.#write({type:'control_response',response:{subtype:'error',request_id:j.request_id,error:'Not supported by OMP Control Room.'}});}catch{}
+ }
  kill(){
   this.stopping=true;
+  this.#closeQuestions();
   const p=this.#proc;
   if(!p){this.#subsStop();if(this.alive){this.alive=false;this.#clearTurn();this.#ask=null;try{this.#onExit(new Error('Claude Code stopped.'),true);}catch{}}return Promise.resolve();}
   return new Promise(resolve=>{
@@ -624,8 +707,16 @@ class ClaudeSession {
   await this.#restart();
   return {cancelled:false};
  }
- // A permission card's answer (the extension_ui_request ask): Allow once, Always allow in this session, or Deny.
+ // A card's answer (the extension_ui_request ask): one of Claude's questions (#hostRequest), its answers sent back as
+ // AskUserQuestion's input; or the permission card: Allow once, Always allow in this session, or Deny.
  answer(id,reply){
+  const question=this.#questions.get(id);
+  if(question){
+   this.#questions.delete(id);
+   const answers=reply?.cancelled?{}:claudeAskAnswers(question.input,reply?.answers);
+   this.#hostReply(question,Object.keys(answers).length?{behavior:'allow',updatedInput:{...question.input,answers}}:{behavior:'deny',message:ASK_DECLINED});
+   return;
+  }
   const q=this.#ask;
   if(!q||q.id!==id)return;
   this.#ask=null;
@@ -646,8 +737,9 @@ class ClaudeSession {
  }
  #handle(j){
   if(j.type==='control_response'){const r=j.response||{},p=this.#controls.get(r.request_id);if(p){this.#controls.delete(r.request_id);clearTimeout(p.timer);p.resolve(r.subtype==='success'?{response:r.response}:{error:String(r.error||'Claude Code refused the request.')});}return;}
-  // Claude asking its host (a permission prompt tool, hooks): none is registered here.
-  if(j.type==='control_request'){try{this.#write({type:'control_response',response:{subtype:'error',request_id:j.request_id,error:'Not supported by OMP Control Room.'}});}catch{}return;}
+  if(j.type==='control_request'){this.#hostRequest(j);return;}
+  // Claude withdrawing a request it sent (a stop, a timeout): its question card goes too.
+  if(j.type==='control_cancel_request'){const id=[...this.#questions].find(([,q])=>q.requestId===j.request_id)?.[0];if(id)this.#closeQuestion(id,false);return;}
   if(j.type==='command_lifecycle'){this.#lifecycle=true;this.#lifecycleFrame(j);return;}
   if(j.type==='stream_event'||j.type==='assistant'||j.type==='user'||j.type==='system')this.#busy();
   if(j.type==='system'){
@@ -688,10 +780,10 @@ class ClaudeSession {
      const name=str(b.name);
      if(name==='TodoWrite'){const t=claudeTodos(b.input?.todos);if(t){this.#todos=t;this.#todosSeen=true;}}
      if(name==='Task'||name==='Agent')this.#subStart(b.id,{agent:str(b.input?.subagent_type),description:str(b.input?.description),prompt:str(b.input?.prompt),background:b.input?.run_in_background===true});
-     this.#toolNames.set(b.id,name);
+     this.#toolNames.set(b.id,{name,shown:claudeToolName(name,b.input)});
      if(this.#toolNames.size>2000)this.#toolNames.delete(this.#toolNames.keys().next().value);
      if(CLAUDE_EDITS.has(name)){this.#editInputs.set(b.id,b.input);if(this.#editInputs.size>200)this.#editInputs.delete(this.#editInputs.keys().next().value);}
-     this.#emit({type:'tool_execution_start',toolCallId:b.id,toolName:CLAUDE_TOOLS[name]||name,args:claudeToolArgs(name,b.input),intent:toolIntent(name,b.input)});
+     this.#emit({type:'tool_execution_start',toolCallId:b.id,toolName:claudeToolName(name,b.input),args:claudeToolArgs(name,b.input),intent:toolIntent(name,b.input)});
     }
    }
    if(this.#contextTokens)this.#emit({type:'claude_context',tokens:this.#contextTokens});
@@ -707,10 +799,10 @@ class ClaudeSession {
    }
    for(const b of Array.isArray(c)?c:[]){
     if(b?.type!=='tool_result')continue;
-    const name=this.#toolNames.get(b.tool_use_id)||'';this.#toolNames.delete(b.tool_use_id);
+    const call=this.#toolNames.get(b.tool_use_id),name=call?.name||'';this.#toolNames.delete(b.tool_use_id);
     const input=this.#editInputs.get(b.tool_use_id);this.#editInputs.delete(b.tool_use_id);
     if(name==='Task'||name==='Agent')this.#subResult(b,j.tool_use_result);
-    this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:CLAUDE_TOOLS[name]||name||'tool',isError:b.is_error===true,result:{content:resultContent(b.content),details:b.is_error?undefined:claudeEditDetails(name,input,j.tool_use_result)}});
+    this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:call?.shown||'tool',isError:b.is_error===true,result:{content:resultContent(b.content),details:b.is_error?undefined:claudeEditDetails(name,input,j.tool_use_result)}});
    }
    return;
   }
@@ -781,7 +873,8 @@ class ClaudeSession {
    this.#emit({type:'prompt_result',id:turn.id,status:'error',error:{message:claudeError(why)}});
    return;
   }
-  const denials=Array.isArray(j.permission_denials)?j.permission_denials.filter(d=>d?.tool_name):[];
+  // A question the user dismissed (#hostRequest) is refused too, but is no permission to grant.
+  const denials=Array.isArray(j.permission_denials)?j.permission_denials.filter(d=>d?.tool_name&&d.tool_name!=='AskUserQuestion'):[];
   if(denials.length){
    const rules=[...new Set(denials.map(allowRule))].slice(0,20),id=randomUUID();
    const list=denials.slice(0,5).map(denialText).join('; ')+(denials.length>5?' and '+(denials.length-5)+' more':'');
@@ -799,7 +892,7 @@ class ClaudeSession {
  // ---- the rest of the OMP runner interface (omp.mjs); what Claude Code has no counterpart for answers like an idle OMP ----
  async state(){
   const busy=!!this.#turn,win=this.#contextWindow,tokens=this.#contextTokens;
-  return {isSettled:!busy&&!this.#ask,isStreaming:busy,isCompacting:false,model:{id:this.model,provider:'anthropic'},todoPhases:this.#todos||[],
+  return {isSettled:!busy&&!this.#ask&&!this.#questions.size,isStreaming:busy,isCompacting:false,model:{id:this.model,provider:'anthropic'},todoPhases:this.#todos||[],
    contextUsage:{tokens,contextWindow:win,percent:win&&tokens?Math.min(100,tokens/win*100):undefined},
    permissionMode:this.permissionMode,claudeSessionId:this.sessionId,rateLimit:this.#rate};
  }

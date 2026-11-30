@@ -13,7 +13,7 @@ import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { error, text, clip, replaceFile } from './util.mjs';
 import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './transcript.mjs';
-import { CLAUDE_TOOLS, CLAUDE_EDITS, claudeToolArgs, claudeEditDetails } from './claude-runner.mjs';
+import { CLAUDE_EDITS, claudeToolName, claudeToolArgs, toolIntent, claudeEditDetails } from './claude-runner.mjs';
 import { ompSources } from './omp-sdk.mjs';
 
 const HEAD_BYTES=128*1024,CWD_SCAN_BYTES=64*1024*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
@@ -120,7 +120,7 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
     const id=(str(r.uuid)||'ca-'+out.length)+'-'+i;
     if(b?.type==='text'&&str(b.text).trim())out.push({id,role:'assistant',text:b.text.slice(-100000),...(model?{model}:{}),at:at(r)});
     else if(b?.type==='thinking'&&str(b.thinking).trim())out.push({id,role:'thinking',text:b.thinking.slice(-40000),at:at(r)});
-    else if(b?.type==='tool_use'){const name=str(b.name),tool=toolRecord(CLAUDE_TOOLS[name]||name,claudeToolArgs(name,b.input),['Bash','Task','Agent'].includes(name)?str(b.input?.description):'');tool.status='done';
+    else if(b?.type==='tool_use'){const name=str(b.name),tool=toolRecord(claudeToolName(name,b.input),claudeToolArgs(name,b.input),toolIntent(name,b.input));tool.status='done';
      const msg={id:'tool-'+b.id,role:'tool',text:toolSummary(tool),tool,at:at(r)};tools.set(b.id,msg);out.push(msg);
      inputs.set(b.id,{name,input:CLAUDE_EDITS.has(name)?b.input:undefined});}
    });
