@@ -79,13 +79,32 @@ export function patchDiff(hunks){
  }
  return out.join('\n');
 }
-// A tool result's edit as editFiles reads it ({diff,path,op}).
-function resultDetails(name,result){
- if(!result||typeof result!=='object')return undefined;
- const diff=patchDiff(result.structuredPatch);
- if(!diff)return undefined;
- return {diff,path:str(result.filePath)||str(result.file_path),op:name==='Write'?(result.type==='create'?'create':'write'):'edit'};
+// An Edit's or MultiEdit's own old/new strings as the same diff, for a result that carries no structuredPatch. Each edit
+// is placed by finding its old text in the file as it stood before the call (the result's originalFile, edited in turn);
+// without it the lines are numbered from 1.
+function stringsDiff(edits,original){
+ let text=typeof original==='string'?original:null;const out=[];
+ for(const e of edits.slice(0,200)){
+  const o=str(e?.old_string),n=str(e?.new_string);if(o===n)continue;
+  const at=text!==null&&o?text.indexOf(o):-1,start=at>=0?text.slice(0,at).split('\n').length:1;
+  if(at>=0)text=e?.replace_all?text.split(o).join(n):text.slice(0,at)+n+text.slice(at+o.length);
+  if(o)o.split('\n').forEach((l,i)=>out.push('-'+(start+i)+'|'+l));
+  if(n)n.split('\n').forEach((l,i)=>out.push('+'+(start+i)+'|'+l));
+ }
+ return out.join('\n');
 }
+// A tool call's edit as editFiles reads it ({diff,path,op}): the result's structuredPatch, else (Edit, MultiEdit) the
+// call's own old/new strings. input: the tool_use input; result: the tool_use_result (toolUseResult in a transcript).
+export function claudeEditDetails(name,input,result){
+ const r=result&&typeof result==='object'?result:{},i=input&&typeof input==='object'?input:{};
+ let diff=patchDiff(r.structuredPatch);
+ if(!diff&&name==='Edit')diff=stringsDiff([i],r.originalFile);
+ if(!diff&&name==='MultiEdit')diff=stringsDiff(Array.isArray(i.edits)?i.edits:Array.isArray(r.edits)?r.edits:[],r.originalFile);
+ if(!diff)return undefined;
+ return {diff,path:str(r.filePath)||str(r.file_path)||str(i.file_path),op:name==='Write'?(r.type==='create'?'create':'write'):'edit'};
+}
+// The tools whose input claudeEditDetails needs again when their result arrives.
+export const CLAUDE_EDITS=new Set(['Edit','MultiEdit']);
 // tool_result content as OMP content blocks (text and images).
 function resultContent(c){
  if(typeof c==='string')return [{type:'text',text:c}];
@@ -162,7 +181,7 @@ class ClaudeSession {
  model;permissionMode;sessionId;ready;
  #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;
  #respawning=false;#needsRestart=false;#extraTools=[];#dropExtra=false;#quietLocal=0;#contextTokens;#contextWindow;#todos;#rate;
- #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();
+ #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();#editInputs=new Map();
  #prefs;#history;
  // Subagents (the Agent/Task tool), by the id of the tool call that started each: what subagents() lists and the Activity
  // panel shows. #subByAgent: Claude's own agent id (task_id) to that tool call id.
@@ -576,6 +595,7 @@ class ClaudeSession {
      if(name==='Task'||name==='Agent')this.#subStart(b.id,{agent:str(b.input?.subagent_type),description:str(b.input?.description),prompt:str(b.input?.prompt),background:b.input?.run_in_background===true});
      this.#toolNames.set(b.id,name);
      if(this.#toolNames.size>2000)this.#toolNames.delete(this.#toolNames.keys().next().value);
+     if(CLAUDE_EDITS.has(name)){this.#editInputs.set(b.id,b.input);if(this.#editInputs.size>200)this.#editInputs.delete(this.#editInputs.keys().next().value);}
      this.#emit({type:'tool_execution_start',toolCallId:b.id,toolName:CLAUDE_TOOLS[name]||name,args:claudeToolArgs(name,b.input),intent:toolIntent(name,b.input)});
     }
    }
@@ -593,8 +613,9 @@ class ClaudeSession {
    for(const b of Array.isArray(c)?c:[]){
     if(b?.type!=='tool_result')continue;
     const name=this.#toolNames.get(b.tool_use_id)||'';this.#toolNames.delete(b.tool_use_id);
+    const input=this.#editInputs.get(b.tool_use_id);this.#editInputs.delete(b.tool_use_id);
     if(name==='Task'||name==='Agent')this.#subResult(b,j.tool_use_result);
-    this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:CLAUDE_TOOLS[name]||name||'tool',isError:b.is_error===true,result:{content:resultContent(b.content)},details:b.is_error?undefined:resultDetails(name,j.tool_use_result)});
+    this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:CLAUDE_TOOLS[name]||name||'tool',isError:b.is_error===true,result:{content:resultContent(b.content),details:b.is_error?undefined:claudeEditDetails(name,input,j.tool_use_result)}});
    }
    return;
   }
