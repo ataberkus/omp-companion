@@ -2590,7 +2590,7 @@
       const editing = user && m.steer === 'pending' && S.editSteer?.id === m.id;
       const steer = user && m.steer === 'pending' ? `<span class="steer-state" title="${opts.speaker === 'Claude Code' ? 'Claude Code reads steers when its current turn ends' : 'OMP reads steers at the next tool or turn boundary'}">Steering · waiting for ${opts.speaker === 'Claude Code' ? 'Claude Code' : 'OMP'}</span>${editing ? '' : `${m.hasImage || m.pdfs?.length ? '' : `<button class="steer-btn" data-steeract="edit_steer" data-id="${esc(m.id)}">Edit</button>`}<button class="steer-btn" data-steeract="cancel_steer" data-id="${esc(m.id)}">Cancel</button>`}`
         : user && m.steer === 'received' ? `<span class="steer-state" title="${opts.speaker === 'Claude Code' ? 'Claude Code' : 'OMP'} has taken this steer; it can no longer be edited or cancelled">Steering · delivery started</span>`
-        : user && m.steer === 'dropped' ? '<span class="steer-state dropped" title="The turn ended before OMP read this steer">Not delivered</span>' : '';
+        : user && m.steer === 'dropped' ? `<span class="steer-state dropped" title="${opts.speaker === 'Claude Code' ? 'Claude Code did not take this message; send it again' : 'The turn ended before OMP read this steer'}">Not delivered</span>` : '';
       const history = !opts.history || m.steer ? ''
         : i === lastUser ? '<button class="steer-btn" data-msgact="edit" title="Go back to before this message in a new OMP session file and put it in the composer">Edit &amp; resend</button>'
         : i === lastReply ? '<button class="steer-btn" data-msgact="regenerate" title="Go back to before your last message in a new OMP session file and send it again">Regenerate</button>'

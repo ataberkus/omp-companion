@@ -120,6 +120,14 @@ export function createRunner(ctx){
    ctx.recordClaudeSpend?.(f.model||s.model,cost,u);
    scheduleSave(s);return;
   }
+  // A message Claude Code took no turn for (claude-runner.mjs #undelivered): marked not delivered, as a steer the turn
+  // never read is, so the user sees which message to send again. The last of the user's own with that text.
+  if(f.type==='claude_undelivered'){
+   const said=String(f.text||'').trim(),list=s.messages;
+   for(let i=list.length-1;i>=0;i--){const m=list[i];if(m.role!=='user'||m.from)continue;
+    if(m.text.trim()===said||(!said&&((m.hasImage&&m.text==='Image attached')||(m.pdfs?.length&&m.text==='PDF attached')))){m.steer='dropped';break;}}
+   scheduleSave(s);return;
+  }
   if(f.type==='claude_allow'&&Array.isArray(f.tools)&&f.tools.length){
    s.launch={...(s.launch||{}),tools:[...new Set([...(s.launch?.tools||[]),...f.tools])].slice(0,80)};
    append(s,'system',`Always allowed in this session: ${f.tools.join(', ')}.`);void persist(s);
