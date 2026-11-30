@@ -173,7 +173,8 @@ public struct DashboardView: View {
 
                     if groupBy == .project {
                         Button {
-                            Task { await store.sortGroupsByRecent() }
+                            let keys = recentGroupOrderKeys
+                            Task { await store.sortGroupsByRecent(keysByRecency: keys) }
                         } label: {
                             Label("Order by Last Used", systemImage: "arrow.up.arrow.down")
                         }

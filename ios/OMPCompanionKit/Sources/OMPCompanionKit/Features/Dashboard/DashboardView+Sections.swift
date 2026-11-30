@@ -261,7 +261,8 @@ extension DashboardView {
 
                 if groupBy == .project {
                     Button {
-                        Task { await store.sortGroupsByRecent() }
+                        let keys = recentGroupOrderKeys
+                        Task { await store.sortGroupsByRecent(keysByRecency: keys) }
                     } label: {
                         Label("Recent", systemImage: "arrow.up.arrow.down")
                             .font(.caption.weight(.semibold))

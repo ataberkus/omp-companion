@@ -602,11 +602,12 @@
     uiSet('groupOrder', order);
     renderList();
   }
-  // Group by Project › ⇅ Recent: the workspace order becomes last-used first (a workspace's newest session, in the panel or
-  // history). Saved like a dragged order, so headers still stay put while sessions update until it is pressed again.
+  // Group by Project › ⇅ Recent: the workspace order becomes last-used first, by the newest session each header shows
+  // (the time its row shows, updatedAt), so rows outside the sidebar's filters (history, archived, another engine) do not
+  // move a header. Saved like a dragged order, so headers still stay put while sessions update until it is pressed again.
   function sortGroupsByRecent() {
     const last = new Map();
-    for (const it of items()) { const k = norm(it.cwd), t = Math.max(Date.parse(it.updatedAt) || 0, Date.parse(it.at) || 0); if (!last.has(k) || t > last.get(k).t) last.set(k, { t, cwd: it.cwd }); }
+    for (const it of sidebarItems(items())) { const k = norm(it.cwd), t = Date.parse(it.updatedAt) || 0; if (!last.has(k) || t > last.get(k).t) last.set(k, { t, cwd: it.cwd }); }
     const recent = [...last.values()].sort((a, b) => b.t - a.t).map(x => x.cwd), seen = new Set(recent.map(norm));
     uiSet('groupOrder', [...recent, ...uiGet('groupOrder').filter(k => !seen.has(norm(k)))]);
     renderList();
@@ -663,6 +664,20 @@
         <span></span><span class="m">${meta}</span>${workTime(it)}
       </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${it.key.startsWith('s:') && it.isolated && it.branch?.startsWith('omp-web/') ? `<button type="button" class="del" data-wtdelete="${esc(it.key.slice(2))}" title="Delete worktree and branch (frees its disk space)" aria-label="Delete worktree and branch: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}`}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
   }
+  // The sessions the sidebar shows: search (`in:<text>` words limit it to workspaces whose name or folder contains <text>),
+  // focus, the status / engine filters, and shelved (archived, hidden workspace) rows.
+  const searchWords = () => S.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  function sidebarItems(every) {
+    const words = searchWords(), isIn = w => w.length > 3 && w.startsWith('in:');
+    const scope = words.filter(isIn).map(w => w.slice(3)), terms = words.filter(w => !isIn(w));
+    let all = every.filter(it => terms.every(w => it.text.includes(w)) && (!scope.length || scope.some(s => it.folder.toLowerCase().includes(s) || norm(it.cwd).includes(norm(s)))) && (!S.focus || norm(it.cwd) === S.focus));
+    if (S.filter === 'active') all = all.filter(it => it.needsReview || it.working || ['review', 'error'].includes(it.status));
+    if (S.filter === 'panel') all = all.filter(it => it.panel);
+    if (S.engineFilter === 'omp' || S.engineFilter === 'claude') all = all.filter(it => it.engine === S.engineFilter);
+    // Hidden workspaces are shelved like archived sessions: under Archived, or while they work or wait for an answer.
+    const shelved = it => it.archived || it.hiddenWs;
+    return S.filter === 'archived' ? all.filter(shelved) : all.filter(it => !shelved(it) || it.needsReview || it.working);
+  }
 
   function renderList() {
     const list = $('#list');
@@ -671,17 +686,9 @@
     if (phone() && !$('#app')?.classList?.contains('nav-open') && list.children?.length) { listStale = true; renderConn(); return; }
     listStale = false;
     if (!S.store) { setKeyed(list, []); return; }
-    // `in:<text>` words limit the search to workspaces whose name or folder contains <text>.
-    const words = S.search.trim().toLowerCase().split(/\s+/).filter(Boolean), isIn = w => w.length > 3 && w.startsWith('in:');
-    const scope = words.filter(isIn).map(w => w.slice(3)), terms = words.filter(w => !isIn(w)), q = words.join(' ');
+    const q = searchWords().join(' ');
     const every = items();
-    let all = every.filter(it => terms.every(w => it.text.includes(w)) && (!scope.length || scope.some(s => it.folder.toLowerCase().includes(s) || norm(it.cwd).includes(norm(s)))) && (!S.focus || norm(it.cwd) === S.focus));
-    if (S.filter === 'active') all = all.filter(it => it.needsReview || it.working || ['review', 'error'].includes(it.status));
-    if (S.filter === 'panel') all = all.filter(it => it.panel);
-    if (S.engineFilter === 'omp' || S.engineFilter === 'claude') all = all.filter(it => it.engine === S.engineFilter);
-    // Hidden workspaces are shelved like archived sessions: under Archived, or while they work or wait for an answer.
-    const shelved = it => it.archived || it.hiddenWs;
-    all = S.filter === 'archived' ? all.filter(shelved) : all.filter(it => !shelved(it) || it.needsReview || it.working);
+    const all = sidebarItems(every);
     const groups = [];
     const add = (label, arr) => arr.length && groups.push({ key: label, label, arr, kind: 'time' });
     // Pinned sessions get their own group on top and are left out of the status/date groups.

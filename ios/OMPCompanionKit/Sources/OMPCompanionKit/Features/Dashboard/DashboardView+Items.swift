@@ -402,6 +402,20 @@ extension DashboardView {
         orderedProjectGroups.map(\.key)
     }
 
+    /// ⇅ Recent: the shown workspace groups' keys, ordered by the newest session each shows (the time its row shows,
+    /// `updatedAt`, compared as dates). Only shown rows count, so filtered-out history or archived sessions move nothing;
+    /// empty groups keep their saved place.
+    var recentGroupOrderKeys: [String] {
+        let groups = orderedProjectGroups.enumerated().compactMap { index, group -> (key: String, at: Date, index: Int)? in
+            let newest = group.items.compactMap { SidebarLayoutHelper.parseISODate($0.updatedAt) }.max()
+            guard let newest else { return nil }
+            return (group.key, newest, index)
+        }
+        return groups
+            .sorted { $0.at != $1.at ? $0.at > $1.at : $0.index < $1.index }
+            .map(\.key)
+    }
+
     var presentNormalizedWorkspaceKeys: Set<String> {
         var set = Set(allUnifiedItems.map(\.normCwd))
         for proj in store.visibleProjects {
