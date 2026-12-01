@@ -10,6 +10,7 @@ import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subage
 import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { createClaudeRunner } from './claude-runner.mjs';
+import { isCopy, copyPrompt } from './folder-copy.mjs';
 // What a session resumed after a restart is told: its interrupted turn is in OMP's session file, so it carries on from there.
 const RESTART_PROMPT='Continue where you left off; the companion was restarted.';
 // ...and, when OMP restored subagents the restart cut off, that they run again under their old ids (so it does not spawn them anew).
@@ -320,6 +321,9 @@ const resumableFile=file=>fs.stat(file).then(st=>st.isFile()&&st.size>0,e=>e.cod
 const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='assistant');
 async function start(s){
   if(runners.get(s.id)?.alive)return runners.get(s.id);
+  // A folder copy still being made, or one that failed, has no folder to start in (workspaces.mjs startCopy).
+  if(s.copying)throw error('Wait for the folder copy to finish.',409);
+  if(s.copyFailed)throw error(s.copyFailed,409);
   if(launches.has(s.id))return launches.get(s.id);
   const promise=(async()=>{
    for(const [key,thought] of subagentThoughts)if(thought.parentId===s.id)subagentThoughts.delete(key);
@@ -344,7 +348,7 @@ async function start(s){
    // default (modelRoles.default, Claude in many setups), and a helper request in that window would go there. A native
    // session resumed without a selector keeps the model its file recorded.
    const model=sel&&(s.modelSelector||!s.native)?sel:'';
-   const pick=[...(model?['--model',model]:[]),...(s.thinkingChoice?['--thinking',s.thinkingChoice]:[]),...launchArgs(s.launch,!hasPrompt(s)),...agy];
+   const pick=[...(model?['--model',model]:[]),...(s.thinkingChoice?['--thinking',s.thinkingChoice]:[]),...launchArgs(isCopy(s)?{...s.launch,appendSystemPrompt:[copyPrompt(s),s.launch?.appendSystemPrompt].filter(Boolean).join('\n\n')}:s.launch,!hasPrompt(s)),...agy];
    const args=s.native?[...(s.sessionFile?['--resume',s.sessionFile]:[]),...pick]:['--session-dir',sessionDir,'--continue',...pick];
    const runner=(s.engine==='claude'?claudeHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.

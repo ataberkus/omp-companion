@@ -4,6 +4,8 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { exec, error } from './util.mjs';
+// A folder copy is the isolation for folders git cannot make a worktree of; its git work is in folder-copy.mjs.
+export { addFolderCopy, removeFolderCopy } from './folder-copy.mjs';
 // Every run sets core.longPaths for that run only (the user's config is untouched): without it Git for Windows cannot
 // open paths past 260 characters, such as Gradle build/ output deep in a worktree, and `git clean` fails on them.
 const BASE=['-c','core.longPaths=true'];
@@ -80,12 +82,13 @@ export const currentBranch=async dir=>{
 // Checking out a whole repo can outlast git()'s 15 s on Windows: the same 746-file checkout measured 1-20 s from run to run.
 // A timeout kills only the git.exe wrapper, so git finished the worktree anyway while the session reported it as skipped.
 const WORKTREE_TIMEOUT=10*60000;
-// Errors are user-facing sentences: why this folder can't get a worktree, or git's own error.
+// Errors are user-facing sentences: why this folder can't get a worktree, or git's own error. copyInstead marks the two
+// refusals (not a repository, no commits yet) where the session gets a copy of the folder instead (folder-copy.mjs).
 export async function addWorktree(root,wt,b){
  try{await gitRun(root,['rev-parse','--is-inside-work-tree'],{timeout:15000});}
- catch(e){throw error(/not a git repository/i.test(e.message)?'this folder is not a Git repository.':`git could not read this folder: ${e.message}`);}
+ catch(e){throw /not a git repository/i.test(e.message)?Object.assign(error('this folder is not a Git repository.'),{copyInstead:true}):error(`git could not read this folder: ${e.message}`);}
  // Inside a work tree, HEAD fails to resolve only while the current branch is unborn.
- try{await gitRun(root,['rev-parse','--verify','--quiet','HEAD^{commit}'],{timeout:15000});}catch{throw error('the repository has no commits yet, and a worktree needs at least one.');}
+ try{await gitRun(root,['rev-parse','--verify','--quiet','HEAD^{commit}'],{timeout:15000});}catch{throw Object.assign(error('the repository has no commits yet, and a worktree needs at least one.'),{copyInstead:true});}
  await fs.mkdir(path.dirname(wt),{recursive:true});
  try{await gitRun(root,['worktree','add','-q','-b',b,wt,'HEAD'],{timeout:WORKTREE_TIMEOUT});}
  catch(e){

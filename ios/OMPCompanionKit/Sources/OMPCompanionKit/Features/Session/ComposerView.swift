@@ -177,7 +177,7 @@ public struct ComposerView: View {
 
     /// The omp-web/ branch of an isolated session, which "Merge into <base>" merges; nil hides the button (web `mergeButton`).
     private var pushableBranch: String? {
-        guard session.isolated == true, let branch = session.branch, branch.hasPrefix("omp-web/") else { return nil }
+        guard session.isolated == true, session.isolation != "copy", let branch = session.branch, branch.hasPrefix("omp-web/") else { return nil }
         return branch
     }
 
@@ -354,6 +354,61 @@ public struct ComposerView: View {
                         .accessibilityHint(quickPromptQueues
                             ? "Asks OMP to commit only the changes from its work in this session (queued until it finishes)"
                             : "Asks OMP to commit only the changes from its work in this session")
+
+                        // A folder copy has no branch in the project folder to merge into: its changes are applied from
+                        // Changes › Copy (the web's Finish copy), which this opens.
+                        if session.isolated == true, session.isolation == "copy", session.copying != true, session.copyFailed == nil {
+                            Button {
+                                store.openCopyFinishFor = session.id
+                                Task { await store.selectSession(session.id, tab: .changes) }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "square.and.arrow.down.on.square")
+                                    Text("Apply to folder")
+                                        .lineLimit(1)
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                                .background(palette.raised, in: Capsule())
+                                .foregroundStyle(palette.foreground)
+                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Apply to folder")
+                            .accessibilityHint("Reviews the changes in this folder copy and applies them to \(session.copyOf ?? "the project folder")")
+                        }
+
+                        if session.copying == true {
+                            Button {
+                                Task {
+                                    do {
+                                        try await store.activeClient?.cancelCopy(sessionId: session.id)
+                                        await store.forceSync()
+                                    } catch {
+                                        store.showToast(error.localizedDescription, isError: true)
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    ProgressView().controlSize(.mini)
+                                    Text("Copying the folder · Cancel")
+                                        .lineLimit(1)
+                                }
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                                .background(palette.amberSoft, in: Capsule())
+                                .foregroundStyle(palette.amber)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Copying the folder. Cancel")
+                            .accessibilityHint("Stops the copy and removes this session; the project folder is not touched")
+                        }
 
                         if let branch = pushableBranch {
                             let base = pushBase

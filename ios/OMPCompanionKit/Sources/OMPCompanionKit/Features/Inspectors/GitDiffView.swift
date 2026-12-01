@@ -28,6 +28,12 @@ public struct GitDiffView: View {
     @State private var worktreeStatus: WorktreeStatusResponse?
     @State private var commitDirtyChanges = true
     @State private var pendingDeleteWorktree = false
+    /// Finish copy: files left unticked, and conflicts set to write the copy's version.
+    @State private var copySkipped: Set<String> = []
+    @State private var copyOverwrite: Set<String> = []
+    @State private var pendingApplyDelete = false
+
+    private var isCopy: Bool { session.isolated == true && session.isolation == "copy" }
 
     @State private var isLoading = false
     @State private var errorMessage: String?
@@ -80,7 +86,7 @@ public struct GitDiffView: View {
                         if tab == .worktree && session.isolated != true {
                             EmptyView()
                         } else {
-                            Text(tab.rawValue).tag(tab)
+                            Text(tab == .worktree && isCopy ? "Copy" : tab.rawValue).tag(tab)
                         }
                     }
                 }
@@ -152,13 +158,35 @@ public struct GitDiffView: View {
                 onDelete: { deleteNote(id: draft.id) }
             )
         }
-        .confirmationDialog("Delete Worktree & Branch?", isPresented: $pendingDeleteWorktree, titleVisibility: .visible) {
-            Button("Delete Worktree & Branch", role: .destructive) {
+        .confirmationDialog(isCopy ? "Delete Folder Copy?" : "Delete Worktree & Branch?", isPresented: $pendingDeleteWorktree, titleVisibility: .visible) {
+            Button(isCopy ? "Delete Folder Copy" : "Delete Worktree & Branch", role: .destructive) {
                 Task { await runWorktreeAction("delete") }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Removes the isolated folder and its branch from disk. Your OMP session transcript stays in history.")
+            if isCopy {
+                let n = worktreeStatus?.changed?.count ?? 0
+                Text(n > 0
+                     ? "\(n) change(s) in the copy are not applied to \(session.copyOf ?? "the folder") and will be lost. The project folder is not touched; the session transcript stays in history."
+                     : "Removes the folder copy from disk. The project folder is not touched; the session transcript stays in history.")
+            } else {
+                Text("Removes the isolated folder and its branch from disk. Your OMP session transcript stays in history.")
+            }
+        }
+        .confirmationDialog("Apply and Delete the Copy?", isPresented: $pendingApplyDelete, titleVisibility: .visible) {
+            Button("Apply and Delete", role: .destructive) {
+                let changed = worktreeStatus?.changed ?? []
+                Task { await runCopyAction("apply-delete", picked: changed.filter { !copySkipped.contains($0.path) }, total: changed.count) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The ticked files are written to the folder, then the copy is deleted. Changes not applied are lost.")
+        }
+        .task(id: store.openCopyFinishFor) {
+            if store.openCopyFinishFor == session.id {
+                store.openCopyFinishFor = nil
+                section = .worktree
+            }
         }
     }
 
@@ -828,12 +856,184 @@ public struct GitDiffView: View {
         }
     }
 
+    // MARK: - Folder Copy Actions
+
+    /// Finish copy for a folder-copy session (the web's Finish copy dialog): the files that differ from what was copied,
+    /// each ticked to apply, a conflict (changed in the folder too) set to keep the folder's version or write the copy's.
+    @ViewBuilder
+    private func copyContent(_ wt: WorktreeStatusResponse) -> some View {
+        let changed = wt.changed ?? []
+        let picked = changed.filter { !copySkipped.contains($0.path) }
+        let held = picked.filter { $0.conflict == true && !copyOverwrite.contains($0.path) }.count
+        let applying = picked.count - held
+        let blocked = session.isWorking || !store.canPerformMutatingActions || wt.problem != nil
+        Section("Folder Copy") {
+            LabeledContent("Copy Folder", value: wt.cwd ?? "-")
+            LabeledContent("Applies to", value: wt.root ?? "-")
+            LabeledContent("Changes", value: copySummary(wt))
+            if let n = wt.rootChanged, n > 0 {
+                Text("\(n) file(s) changed in the folder since the copy; Refresh brings them in.")
+                    .font(.caption)
+                    .foregroundStyle(palette.muted)
+            }
+            if let problem = wt.problem, !problem.isEmpty {
+                Text(problem)
+                    .font(.caption)
+                    .foregroundStyle(palette.red)
+            }
+        }
+        .listRowBackground(palette.card)
+
+        if !changed.isEmpty {
+            Section {
+                ForEach(changed.prefix(500)) { change in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(isOn: Binding(
+                            get: { !copySkipped.contains(change.path) },
+                            set: { on in if on { copySkipped.remove(change.path) } else { copySkipped.insert(change.path) } }
+                        )) {
+                            HStack(spacing: 6) {
+                                Text(copyMark(change.op))
+                                    .font(.caption.monospaced().weight(.bold))
+                                    .foregroundStyle(change.op == "delete" ? palette.red : change.op == "create" ? palette.green : palette.accent)
+                                    .accessibilityHidden(true)
+                                Text(change.path)
+                                    .font(.caption.monospaced())
+                                    .lineLimit(2)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        .accessibilityLabel(Text("\(change.path), \(copyWord(change.op))\(change.conflict == true ? ", also changed in the folder" : "")"))
+                        if change.conflict == true {
+                            Picker("Conflict", selection: Binding(
+                                get: { copyOverwrite.contains(change.path) },
+                                set: { write in if write { copyOverwrite.insert(change.path) } else { copyOverwrite.remove(change.path) } }
+                            )) {
+                                Text("Keep the folder’s").tag(false)
+                                Text("Write the copy’s").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                            .accessibilityLabel(Text("Conflict in \(change.path)"))
+                        }
+                    }
+                    .frame(minHeight: 44)
+                    .listRowBackground(change.conflict == true ? palette.amberSoft : palette.card)
+                }
+                if changed.count > 500 {
+                    Text("…and \(changed.count - 500) more file(s), applied with the rest.")
+                        .font(.caption)
+                        .foregroundStyle(palette.muted)
+                        .listRowBackground(palette.card)
+                }
+            } header: {
+                Text("Files to Apply (\(changed.count))")
+            } footer: {
+                Text("Ticked files are written to the folder; a deleted one is removed from it. The folder’s files are backed up first, so the apply can be undone.")
+            }
+        }
+
+        Section("Finish Copy") {
+            Button {
+                Task { await runCopyAction("apply", picked: picked, total: changed.count) }
+            } label: {
+                Label(applying > 0 ? "Apply \(applying) file(s) to folder" : "Apply to folder", systemImage: "square.and.arrow.down.on.square")
+            }
+            .disabled(blocked || applying == 0)
+            .listRowBackground(palette.card)
+
+            Button {
+                pendingApplyDelete = true
+            } label: {
+                Label(applying > 0 ? "Apply and Delete Copy" : "Delete Copy", systemImage: "checkmark.circle")
+            }
+            .disabled(blocked)
+            .listRowBackground(palette.card)
+
+            Button {
+                Task { await runCopyAction("refresh") }
+            } label: {
+                Label("Refresh from Folder", systemImage: "arrow.clockwise")
+            }
+            .disabled(blocked)
+            .listRowBackground(palette.card)
+
+            if (wt.undo ?? 0) > 0 {
+                Button {
+                    Task { await runCopyAction("undo-apply") }
+                } label: {
+                    Label("Undo Last Apply", systemImage: "arrow.uturn.backward")
+                }
+                .disabled(session.isWorking || !store.canPerformMutatingActions)
+                .listRowBackground(palette.card)
+            }
+
+            Button(role: .destructive) {
+                pendingDeleteWorktree = true
+            } label: {
+                Label("Delete Copy", systemImage: "trash")
+            }
+            .disabled(session.isWorking || !store.canPerformMutatingActions)
+            .listRowBackground(palette.card)
+        }
+    }
+
+    private func copyMark(_ op: String) -> String { op == "create" ? "+" : op == "delete" ? "−" : "~" }
+    private func copyWord(_ op: String) -> String { op == "create" ? "new" : op == "delete" ? "deleted" : "changed" }
+
+    /// "12 changed, 3 new, 1 deleted, 2 conflicts", as on the web.
+    private func copySummary(_ wt: WorktreeStatusResponse) -> String {
+        if wt.problem != nil { return String(localized: "unknown", bundle: .main) }
+        guard let c = wt.counts, !(wt.changed ?? []).isEmpty else { return String(localized: "none: the copy matches the folder", bundle: .main) }
+        var parts = ["\(c.modify ?? 0) changed", "\(c.create ?? 0) new", "\(c.delete ?? 0) deleted"]
+        if let k = c.conflict, k > 0 { parts.append(k == 1 ? "1 conflict" : "\(k) conflicts") }
+        return parts.joined(separator: ", ")
+    }
+
+    private func runCopyAction(_ action: String, picked: [CopyChange] = [], total: Int = 0) async {
+        guard let client = store.activeClient else { return }
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        let applying = action == "apply" || action == "apply-delete"
+        let paths: [String]? = applying && picked.count < total ? picked.map(\.path) : nil
+        let overwrite = applying ? picked.filter { $0.conflict == true && copyOverwrite.contains($0.path) }.map(\.path) : []
+        do {
+            let res = try await client.finishCopy(sessionId: session.id, action: action, paths: paths, overwrite: overwrite)
+            store.notificationManager.triggerHaptic(.success)
+            copySkipped = []
+            copyOverwrite = []
+            let r = res.result
+            if res.deleted == true {
+                store.showToast(String(localized: "Deleted the folder copy", bundle: .main))
+                await store.forceSync()
+                return
+            }
+            switch action {
+            case "apply":
+                let failed = r?.failed?.count ?? 0
+                store.showToast(String(localized: "Applied \(r?.applied ?? 0) file(s) to the folder. Undo Last Apply puts them back.", bundle: .main) + (failed > 0 ? " " + String(localized: "\(failed) could not be written.", bundle: .main) : ""), isError: failed > 0)
+            case "undo-apply":
+                store.showToast(String(localized: "Undid the last apply: \(r?.restored ?? 0) file(s) put back", bundle: .main))
+            case "refresh":
+                store.showToast(String(localized: "Refreshed from the folder: \(r?.pulled ?? 0) pulled", bundle: .main))
+            default:
+                break
+            }
+            await loadWorktreeStatus()
+        } catch {
+            errorMessage = error.localizedDescription
+            store.notificationManager.triggerHaptic(.error)
+        }
+    }
+
     // MARK: - Isolated Worktree Actions
 
     @ViewBuilder
     private var worktreeContent: some View {
         List {
-            if let wt = worktreeStatus {
+            if let wt = worktreeStatus, wt.mode == "copy" {
+                copyContent(wt)
+            } else if let wt = worktreeStatus {
                 Section("Worktree Status") {
                     LabeledContent("Branch", value: wt.branch ?? "-")
                     LabeledContent("Base Branch", value: wt.base ?? "-")
@@ -982,7 +1182,7 @@ public struct GitDiffView: View {
             let res = try await client.finishWorktree(sessionId: session.id, action: action, commit: commit)
             store.notificationManager.triggerHaptic(.success)
             if res.deleted == true {
-                store.showToast(String(localized: "Worktree deleted", bundle: .main))
+                store.showToast(isCopy ? String(localized: "Deleted the folder copy", bundle: .main) : String(localized: "Worktree deleted", bundle: .main))
                 await store.forceSync()
             } else {
                 store.showToast(String(localized: "Worktree \(action) completed", bundle: .main))

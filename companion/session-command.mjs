@@ -45,7 +45,8 @@ export function createSessionCommand(ctx){
  // `omp usage` for every logged-in provider (session's first), parsed once for both the /usage chat snapshot and GET /api/usage.
  // A session's engine, switched only while nothing runs: the runner stops, and the next send starts the other engine. The
  // panel keeps the transcript; the new engine starts a conversation of its own. The folder, isolation and branch stay as
- // they are (s.cwd, s.isolated, s.branch): Claude Code starts in s.cwd and never makes a worktree of its own there.
+ // they are (s.cwd, s.isolated, s.isolation, s.copyOf, s.branch): either engine starts in s.cwd, the worktree or folder
+ // copy included, and Claude Code never makes a worktree of its own there.
  async function switchEngine(s,engine){
   if(!['omp','claude'].includes(engine))throw error('Engine must be omp or claude.');
   if((s.engine||'omp')===engine)return s;
@@ -95,7 +96,17 @@ export function createSessionCommand(ctx){
   catch(e){throw error(`Could not read provider usage: ${String(e.stderr||e.message).trim()}`,502);}
  }
  async function command(s,body,checkedImages,queuedId){
-  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
+  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','copy_cancel','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
+  // A folder copy still being made (workspaces.mjs startCopy): a message waits for it and is sent once it is ready; what
+  // would start the agent in the half-copied folder is refused. Cancel stops the copy and removes the session.
+  if(body.type==='copy_cancel')return ctx.cancelCopy(s);
+  if(s.copying){
+   if(['prompt','follow_up','steer','interrupt'].includes(body.type)){
+    const images=checkedImages??chatImages(body),msg={...body,type:'prompt'};
+    if(ctx.afterCopy(s,()=>command(s,msg,images,queuedId))){delete s.draft;append(s,'system','Your message is sent as soon as the folder copy is ready.');scheduleSave(s);return s;}
+   }
+   else if(!['worktree_status','worktree_finish','auto_approve','rename','hide','discard','engine','predict_word','predict_word_feedback','editor_text_applied'].includes(body.type))throw error('Wait for the folder copy to finish.',409);
+  }
   // Draft sessions (created by Enhance on New session) become normal on their first send. Cleared before any await,
   // so a discard can never act on a session whose first message is being dispatched; restored if nothing was sent.
   if(s.draft&&['prompt','steer','follow_up','interrupt','bash','send_follow_up'].includes(body.type)){
@@ -200,7 +211,7 @@ export function createSessionCommand(ctx){
   if(body.type==='git_log')return gitLog(s);
   if(body.type==='git_commit')return gitCommit(s,body.sha);
   if(body.type==='worktree_status')return worktreeStatus(s);
-  if(body.type==='worktree_finish')return finishWorktree(s,body.action,{commit:body.commit===true});
+  if(body.type==='worktree_finish')return finishWorktree(s,body.action,{commit:body.commit===true,paths:body.paths,overwrite:body.overwrite});
   const prompting=['prompt','steer','follow_up','interrupt'].includes(body.type);
   const images=prompting?(checkedImages??chatImages(body)):[];
   // PDFs uploaded with this request; ones already stored ride in the message as its "Attached PDF:" lines (a queued

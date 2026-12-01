@@ -86,10 +86,18 @@ extension DashboardView {
                         }
 
                         if item.isolated {
-                            Label("worktree", systemImage: "arrow.triangle.branch")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.green)
-                                .lineLimit(1)
+                            if item.session?.isolation == "copy" {
+                                Label(item.session?.copying == true ? "copying…" : "copy", systemImage: "doc.on.doc")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(palette.amber)
+                                    .lineLimit(1)
+                                    .accessibilityLabel(item.session?.copying == true ? Text("Copying the folder") : Text("Folder copy"))
+                            } else {
+                                Label("worktree", systemImage: "arrow.triangle.branch")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(palette.green)
+                                    .lineLimit(1)
+                            }
                         }
 
                         if item.forkTip != nil {

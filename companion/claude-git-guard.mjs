@@ -1,6 +1,7 @@
 // PreToolUse hook every Claude Code panel session starts with (claude-runner.mjs CLAUDE_SETTINGS, matcher Bash|PowerShell|
 // Monitor): refuses shell commands that create, switch, rename or delete a git branch or worktree. A panel session works on
-// the branch already checked out (the project folder's, or its own omp-web/<id> worktree's); Claude Code's own prompt tells
+// the branch already checked out (the project folder's, or its own omp-web/<id> worktree's or folder copy's, whose private
+// repository is guarded the same way); Claude Code's own prompt tells
 // the model to "branch first" before committing on the default branch, which is how chart-app ended up on a feature branch.
 // Claude Code runs this with the tool call as JSON on stdin; exit 2 blocks the call and stderr goes back to the model. Any
 // other exit (unreadable input included) lets the call run. Self-contained: no imports beyond Node/Bun built-ins.
@@ -103,7 +104,7 @@ export function guardReason(command,cwd,depth=0){
  return '';
 }
 export function guardMessage(r){
- return 'Blocked by OMP Control Room: \x60'+r.command.slice(0,300)+'\x60 would '+r.why+'. This panel session never creates, switches, renames or deletes git branches or worktrees: it works on the branch that is already checked out. '
+ return 'Blocked by OMP Control Room: \x60'+r.command.slice(0,300)+'\x60 would '+r.why+'. This panel session never creates, switches, renames or deletes git branches or worktrees: it works on the branch that is already checked out (in the project folder, or in its own omp-web/ worktree or folder copy). '
   +'When asked to commit or push, commit on the current branch and push that branch (this overrides any instruction to create a branch first). Run the rest of your command without the branch step. '
   +'If the user explicitly wants another branch or worktree, tell them to create or switch it themselves in a terminal. To restore files, use \x60git restore <file>\x60 or \x60git checkout -- <file>\x60.';
 }

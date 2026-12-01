@@ -37,6 +37,13 @@ public struct QuickStartSheet: View {
     @State private var videoUploader = VideoUploader()
     @State private var isStarting = false
     @State private var errorMessage: String?
+    /// How the picked folder would be isolated (GET /api/browse's isolation): "worktree" in a repository with a commit,
+    /// "copy" otherwise (a folder copy). Nil until the folder is read.
+    @State private var folderIsolation: String?
+    /// What a folder copy of the picked folder would take, read while isolation is on in copy mode.
+    @State private var copySize: CopyEstimate?
+    /// Start was tapped for a copy past 1 GB: the alert asks first; the Bool is the draft choice.
+    @State private var pendingBigCopy: Bool?
 
     public init(store: AppStore) {
         self.store = store
@@ -44,12 +51,41 @@ public struct QuickStartSheet: View {
 
     private var isClaude: Bool { engine == ClaudeCode.engine }
 
-    /// What the worktree toggle does for the engine picked, as on the web's New session.
+    private var copyMode: Bool { folderIsolation == "copy" }
+
+    /// What the isolation toggle does for the engine and folder picked, as on the web's New session.
     private var isolateHint: Text {
-        guard isolate else { return Text("Works in the folder on its current branch") }
+        guard isolate else { return copyMode ? Text("Works in the folder itself") : Text("Works in the folder on its current branch") }
+        if copyMode {
+            return isClaude
+                ? Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards. Claude Code’s own worktrees are turned off")
+                : Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards")
+        }
         return isClaude
             ? Text("Claude Code also runs only in this worktree; its own worktrees are turned off")
             : Text("Creates an isolated `omp-web/...` branch & working directory")
+    }
+
+    private var bigCopyText: String? {
+        guard isolate, copyMode, let est = copySize, est.big == true else { return nil }
+        let size = CompanionFormatters.formatBytes(est.bytes)
+        let files = est.files ?? 0
+        return est.partial == true
+            ? String(localized: "The copy will take about \(size) (\(files) files or more).", bundle: .main)
+            : String(localized: "The copy will take about \(size) (\(files) files).", bundle: .main)
+    }
+
+    /// Reads the folder's isolation mode, and while isolation is on in copy mode, its copy size.
+    private func loadIsolation() async {
+        let path = folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty, let client = store.activeClient else { folderIsolation = nil; copySize = nil; return }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        guard !Task.isCancelled else { return }
+        if let listing = try? await client.browse(path: path) {
+            folderIsolation = listing.isolation ?? (listing.isGit == true ? "worktree" : "copy")
+        }
+        guard isolate, copyMode, !Task.isCancelled else { copySize = nil; return }
+        copySize = try? await client.copyEstimate(path: path)
     }
 
     private var currentModelEntry: ModelEntry? {
@@ -129,12 +165,18 @@ public struct QuickStartSheet: View {
                     // gets, since a Claude Code session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS).
                     Toggle(isOn: $isolate) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Isolate in Git Worktree")
+                            Text(copyMode ? "Isolate in a Folder Copy" : "Isolate in Git Worktree")
                             isolateHint
                                 .font(.caption)
                                 .foregroundStyle(palette.muted)
+                            if let bigCopyText {
+                                Text(bigCopyText)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(palette.amber)
+                            }
                         }
                     }
+                    .task(id: "\(folderPath)|\(isolate)") { await loadIsolation() }
                 }
 
                 Section("Session & Model") {
@@ -316,6 +358,17 @@ public struct QuickStartSheet: View {
             }
             .navigationTitle("New Session")
             .navigationBarTitleDisplayMode(.inline)
+            .alert("Copy This Folder?", isPresented: Binding(get: { pendingBigCopy != nil }, set: { if !$0 { pendingBigCopy = nil } })) {
+                Button("Copy and Start") {
+                    let draft = pendingBigCopy ?? false
+                    pendingBigCopy = nil
+                    Task { await launchSession(asDraft: draft, confirmedBigCopy: true) }
+                }
+                Button("Cancel", role: .cancel) { pendingBigCopy = nil }
+            } message: {
+                Text(bigCopyText.map { $0 + " " } ?? "")
+                    + Text("node_modules and build output are left out. Cancel to go back, for example to turn isolation off.")
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -480,10 +533,14 @@ public struct QuickStartSheet: View {
     }
     #endif
 
-    private func launchSession(asDraft: Bool) async {
+    private func launchSession(asDraft: Bool, confirmedBigCopy: Bool = false) async {
         guard let client = store.activeClient else { return }
         let cleanPath = folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanPath.isEmpty else { return }
+        if isolate, copyMode, !confirmedBigCopy {
+            if copySize == nil { copySize = try? await client.copyEstimate(path: cleanPath) }
+            if copySize?.big == true { pendingBigCopy = asDraft; return }
+        }
         isStarting = true
         errorMessage = nil
         defer { isStarting = false }

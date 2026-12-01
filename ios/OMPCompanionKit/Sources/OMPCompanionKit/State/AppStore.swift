@@ -112,6 +112,8 @@ public final class AppStore {
     public var isDetailActiveOnCompact: Bool = false
     public var isQuickStartPresented: Bool = false
     public var quickStartInitialPath: String?
+    /// A session whose Changes view should open on its Copy section (Finish copy), set by the composer's Apply to folder.
+    public var openCopyFinishFor: String?
     public var isQuickSwitcherPresented: Bool = false
     public var isHostSwitcherPresented: Bool = false
     public var isAddHostPresented: Bool = false

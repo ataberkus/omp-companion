@@ -19,6 +19,7 @@ import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { claudeSessionArgs, claudePermissionMode, maxTimeMs, CLAUDE_PERMISSION_MODES } from './launch.mjs';
 import { splitPdfRefs } from './pdfs.mjs';
 import { samePath } from './util.mjs';
+import { isCopy, copyPrompt } from './folder-copy.mjs';
 import { claudeMessages, claudeSubagentMessages, claudeSubagentsOnDisk, claudeSubagentFile, claudeLastTodos } from './claude-history.mjs';
 
 // Claude's tool names as the dashboard's tool cards know them (toolLine/keyArg in local-dist/app.js).
@@ -38,8 +39,11 @@ const MAX_LINE=16*1024*1024;
 const START_WAIT_MS=30000,START_LIMIT_MS=120000,RESENDS=1;
 const NOT_STARTED='Claude Code did not start a turn for this message, so it was not delivered. Send it again.';
 // Claude Code's own branch/worktree system, which a panel session never uses: isolation is the companion's alone
-// (New session's "Isolated git worktree": an omp-web/<id> branch in ~/.omp-web/worktrees/<session id>, workspaces.mjs
-// createSession), or none, and then Claude works in the project folder on its current branch. Claude's system has three
+// (New session's "Work isolated", workspaces.mjs createSession: an omp-web/<id> git worktree in ~/.omp-web/worktrees/
+// <session id>, or, for a folder that is not a Git repository or has no commits yet, a copy of the folder in the same place
+// with its own repository on an omp-web/<id> branch, folder-copy.mjs), or none, and then Claude works in the project
+// folder on its current branch. In a folder copy everything below applies the same way, and the copy is s.cwd, so it is
+// the session's folder for the cwd check in #handle. Claude's system has three
 // ways in, all making a new branch in <repo>/.claude/worktrees/ that Changes, Finish worktree and Disk space never see
 // (a fourth way, plain git through the shell, is the last item):
 // - the model's EnterWorktree tool (ExitWorktree moves the session back out): both are denied by name below, and
@@ -53,7 +57,8 @@ const NOT_STARTED='Claude Code did not start a turn for this message, so it was 
 //   these with exit 2, which no allow rule or permission mode overrides and which also runs for subagents' tool calls
 //   (Claude Code passes them the same hooks, with an agent_id); CLAUDE_BASE_PROMPT tells the model so up front.
 // Applied on every start (#args), so restarts, --resume and model or permission changes keep it, isolated or not (in an
-// omp-web/<id> worktree a switched branch would also break Finish worktree).
+// omp-web/<id> worktree or folder copy a switched branch would also break Finish worktree and Finish copy). A folder copy
+// session also gets copyPrompt (folder-copy.mjs) in its --append-system-prompt: where the copy is and what was left out.
 export const CLAUDE_BLOCKED_TOOLS=['EnterWorktree','ExitWorktree'];
 const blockedTool=t=>CLAUDE_BLOCKED_TOOLS.includes(String(t).replace(/\(.*$/,''));
 // The git guard as a hook command. Claude Code runs hooks in Git Bash, or PowerShell where there is none: a bare program
@@ -449,7 +454,7 @@ class ClaudeSession {
   return ['-p','--input-format=stream-json','--output-format=stream-json','--verbose','--include-partial-messages',
    '--model='+this.model,...(this.sessionId?['--resume='+this.sessionId]:[]),
    // One --append-system-prompt: CLAUDE_BASE_PROMPT, then the user's own text (launchOptions caps that at 8,000 characters).
-   ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined,appendSystemPrompt:[CLAUDE_BASE_PROMPT,launch.appendSystemPrompt].filter(Boolean).join('\n\n')},this.#first,mode),
+   ...claudeSessionArgs({...launch,tools:tools.length?tools:undefined,appendSystemPrompt:[CLAUDE_BASE_PROMPT,isCopy(s)?copyPrompt(s):'',launch.appendSystemPrompt].filter(Boolean).join('\n\n')},this.#first,mode),
    // Claude Code's own worktrees stay off (CLAUDE_BLOCKED_TOOLS): a deny beats any allow rule.
    '--disallowedTools='+CLAUDE_BLOCKED_TOOLS.join(','),
    ...(effort?['--effort='+effort]:[]),
@@ -823,8 +828,9 @@ class ClaudeSession {
    if(j.subtype==='init'){
     if(j.session_id&&j.session_id!==this.sessionId)this.#projDir=undefined;
     if(j.session_id)this.sessionId=j.session_id;
-    // Claude works in the session's folder only: a different one means it moved (its own worktree), which Changes,
-    // overlap warnings and branch tracking (all on s.cwd) would not follow.
+    // Claude works in the session's folder only (the project folder, or the session's worktree or folder copy): a
+    // different one means it moved (its own worktree), which Changes, overlap warnings and branch tracking (all on s.cwd)
+    // would not follow.
     if(str(j.cwd)&&this.#cwd&&!samePath(j.cwd,this.#cwd))this.#emit({type:'claude_cwd',cwd:j.cwd});
     if(j.model)this.model=j.model;
     if(j.permissionMode)this.permissionMode=j.permissionMode;
