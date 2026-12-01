@@ -297,6 +297,11 @@ public struct CompanionClient: Sendable {
         return try await get("/api/browse", query: items)
     }
 
+    /// Creates the folder `name` inside `parent` on the companion computer (POST /api/mkdir) and returns its full path.
+    public func makeDirectory(parent: String, name: String) async throws -> MakeDirectoryResponse {
+        try await post("/api/mkdir", jsonObject: ["parent": parent, "name": name])
+    }
+
     public func searchFiles(path: String, query: String, limit: Int = 200) async throws -> FileSearchResponse {
         do {
             return try await get(

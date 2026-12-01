@@ -443,6 +443,9 @@ private struct WorkspaceFileBrowserSheet: View {
     @State private var searchMatches: [FileMatch] = []
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var showNewFolder = false
+    @State private var newFolderName = ""
+    @State private var isCreatingFolder = false
 
     init(store: AppStore, project: WorkspaceProject, onStartSession: @escaping () -> Void) {
         self.store = store
@@ -497,6 +500,15 @@ private struct WorkspaceFileBrowserSheet: View {
                             .buttonStyle(.borderless)
                             .padding(.top, 4)
                         }
+
+                        Button {
+                            newFolderName = ""
+                            showNewFolder = true
+                        } label: {
+                            Label(isCreatingFolder ? "Creating…" : "New Folder", systemImage: "folder.badge.plus")
+                                .foregroundStyle(palette.accent)
+                        }
+                        .disabled(isCreatingFolder || !store.canPerformMutatingActions)
 
                         if let parent = listing.parent, listing.path != project.path {
                             Button {
@@ -556,6 +568,20 @@ private struct WorkspaceFileBrowserSheet: View {
             .task {
                 await loadDir(currentPath)
             }
+            .alert("New Folder", isPresented: $showNewFolder) {
+                TextField("Folder name", text: $newFolderName)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Create") {
+                    let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty, let parent = listing?.path else { return }
+                    Task { await createFolder(named: name, in: parent) }
+                }
+                .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("The folder is created inside \(listing?.path ?? currentPath).")
+            }
         }
     }
 
@@ -601,6 +627,20 @@ private struct WorkspaceFileBrowserSheet: View {
             currentPath = res.path
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func createFolder(named name: String, in parent: String) async {
+        guard let client = store.activeClient else { return }
+        isCreatingFolder = true
+        defer { isCreatingFolder = false }
+        do {
+            let res = try await client.makeDirectory(parent: parent, name: name)
+            newFolderName = ""
+            store.showToast(String(localized: "Created folder \(name)", bundle: .main))
+            await loadDir(res.path)
+        } catch {
+            store.showToast(error.localizedDescription, isError: true)
         }
     }
 

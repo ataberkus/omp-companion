@@ -550,6 +550,11 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
 .folder-box{border:1px solid var(--border);border-radius:12px;background:var(--card);box-shadow:0 1px 0 var(--inset-hi) inset;overflow:hidden}
 .folder-head{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border)}
 .folder-head input{flex:1;min-width:0;font:13px var(--mono)}
+.folder-head .btn,.folder-new .btn{flex:none;white-space:nowrap}
+.folder-new{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border)}
+.folder-new input{flex:1;min-width:0;font-size:13.5px}
+.folder-new input:focus{box-shadow:0 0 0 3px var(--accent-soft)}
+@media (max-width:480px){.folder-head{gap:6px;padding:8px 10px}.folder-new{gap:6px;padding:8px 10px}.mkdir-label{display:none}}
 .folder-filter{display:block;width:calc(100% - 24px);margin:10px 12px 4px;padding:6px 10px}
 .folder-list{max-height:260px;overflow-y:auto;padding:4px 6px 8px}
 .folder-list button{display:flex;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:7px;background:none;text-align:left;cursor:pointer;font-size:13.5px}

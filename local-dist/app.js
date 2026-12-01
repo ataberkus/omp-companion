@@ -6226,7 +6226,14 @@
           ${l?.parent ? `<button type="button" class="btn sm" data-go="${esc(l.parent)}" title="Parent folder">↑</button>` : ''}
           <input id="pathInput" aria-label="Folder path" placeholder="Paste or type a folder path, e.g. C:\\Users\\you\\code\\app" value="${esc(h.path ?? l?.path ?? '')}" spellcheck="false">
           <button class="btn sm">Open</button>
+          ${l ? `<button type="button" class="btn sm mkdir-btn${h.mkdirOpen ? ' on' : ''}" data-act="mkdirOpen" title="New folder inside ${esc(l.path)}" aria-label="New folder" aria-expanded="${h.mkdirOpen ? 'true' : 'false'}"><span aria-hidden="true">＋</span><span class="mkdir-label"> New folder</span></button>` : ''}
         </form>
+        ${l && h.mkdirOpen ? `
+          <form class="folder-new" id="mkdirForm">
+            <input id="mkdirName" aria-label="New folder name" placeholder="New folder in ${esc(base(l.path))}" value="${esc(h.mkdirName || '')}" spellcheck="false" autocomplete="off" maxlength="255">
+            <button class="btn sm primary"${h.mkdirBusy ? ' disabled' : ''}>${h.mkdirBusy ? 'Creating…' : 'Create'}</button>
+            <button type="button" class="btn sm ghost" data-act="mkdirCancel">Cancel</button>
+          </form>` : ''}
         ${l ? `
           <input class="folder-filter" id="folderFilter" aria-label="Filter subfolders" placeholder="Filter ${l.dirs.length} subfolders…" value="${esc(h.filter)}">
           <div class="folder-list">${folderListHtml()}</div>`
@@ -6296,10 +6303,32 @@
       const listing = await api('/browse?path=' + encodeURIComponent(dir));
       if (seq !== S.home.seq) return; // a later click won
       S.home.listing = listing; S.home.path = undefined; applyWsDefaults(listing.path);
-      S.home.filter = '';
+      S.home.filter = ''; S.home.mkdirOpen = false; S.home.mkdirName = '';
       renderHome();
       $('#homePrompt')?.focus();
     } catch (e) { if (seq === S.home.seq) toast(e.message, 'err'); }
+  }
+  // New folder inside the open one (POST /mkdir), then open it so a session can start there. The name and the open state live
+  // in S.home: renderHome rebuilds the markup, and a late render must not drop what was typed.
+  function setMkdir(open) {
+    const h = S.home;
+    h.mkdirOpen = open; if (!open) h.mkdirName = '';
+    renderHome();
+    (open ? $('#mkdirName') : $('[data-act="mkdirOpen"]'))?.focus();
+  }
+  async function createFolder() {
+    const h = S.home, l = h.listing, name = (h.mkdirName || '').trim();
+    if (!l || h.mkdirBusy) return;
+    if (!name) { toast('Enter a folder name.', 'err'); $('#mkdirName')?.focus(); return; }
+    h.mkdirBusy = true; renderHome();
+    try {
+      const r = await api('/mkdir', { parent: l.path, name });
+      h.mkdirBusy = false;
+      toast('Created ' + name);
+      await goFolder(r.path);
+    } catch (e) { toast(e.message, 'err'); }
+    h.mkdirBusy = false;
+    if (current().kind === 'home') renderHome();
   }
   async function startSession() {
     const l = S.home.listing, view = S.view;
@@ -7017,6 +7046,8 @@
     else if (act === 'handBack') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) handBack(s); }
     else if (act === 'start') startSession();
     else if (act === 'homeRetry') loadRoots();
+    else if (act === 'mkdirOpen') setMkdir(!S.home.mkdirOpen);
+    else if (act === 'mkdirCancel') setMkdir(false);
   });
   // The read-only bar: Enter on it opens Take over, as its button does.
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && e.target?.closest?.('[data-clibar]')) { e.preventDefault(); openTakeover(); } });
@@ -7311,6 +7342,7 @@
     else if (t.id === 'homeAdvisor') S.home.advisor = t.checked;
     else if (t.id === 'homeAutoApprove') S.home.autoApprove = t.checked;
     else if (t.id === 'pathInput') S.home.path = t.value;
+    else if (t.id === 'mkdirName') S.home.mkdirName = t.value;
     else if (t.id === 'folderFilter') { S.home.filter = t.value; renderFolderList(); }
     // A single-choice question takes one answer: typing Other clears the picked option.
     else if (t.matches('.ask-other[data-single]') && t.value) t.closest('fieldset').querySelectorAll('input[type=radio]').forEach(x => { x.checked = false; });
@@ -7450,6 +7482,7 @@
     }
     if (e.target.dataset.mmadd) { const name = e.target.querySelector('input').value.trim(); if (!/^[\w.-]{1,60}$/.test(name)) return toast('Use letters, numbers, dots, dashes or underscores', 'err'); pickMapModel(e.target.dataset.mmadd, name); return; }
     if (e.target.hasAttribute('data-plugininstall')) { const v = e.target.querySelector('input').value.trim(); if (v) savePlugin('install', v); return; }
+    if (e.target.id === 'mkdirForm') { createFolder(); return; }
     if (e.target.id === 'pathForm') goFolder($('#pathInput').value.trim().replace(/^"|"$/g, ''));
     if (e.target.id === 'connectForm') {
       const t = $('#tokenInput').value.trim();
@@ -7530,6 +7563,7 @@
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(live ? 'steer' : undefined); return; }
     }
     if (t.id === 'homePrompt' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); startSession(); return; }
+    if (t.id === 'mkdirName' && e.key === 'Escape') { e.preventDefault(); setMkdir(false); return; }
     if (t.id === 'folderFilter' && e.key === 'Enter') { e.preventDefault(); const first = $('.folder-list [data-go]'); if (first) goFolder(first.dataset.go); return; }
     if (t.id === 'search' && e.key === 'Enter') { const first = $('#list [data-key]'); if (first) openItem(first.dataset.key); return; }
     if (e.altKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'n')) { e.preventDefault(); if (!overlayOpen()) newSession(); return; }

@@ -1654,6 +1654,11 @@ public struct BrowseListing: Codable, Hashable, Sendable {
     public var files: [BrowseEntry]?
 }
 
+/// POST /api/mkdir: the folder just created.
+public struct MakeDirectoryResponse: Codable, Hashable, Sendable {
+    public var path: String
+}
+
 public struct BrowseRoot: Codable, Hashable, Identifiable, Sendable {
     public var id: String { path }
     public var path: String
