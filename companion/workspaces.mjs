@@ -6,7 +6,9 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { exists, now, error, samePath, resolveDir } from './util.mjs';
 import { importMessages } from './transcript.mjs';
-import { git, gitRun, currentBranch, addWorktree, removeWorktree } from './git.mjs';
+import { git, gitRun, currentBranch, addWorktree, removeWorktree, addFolderCopy, removeFolderCopy } from './git.mjs';
+import { isCopy, copyStatus, applyToFolder, undoApply, refreshFromFolder, estimateCopy, manifestFile, fmtBytes, shortList, COPY_EXCLUDES } from './folder-copy.mjs';
+import { openWithOs } from './system.mjs';
 // Project colours: hues spread around the wheel at one lightness/chroma, readable on dark and light surfaces.
 export const colors=['oklch(.74 .14 50)','oklch(.72 .13 265)','oklch(.74 .12 165)','oklch(.7 .15 310)','oklch(.78 .13 95)','oklch(.7 .14 20)','oklch(.74 .11 215)','oklch(.72 .15 135)','oklch(.7 .14 345)','oklch(.74 .1 240)'];
 export const projectColor=v=>typeof v==='string'&&(/^#[0-9a-f]{6}$/i.test(v)||/^oklch\(\s*[\d.]+%?\s+[\d.]+\s+[\d.]+\s*\)$/.test(v))?v:null;
@@ -51,17 +53,90 @@ export function createWorkspaces(ctx){
  // Worktree folders being created: their session joins the store only once git is done, so the Tools page's storage scan
  // must not take them for orphans.
  const creatingWorktrees=new Set();
+ // An isolated session gets a git worktree (s.isolation 'worktree'; sessions saved before the field have none and are
+ // worktrees) or, for a folder git cannot make one of (not a repository, no commits yet), a copy of the folder ('copy',
+ // folder-copy.mjs) in the same place, <dataDir>/worktrees/<id>, on a branch of the same name in its own repository.
+ // A failed copy never falls back to the folder itself: keeping it untouched is the point of asking for isolation.
  async function createSession(p,{title,prompt='',isolate=false,model,provider,native=false,sessionFile,messages=[],selector,thinking,launch,draft=false}){
-  const id=randomUUID();let cwd=p.path;let branch=p.branch;let isolated=isolate;const notes=[];
+  const id=randomUUID();let cwd=p.path;let branch=p.branch;let isolation;const notes=[];
   if(isolate){const wt=path.join(dataDir,'worktrees',id);const b='omp-web/'+id.slice(0,8);creatingWorktrees.add(wt);
-   try{await addWorktree(p.path,wt,b);cwd=wt;branch=b;}catch(e){isolated=false;creatingWorktrees.delete(wt);notes.push(`Worktree isolation skipped: ${e.message} Working directly in ${p.path}.`);}}
+   try{await addWorktree(p.path,wt,b);isolation='worktree';}
+   catch(e){
+    if(!e.copyInstead)notes.push(`No git worktree could be made (${e.message.replace(/\.$/,'')}), so this session works in a copy of the folder instead.`);
+    isolation='copy';
+   }
+   cwd=wt;branch=b;}
   // Commit the session started from: the Changes working-tree view can diff against it, so the agent's own commits show too.
-  const baseSha=await git(cwd,['rev-parse','--verify','HEAD']).catch(()=>undefined);
-  const s={id,projectId:p.id,title,prompt,status:prompt?'queued':'paused',model:String(model||'OMP default'),provider:String(provider||''),branch,cwd,isolated,native,sessionFile,createdAt:now(),updatedAt:now(),tokens:0,cost:0,messages,todos:[],...(baseSha?{baseSha}:{}),...(launch?{launch}:{}),...(draft?{draft:true}:{})};
+  // A copy's snapshot commit is made once the copy is done.
+  const baseSha=isolation==='copy'?undefined:await git(cwd,['rev-parse','--verify','HEAD']).catch(()=>undefined);
+  const s={id,projectId:p.id,title,prompt,status:prompt?'queued':'paused',model:String(model||'OMP default'),provider:String(provider||''),branch,cwd,isolated:!!isolation,...(isolation?{isolation}:{}),native,sessionFile,createdAt:now(),updatedAt:now(),tokens:0,cost:0,messages,todos:[],...(baseSha?{baseSha}:{}),...(launch?{launch}:{}),...(draft?{draft:true}:{})};
+  if(isolation==='copy'){s.copyOf=p.path;s.copying={files:0,bytes:0};s._task='Copying the folder…';if(prompt)s.status='paused';}
   if(selector){const i=selector.indexOf('/');s.modelSelector=selector;s.provider=selector.slice(0,i);s.model=selector.slice(i+1);}if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
-  for(const n of notes)append(s,'system',n);store.sessions.unshift(s);creatingWorktrees.delete(cwd);activity(s,sessionFile?`Resumed ${title}`:`Started ${title}`,'running');
+  for(const n of notes)append(s,'system',n);store.sessions.unshift(s);
+  if(isolation==='copy')return startCopy(s,p,prompt);
+  creatingWorktrees.delete(cwd);activity(s,sessionFile?`Resumed ${title}`:`Started ${title}`,'running');
   if(prompt)await command(s,{type:'prompt',message:prompt});else await persist(s);return s;
  }
+ // Folder copies being made: session id → {ac (AbortController), done (resolves {ok, r} or {ok: false, e}), after (what
+ // to run once it is ready: the prompts sent meanwhile, session-command.mjs)}.
+ const copyJobs=new Map();
+ // How long creating a session waits for its folder copy: a small folder is ready (or has failed, answered with 409 and no
+ // session left) before the reply; a bigger one goes on in the background with its progress as the session's task.
+ const COPY_WAIT=20000;
+ async function startCopy(s,p,prompt){
+  const ac=new AbortController(),job={ac,after:[]};copyJobs.set(s.id,job);
+  activity(s,`Copying ${p.name} for ${s.title}`,'running');await persist(s);
+  const onProgress=({files,bytes})=>{if(!s.copying)return;s.copying={files,bytes};s._task=`Copying ${files.toLocaleString('en-US')} ${files===1?'file':'files'} · ${fmtBytes(bytes)}`;scheduleSave(s);};
+  job.done=addFolderCopy(p.path,s.cwd,s.branch,{manifest:manifestFile(dataDir,s.id),skip:[dataDir],signal:ac.signal,onProgress})
+   .then(r=>({ok:true,r}),e=>({ok:false,e})).finally(()=>creatingWorktrees.delete(s.cwd));
+  if(prompt)job.after.push(()=>command(s,{type:'prompt',message:prompt}));
+  let timer;const first=await Promise.race([job.done,new Promise(r=>{timer=setTimeout(r,COPY_WAIT,null);})]);clearTimeout(timer);
+  if(first){await copySettled(s,p,job,first,true);return s;}
+  job.done.then(res=>copySettled(s,p,job,res,false)).catch(e=>console.error('Folder copy follow-up failed:',e.message));
+  return s;
+ }
+ // The copy is ready, failed or was cancelled. inline: the request that created the session still waits, and gets the error.
+ async function copySettled(s,p,job,res,inline){
+  if(copyJobs.get(s.id)===job)copyJobs.delete(s.id);
+  delete s.copying;delete s._task;
+  if(res.ok){
+   const {r}=res;s.baseSha=r.baseSha;
+   append(s,'system',`This session works in a copy of ${p.path} (${r.files.toLocaleString('en-US')} ${r.files===1?'file':'files'}, ${fmtBytes(r.bytes)}) at ${s.cwd}, so the folder itself stays as it is. Left out of the copy: ${COPY_EXCLUDES.join(', ')} and whatever .gitignore lists; ${s.engine==='claude'?'Claude Code':'the agent'} can reinstall dependencies there. Changes shows every edit. When done, Finish copy (⋯ menu) applies the changes to the folder, listing any file the folder changed meanwhile, or deletes the copy.`);
+   if(r.skipped.length)append(s,'system',`Skipped ${r.skipped.length} ${r.skipped.length===1?'file':'files'} that could not be read (locked, or no permission): ${shortList(r.skipped)}.`);
+   activity(s,`Copied ${p.name} for ${s.title}: ${r.files} files, ${fmtBytes(r.bytes)}`,'update');
+   await persist(s);
+   for(const run of job.after.splice(0))await (inline?run():ctx.lock(s.id,run)).catch(e=>{append(s,'system',`Could not send the message: ${e.message}`);scheduleSave(s);});
+   return;
+  }
+  const e=res.e;
+  if(e.aborted||inline){await dropSession(s);if(e.aborted)activity(s,`Cancelled copying ${p.name}`,'done');if(inline)throw e.aborted?error('Copying the folder was cancelled.',409):e;return;}
+  s.status='error';s.copyFailed=e.message;s.error=e.message;
+  append(s,'system',`${e.message} The folder itself was not changed. Delete this session and start a new one to try again.`);
+  activity(s,`Could not copy ${p.name}`,'error');await persist(s);
+ }
+ // Takes a session off the panel and out of the store (a cancelled or failed copy, a discarded draft).
+ async function dropSession(s){
+  const i=store.sessions.indexOf(s);if(i>=0)store.sessions.splice(i,1);
+  store.archived=store.archived.filter(k=>k!=='s:'+s.id);store.pinned=store.pinned.filter(k=>k!=='s:'+s.id);dropDraft('session:'+s.id);
+  await persist(s);
+ }
+ // Cancel on a session still being copied: stops the copy, removes what was copied and the session.
+ async function cancelCopy(s){
+  const job=copyJobs.get(s.id);if(!job||!s.copying)throw error('This session is not being copied.',409);
+  job.ac.abort();await job.done;await dropSession(s);return {cancelled:true};
+ }
+ // A prompt sent to a session whose copy is not ready yet runs once it is (copySettled). False when nothing is copying.
+ function afterCopy(s,run){const job=copyJobs.get(s.id);if(!job||!s.copying)return false;job.after.push(run);return true;}
+ // At startup: a copy the companion was making when it stopped is incomplete. It is removed and the session says so.
+ async function recoverCopies(){
+  for(const s of store.sessions.filter(x=>x.copying)){
+   delete s.copying;await removeFolderCopy(s,dataDir).catch(()=>false);
+   s.status='error';s.copyFailed='The companion stopped while the folder was being copied, so the unfinished copy was removed. The folder itself was not changed. Delete this session and start a new one to try again.';s.error=s.copyFailed;
+   append(s,'system',s.copyFailed);await persist(s);
+  }
+ }
+ // What copying a folder would take, for New session's warning before a copy past 1 GB.
+ async function copyEstimate(value){return estimateCopy(await resolveDir(value),{skip:[dataDir]});}
  const sent=s=>s.messages.some(m=>m.role==='user'||m.id?.startsWith('tool-bash-'))||!!s.queuedMessages?.length;
  // Removes an Enhance-created session nobody sent anything to: enhance job, OMP process (awaited), its empty
  // session file, and its isolated worktree and branch. A worktree Windows still holds stays recorded for next startup.
@@ -76,18 +151,24 @@ export function createWorkspaces(ctx){
   if(s.sessionFile){await fs.rm(s.sessionFile,{force:true}).catch(()=>{});await fs.rmdir(path.dirname(s.sessionFile)).catch(()=>{});}
   let removed=true;
   const root=store.projects.find(p=>p.id===s.projectId)?.path;
-  if(s.isolated&&root&&s.branch?.startsWith('omp-web/')){removed=await removeWorktree(s,root);if(!removed)console.error(`Could not remove draft worktree ${s.cwd}; will retry on next start.`);}
-  if(removed){const i=store.sessions.indexOf(s);if(i>=0)store.sessions.splice(i,1);store.archived=store.archived.filter(k=>k!=='s:'+s.id);store.pinned=store.pinned.filter(k=>k!=='s:'+s.id);dropDraft('session:'+s.id);}
-  else s.hidden=true;
+  if(isCopy(s)){
+   const job=copyJobs.get(s.id);if(job){job.ac.abort();await job.done;}
+   removed=await removeFolderCopy(s,dataDir);if(!removed)console.error(`Could not remove draft folder copy ${s.cwd}; will retry on next start.`);
+  }
+  else if(s.isolated&&root&&s.branch?.startsWith('omp-web/')){removed=await removeWorktree(s,root);if(!removed)console.error(`Could not remove draft worktree ${s.cwd}; will retry on next start.`);}
+  if(removed){await dropSession(s);return {discarded:true};}
+  s.hidden=true;
   await persist(s);return {discarded:true};
  }
  // Stops the session's OMP and waits until it has let go, so Windows releases its working directory.
  async function stopRunner(s){await runners.get(s.id)?.kill();}
- const worktreeRoot=s=>{const root=store.projects.find(p=>p.id===s.projectId)?.path;if(!s.isolated||!root||!s.branch?.startsWith('omp-web/'))throw error('Only sessions in their own worktree can be finished this way.',409);return root;};
+ const worktreeRoot=s=>{const root=store.projects.find(p=>p.id===s.projectId)?.path;if(!s.isolated||!root||!(isCopy(s)||s.branch?.startsWith('omp-web/')))throw error('Only sessions in their own worktree or folder copy can be finished this way.',409);return root;};
  // What finishing an isolated session would do: the branch checked out in the project folder is the merge target.
  // When git cannot read the project folder or the worktree (moved repository, pruned record, lost .git), the unreadable
  // counts are null and problem says why in a sentence, so deleting can still be offered instead of git's "fatal: …".
- async function worktreeStatus(s){
+ // A folder copy's status comes from folder-copy.mjs copyStatus, which runs git only in the copy (light: Disk space's scan).
+ async function worktreeStatus(s,{light=false}={}){
+  if(isCopy(s))return copyStatus(s,{root:worktreeRoot(s),dataDir,skip:[dataDir],light});
   const root=worktreeRoot(s),lines=o=>o.split('\n').filter(Boolean),here=await exists(s.cwd);
   const st={root,cwd:s.cwd,exists:here,branch:s.branch,base:'',ahead:null,behind:null,commits:[],dirty:null,rootDirty:null,remote:'',upstream:''};
   const [base,rootDirty,remotes,dirty,upstream]=await Promise.all([gitRun(root,['branch','--show-current'],{timeout:10000}).then(o=>o.trim()),gitRun(root,['status','--porcelain','--untracked-files=no'],{timeout:15000}).then(o=>lines(o).length),gitRun(root,['remote'],{timeout:10000}).then(lines),
@@ -105,7 +186,8 @@ export function createWorkspaces(ctx){
  // Merge (merge commit or fast-forward) / squash into the project's branch, rebase onto it, push it, or delete worktree and branch.
  // With commit, merge/squash first commit the worktree's uncommitted changes on its branch.
  // A failed merge or rebase is undone so neither folder is left mid-conflict.
- async function finishWorktree(s,action,{commit=false}={}){
+ async function finishWorktree(s,action,{commit=false,paths,overwrite}={}){
+  if(isCopy(s))return finishCopy(s,action,{paths,overwrite});
   if(!['merge','squash','rebase','push','delete'].includes(action))throw error('Choose merge, squash, rebase, push or delete.');
   if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for OMP to finish first.');
   // Deleting needs only the project folder and the branch name, so an unreadable repository or worktree cannot block it.
@@ -143,13 +225,39 @@ export function createWorkspaces(ctx){
   }
   await persist(s);return {action,...await worktreeStatus(s)};
  }
- // Stops the session's OMP, removes its worktree folder and omp-web/ branch, and takes the session off the panel; its OMP
- // transcript stays in history. Callers have checked it is idle and isolated (finishWorktree, the Tools page's storage cleanup).
+ // Finish copy: apply (all changes, or those in paths; conflicts only when named in overwrite), apply-delete (then delete
+ // the copy, unless a file could not be written), refresh (pull what the folder changed and the session did not), undo-apply
+ // (the last apply), reveal (open the copy's folder, to save its files elsewhere) or delete. Git never runs in the folder.
+ const pathList=(v,what)=>{if(v===undefined)return undefined;if(!Array.isArray(v)||v.length>200000||v.some(x=>typeof x!=='string'||!x||x.length>4096))throw error(`${what} must be a list of paths.`);return v;};
+ async function finishCopy(s,action,{paths,overwrite}){
+  if(['merge','squash','rebase','push'].includes(action))throw error('This session works in a folder copy, not a git worktree.',409);
+  if(!['apply','apply-delete','refresh','delete','undo-apply','reveal'].includes(action))throw error('Choose apply, refresh or delete.');
+  if(action==='reveal'){if(!await exists(s.cwd))throw error('The folder copy no longer exists.',409);await (ctx.options?.openExternal||openWithOs)(s.cwd);return {action,opened:s.cwd};}
+  if(s.copying)throw error('Wait for the folder copy to finish.',409);
+  if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for OMP to finish first.');
+  const root=worktreeRoot(s);
+  if(action==='delete'){await deleteWorktree(s,root);return {action,deleted:true};}
+  const st=await copyStatus(s,{root,dataDir,light:true});
+  if(st.problem)throw error(st.problem,409);
+  let result;
+  if(action==='apply'||action==='apply-delete'){
+   result=await applyToFolder(s,{root,dataDir,paths:pathList(paths,'paths'),overwrite:pathList(overwrite,'overwrite')||[]});
+   if(result.applied)activity(s,`Applied ${result.applied} ${result.applied===1?'change':'changes'} to ${root}`,'update');
+   if(action==='apply-delete'&&!result.failed.length){await deleteWorktree(s,root);return {action,result,deleted:true};}
+  }
+  else if(action==='undo-apply'){result=await undoApply(s,{root,dataDir});activity(s,`Undid the last apply to ${root} (${result.restored} ${result.restored===1?'file':'files'})`,'update');}
+  else{result=await refreshFromFolder(s,{root,dataDir,skip:[dataDir]});activity(s,`Refreshed the copy from ${root}: ${result.pulled} ${result.pulled===1?'file':'files'} pulled`,'update');}
+  await persist(s);return {action,result,...await worktreeStatus(s)};
+ }
+ // Stops the session's OMP, removes its worktree folder and omp-web/ branch (a folder copy: the copy, its manifest and apply
+ // backups; nothing runs in the project folder), and takes the session off the panel; its OMP transcript stays in history.
+ // Callers have checked it is idle and isolated (finishWorktree, the Tools page's storage cleanup).
  async function deleteWorktree(s,root){
   await stopRunner(s);
-  if(!await removeWorktree(s,root))throw error('Windows still holds the worktree folder. Close programs using it and try again.',409);
+  if(isCopy(s)){if(!await removeFolderCopy(s,dataDir))throw error('Windows still holds the folder copy. Close programs using it and try again.',409);}
+  else if(!await removeWorktree(s,root))throw error('Windows still holds the worktree folder. Close programs using it and try again.',409);
   s.hidden=true;s.status='done';s.worktreeRemoved=now();dropDraft('session:'+s.id);
-  activity(s,`Deleted worktree and branch ${s.branch}`,'done');await persist(s);
+  activity(s,isCopy(s)?`Deleted the folder copy of ${s.copyOf||root}`:`Deleted worktree and branch ${s.branch}`,'done');await persist(s);
  }
  // Files edited (edit/write tool records) by two active sessions that share a folder rather than separate worktrees.
  // Set as _overlaps on both sessions before each /api/state reply. A transcript nothing has read yet contributes the
@@ -197,9 +305,15 @@ export function createWorkspaces(ctx){
   }
   const dir=await resolveDir(value);const entries=await fs.readdir(dir,{withFileTypes:true}).catch(e=>{throw error(`Cannot read directory: ${e.message}`);});
   const dirs=entries.filter(e=>e.isDirectory()&&!e.name.startsWith('.')&&!SKIP_DIRS.has(e.name)).map(e=>({name:e.name,path:path.join(dir,e.name)})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})).slice(0,1000);
-  const parent=path.dirname(dir);const out={path:dir,parent:parent===dir?null:parent,isGit:await exists(path.join(dir,'.git')),project:store.projects.find(p=>samePath(p.path,dir))?.id,dirs};
+  const parent=path.dirname(dir);const out={path:dir,parent:parent===dir?null:parent,isGit:await exists(path.join(dir,'.git')),isolation:await isolationFor(dir),project:store.projects.find(p=>samePath(p.path,dir))?.id,dirs};
   if(includeFiles)out.files=entries.filter(e=>e.isFile()&&!e.name.startsWith('.')).map(e=>({name:e.name,path:path.join(dir,e.name)})).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})).slice(0,1000);
   return out;
+ }
+ // How New session's "Work isolated" would isolate a folder: a git worktree when it is in a repository with a commit, else a
+ // copy (workspaces createSession). HEAD is read from the repository's files first, so a folder outside git runs no git.
+ async function isolationFor(dir){
+  if(await currentBranch(dir)==='workspace')return 'copy';
+  return gitRun(dir,['rev-parse','--verify','--quiet','HEAD^{commit}'],{timeout:10000}).then(()=>'worktree',()=>'copy');
  }
  async function searchFiles(value,query='',limit=200){
   const dir=await resolveDir(value),q=String(query||'').trim().toLowerCase(),terms=q.split(/\s+/).filter(Boolean),allowDot=q.startsWith('.');
@@ -224,5 +338,5 @@ export function createWorkspaces(ctx){
   });
   return {path:dir,files:files.slice(0,cap),truncated:truncated||files.length>cap};
  }
- return {sent,browse,searchFiles,discardDraft,worktreeStatus,finishWorktree,deleteWorktree,creatingWorktrees,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
+ return {sent,browse,searchFiles,discardDraft,worktreeStatus,finishWorktree,deleteWorktree,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
 }

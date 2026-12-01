@@ -1,4 +1,5 @@
-// Disk use of isolated sessions' worktrees (Tools › Disk space): each worktree's size with what git tracks split from
+// Disk use of isolated sessions' worktrees and folder copies (Tools › Disk space; a folder copy, folder-copy.mjs, is
+// listed like a worktree with mode 'copy', its changes not yet applied as pending): each worktree's size with what git tracks split from
 // ignored and untracked output (node_modules, target/), its git state, and folders under <dataDir>/worktrees that no
 // session uses any more. Also the size of every other place the companion and OMP keep data (transcripts, OMP's session
 // store and blobs, stats.db…), shown only: OMP's own storage is cleaned with Tools › gc. Cleanup runs only when asked:
@@ -12,6 +13,7 @@ import * as os from 'node:os';
 import { exists, now, error, samePath } from './util.mjs';
 import { git, gitRun, discardFolder, purgeDeleted } from './git.mjs';
 import { VIDEO_FILE } from './videos.mjs';
+import { isCopy } from './folder-copy.mjs';
 const CLEAN_TIMEOUT=10*60000;
 export function createStorage(ctx){
  const {store,dataDir}=ctx;
@@ -22,9 +24,10 @@ export function createStorage(ctx){
  const state={scannedAt:null,worktrees:[],orphans:[],locations:[],results:[],error:''};
  let job=null,run=null;
  const busy=s=>['running','queued'].includes(s.status)||!!s._task||!!s._bash;
- const listed=s=>s.isolated&&s.branch?.startsWith('omp-web/')&&!s.worktreeRemoved;
- // Archived, hidden or done, nothing uncommitted and every commit already in the project's branch: removing loses nothing.
- const safe=r=>!r.error&&!r.problem&&!r.busy&&(r.archived||r.hidden||r.status==='done')&&!r.dirty&&r.ahead===0&&!!r.base;
+ const listed=s=>s.isolated&&(isCopy(s)||s.branch?.startsWith('omp-web/'))&&!s.worktreeRemoved;
+ // Archived, hidden or done, nothing uncommitted and every commit already in the project's branch (a folder copy: every
+ // change already applied to the folder): removing loses nothing.
+ const safe=r=>!r.error&&!r.problem&&!r.busy&&(r.archived||r.hidden||r.status==='done')&&!r.dirty&&(r.mode==='copy'||(r.ahead===0&&!!r.base));
  // Bytes of every file under dir, symlinks and junctions not followed (a linked node_modules would count twice).
  // tracked: bytes of the files `git ls-files` lists (null outside git); linked: bytes of hardlinked files (a package
  // manager's store can share them), which deleting this folder alone does not free.
@@ -54,7 +57,7 @@ export function createStorage(ctx){
  }
  // Every place the companion and OMP keep data. A location with parts is the sum of those paths ("Other": whatever in the
  // folder no other row covers), so nothing is counted twice. worktrees/ repeats the rows below as one total.
- const NAMED=[['worktrees','Session worktrees'],['transcripts','Transcripts'],['sessions','Panel session files'],['tool-images','Tool images'],['omp-sdk','SDK copies'],['drafts','Draft images'],['queued-images','Queued images'],['attachments','PDF and video attachments'],['enhance','Enhance images'],['exports','HTML exports'],['workspace.json','Workspace file']];
+ const NAMED=[['worktrees','Session worktrees and folder copies'],['snapshots','Folder copy snapshots'],['apply-backups','Apply backups'],['transcripts','Transcripts'],['sessions','Panel session files'],['tool-images','Tool images'],['omp-sdk','SDK copies'],['drafts','Draft images'],['queued-images','Queued images'],['attachments','PDF and video attachments'],['enhance','Enhance images'],['exports','HTML exports'],['workspace.json','Workspace file']];
  async function locationList(){
   const agent=ctx.agentDir(),sessions=ctx.ompSessionsDir,blobs=path.join(agent,'blobs'),stats=path.join(os.homedir(),'.omp','stats.db');
   const rest=async(dir,skip)=>(await fs.readdir(dir).catch(()=>[])).map(n=>path.join(dir,n)).filter(p=>!skip.some(s=>samePath(s,p)));
@@ -74,8 +77,8 @@ export function createStorage(ctx){
  }
  async function sessionRow(s){
   const p=store.projects.find(x=>x.id===s.projectId);
-  const row={id:s.id,title:s.title,project:p?.name||'',cwd:s.cwd,branch:s.branch,status:s.status,archived:store.archived.includes('s:'+s.id),hidden:!!s.hidden,busy:busy(s)};
-  try{const st=await worktreeStatus(s);Object.assign(row,{exists:st.exists,base:st.base,ahead:st.ahead,behind:st.behind,dirty:st.dirty},st.problem?{problem:st.problem}:{});}
+  const row={id:s.id,title:s.title,project:p?.name||'',cwd:s.cwd,branch:s.branch,status:s.status,archived:store.archived.includes('s:'+s.id),hidden:!!s.hidden,busy:busy(s)||!!s.copying,...(isCopy(s)?{mode:'copy',copyOf:s.copyOf||p?.path||''}:{})};
+  try{const st=await worktreeStatus(s,{light:true});Object.assign(row,{exists:st.exists,base:st.base,ahead:st.ahead,behind:st.behind,dirty:st.dirty},st.problem?{problem:st.problem}:{},st.mode==='copy'?{conflicts:st.counts?.conflict||0}:{});}
   catch(e){Object.assign(row,{error:e.message,exists:await exists(s.cwd)});}
   Object.assign(row,row.exists?await measure(s.cwd):{bytes:0,tracked:0,linked:0});
   row.safe=safe(row);return row;
@@ -84,7 +87,8 @@ export function createStorage(ctx){
  // it has checked out. root is null when that repository is gone (or bare); registered is false once git pruned its record.
  async function folderRepo(dir){
   const m=/^gitdir:\s*(.+?)\s*$/m.exec(await fs.readFile(path.join(dir,'.git'),'utf8').catch(()=>''));
-  if(!m)return {root:null,branch:'',registered:false};
+  // A folder copy has a .git folder of its own (its private repository), not a worktree's .git file.
+  if(!m){const own=await fs.stat(path.join(dir,'.git')).then(st=>st.isDirectory(),()=>false);return {root:null,branch:own?/^ref: refs\/heads\/(.+)$/m.exec(await fs.readFile(path.join(dir,'.git','HEAD'),'utf8').catch(()=>''))?.[1]||'':'',registered:own,copy:own};}
   const gitdir=path.resolve(dir,m[1]);
   const common=path.resolve(gitdir,(await fs.readFile(path.join(gitdir,'commondir'),'utf8').catch(()=>'../..')).trim());
   const root=path.basename(common)==='.git'&&await exists(common)?path.dirname(common):null;
@@ -94,7 +98,7 @@ export function createStorage(ctx){
  // A worktree folder no listed session works in: one under <dataDir>/worktrees no session points to (kind 'unknown'), or
  // one whose session had its worktree removed while Windows held the folder (kind 'removed'). null when it is gone, in
  // use, being created, or not one of those.
- const removedOwner=dir=>store.sessions.find(s=>s.worktreeRemoved&&s.isolated&&s.branch?.startsWith('omp-web/')&&samePath(s.cwd,dir));
+ const removedOwner=dir=>store.sessions.find(s=>s.worktreeRemoved&&s.isolated&&(isCopy(s)||s.branch?.startsWith('omp-web/'))&&samePath(s.cwd,dir));
  async function orphanInfo(dir){
   dir=path.resolve(dir);
   if(!samePath(path.dirname(dir),worktreesDir)&&!removedOwner(dir))return null;
@@ -105,7 +109,7 @@ export function createStorage(ctx){
   const s=owners[0],repo=await folderRepo(dir);
   const root=(s&&store.projects.find(p=>p.id===s.projectId)?.path)||repo.root;
   const dirty=repo.registered?await gitRun(dir,['status','--porcelain'],{timeout:15000}).then(o=>o.split('\n').filter(Boolean).length,()=>null):null;
-  return {dir,name:path.basename(dir),kind:s?'removed':'unknown',...(s?{sessionId:s.id,title:s.title}:{}),root:root&&await exists(root)?root:null,branch:repo.branch,dirty};
+  return {dir,name:path.basename(dir),kind:s?'removed':'unknown',...(s?{sessionId:s.id,title:s.title}:{}),...(repo.copy||isCopy(s)?{copy:true}:{}),root:root&&await exists(root)?root:null,branch:repo.branch,dirty};
  }
  const orphanDirs=async()=>{
   const under=(await fs.readdir(worktreesDir,{withFileTypes:true}).catch(()=>[])).filter(e=>e.isDirectory()&&e.name!=='.deleting').map(e=>path.join(worktreesDir,e.name));
@@ -129,7 +133,7 @@ export function createStorage(ctx){
    state.scannedAt=now();
   });
  }
- const lostWork=st=>st.rootDirty===null?['commits and changes git cannot read']:[st.dirty===null&&st.exists?'uncommitted changes git cannot read':st.dirty?`${st.dirty} uncommitted ${st.dirty===1?'change':'changes'}`:'',st.ahead?`${st.ahead} ${st.ahead===1?'commit':'commits'} not in ${st.base}`:'',st.base?'':`commits ${st.root} cannot be compared with (it is not on a branch)`].filter(Boolean);
+ const lostWork=st=>st.mode==='copy'?(st.problem?['changes that cannot be read']:st.dirty?[`${st.dirty} ${st.dirty===1?'change':'changes'} not applied to ${st.root}`]:[]):st.rootDirty===null?['commits and changes git cannot read']:[st.dirty===null&&st.exists?'uncommitted changes git cannot read':st.dirty?`${st.dirty} uncommitted ${st.dirty===1?'change':'changes'}`:'',st.ahead?`${st.ahead} ${st.ahead===1?'commit':'commits'} not in ${st.base}`:'',st.base?'':`commits ${st.root} cannot be compared with (it is not on a branch)`].filter(Boolean);
  async function removeSession(id,confirm){
   const s=store.sessions.find(x=>x.id===id);
   if(!s)throw error('Session not found.',404);
@@ -137,7 +141,7 @@ export function createStorage(ctx){
   if(busy(s))throw error('Wait for OMP to finish first.',409);
   const st=await worktreeStatus(s);
   const lost=lostWork(st);
-  if(lost.length&&!confirm)throw error(`${s.branch} has ${lost.join(' and ')}, which removing it would lose. Confirm to remove it anyway.`,409);
+  if(lost.length&&!confirm)throw error(`${isCopy(s)?'The folder copy':s.branch} has ${lost.join(' and ')}, which removing it would lose. Confirm to remove it anyway.`,409);
   await deleteWorktree(s,st.root);
  }
  async function removeOrphan(dir,confirm){
@@ -145,7 +149,7 @@ export function createStorage(ctx){
   if(!o){if(!await exists(dir))return;throw error('A session uses this folder now.',409);}
   if(o.dirty&&!confirm)throw error(`${o.name} has ${o.dirty} uncommitted ${o.dirty===1?'change':'changes'}, which removing it would lose. Confirm to remove it anyway.`,409);
   // Branches stay: with no session to say which work they hold, deleting one could lose commits.
-  if(!await discardFolder(o.dir))throw error('Windows still holds the worktree folder. Close programs using it and try again.',409);
+  if(!await discardFolder(o.dir))throw error(`Windows still holds the ${o.copy?'folder copy':'worktree folder'}. Close programs using it and try again.`,409);
   if(o.root)await git(o.root,['worktree','prune']).catch(()=>{});
  }
  const list=(v,what)=>{if(v===undefined)return [];if(!Array.isArray(v)||v.length>1000||v.some(x=>typeof x!=='string'||!x||x.length>4096))throw error(`${what} must be a list of strings.`);return [...new Set(v)];};
@@ -177,9 +181,9 @@ export function createStorage(ctx){
     if(ctx.closing)return;
     try{
      const s=store.sessions.find(x=>x.id===id);
-     if(!s||!listed(s))throw error('Only sessions in their own worktree can be cleaned this way.',409);
-     if(busy(s))throw error('Wait for OMP to finish first.',409);
-     if(!await exists(s.cwd))throw error('The worktree folder no longer exists.',409);
+     if(!s||!listed(s))throw error('Only sessions in their own worktree or folder copy can be cleaned this way.',409);
+     if(busy(s)||s.copying)throw error('Wait for OMP to finish first.',409);
+     if(!await exists(s.cwd))throw error(isCopy(s)?'The folder copy no longer exists.':'The worktree folder no longer exists.',409);
      const before=state.worktrees.find(r=>r.id===id)?.bytes;
      await gitRun(s.cwd,['clean','-fdX'],{timeout:CLEAN_TIMEOUT});
      const row=await sessionRow(s),i=state.worktrees.findIndex(r=>r.id===id);

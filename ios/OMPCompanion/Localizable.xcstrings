@@ -11979,6 +11979,611 @@
           }
         }
       }
+    },
+    "Isolate in a Folder Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyasında yalıt"
+          }
+        }
+      }
+    },
+    "Works in the folder itself": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Doğrudan klasörde çalışır"
+          }
+        }
+      }
+    },
+    "Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasörün bir kopyasında çalışır (node_modules ve derleme çıktısı olmadan); değişiklikleri sonra klasöre uygularsınız"
+          }
+        }
+      }
+    },
+    "Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards. Claude Code’s own worktrees are turned off": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasörün bir kopyasında çalışır (node_modules ve derleme çıktısı olmadan); değişiklikleri sonra klasöre uygularsınız. Claude Code’un kendi worktree’leri kapalıdır"
+          }
+        }
+      }
+    },
+    "The copy will take about %@ (%lld files or more).": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopya yaklaşık %@ yer kaplayacak (%lld dosya veya daha fazla)."
+          }
+        }
+      }
+    },
+    "The copy will take about %@ (%lld files).": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopya yaklaşık %@ yer kaplayacak (%lld dosya)."
+          }
+        }
+      }
+    },
+    "Copy This Folder?": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu klasör kopyalansın mı?"
+          }
+        }
+      }
+    },
+    "Copy and Start": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyala ve başlat"
+          }
+        }
+      }
+    },
+    "node_modules and build output are left out. Cancel to go back, for example to turn isolation off.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "node_modules ve derleme çıktısı dışarıda bırakılır. Geri dönmek için (örneğin yalıtımı kapatmak için) Vazgeç’e dokunun."
+          }
+        }
+      }
+    },
+    "copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kopya"
+          }
+        }
+      }
+    },
+    "copying…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "kopyalanıyor…"
+          }
+        }
+      }
+    },
+    "Copying the folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyalanıyor"
+          }
+        }
+      }
+    },
+    "Folder copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyası"
+          }
+        }
+      }
+    },
+    "Apply to folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasöre uygula"
+          }
+        }
+      }
+    },
+    "Reviews the changes in this folder copy and applies them to %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu klasör kopyasındaki değişiklikleri gözden geçirip %@ klasörüne uygular"
+          }
+        }
+      }
+    },
+    "Copying the folder · Cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyalanıyor · Vazgeç"
+          }
+        }
+      }
+    },
+    "Copying the folder. Cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyalanıyor. Vazgeç"
+          }
+        }
+      }
+    },
+    "Stops the copy and removes this session; the project folder is not touched": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyalamayı durdurur ve bu oturumu kaldırır; proje klasörüne dokunulmaz"
+          }
+        }
+      }
+    },
+    "Folder Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör Kopyası"
+          }
+        }
+      }
+    },
+    "Copy Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopya klasörü"
+          }
+        }
+      }
+    },
+    "Applies to": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygulanacağı yer"
+          }
+        }
+      }
+    },
+    "%lld file(s) changed in the folder since the copy; Refresh brings them in.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyadan bu yana klasörde %lld dosya değişti; Yenile bunları kopyaya getirir."
+          }
+        }
+      }
+    },
+    "Keep the folder’s": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasördekini koru"
+          }
+        }
+      }
+    },
+    "Write the copy’s": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyadakini yaz"
+          }
+        }
+      }
+    },
+    "Conflict": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Çakışma"
+          }
+        }
+      }
+    },
+    "Conflict in %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ dosyasında çakışma"
+          }
+        }
+      }
+    },
+    "…and %lld more file(s), applied with the rest.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "…ve %lld dosya daha; diğerleriyle birlikte uygulanır."
+          }
+        }
+      }
+    },
+    "Files to Apply (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygulanacak Dosyalar (%lld)"
+          }
+        }
+      }
+    },
+    "Ticked files are written to the folder; a deleted one is removed from it. The folder’s files are backed up first, so the apply can be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İşaretli dosyalar klasöre yazılır; silinmiş olanlar klasörden kaldırılır. Klasördeki dosyalar önce yedeklenir, bu yüzden uygulama geri alınabilir."
+          }
+        }
+      }
+    },
+    "Finish Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyayı Bitir"
+          }
+        }
+      }
+    },
+    "Apply %lld file(s) to folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dosyayı klasöre uygula"
+          }
+        }
+      }
+    },
+    "Apply and Delete Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygula ve kopyayı sil"
+          }
+        }
+      }
+    },
+    "Delete Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyayı sil"
+          }
+        }
+      }
+    },
+    "Refresh from Folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasörden yenile"
+          }
+        }
+      }
+    },
+    "Undo Last Apply": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son uygulamayı geri al"
+          }
+        }
+      }
+    },
+    "unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bilinmiyor"
+          }
+        }
+      }
+    },
+    "none: the copy matches the folder": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "yok: kopya klasörle aynı"
+          }
+        }
+      }
+    },
+    "Deleted the folder copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyası silindi"
+          }
+        }
+      }
+    },
+    "Applied %lld file(s) to the folder. Undo Last Apply puts them back.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dosya klasöre uygulandı. Son uygulamayı geri al ile eski hâline döner."
+          }
+        }
+      }
+    },
+    "%lld could not be written.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld dosya yazılamadı."
+          }
+        }
+      }
+    },
+    "Undid the last apply: %lld file(s) put back": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Son uygulama geri alındı: %lld dosya eski hâline döndü"
+          }
+        }
+      }
+    },
+    "Refreshed from the folder: %lld pulled": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasörden yenilendi: %lld dosya alındı"
+          }
+        }
+      }
+    },
+    "Delete Folder Copy?": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyası silinsin mi?"
+          }
+        }
+      }
+    },
+    "Delete Folder Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyasını sil"
+          }
+        }
+      }
+    },
+    "%lld change(s) in the copy are not applied to %@ and will be lost. The project folder is not touched; the session transcript stays in history.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyadaki %lld değişiklik %@ klasörüne uygulanmadı ve kaybolacak. Proje klasörüne dokunulmaz; oturum dökümü geçmişte kalır."
+          }
+        }
+      }
+    },
+    "Removes the folder copy from disk. The project folder is not touched; the session transcript stays in history.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klasör kopyasını diskten kaldırır. Proje klasörüne dokunulmaz; oturum dökümü geçmişte kalır."
+          }
+        }
+      }
+    },
+    "Apply and Delete the Copy?": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygulanıp kopya silinsin mi?"
+          }
+        }
+      }
+    },
+    "Apply and Delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygula ve sil"
+          }
+        }
+      }
+    },
+    "The ticked files are written to the folder, then the copy is deleted. Changes not applied are lost.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İşaretli dosyalar klasöre yazılır, ardından kopya silinir. Uygulanmayan değişiklikler kaybolur."
+          }
+        }
+      }
+    },
+    "Session Worktrees & Folder Copies (%lld)": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturum Worktree’leri ve Klasör Kopyaları (%lld)"
+          }
+        }
+      }
+    },
+    "folder copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "klasör kopyası"
+          }
+        }
+      }
+    },
+    "Folder copy of %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ klasörünün kopyası"
+          }
+        }
+      }
+    },
+    "Not applied: %lld%@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uygulanmadı: %lld%@"
+          }
+        }
+      }
+    },
+    "Remove Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kopyayı kaldır"
+          }
+        }
+      }
+    },
+    "This folder copy has %lld change(s) not applied to %@. Removing it will discard them; the project folder is not touched.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu klasör kopyasında %@ klasörüne uygulanmamış %lld değişiklik var. Kaldırmak bunları siler; proje klasörüne dokunulmaz."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

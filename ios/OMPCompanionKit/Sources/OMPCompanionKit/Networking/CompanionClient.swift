@@ -297,6 +297,11 @@ public struct CompanionClient: Sendable {
         return try await get("/api/browse", query: items)
     }
 
+    /// What a folder copy of `path` would take (GET /api/copy-estimate); big when it passes 1 GB.
+    public func copyEstimate(path: String) async throws -> CopyEstimate {
+        try await get("/api/copy-estimate", query: [URLQueryItem(name: "path", value: path)])
+    }
+
     /// Creates the folder `name` inside `parent` on the companion computer (POST /api/mkdir) and returns its full path.
     public func makeDirectory(parent: String, name: String) async throws -> MakeDirectoryResponse {
         try await post("/api/mkdir", jsonObject: ["parent": parent, "name": name])
@@ -839,6 +844,20 @@ public struct CompanionClient: Sendable {
 
     public func finishWorktree(sessionId: String, action: String, commit: Bool = false) async throws -> WorktreeFinishResponse {
         try await sessionCommand(sessionId: sessionId, payload: ["type": "worktree_finish", "action": action, "commit": commit], timeout: 150)
+    }
+
+    /// Finish copy for a folder-copy session: action is apply, apply-delete, refresh, undo-apply, reveal or delete. paths
+    /// limits an apply to those files (nil: every change); overwrite names the conflicts that take the copy's version.
+    public func finishCopy(sessionId: String, action: String, paths: [String]? = nil, overwrite: [String] = []) async throws -> WorktreeFinishResponse {
+        var payload: [String: Any] = ["type": "worktree_finish", "action": action]
+        if let paths { payload["paths"] = paths }
+        if !overwrite.isEmpty { payload["overwrite"] = overwrite }
+        return try await sessionCommand(sessionId: sessionId, payload: payload, timeout: 300)
+    }
+
+    /// Stops a folder copy still being made and removes its session; the project folder is not touched.
+    public func cancelCopy(sessionId: String) async throws {
+        let _: [String: JSONValue] = try await sessionCommand(sessionId: sessionId, payload: ["type": "copy_cancel"], timeout: 60)
     }
 
     // MARK: - History, Subagent Transcripts, Logs & Tool Images

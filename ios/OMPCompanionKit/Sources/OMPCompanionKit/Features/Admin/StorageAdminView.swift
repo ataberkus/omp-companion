@@ -62,7 +62,7 @@ public struct StorageAdminView: View {
             }
 
             if let worktrees = storage?.worktrees, !worktrees.isEmpty {
-                Section("Session Worktrees (\(worktrees.count))") {
+                Section("Session Worktrees & Folder Copies (\(worktrees.count))") {
                     ForEach(worktrees) { wt in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -76,10 +76,21 @@ public struct StorageAdminView: View {
                                         .foregroundStyle(palette.accent)
                                 }
                             }
-                            if let branch = wt.branch {
-                                Text(branch)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.muted)
+                            HStack(spacing: 6) {
+                                if wt.mode == "copy" {
+                                    Text("folder copy")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(palette.amberSoft, in: Capsule())
+                                        .foregroundStyle(palette.amber)
+                                        .accessibilityLabel(Text("Folder copy of \(wt.copyOf ?? "the project folder")"))
+                                }
+                                if let branch = wt.branch {
+                                    Text(branch)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(palette.muted)
+                                }
                             }
                             HStack(spacing: 8) {
                                 if wt.safe == true {
@@ -87,7 +98,9 @@ public struct StorageAdminView: View {
                                         .font(.caption2.weight(.semibold))
                                         .foregroundStyle(palette.green)
                                 } else {
-                                    Text("Dirty: \(wt.dirty ?? 0) · Ahead: \(wt.ahead ?? 0)")
+                                    Text(wt.mode == "copy"
+                                         ? "Not applied: \(wt.dirty ?? 0)\((wt.conflicts ?? 0) > 0 ? " · Conflicts: \(wt.conflicts ?? 0)" : "")"
+                                         : "Dirty: \(wt.dirty ?? 0) · Ahead: \(wt.ahead ?? 0)")
                                         .font(.caption2)
                                         .foregroundStyle(palette.amber)
                                 }
@@ -108,16 +121,18 @@ public struct StorageAdminView: View {
                                 }
                                 .font(.caption.weight(.semibold))
                                 .buttonStyle(.bordered)
-                                .disabled(!store.canPerformMutatingActions || wt.busy == true || storage?.job != nil)
+                                .disabled(!store.canPerformMutatingActions || wt.busy == true || storage?.job != nil || wt.mode == "copy")
 
-                                Button("Remove Worktree", role: .destructive) {
+                                Button(wt.mode == "copy" ? "Remove Copy" : "Remove Worktree", role: .destructive) {
                                     if wt.safe == true {
                                         Task { await remove(sessions: [wt.id], confirm: false) }
                                     } else {
                                         pendingUnsafeRemoval = (
                                             wt.id,
                                             nil,
-                                            "\(wt.branch ?? "Worktree") has \(wt.dirty ?? 0) uncommitted change(s) and \(wt.ahead ?? 0) commit(s) not merged into \(wt.base ?? "base"). Removing it will discard that work."
+                                            wt.mode == "copy"
+                                                ? "This folder copy has \(wt.dirty ?? 0) change(s) not applied to \(wt.copyOf ?? "the project folder"). Removing it will discard them; the project folder is not touched."
+                                                : "\(wt.branch ?? "Worktree") has \(wt.dirty ?? 0) uncommitted change(s) and \(wt.ahead ?? 0) commit(s) not merged into \(wt.base ?? "base"). Removing it will discard that work."
                                         )
                                     }
                                 }

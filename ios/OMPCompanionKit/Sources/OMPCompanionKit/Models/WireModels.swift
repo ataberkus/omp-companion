@@ -465,6 +465,15 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var status: SessionStatus
     public var branch: String?
     public var isolated: Bool?
+    /// How an isolated session is kept apart from its folder: "worktree" (a git worktree on an omp-web/ branch) or "copy"
+    /// (a copy of a folder without git, under the companion's data folder). Nil on older companions: a worktree.
+    public var isolation: String?
+    /// A folder copy still being made: the session cannot run yet; copy_cancel stops it.
+    public var copying: Bool?
+    /// A folder copy: the project folder it was copied from (and its changes apply to).
+    public var copyOf: String?
+    /// A folder copy that could not be made: why.
+    public var copyFailed: String?
     public var baseSha: String?
     public var worktreeRemoved: Bool?
     public var native: Bool?
@@ -553,6 +562,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         status: SessionStatus = .paused,
         branch: String? = nil,
         isolated: Bool? = nil,
+        isolation: String? = nil,
+        copying: Bool? = nil,
+        copyOf: String? = nil,
+        copyFailed: String? = nil,
         baseSha: String? = nil,
         worktreeRemoved: Bool? = nil,
         native: Bool? = nil,
@@ -633,6 +646,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self.status = status
         self.branch = branch
         self.isolated = isolated
+        self.isolation = isolation
+        self.copying = copying
+        self.copyOf = copyOf
+        self.copyFailed = copyFailed
         self.baseSha = baseSha
         self.worktreeRemoved = worktreeRemoved
         self.native = native
@@ -718,6 +735,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         status = c.lenient(SessionStatus.self, forKey: .status) ?? .paused
         branch = c.lenient(String.self, forKey: .branch)
         isolated = c.lenientFlag(forKey: .isolated)
+        isolation = c.lenient(String.self, forKey: .isolation)
+        copying = c.lenientFlag(forKey: .copying)
+        copyOf = c.lenient(String.self, forKey: .copyOf)
+        copyFailed = c.lenient(String.self, forKey: .copyFailed)
         baseSha = c.lenient(String.self, forKey: .baseSha)
         worktreeRemoved = c.lenientFlag(forKey: .worktreeRemoved)
         native = c.lenientFlag(forKey: .native)
@@ -1647,6 +1668,8 @@ public struct BrowseListing: Codable, Hashable, Sendable {
     public var path: String
     public var parent: String?
     public var isGit: Bool?
+    /// How an isolated session would be kept apart here: "worktree" in a repository with a commit, else "copy".
+    public var isolation: String?
     public var project: String?
     public var roots: [BrowseRoot]?
     public var recent: [BrowseRecent]?
@@ -2470,11 +2493,64 @@ public struct WorktreeStatusResponse: Codable, Hashable, Sendable {
     public var remote: String?
     public var upstream: String?
     public var problem: String?
+    /// "copy" for a folder copy; then the fields below describe it and the git ones above stay empty.
+    public var mode: String?
+    public var changed: [CopyChange]?
+    public var counts: CopyCounts?
+    /// Files the project folder changed since the copy (nil when not counted).
+    public var rootChanged: Int?
+    /// Applies that can still be undone.
+    public var undo: Int?
+}
+
+/// A file a folder copy changed: op is create, modify or delete; conflict when the project folder changed it too.
+public struct CopyChange: Codable, Hashable, Identifiable, Sendable {
+    public var id: String { path }
+    public var path: String
+    public var op: String
+    public var conflict: Bool?
+}
+
+public struct CopyCounts: Codable, Hashable, Sendable {
+    public var create: Int?
+    public var modify: Int?
+    public var delete: Int?
+    public var conflict: Int?
+}
+
+/// What a folder copy's apply, undo-apply or refresh did.
+public struct CopyFinishResult: Codable, Hashable, Sendable {
+    public var applied: Int?
+    public var skipped: [String]?
+    public var failed: [CopyFailure]?
+    public var backup: String?
+    public var restored: Int?
+    public var pulled: Int?
+    public var conflicts: [String]?
+}
+
+public struct CopyFailure: Codable, Hashable, Sendable {
+    public var path: String
+    public var reason: String?
+}
+
+/// GET /api/copy-estimate: what a folder copy of a folder would take.
+public struct CopyEstimate: Codable, Hashable, Sendable {
+    public var files: Int?
+    public var bytes: Int64?
+    public var partial: Bool?
+    public var big: Bool?
 }
 
 public struct WorktreeFinishResponse: Codable, Hashable, Sendable {
     public var action: String?
     public var deleted: Bool?
+    public var result: CopyFinishResult?
+    public var mode: String?
+    public var changed: [CopyChange]?
+    public var counts: CopyCounts?
+    public var rootChanged: Int?
+    public var undo: Int?
     public var root: String?
     public var cwd: String?
     public var exists: Bool?
@@ -2836,6 +2912,10 @@ public struct StorageWorktree: Codable, Identifiable, Hashable, Sendable {
     public var tracked: Int64?
     public var linked: Int64?
     public var safe: Bool?
+    /// "copy" for a folder copy (dirty then counts its changes not applied to the folder).
+    public var mode: String?
+    public var copyOf: String?
+    public var conflicts: Int?
 }
 
 public struct StorageOrphan: Codable, Identifiable, Hashable, Sendable {

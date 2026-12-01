@@ -6,7 +6,7 @@ import { error, text, samePath, resolveDir } from '../util.mjs';
 import { openTerminal, EDITORS, EDITOR_CHOICES, editorUrl, openWithOs, detectEditor } from '../system.mjs';
 import { projectColor } from '../workspaces.mjs';
 export function workspaceRoutes(ctx){
- const {options,store,browse,searchFiles,uiKeys,persist,scheduleSave,ensureProject,refreshBranch}=ctx;
+ const {options,store,browse,searchFiles,uiKeys,persist,scheduleSave,ensureProject,refreshBranch,copyEstimate}=ctx;
  return {
    'GET /api/browse':async({url,json})=>{json(await browse(url.searchParams.get('path')||'',{includeFiles:url.searchParams.get('files')==='1'}));return;},
    // New folder from the folder browsers (web New session, iOS): one plain name, created inside an existing directory.
@@ -28,6 +28,8 @@ export function workspaceRoutes(ctx){
     }
     json({path:dir},201);return;
    },
+   // New session's warning before a large folder copy (folder-copy.mjs estimateCopy): files and bytes a copy would take.
+   'GET /api/copy-estimate':async({url,json})=>{json(await copyEstimate(url.searchParams.get('path')||''));return;},
    'GET /api/files':async({url,json})=>{json(await searchFiles(url.searchParams.get('path')||'',url.searchParams.get('q')||'',Number(url.searchParams.get('limit'))||200));return;},
    'POST /api/projects':async({body,json})=>{
     const dir=await resolveDir(body.path);if(store.projects.some(p=>samePath(p.path,dir)))throw error('This directory is already registered.');

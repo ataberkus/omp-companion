@@ -401,7 +401,7 @@
     el.textContent = msg;
     if (action) { const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = action.label; b.onclick = () => { el.remove(); action.run(); }; el.appendChild(b); }
     $('#toasts').appendChild(el);
-    setTimeout(() => el.remove(), kind === 'err' ? 6000 : 3500);
+    setTimeout(() => el.remove(), kind === 'err' ? 6000 : action ? 8000 : 3500);
   }
   // start.bat or the desktop app starts the companion again on the same port and token; wait until a new process (new instance id) answers.
   // Then reload: this page still runs the app.js it loaded, so dashboard changes (and new companion APIs) take effect
@@ -517,7 +517,7 @@
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
       const at = settleAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
-      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
@@ -668,7 +668,7 @@
       showFolder ? `<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>` : '',
       it.live ? liveBadge(it.live) : it.takenOver ? '<span class="cli-taken" title="Taken over from the terminal into the panel">Taken over</span>' : '',
       status ? `<span class="st">${esc(status)}</span>` : '',
-      it.isolated ? `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
+      it.isolated ? it.isolation === 'copy' ? `<span class="wt copy" title="${esc('Folder copy at ' + it.wtPath + (it.branch ? ', changes tracked on ' + it.branch : ''))}" aria-label="Folder copy">⧉ copy</span>` : `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
       it.fork ? `<span class="fork" title="${esc(it.fork)}">fork</span>` : '',
       it.overlap?.length ? `<span class="overlap" title="${esc('Edits the same files as ' + it.overlap.join(', '))}">⚠ overlap</span>` : '',
       it.engine === 'claude' ? '<span class="eng" title="Claude Code session">Claude Code</span>' : '',
@@ -679,7 +679,7 @@
       <button class="item ${it.status === 'history' ? 'history' : ''} ${it.key === sel ? 'sel' : ''}${it.unseen ? ' unseen' : ''}" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd + (it.live?.name ? '\nIn terminal: ' + it.live.name : ''))}"${it.key === sel ? ' aria-current="page"' : ''}>
         <span class="dot ${it.needsReview ? 'review' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.updatedAt))}</span>
         <span></span><span class="m">${meta}</span>${workTime(it)}
-      </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${it.key.startsWith('s:') && it.isolated && it.branch?.startsWith('omp-web/') ? `<button type="button" class="del" data-wtdelete="${esc(it.key.slice(2))}" title="Delete worktree and branch (frees its disk space)" aria-label="Delete worktree and branch: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}`}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
+      </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${!it.key.startsWith('s:') ? '' : it.copying ? `<button type="button" class="del" data-copycancel="${esc(it.key.slice(2))}" title="Cancel copying the folder (removes the session)" aria-label="Cancel copying the folder: ${esc(it.title)}">✕</button>` : it.isolated && (it.isolation === 'copy' || it.branch?.startsWith('omp-web/')) ? `<button type="button" class="del" data-wtdelete="${esc(it.key.slice(2))}" title="${it.isolation === 'copy' ? 'Delete folder copy (frees its disk space)' : 'Delete worktree and branch (frees its disk space)'}" aria-label="${it.isolation === 'copy' ? 'Delete folder copy' : 'Delete worktree and branch'}: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}`}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
   }
   // The sessions the sidebar shows: search (`in:<text>` words limit it to workspaces whose name or folder contains <text>),
   // focus, the status / engine filters, and shelved (archived, hidden workspace) rows.
@@ -1343,11 +1343,39 @@
     const field = $('#homePrompt') || $('#input');
     if (field) { autosize(field); saveDraft(view); field.focus(); }
   }
-  // New session's "Isolated git worktree" hint. The companion's worktree is the only one a session gets: a Claude Code
-  // session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS), so unchecked means the folder as it is.
-  function isolateHint(cc, on) {
-    if (!on) return 'Works in the folder on its current branch';
+  // New session's isolation hint. The companion's worktree or folder copy is the only one a session gets: a Claude Code
+  // session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS), so unchecked means the folder as it is. mode is
+  // how the folder would be isolated (browse's isolation): 'worktree' in a repository with a commit, else 'copy'.
+  const isoMode = l => l?.isolation || (l?.isGit ? 'worktree' : 'copy');
+  const isCopyS = s => !!s?.isolated && s.isolation === 'copy';
+  function isolateHint(cc, on, mode) {
+    if (!on) return mode === 'copy' ? 'Works in the folder itself' : 'Works in the folder on its current branch';
+    if (mode === 'copy') return 'Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards' + (cc ? '. Claude Code’s own worktrees are turned off' : '');
     return cc ? 'Claude Code also runs only in this worktree; its own worktrees are turned off' : 'Works in its own omp-web/… branch and worktree folder';
+  }
+  // The visible hint under New session's composer while isolation is on, with a warning when the copy would pass 1 GB.
+  function isoHintHtml(l, cc) {
+    const mode = isoMode(l), est = S.home.estimate?.path === l.path && !S.home.estimate.loading ? S.home.estimate : null;
+    const warn = mode === 'copy' && est?.big ? ` <span class="iso-warn">The copy will take about ${fmtSize(est.bytes)} (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}).</span>` : '';
+    return esc(isolateHint(cc, true, mode)) + '.' + warn;
+  }
+  // What a copy of the picked folder would take (GET /copy-estimate), asked once per folder while isolation is on.
+  function loadEstimate(l) {
+    if (!l || !S.home.isolate || isoMode(l) !== 'copy' || S.home.estimate?.path === l.path) return;
+    S.home.estimate = { path: l.path, loading: true };
+    api('/copy-estimate?path=' + encodeURIComponent(l.path), undefined, { timeout: 20000 }).then(est => {
+      if (S.home.estimate?.path !== l.path) return;
+      S.home.estimate = { ...est, path: l.path };
+      const h = $('#isoHint'); if (h && S.home.listing?.path === l.path) h.innerHTML = isoHintHtml(l, homeEngine() === 'claude');
+    }, () => { if (S.home.estimate?.path === l.path) S.home.estimate = null; });
+  }
+  // Before a copy past 1 GB starts: says how big it would be; Cancel goes back to New session.
+  async function confirmBigCopy(l) {
+    if (!S.home.isolate || isoMode(l) !== 'copy') return true;
+    let est = S.home.estimate?.path === l.path && !S.home.estimate.loading ? S.home.estimate : null;
+    if (!est) est = await api('/copy-estimate?path=' + encodeURIComponent(l.path), undefined, { timeout: 20000 }).catch(() => null);
+    if (!est?.big) return true;
+    return confirm(`Copy ${base(l.path)} for this session?\n\nThe copy will take about ${fmtSize(est.bytes)} on disk (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}), without node_modules and build output. Cancel to go back, for example to turn isolation off.`);
   }
   // insertText keeps the swap on the browser's undo stack (Ctrl+Z); plain assignment is the fallback.
   function replaceDraft(input, text) {
@@ -1363,15 +1391,16 @@
   // not remove the session the enhance is about to use. The draft moves only when the enhance starts there, so a start
   // given up (failed, or New session left for another view meanwhile) leaves it on New session.
   const homeStartBody = l => homeEngine() === 'claude'
-    ? { path: l.path, engine: 'claude', isolate: S.home.isolate && l.isGit, model: S.home.claudeModel || S.claude?.prefs?.model || 'sonnet', ...(S.home.claudeEffort ? { thinking: S.home.claudeEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
-    : { path: l.path, isolate: S.home.isolate && l.isGit, model: S.home.model, thinking: S.home.thinking, fast: !!S.home.fast && fastOk(S.home.model), autoApprove: !!S.home.autoApprove, ...(S.home.advisor === undefined ? {} : { advisor: S.home.advisor }), ...(S.home.launch ? { launch: S.home.launch } : {}) };
+    ? { path: l.path, engine: 'claude', isolate: !!S.home.isolate, model: S.home.claudeModel || S.claude?.prefs?.model || 'sonnet', ...(S.home.claudeEffort ? { thinking: S.home.claudeEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
+    : { path: l.path, isolate: !!S.home.isolate, model: S.home.model, thinking: S.home.thinking, fast: !!S.home.fast && fastOk(S.home.model), autoApprove: !!S.home.autoApprove, ...(S.home.advisor === undefined ? {} : { advisor: S.home.advisor }), ...(S.home.launch ? { launch: S.home.launch } : {}) };
   async function enhanceFromHome() {
     const l = S.home.listing, home = S.view;
     if (!l || S.sending.has(home) || enhanceBlocked(S.home.prompt, attached().filter(a => a.image).length)) return;
+    if (!await confirmBigCopy(l)) return;
     S.sending.set(home, {}); S.homeStarts++; renderHome();
     const end = () => { S.sending.delete(home); S.homeStarts--; flushDiscards(); if (current().kind === 'home') renderHome(); };
     let s;
-    try { s = await api('/quick-start', { ...homeStartBody(l), draft: true }); }
+    try { s = await api('/quick-start', { ...homeStartBody(l), draft: true }, { timeout: 90000 }); }
     catch (e) { end(); toast(e.message, 'err'); return; }
     api('/commands?session=' + encodeURIComponent(s.id)).catch(() => {}); // starts OMP in the picked folder
     await refresh(); // the session view renders from a state that lists the session
@@ -1923,7 +1952,8 @@
       `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`,
       live ? liveBadge(live, true) : '',
       live?.conflict && (s.status === 'running' || s.status === 'queued') ? `<button type="button" class="btn-reset pill error" data-act="abort" title="${cc ? 'Claude Code' : 'OMP'} runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>` : '',
-      s.branch && s.branch !== 'workspace' ? `<span>⎇ ${esc(s.branch)}${s.isolated ? ' (worktree)' : ''}</span>` : '',
+      s.branch && s.branch !== 'workspace' ? `<span${isCopyS(s) ? ` title="${esc('Folder copy of ' + (s.copyOf || p?.path || 'the project folder') + ' at ' + s.cwd)}"` : ''}>⎇ ${esc(s.branch)}${s.isolated ? isCopyS(s) ? ' (copy)' : ' (worktree)' : ''}</span>` : '',
+      s.copying ? `<button type="button" class="btn-reset pill" data-act="copyCancel" title="Stop copying the folder and remove this session">Copying the folder · Cancel</button>` : '',
       cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort"><span aria-hidden="true">◆</span> ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
       s.tokens ? `<span>${fmtTokens(s.tokens)} tokens${s.cost || s.advisor?.cost > 0 ? ' · <span title="Session cost">$' + (s.cost || 0).toFixed(2) + '</span>' : ''}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">$${s.advisor.cost.toFixed(2)}</span>` : ''}</span>` : '',
@@ -1967,7 +1997,7 @@
           ${s.sessionFile ? '<button data-act="share">Share session…</button>' : ''}
           <button data-act="commit">Commit changes in this folder…</button>
           <button data-act="gitHistory">Branch &amp; recent commits</button>
-          ${s.isolated && s.branch?.startsWith('omp-web/') ? '<button data-act="worktree">Finish worktree (merge, push, delete)…</button>' : ''}
+          ${isCopyS(s) ? '<button data-act="worktree">Finish copy (apply, delete)…</button>' : s.isolated && s.branch?.startsWith('omp-web/') ? '<button data-act="worktree">Finish worktree (merge, push, delete)…</button>' : ''}
           <div class="menu-sep"></div>
           ${pref('fast', s.fast?.enabled, 'Fast mode')}
           ${pref('autoCompaction', s.autoCompaction !== false, 'Auto-compact when context is full')}
@@ -4078,6 +4108,9 @@
     const b = p?.branch || ''; return b === 'detached' || b === 'workspace' ? '' : b;
   };
   function mergeButton(s) {
+    // A folder copy has no branch in the project folder to merge into, and asks git nothing here: its changes are applied
+    // from Finish copy, which this opens.
+    if (isCopyS(s)) return s.copying || s.copyFailed ? '' : `<button class="btn sm ghost" data-act="applyCopy" type="button" title="${esc('Review the changes in this folder copy and apply them to ' + (s.copyOf || 'the project folder'))}">Apply to folder</button>`;
     if (!s.isolated || !s.branch?.startsWith('omp-web/')) return '';
     const base = pushBase(s) || 'main';
     return `<button class="btn sm ghost" data-act="mergeMain" type="button" title="Ask OMP to commit this worktree's changes on ${esc(s.branch)} and merge it into ${esc(base)} (the branch checked out in the project folder), resolving any conflicts, leaving ${esc(base)} ready to push without pushing it${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${S.sending.has('session:' + s.id) ? 'disabled' : ''}>Merge into ${esc(base)}</button>`;
@@ -4102,11 +4135,116 @@
         <button class="btn sm danger" data-wtact="delete">Delete worktree and branch</button>
       </div></div>`;
   }
+  // ---------- finish a folder copy: apply its changes to the project folder, refresh it, delete it ----------
+  // A folder copy (isolation 'copy') has no branch in the project folder: worktree_status lists the files that differ
+  // from what was copied, each create/modify/delete, and a conflict when the folder changed that file too since. The
+  // dialog keeps the reader's choices on its box (_sel): unticked files, and conflicts set to write the copy's version.
+  const COPY_LIST = 500;
+  const copyCounts = st => { const c = st.counts || {}, mod = c.modify || 0; return [mod + ' changed', (c.create || 0) + ' new', (c.delete || 0) + ' deleted', c.conflict ? `${c.conflict} ${c.conflict === 1 ? 'conflict' : 'conflicts'}` : ''].filter(Boolean).join(', '); };
+  const copyOps = { create: ['new', '+'], modify: ['changed', '~'], delete: ['deleted', '−'] };
+  function copyBody(s, st, sel = { off: new Set(), write: new Set() }) {
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`, ch = st.changed || [], shown = ch.slice(0, COPY_LIST);
+    const picked = ch.filter(c => !sel.off.has(c.path)), held = picked.filter(c => c.conflict && !sel.write.has(c.path)).length, go = picked.length - held;
+    const busy = s.status === 'running' || s.status === 'queued', off = (ok, why) => ok ? '' : ` disabled title="${esc(why)}"`;
+    const row = (c, i) => { const [word, mark] = copyOps[c.op] || [c.op, '·'], id = 'copyf' + i; return `<li class="copy-file${c.conflict ? ' conflict' : ''}">
+        <label class="copy-pick" for="${id}"><input type="checkbox" id="${id}" data-copypath="${esc(c.path)}"${sel.off.has(c.path) ? '' : ' checked'}>
+          <span class="copy-op op-${esc(c.op)}" aria-hidden="true">${mark}</span><span class="copy-path" title="${esc(c.path)}">${esc(c.path)}</span>
+          <span class="sr-only">, ${word}${c.conflict ? ', also changed in the folder' : ''}</span></label>
+        ${c.conflict ? `<select class="copy-way" data-copyway="${esc(c.path)}" aria-label="${esc('Conflict in ' + c.path)}"><option value="keep"${sel.write.has(c.path) ? '' : ' selected'}>Keep the folder’s</option><option value="write"${sel.write.has(c.path) ? ' selected' : ''}>Write the copy’s</option></select>` : `<span class="copy-word">${word}</span>`}</li>`; };
+    return `<div class="copy-finish" data-wtsession="${esc(s.id)}" data-copy="1">
+      <div class="copy-scroll">
+        <dl class="wt-facts"><dt>Copy</dt><dd><code>${esc(st.cwd)}</code></dd><dt>Applies to</dt><dd><code>${esc(st.root)}</code></dd>
+          <dt>Changes</dt><dd>${st.problem ? 'unknown' : ch.length ? esc(copyCounts(st)) : 'none: the copy matches the folder'}</dd>
+          ${st.rootChanged ? `<dt>Folder</dt><dd>${n(st.rootChanged, 'file', 'files')} changed there since the copy; Refresh brings them in</dd>` : ''}</dl>
+        ${st.problem ? `<p class="err">${esc(st.problem)}</p>` : ''}
+        ${ch.length ? `<p class="muted copy-help">Ticked files are written to the folder; a deleted one is removed from it. A conflict is a file the folder changed too: choose which version it keeps. The folder’s files are backed up first, so the apply can be undone.</p>
+        <ul class="copy-files" role="list" aria-label="Files to apply">${shown.map(row).join('')}</ul>
+        ${ch.length > shown.length ? `<p class="muted">…and ${n(ch.length - shown.length, 'more file', 'more files')}, applied with the rest.</p>` : ''}` : ''}
+      </div>
+      <div class="copy-bar wt-acts">
+        <span class="copy-sum" aria-live="polite">${ch.length ? `${n(go, 'file', 'files')} to apply${held ? `, ${n(held, 'conflict', 'conflicts')} kept as in the folder` : ''}` : ''}</span>
+        <button class="btn sm primary" data-wtact="apply"${off(go && !busy && !st.problem, busy ? 'Wait for the session to finish' : 'Nothing ticked to apply')}>Apply ${go || ''}</button>
+        <button class="btn sm" data-wtact="apply-delete"${off(!busy && !st.problem, busy ? 'Wait for the session to finish' : st.problem || '')}>${go ? 'Apply and delete copy' : 'Delete copy'}</button>
+        <button class="btn sm" data-wtact="refresh"${off(!busy && !st.problem, busy ? 'Wait for the session to finish' : st.problem || '')} title="Bring the folder’s newer files into the copy; files you changed in the copy stay as they are">Refresh from folder</button>
+        ${st.undo ? `<button class="btn sm" data-wtact="undo-apply"${off(!busy, 'Wait for the session to finish')}>Undo last apply</button>` : ''}
+        <button class="btn sm ghost" data-wtact="reveal"${off(st.exists, 'The copy no longer exists')}>Open copy folder</button>
+        <button class="btn sm danger" data-wtact="delete">Delete copy</button>
+        <button class="btn sm ghost" data-modal-close>Cancel</button>
+      </div></div>`;
+  }
+  // What deleting a folder copy loses: its changes not applied to the folder yet.
+  const copyDeleteText = st => {
+    const ch = st.changed || [], list = ch.slice(0, 8).map(c => '  ' + (copyOps[c.op]?.[1] || '·') + ' ' + c.path + (c.conflict ? ' (also changed in the folder)' : '')).join('\n');
+    return `Delete the folder copy ${st.cwd || ''}?${ch.length ? `\n\n${copyCounts(st)} in the copy are not in ${st.root || 'the folder'} and will be lost:\n${list}${ch.length > 8 ? `\n  …and ${ch.length - 8} more` : ''}\n\nApply them first to keep them.` : ''}${st.problem ? `\n\n${st.problem}` : ''}\n\nThe project folder is not touched. The session leaves the panel; its transcript stays in history.`;
+  };
+  function renderCopyBody(box, s, st, sel) {
+    const body = box.closest('.modal-body'); if (!body) return;
+    const focus = document.activeElement, key = focus?.dataset?.copypath ?? focus?.dataset?.copyway, act = focus?.dataset?.wtact;
+    body.innerHTML = copyBody(s, st, sel);
+    const nb = body.querySelector('[data-wtsession]'); nb._st = st; nb._sel = sel;
+    const back = key != null ? [...body.querySelectorAll(focus.dataset.copypath != null ? '[data-copypath]' : '[data-copyway]')].find(x => (x.dataset.copypath ?? x.dataset.copyway) === key) : act ? body.querySelector(`[data-wtact="${act}"]:not([disabled])`) : null;
+    (back || body.querySelector('[data-copypath], button:not([disabled])'))?.focus();
+  }
+  // Ticks, conflict choices and the keys of the copy dialog: Enter applies, ↑/↓ move between files, Space ticks (the
+  // checkbox's own), Esc closes (the global handler).
+  function wireCopyDialog(el) {
+    el.addEventListener('change', e => {
+      const box = e.target.closest('[data-copy]'); if (!box) return;
+      const s = S.store?.sessions.find(x => x.id === box.dataset.wtsession), sel = box._sel;
+      if (e.target.dataset.copypath != null) { if (e.target.checked) sel.off.delete(e.target.dataset.copypath); else sel.off.add(e.target.dataset.copypath); }
+      else if (e.target.dataset.copyway != null) { if (e.target.value === 'write') sel.write.add(e.target.dataset.copyway); else sel.write.delete(e.target.dataset.copyway); }
+      else return;
+      if (s) renderCopyBody(box, s, box._st, sel);
+    });
+    el.addEventListener('keydown', e => {
+      const box = el.querySelector('[data-copy]'); if (!box || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const rows = [...box.querySelectorAll('[data-copypath]')], i = rows.indexOf(e.target.closest('.copy-file')?.querySelector('[data-copypath]'));
+        if (i < 0 || e.target.tagName === 'SELECT') return;
+        e.preventDefault(); rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
+      } else if (e.key === 'Enter' && !e.shiftKey && !e.target.closest('button, select, a')) {
+        const b = box.querySelector('[data-wtact="apply"]:not([disabled])'); if (b) { e.preventDefault(); worktreeAct(b); }
+      }
+    });
+  }
+  async function copyAct(btn, box, s, st) {
+    const action = btn.dataset.wtact, sel = box._sel || { off: new Set(), write: new Set() };
+    if (action === 'delete' && !confirm(copyDeleteText(st))) return;
+    const ch = st.changed || [], picked = ch.filter(c => !sel.off.has(c.path));
+    const go = picked.filter(c => !c.conflict || sel.write.has(c.path));
+    if (action === 'apply-delete' && !confirm(go.length ? `Apply ${go.length} ${go.length === 1 ? 'file' : 'files'} to ${st.root}, then delete the copy?${ch.length > go.length ? `\n\n${ch.length - go.length} other ${ch.length - go.length === 1 ? 'change in the copy is' : 'changes in the copy are'} not applied and will be lost.` : ''}` : copyDeleteText(st))) return;
+    const body = { type: 'worktree_finish', action };
+    if (action === 'apply' || action === 'apply-delete') { if (picked.length < ch.length) body.paths = picked.map(c => c.path); body.overwrite = picked.filter(c => c.conflict && sel.write.has(c.path)).map(c => c.path); }
+    box.querySelectorAll('button, input, select').forEach(b => { b.disabled = true; });
+    const path = `/sessions/${encodeURIComponent(s.id)}/command`;
+    try {
+      const r = await api(path, body, { timeout: 300000 });
+      if (action === 'reveal') { renderCopyBody(box, s, st, sel); return; }
+      if (r.deleted) { closeModal(); toast(r.result?.applied ? `Applied ${r.result.applied} ${r.result.applied === 1 ? 'file' : 'files'} and deleted the copy` : 'Deleted the folder copy'); await refresh(); location.hash = '#/new'; return; }
+      const res = r.result || {};
+      if (action === 'apply' || action === 'apply-delete') {
+        const msg = `Applied ${res.applied} ${res.applied === 1 ? 'file' : 'files'} to ${base(st.root)}` + (res.skipped?.length ? `; kept the folder’s ${res.skipped.length} ${res.skipped.length === 1 ? 'conflict' : 'conflicts'}` : '') + (res.failed?.length ? `; ${res.failed.length} could not be written (${res.failed[0].path}: ${res.failed[0].reason})` : '');
+        toast(msg, res.failed?.length ? 'err' : '', res.applied ? { label: 'Undo', run: () => api(path, { type: 'worktree_finish', action: 'undo-apply' }, { timeout: 300000 }).then(u => { toast(`Undid the apply: ${u.result?.restored ?? 0} ${u.result?.restored === 1 ? 'file' : 'files'} put back`); const b2 = $('#modal')?.querySelector('[data-copy]'); if (b2) renderCopyBody(b2, s, u, { off: new Set(), write: new Set() }); refresh(); }, e => toast(e.message, 'err')) } : undefined);
+      } else if (action === 'undo-apply') toast(`Undid the last apply: ${res.restored ?? 0} ${res.restored === 1 ? 'file' : 'files'} put back${res.failed?.length ? `, ${res.failed.length} could not be` : ''}`, res.failed?.length ? 'err' : '');
+      else if (action === 'refresh') toast(`Refreshed from the folder: ${res.pulled ?? 0} pulled${res.conflicts?.length ? `, ${res.conflicts.length} kept as in the copy (changed on both sides)` : ''}`);
+      renderCopyBody(box, s, r, { off: new Set(), write: new Set() });
+      refresh();
+    } catch (e) {
+      toast(e.message, 'err');
+      renderCopyBody(box, s, st, sel);
+    }
+  }
   async function openWorktree() {
     const s = S.store?.sessions.find(x => x.id === current().id);
     if (!s) return;
     let st;
-    try { st = await sessionApi({ type: 'worktree_status' }); } catch (e) { return toast(e.message, 'err'); }
+    try { st = await sessionApi({ type: 'worktree_status' }, { timeout: 120000 }); } catch (e) { return toast(e.message, 'err'); }
+    if (st.mode === 'copy') {
+      const el = modal('Finish copy', copyBody(s, st)); if (!el) return;
+      el.classList.add('copy-modal');
+      const box = el.querySelector('[data-wtsession]'); box._st = st; box._sel = { off: new Set(), write: new Set() };
+      wireCopyDialog(el); return;
+    }
     modal('Finish worktree', wtBody(s, st));
     const box = $('#modal')?.querySelector('[data-wtsession]'); if (box) box._st = st;
   }
@@ -4114,18 +4252,28 @@
   // Unknown when git could not read them (st.problem), or when worktree_status failed (st has only the branch).
   const wtDeleteText = st => `Delete the worktree folder and branch ${st.branch}?${st.ahead ? `\n\n${st.ahead} ${st.ahead === 1 ? 'commit is' : 'commits are'} not in ${st.base || 'the project branch'} and will be lost unless pushed.` : ''}${st.dirty ? `\n\n${st.dirty} uncommitted ${st.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}${st.problem || st.ahead === undefined ? `\n\n${st.problem || 'Git could not read the worktree.'} Any commits not in the project branch and any uncommitted changes in it will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`;
   // Sidebar row trash button: the same delete as Finish worktree › Delete, confirmed with what it would lose.
+  // Stops a folder copy still being made and removes its session (copy_cancel); the project folder is not touched.
+  async function cancelCopy(id) {
+    if (!confirm('Stop copying the folder? The partial copy and this session are removed; the project folder is not touched.')) return;
+    try { await api(`/sessions/${encodeURIComponent(id)}/command`, { type: 'copy_cancel' }, { timeout: 60000 }); } catch (e) { return toast(e.message, 'err'); }
+    toast('Stopped the folder copy');
+    if (current().kind === 'session' && current().id === id) location.hash = '#/new';
+    await refresh();
+  }
   async function deleteRowWorktree(id) {
     const path = `/sessions/${encodeURIComponent(id)}/command`;
-    const st = await api(path, { type: 'worktree_status' }).catch(() => ({ branch: S.store?.sessions.find(x => x.id === id)?.branch || '' }));
-    if (!confirm(wtDeleteText(st))) return;
+    const sess = S.store?.sessions.find(x => x.id === id), copy = isCopyS(sess);
+    const st = await api(path, { type: 'worktree_status' }, { timeout: 120000 }).catch(() => ({ branch: sess?.branch || '', cwd: sess?.cwd, root: sess?.copyOf }));
+    if (!confirm(copy || st.mode === 'copy' ? copyDeleteText(st) : wtDeleteText(st))) return;
     try { await api(path, { type: 'worktree_finish', action: 'delete' }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
-    toast(`Deleted the worktree and ${st.branch}`);
+    toast(copy || st.mode === 'copy' ? 'Deleted the folder copy' : `Deleted the worktree and ${st.branch}`);
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
     await refresh();
   }
   async function worktreeAct(btn) {
     const box = btn.closest('[data-wtsession]'), st = box._st, action = btn.dataset.wtact, s = S.store?.sessions.find(x => x.id === box.dataset.wtsession);
     if (!s || !st) return;
+    if (box.dataset.copy) return copyAct(btn, box, s, st);
     if (action === 'commit') { closeModal(); openTool('commit', 'run', { dryRun: true }, s.cwd); return; }
     if (action === 'delete' && !confirm(wtDeleteText(st))) return;
     box.querySelectorAll('button').forEach(b => { b.disabled = true; });
@@ -4962,9 +5110,9 @@
     renderDisk(); renderToolNav();
   }
   const diskState = r => r.error ? `<span class="err">${esc(r.error)}</span>` : [
-    r.busy ? '<b>working</b>' : esc(r.status), r.archived ? 'archived' : '', r.hidden ? 'hidden' : '',
+    r.mode === 'copy' ? 'folder copy' : '', r.busy ? '<b>working</b>' : esc(r.status), r.archived ? 'archived' : '', r.hidden ? 'hidden' : '',
     r.problem ? `<span class="err">${esc(r.problem)}</span>` : '',
-    !r.exists ? 'folder missing' : r.dirty == null ? '' : r.dirty ? `<span class="err">${r.dirty} uncommitted</span>` : 'clean',
+    !r.exists ? 'folder missing' : r.dirty == null ? '' : r.mode === 'copy' ? r.dirty ? `<span class="err">${r.dirty} not applied to the folder${r.conflicts ? `, ${r.conflicts} conflicting` : ''}</span>` : 'nothing to apply' : r.dirty ? `<span class="err">${r.dirty} uncommitted</span>` : 'clean',
     r.ahead == null ? '' : r.ahead ? `<span class="err">${r.ahead} ${r.ahead === 1 ? 'commit' : 'commits'} not in ${esc(r.base)}</span>` : r.base ? `merged into ${esc(r.base)}` : '<span class="err">project folder not on a branch</span>',
   ].filter(Boolean).join(' · ');
   function renderDisk() {
@@ -4981,15 +5129,15 @@
     const linkedTitle = r => r.linked ? ` title="${fmtSize(r.linked)} of it is hardlinked from elsewhere and is not freed"` : '';
     const byProject = [...rows.reduce((m, r) => m.set(r.project || 'No project', [...(m.get(r.project || 'No project') || []), r]), new Map())].sort((a, b) => sum(b[1], r => r.bytes) - sum(a[1], r => r.bytes));
     const worktreeRow = r => `<tr><td><input type="checkbox" data-disksel="${esc(r.id)}" aria-label="Select ${esc(r.title)}"${D.sel.has(r.id) ? ' checked' : ''}${r.safe && !job ? '' : ' disabled'}></td>
-          <td><a href="#/s/${encodeURIComponent(r.id)}">${esc(r.title || r.id)}</a><div class="muted"><code>${esc(r.branch)}</code></div></td>
+          <td><a href="#/s/${encodeURIComponent(r.id)}">${esc(r.title || r.id)}</a><div class="muted">${r.mode === 'copy' ? `<span class="tag" title="${esc('Copy of ' + (r.copyOf || 'the project folder'))}">folder copy</span> ` : ''}<code>${esc(r.branch)}</code></div></td>
           <td>${diskState(r)}</td><td class="num"${linkedTitle(r)}>${fmtSize(r.bytes)}</td><td class="num">${r.tracked == null ? '' : fmtSize(r.bytes - r.tracked)}</td>
-          <td class="num"><button class="btn sm ghost" data-disk="clean" data-id="${esc(r.id)}"${off || (r.busy || !r.exists || r.error ? ' disabled' : '')} title="Delete only files .gitignore matches; keep the worktree and branch">Clean build output</button> <button class="btn sm danger" data-disk="remove" data-id="${esc(r.id)}"${off || (r.busy || r.error ? ' disabled' : '')}>Remove</button></td></tr>`;
+          <td class="num"><button class="btn sm ghost" data-disk="clean" data-id="${esc(r.id)}"${off || (r.busy || !r.exists || r.error || r.mode === 'copy' ? ' disabled' : '')} title="${r.mode === 'copy' ? 'A folder copy is made without build output; remove it instead' : 'Delete only files .gitignore matches; keep the worktree and branch'}">Clean build output</button> <button class="btn sm danger" data-disk="remove" data-id="${esc(r.id)}"${off || (r.busy || r.error ? ' disabled' : '')}>Remove</button></td></tr>`;
     const locGroups = [['companion', 'Companion data'], ['omp', 'OMP']].map(([g, name]) => [g, name, locations.filter(l => l.group === g)]).filter(x => x[2].length);
     // A clearable location (PDF attachments) gets its own Clear button.
     const locRow = l => `<tr><td>${esc(l.label)}${l.cap ? `<div class="muted">capped at ${fmtSize(l.cap)}</div>` : ''}${l.clearable && !l.missing && l.bytes ? ` <button class="btn sm ghost" data-disk="clearAttachments"${off} title="Delete every stored PDF; messages keep their chips, but the files can no longer be opened">Clear</button>` : ''}</td><td><code>${esc(l.path)}</code></td><td class="num"${linkedTitle(l)}>${l.missing ? '<span class="muted">not present</span>' : fmtSize(l.bytes)}</td></tr>`;
     const total = sum(locations, l => l.bytes);
     setIfChanged(el, `<section class="set-group tool-pane"><h2>Disk space</h2>
-      <p class="set-desc">Each isolated session works in its own Git worktree: a full checkout of the project plus whatever was installed or built in it (node_modules, target/…). Archiving or finishing a session keeps that folder, so they pile up. Measure them here, then remove the ones you are done with, or delete only their ignored build output. Measuring also sizes everything else the companion and OMP keep on disk.</p>
+      <p class="set-desc">Each isolated session works in its own Git worktree: a full checkout of the project plus whatever was installed or built in it (node_modules, target/…). A session in a folder without Git works in a folder copy instead (made without node_modules and build output); its changes not yet applied to the folder are counted as unapplied. Archiving or finishing a session keeps that folder, so they pile up. Measure them here, then remove the ones you are done with, or delete only their ignored build output. Measuring also sizes everything else the companion and OMP keep on disk.</p>
       <div class="disk-acts"><button class="btn sm primary" data-disk="scan"${off}>${d.scannedAt ? 'Measure again' : 'Measure worktrees'}</button>
         <span class="muted">${job ? `<span class="spinner"></span> ${job.kind === 'scan' ? 'Measuring' : job.kind === 'clean' ? 'Cleaning' : 'Removing'} ${job.done} of ${job.total}…` : d.scannedAt ? `Measured ${esc(ago(d.scannedAt))}` : 'Not measured yet: walking big worktrees can take a few minutes.'}</span></div>
       ${d.error ? `<div class="msg system err"><div class="bubble">${esc(d.error)}</div></div>` : ''}
@@ -5001,8 +5149,8 @@
       </section>
       ${locations.length ? `<section class="set-group">${group('data', true, `<h2>All OMP data</h2> <span class="muted">${count(locations.length, 'location', 'locations')} · ${fmtSize(total)}</span>`, `<p class="set-desc">Shown only. Session worktrees are removed below; OMP's own session store and blobs are cleaned with <a href="#" data-tool="gc">Storage cleanup (gc)</a>. Deleting these folders by hand can break running sessions.</p>
         ${locGroups.map(([g, name, list]) => group('data:' + g, true, `${esc(name)} <span class="muted">${fmtSize(sum(list, l => l.bytes))}</span>`, `<div class="md"><div class="table-wrap"><table><thead><tr><th>Location</th><th>Path</th><th class="num">Size</th></tr></thead><tbody>${[...list].sort((a, b) => b.bytes - a.bytes).map(locRow).join('')}</tbody></table></div></div>`)).join('')}`)}</section>` : ''}
-      ${rows.length ? `<section class="set-group">${group('worktrees', true, `<h2>Session worktrees</h2> <span class="muted">${count(rows.length, 'worktree', 'worktrees')} · ${fmtSize(sum(rows, r => r.bytes))}</span>`, `
-        <div class="disk-acts"><button class="btn sm danger" data-disk="removeSelected"${off || (sel.length ? '' : ' disabled')}>Remove selected (${sel.length}, ${fmtSize(sum(sel, r => r.bytes))})</button><button class="btn sm danger" data-disk="removeArchived"${off || (archived.length ? '' : ' disabled')}>Remove all archived (${archived.length}, ${fmtSize(sum(archived, r => r.bytes))})</button><span class="muted">Only safe worktrees can be selected: archived, hidden or done, with nothing uncommitted and every commit already in the project's branch. Others have their own Remove, which says what would be lost. Remove all archived skips archived worktrees with unmerged or uncommitted work.</span></div>
+      ${rows.length ? `<section class="set-group">${group('worktrees', true, `<h2>Session worktrees and folder copies</h2> <span class="muted">${count(rows.length, 'folder', 'folders')} · ${fmtSize(sum(rows, r => r.bytes))}</span>`, `
+        <div class="disk-acts"><button class="btn sm danger" data-disk="removeSelected"${off || (sel.length ? '' : ' disabled')}>Remove selected (${sel.length}, ${fmtSize(sum(sel, r => r.bytes))})</button><button class="btn sm danger" data-disk="removeArchived"${off || (archived.length ? '' : ' disabled')}>Remove all archived (${archived.length}, ${fmtSize(sum(archived, r => r.bytes))})</button><span class="muted">Only safe worktrees can be selected: archived, hidden or done, with nothing uncommitted and every commit already in the project's branch (a folder copy: every change applied to the folder). Others have their own Remove, which says what would be lost. Remove all archived skips archived worktrees with unmerged or uncommitted work.</span></div>
         ${byProject.map(([name, list]) => group('project:' + name, list.some(r => r.safe || r.archived), `${esc(name)} <span class="muted">${count(list.length, 'worktree', 'worktrees')} · ${fmtSize(sum(list, r => r.bytes))}</span>`, `<div class="md"><div class="table-wrap"><table><thead><tr><th></th><th>Session</th><th>State</th><th class="num">Size</th><th class="num">Build output</th><th></th></tr></thead><tbody>
         ${list.map(worktreeRow).join('')}
         </tbody></table></div></div>`)).join('')}`)}</section>` : ''}
@@ -6241,7 +6389,7 @@
       </div>
       ${l ? `
       <div>
-        <div class="picked" style="margin-bottom:8px"><span>Working in</span><b>${esc(base(l.path))}</b>${l.isGit ? '<span class="tag">git</span>' : ''}</div>
+        <div class="picked" style="margin-bottom:8px"><span>Working in</span><b>${esc(base(l.path))}</b>${l.isGit ? '<span class="tag">git</span>' : ''}<span id="isoTag">${h.isolate ? `<span class="tag" title="${esc(isolateHint(cc, true, isoMode(l)))}">${isoMode(l) === 'copy' ? 'folder copy' : 'worktree'}</span>` : ''}</span></div>
         ${engineHtml()}
         <div class="composer home-composer">
           <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
@@ -6252,18 +6400,20 @@
             ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
             <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button>
             <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cc ? 'Claude Code launch options: permissions, allowed tools, extra folders, system prompt…' : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
-            <span class="hint">${cc ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cc ? 'Auto-approve: answer Claude Code’s permission asks with Allow once from the first turn.' : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label>${l.isGit ? `<label class="check" title="${esc(isolateHint(cc, !!h.isolate))}"><input type="checkbox" id="isolate" ${h.isolate ? 'checked' : ''}> Isolated git worktree</label>` : ''}</span>
+            <span class="hint">${cc ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cc ? 'Auto-approve: answer Claude Code’s permission asks with Allow once from the first turn.' : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label><label class="check" title="${esc(isolateHint(cc, !!h.isolate, isoMode(l)))}"><input type="checkbox" id="isolate" aria-describedby="isoHint" ${h.isolate ? 'checked' : ''}> ${isoMode(l) === 'copy' ? 'Isolated folder copy' : 'Isolated git worktree'}</label></span>
             <span id="homeEnhance">${enhanceHtml}</span>
-            <button class="btn primary" data-act="start" ${S.sending.has(S.view) || attachLoading(attached()) ? 'disabled' : ''}${attachLoading(attached()) ? ' title="Wait until the attachments finish loading"' : ''}>${S.sending.has(S.view) ? 'Starting…' : 'Start session ↵'}</button>
+            <button class="btn primary" data-act="start" ${S.sending.has(S.view) || attachLoading(attached()) ? 'disabled' : ''}${attachLoading(attached()) ? ' title="Wait until the attachments finish loading"' : ''}>${S.sending.has(S.view) ? (h.isolate && isoMode(l) === 'copy' ? 'Copying the folder…' : 'Starting…') : 'Start session ↵'}</button>
           </div>
         </div>
+        <div class="iso-hint muted" id="isoHint"${h.isolate ? '' : ' hidden'}>${h.isolate ? isoHintHtml(l, cc) : ''}</div>
       </div>` : ''}
       <div id="homeRecent">${homeRecentHtml()}</div>`;
     // Late /browse or /models results re-render home: keep the typed path, the prompt's focus and its caret.
     // The attachment strip is part of this markup, not filled in afterwards: fitComposer below reads layout, and with the strip
     // empty for that moment .home's content is shorter, so the browser clamps its scrollTop and the page jumps up for good.
     keepFocus(el, () => { el.innerHTML = html; });
-    const strip = $('#imagePreview'); if (strip?.firstChild) strip._html = stripHtml; // already in place: renderAttachments must not rebuild its <img>s
+    const strip = $('#imagePreview'); if (strip?.firstChild) strip._html = stripHtml;
+    if (l && h.isolate) loadEstimate(l); // already in place: renderAttachments must not rebuild its <img>s
     const he = $('#homeEnhance'); if (he) he._html = enhanceHtml;
     const prompt = $('#homePrompt'); if (prompt) fitComposer(prompt);
     renderAttachments();
@@ -6334,12 +6484,14 @@
     const l = S.home.listing, view = S.view;
     if (!l || S.sending.has(view)) return;
     if (attachLoading(attached())) return toast('Wait until the attachments finish loading.');
+    if (!await confirmBigCopy(l)) return;
+    if (S.home.listing !== l || S.sending.has(view)) return;
     S.enhanceUndo.delete(view);
     S.sending.set(view, {}); renderHome();
     const attachment = attached();
     S.attachments = S.attachments.filter(a => a.view !== view);
     try {
-      const s = await api('/quick-start', { ...homeStartBody(l), prompt: S.home.prompt, ...imagePayload(attachment) });
+      const s = await api('/quick-start', { ...homeStartBody(l), prompt: S.home.prompt, ...imagePayload(attachment) }, { timeout: 90000 });
       S.home.prompt = ''; rememberWsDefaults(l.path);
       await refresh();
       location.hash = '#/s/' + s.id;
@@ -6861,6 +7013,8 @@
     if (ar) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); setArchived(ar.dataset.archive, !ar.dataset.restore); return; }
     const pn = t.closest('[data-pin]');
     if (pn) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); setPinned(pn.dataset.pin, !pn.dataset.unpin); return; }
+    const cx = t.closest('[data-copycancel]');
+    if (cx) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); cancelCopy(cx.dataset.copycancel); return; }
     const wd = t.closest('[data-wtdelete]');
     if (wd) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); deleteRowWorktree(wd.dataset.wtdelete); return; }
     const nt = t.closest('[data-newtab]');
@@ -6962,6 +7116,8 @@
     else if (act === 'glReload' && c.kind === 'changes') loadGitLog(c.parent.slice(2), true);
     else if (act === 'gitHistory') { closeMenu(a.closest('.menu')); S.changesMode = 'commits'; saveLS('omp-changes', { mode: 'commits' }); location.hash = '#/changes/' + encodeURIComponent('s:' + c.id); }
     else if (act === 'worktree') { closeMenu(a.closest('.menu')); openWorktree(); }
+    else if (act === 'applyCopy') openWorktree();
+    else if (act === 'copyCancel') cancelCopy(c.id);
     else if (act === 'btwOpen') { closeMenu(a.closest('.menu')); Object.assign(btwState(c.id), { open: true, history: false }); update(); $('#btwForm input')?.focus(); }
     else if (act === 'btwClose') { btwState(c.id).open = false; update(); $('#input')?.focus(); }
     else if (act === 'btwNew') { Object.assign(btwState(c.id), { topic: '', history: false }); update(); $('#btwForm input')?.focus(); }
@@ -7062,7 +7218,7 @@
   });
   document.addEventListener('auxclick', e => {
     const item = e.button === 1 && e.target.closest('.item[data-key]');
-    if (item && !e.target.closest('[data-archive],[data-pin],[data-wtdelete]')) { e.preventDefault(); openItemTab(item.dataset.key); }
+    if (item && !e.target.closest('[data-archive],[data-pin],[data-wtdelete],[data-copycancel]')) { e.preventDefault(); openItemTab(item.dataset.key); }
   });
   document.addEventListener('contextmenu', e => {
     closeCtx();
@@ -7091,7 +7247,8 @@
     m.innerHTML = (pin ? `<button role="menuitem" data-pin="${esc(key)}" data-unpin="${esc(pin.dataset.unpin)}">${esc(pin.title)}</button>` : '')
       + (arch ? `<button role="menuitem" data-archive="${esc(key)}" data-restore="${esc(arch.dataset.restore)}">${esc(arch.title)}</button>` : '')
       + `<button role="menuitem" data-newtab="${esc(key)}">Open in new tab</button>`
-      + (del ? `<button role="menuitem" class="danger" data-wtdelete="${esc(del.dataset.wtdelete)}">Delete worktree and branch…</button>` : '');
+      + (del ? `<button role="menuitem" class="danger" data-wtdelete="${esc(del.dataset.wtdelete)}">${del.title.startsWith('Delete folder copy') ? 'Delete folder copy…' : 'Delete worktree and branch…'}</button>` : '')
+      + (row?.querySelector('[data-copycancel]') ? `<button role="menuitem" class="danger" data-copycancel="${esc(row.querySelector('[data-copycancel]').dataset.copycancel)}">Cancel folder copy…</button>` : '');
     document.body.appendChild(m);
     const r = btn.getBoundingClientRect(), h = m.offsetHeight;
     m.style.left = Math.max(4, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 4)) + 'px';
@@ -7338,7 +7495,14 @@
       S.home.prompt = t.value; autosize(t); S.slash = null; renderSlash(); const he = $('#homeEnhance'); if (he) setIfChanged(he, enhanceButton(S.view, t.value));
     }
     else if (t.id === 'swInput') { $('#modal')._switcher.hi = 0; renderSwitcher(); }
-    else if (t.id === 'isolate') { S.home.isolate = t.checked; const lb = t.closest('label'); if (lb) lb.title = isolateHint(homeEngine() === 'claude', t.checked); }
+    else if (t.id === 'isolate') {
+      S.home.isolate = t.checked;
+      const l = S.home.listing, cc = homeEngine() === 'claude', mode = isoMode(l), lb = t.closest('label'), hint = $('#isoHint'), tag = $('#isoTag');
+      if (lb) lb.title = isolateHint(cc, t.checked, mode);
+      if (tag) tag.innerHTML = t.checked ? `<span class="tag" title="${esc(isolateHint(cc, true, mode))}">${mode === 'copy' ? 'folder copy' : 'worktree'}</span>` : '';
+      if (t.checked) loadEstimate(l);
+      if (hint && l) { hint.hidden = !t.checked; hint.innerHTML = t.checked ? isoHintHtml(l, cc) : ''; }
+    }
     else if (t.id === 'homeAdvisor') S.home.advisor = t.checked;
     else if (t.id === 'homeAutoApprove') S.home.autoApprove = t.checked;
     else if (t.id === 'pathInput') S.home.path = t.value;
