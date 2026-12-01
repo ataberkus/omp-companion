@@ -9,6 +9,25 @@ export function workspaceRoutes(ctx){
  const {options,store,browse,searchFiles,uiKeys,persist,scheduleSave,ensureProject,refreshBranch}=ctx;
  return {
    'GET /api/browse':async({url,json})=>{json(await browse(url.searchParams.get('path')||'',{includeFiles:url.searchParams.get('files')==='1'}));return;},
+   // New folder from the folder browsers (web New session, iOS): one plain name, created inside an existing directory.
+   'POST /api/mkdir':async({body,json})=>{
+    const parent=await resolveDir(body.parent);
+    const name=typeof body.name==='string'?body.name.trim():'';
+    if(!name)throw error('Enter a folder name.');
+    if(name.length>255)throw error('The folder name is too long (255 characters at most).');
+    if(name==='.'||name.includes('..'))throw error('The folder name cannot be "." or contain "..".');
+    if(/[\/\\<>:"|?*\x00-\x1f]/.test(name))throw error('The folder name cannot contain / \\ < > : " | ? * or control characters.');
+    if(/[. ]$/.test(name))throw error('The folder name cannot end with a dot or a space.');
+    if(/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name))throw error(`"${name}" is a reserved name on Windows.`);
+    const dir=path.join(parent,name);
+    try{await fs.mkdir(dir);}
+    catch(e){
+     if(e.code==='EEXIST')throw error(`"${name}" already exists in ${parent}.`,409);
+     if(e.code==='EACCES'||e.code==='EPERM')throw error(`No permission to create a folder in ${parent}.`,403);
+     throw error(`Could not create the folder: ${e.message}`);
+    }
+    json({path:dir},201);return;
+   },
    'GET /api/files':async({url,json})=>{json(await searchFiles(url.searchParams.get('path')||'',url.searchParams.get('q')||'',Number(url.searchParams.get('limit'))||200));return;},
    'POST /api/projects':async({body,json})=>{
     const dir=await resolveDir(body.path);if(store.projects.some(p=>samePath(p.path,dir)))throw error('This directory is already registered.');
