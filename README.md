@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/banner.svg" alt="OMP Control Room" width="100%"/></p>
 
 <p align="center">
-  <img alt="Bun 1.3+" src="https://img.shields.io/badge/bun-1.3%2B-8b5cf6?style=flat-square&labelColor=09090b"/>
+  <img alt="Bun 1.4.4+" src="https://img.shields.io/badge/bun-1.4.4%2B-8b5cf6?style=flat-square&labelColor=09090b"/>
   <img alt="Runs locally on 127.0.0.1" src="https://img.shields.io/badge/runs-locally-ec4fbf?style=flat-square&labelColor=09090b"/>
   <img alt="Browser companion: no build step" src="https://img.shields.io/badge/companion%20build-none-3fd0e6?style=flat-square&labelColor=09090b"/>
 </p>
@@ -75,7 +75,7 @@
 
 ## Quick start
 
-Requires **[Bun](https://bun.sh) 1.3+**, **Node.js 22+** with npm (to install the OMP SDK and run the tests), and a model provider logged in to OMP. The OMP CLI (`omp`, for updates, usage, enhance and the Tools page) is installed on the first start when it isn't on PATH (see [OMP installs itself](#features)).
+Requires **[Bun](https://bun.sh) 1.4.4+**, **Node.js 22+** with npm (to install the OMP SDK and run the tests), and a model provider logged in to OMP. The OMP CLI (`omp`, for updates, usage, enhance and the Tools page) is installed on the first start when it isn't on PATH (see [OMP installs itself](#features)).
 
 ```sh
 npm ci
@@ -110,7 +110,7 @@ The desktop app builds on Windows and on macOS (Apple silicon or Intel; the app 
 
 ### Build prerequisites
 
-- **Bun 1.3+.** The build copies the Bun that runs it into the app, so the version that builds is the version that ships. Install it from [bun.sh](https://bun.sh). After upgrading Bun, delete `src-tauri/binaries/` to bundle the new version.
+- **Bun 1.4.4+.** The build copies the Bun that runs it into the app, so the version that builds is the version that ships. Install it from [bun.sh](https://bun.sh). After upgrading Bun, delete `src-tauri/binaries/` to bundle the new version. Older Bun (1.3.x) never sends anything on an upgraded `node:http` socket, so the Screen page would hang at "Connecting".
 - **Node.js 22+** with npm, which runs the build scripts and installs the npm dependencies (OMP's SDK and the Tauri CLI).
 - **Rust**, installed with rustup. Open a new terminal afterwards so `cargo` is on PATH.
 - **Windows: MSVC C++ build tools.** Rust needs their linker.

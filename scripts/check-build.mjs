@@ -19,8 +19,13 @@ if (process.platform !== 'win32' && !mac) {
 }
 
 // build.rs copies this Bun into the app, so the version that builds is the version that ships (OMP's SDK runs on it).
-if (run('bun', ['--version']) === null) {
-  problems.push(`Bun is missing. Install it from https://bun.sh or: ${mac ? 'curl -fsSL https://bun.sh/install | bash' : 'powershell -c "irm bun.sh/install.ps1 | iex"'}`);
+// 1.4.4 at least: Bun 1.3.x never sends a byte written to a node:http 'upgrade' socket, so the screen WebSocket hangs.
+const bunVersion = run('bun', ['--version']);
+const bunInstall = mac ? 'curl -fsSL https://bun.sh/install | bash' : 'powershell -c "irm bun.sh/install.ps1 | iex"';
+if (bunVersion === null) {
+  problems.push(`Bun is missing. Install it from https://bun.sh or: ${bunInstall}`);
+} else if (bunVersion.split('.').map(Number).reduce((a, n) => a * 1000 + (n || 0), 0) < 1004004) {
+  problems.push(`Bun ${bunVersion} is too old (the app needs 1.4.4 or newer). Upgrade with: bun upgrade, then delete src-tauri/binaries/ so the new Bun is bundled.`);
 }
 
 if (!['@tauri-apps/cli', '@oh-my-pi/pi-coding-agent'].every(p => existsSync(path.join(root, 'node_modules', p, 'package.json')))) {
