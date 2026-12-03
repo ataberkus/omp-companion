@@ -72,7 +72,10 @@ await step('the bundled companion host reads the login shell, serves the dashboa
       for (;;) {
         const { value, done } = await lines.next();
         if (done) throw new Error(`the host exited before answering\n${stderr}`);
-        try { return JSON.parse(value); } catch {}
+        let msg;
+        try { msg = JSON.parse(value); } catch { continue; }
+        // Startup progress (stages and heartbeats) comes before ready; the steps below read what follows it.
+        if (msg?.event !== 'progress') return msg;
       }
     };
     const ready = await Promise.race([next(), sleep(90000).then(() => { throw new Error(`no ready event within 90 s\n${stderr}`); })]);
