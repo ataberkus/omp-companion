@@ -93,10 +93,12 @@ test('busy counts running and queued panel sessions and ones with subagents at w
   assert.equal(busySessions([{ ...s('review'), subagentList: [{ id: 'a', status: 'running' }] }, { ...s('paused'), subagentList: [{ id: 'b', status: 'stopped' }] }]), 1);
 });
 
-// Like network access, screen sharing starts off at every launch: OMP_WEB_SCREEN is for the plain companion, the tray decides here.
+// Screen sharing starts off until the tray turns it on (OMP_WEB_SCREEN is for the plain companion), and the choice is saved.
 test('host starts with screen sharing off and turns it on and off on request', async t => {
   const { port, next, request } = await startHost(t, null, { OMP_WEB_SCREEN: '1' });
-  const { token } = await next();
+  const ready = await next();
+  const { token } = ready;
+  assert.equal(ready.screen, false);
   const state = async () => (await (await fetch(`http://127.0.0.1:${port}/api/screen`, { headers: { Authorization: `Bearer ${token}` } })).json()).enabled;
   assert.equal(await state(), false);
   const on = process.platform === 'win32';
@@ -104,6 +106,21 @@ test('host starts with screen sharing off and turns it on and off on request', a
   assert.equal(await state(), on);
   assert.equal((await request({ cmd: 'screen', on: false })).screen, false);
   assert.equal(await state(), false);
+});
+
+// The tray's screen choice is saved next to network access and comes back at the next launch, the lan choice untouched.
+test('host saves the screen sharing choice and restores it at launch', { skip: process.platform !== 'win32' && 'screen sharing is Windows only' }, async t => {
+  let dataDir;
+  const { port, next, request } = await startHost(t, async dir => {
+    dataDir = dir;
+    await writeFile(join(dir, 'desktop-network.json'), JSON.stringify({ lan: false, screen: true }));
+  });
+  const ready = await next();
+  assert.equal(ready.screen, true);
+  const state = async () => (await (await fetch(`http://127.0.0.1:${port}/api/screen`, { headers: { Authorization: `Bearer ${ready.token}` } })).json()).enabled;
+  assert.equal(await state(), true);
+  assert.equal((await request({ cmd: 'screen', on: false })).screen, false);
+  assert.deepEqual(JSON.parse(await readFile(join(dataDir, 'desktop-network.json'), 'utf8')), { lan: false, screen: false });
 });
 
 // An open screen WebSocket would keep server.close() waiting forever, so the LAN toggle would hang with a viewer connected.

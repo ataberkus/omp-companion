@@ -228,7 +228,7 @@ fn boot(app: AppHandle) {
         port: ready.port,
         token: ready.token,
         lan: Mutex::new(ready.lan),
-        screen: Mutex::new(false),
+        screen: Mutex::new(ready.screen),
         viewer: Mutex::new(None),
         links: Mutex::new(links),
         quitting: AtomicBool::new(false),
@@ -272,7 +272,7 @@ fn restart(app: &AppHandle) {
         return;
     }
     match spawn_host(app, Some(&shell.token)) {
-        Ok((host, ready)) if ready.port == shell.port => adopt(app, host, ready.lan, None),
+        Ok((host, ready)) if ready.port == shell.port => adopt(app, host, ready.lan, ready.screen, None),
         Ok((host, ready)) => {
             host.send_quit();
             host.wait_exit(Duration::from_secs(10));
@@ -321,7 +321,7 @@ fn recover(app: &AppHandle, mut reason: String) {
             Ok((host, ready)) if ready.port == shell.port => {
                 let log = log.map(|p| format!(" Details: {}", p.display())).unwrap_or_default();
                 let notice = format!("The companion stopped unexpectedly and was restarted. Sessions that were running are paused; send them a message to continue.{log}");
-                return adopt(app, host, ready.lan, Some(notice));
+                return adopt(app, host, ready.lan, ready.screen, Some(notice));
             }
             Ok((host, ready)) => {
                 host.send_quit();
@@ -336,7 +336,7 @@ fn recover(app: &AppHandle, mut reason: String) {
 // `crash_notice`: after a crash, the window is reloaded and a notification says what happened. A requested restart does
 // neither: the dashboard that asked reloads itself once the new companion answers and says it worked, other panels keep
 // their page (the token is the same) as under start.bat.
-fn adopt(app: &AppHandle, host: Host, lan: bool, crash_notice: Option<String>) {
+fn adopt(app: &AppHandle, host: Host, lan: bool, screen: bool, crash_notice: Option<String>) {
     let shell = app.state::<Shell>();
     let host = Arc::new(host);
     let old = std::mem::replace(&mut *shell.host.lock(), host.clone());
@@ -347,10 +347,10 @@ fn adopt(app: &AppHandle, host: Host, lan: bool, crash_notice: Option<String>) {
         host.wait_exit(Duration::from_secs(10));
         return;
     }
-    // Network access survives the restart: the host saves the tray's choice and the new one reopened it before it was
-    // ready (`lan`). Screen sharing does not: like at every launch, it needs a new OK on this PC.
+    // Network access and screen sharing survive the restart: the host saves the tray's choices and the new one restored
+    // them before it was ready (`lan`, `screen`).
     *shell.lan.lock() = lan;
-    *shell.screen.lock() = false;
+    *shell.screen.lock() = screen;
     *shell.viewer.lock() = None;
     *shell.links.lock() = fetch_links(&host);
     refresh_menu(app);
@@ -783,7 +783,7 @@ fn toggle_lan(app: &AppHandle) {
     refresh_menu(app);
 }
 
-// Off at every launch, unlike network access. Turning it off ends a running view at once.
+// Remembered across launches like network access (the host saves it). Turning it off ends a running view at once.
 fn toggle_screen(app: &AppHandle) {
     let shell = app.state::<Shell>();
     let on = !*shell.screen.lock();
