@@ -1,6 +1,7 @@
 // OMP Control Room desktop shell: runs the companion through the bundled Bun and shows the dashboard.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 #[cfg(windows)]
 mod fast;
 mod host;
@@ -13,7 +14,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -58,7 +59,6 @@ struct Shell {
     links: Mutex<Vec<(String, String)>>,
     quitting: AtomicBool,
     host_closed: AtomicBool,
-    told_about_tray: AtomicBool,
     // When the companion stopped unexpectedly, for the restart limit.
     crashes: Mutex<Vec<Instant>>,
     // Set by the watchdog before it kills a companion that stopped answering.
@@ -77,6 +77,142 @@ impl Shell {
 }
 
 static POPUPS: AtomicU64 = AtomicU64::new(0);
+
+// ---------- startup ----------
+// The tray icon and a startup window come up at once; the companion starts behind them, and the window moves to the
+// dashboard when it is ready. A start that fails shows the error with Retry in that window instead of ending the app.
+
+/// A login launch (Start with Windows / Open at Login, `--autostart`): only the tray icon appears.
+static AUTOSTART: AtomicBool = AtomicBool::new(false);
+/// Quit while the companion is still starting: boot stops it and ends the app.
+static START_ABORT: AtomicBool = AtomicBool::new(false);
+/// Whether the window comes to the front once the dashboard loads: not for a login launch, nor after the user hid the
+/// startup window; a failed start that showed its error does.
+static SHOW_DASHBOARD: AtomicBool = AtomicBool::new(true);
+static DASHBOARD_LOADED: AtomicBool = AtomicBool::new(false);
+static TOLD_ABOUT_TRAY: AtomicBool = AtomicBool::new(false);
+/// What the startup window shows ({"state":"starting","stage",…} or {"state":"error",…}); None once the companion runs.
+static STARTUP: Mutex<Option<Value>> = parking_lot::const_mutex(None);
+/// Retry (true) or Quit (false) after a failed start, from the startup window or the tray.
+static START_CHOICE: Mutex<Option<mpsc::Sender<bool>>> = parking_lot::const_mutex(None);
+/// A login launch tries again by itself once, after this long, before it shows an error.
+const AUTOSTART_RETRY: Duration = Duration::from_secs(10);
+/// The bundled startup page (local-dist/starting.html).
+const STARTING_PAGE: &str = "starting.html";
+
+/// Shows the state in the startup window (if it is on its startup page) and the tray.
+fn set_startup(app: &AppHandle, state: Value) {
+    *STARTUP.lock() = Some(state);
+    push_startup(app);
+    refresh_menu(app);
+}
+
+/// A new stage reported by the starting companion.
+fn startup_stage(app: &AppHandle, stage: &str) {
+    let mut current = STARTUP.lock();
+    let Some(state) = current.as_mut().filter(|s| s["state"] == "starting") else { return };
+    state["stage"] = json!(stage);
+    drop(current);
+    push_startup(app);
+}
+
+fn push_startup(app: &AppHandle) {
+    let Some(state) = STARTUP.lock().clone() else { return };
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(main) = handle.get_webview("main") {
+            let _ = main.eval(format!("window.ompStartup&&window.ompStartup({state})"));
+        }
+    });
+}
+
+/// The app's own pages (the startup page): tauri://localhost on macOS, http://tauri.localhost on Windows.
+fn own_page(url: &Url) -> bool {
+    url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+}
+
+// The startup window's buttons navigate to /__startup/<action>; the navigation is cancelled and acted on here.
+fn startup_action(app: &AppHandle, action: &str) {
+    match action {
+        "retry" => {
+            if let Some(tx) = START_CHOICE.lock().take() {
+                let _ = tx.send(true);
+            }
+        }
+        "quit" => quit(app, false),
+        "logs" => {
+            if let Ok(dir) = app.path().app_log_dir() {
+                let _ = fs::create_dir_all(&dir);
+                let _ = app.opener().open_path(dir.to_string_lossy(), None::<&str>);
+            }
+        }
+        "copy" => {
+            let details = STARTUP.lock().as_ref().and_then(|s| s["details"].as_str().map(str::to_owned));
+            if let Some(details) = details {
+                let _ = app.clipboard().write_text(details);
+            }
+        }
+        "hide" => {
+            if let Some(window) = app.get_window("main") {
+                SHOW_DASHBOARD.store(false, Ordering::SeqCst);
+                let _ = window.hide();
+                tell_about_tray(app);
+            }
+        }
+        _ => {}
+    }
+}
+
+// Quit (tray, app menu, startup window, an installer asking) before the companion runs: no session to save yet.
+// boot() stops the starting companion and ends the app.
+fn quit_starting(_app: &AppHandle) {
+    START_ABORT.store(true, Ordering::SeqCst);
+    if let Some(tx) = START_CHOICE.lock().take() {
+        let _ = tx.send(false);
+    }
+}
+
+/// Sleeps up to `total`; false when Quit came meanwhile.
+fn wait_unless_quit(total: Duration) -> bool {
+    let until = Instant::now() + total;
+    while Instant::now() < until {
+        if START_ABORT.load(Ordering::SeqCst) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    !START_ABORT.load(Ordering::SeqCst)
+}
+
+fn tell_about_tray(app: &AppHandle) {
+    if !TOLD_ABOUT_TRAY.swap(true, Ordering::SeqCst) {
+        let _ = app.notification().builder().title(TITLE).body(format!("Still running in {TRAY}.")).show();
+    }
+}
+
+/// A failed start: the startup window shows what happened with Retry, Open log folder, Copy details and Quit, and the
+/// tray offers Retry. Blocks until one is chosen: true to try again.
+fn startup_failed(app: &AppHandle, error: &host::StartError, log: Option<PathBuf>) -> bool {
+    let (tx, rx) = mpsc::channel();
+    *START_CHOICE.lock() = Some(tx);
+    if START_ABORT.load(Ordering::SeqCst) {
+        return false;
+    }
+    let log = log.map(|p| p.display().to_string()).unwrap_or_default();
+    let details = format!("OMP Control Room {} could not start its companion.
+
+{error}{}", app.package_info().version, if log.is_empty() { String::new() } else { format!("
+
+Log: {log}") });
+    set_startup(
+        app,
+        json!({ "state": "error", "message": error.message.trim(), "stage": error.stage, "tail": error.tail.trim(), "timings": error.timings, "log": log, "details": details }),
+    );
+    SHOW_DASHBOARD.store(true, Ordering::SeqCst);
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || show_main(&handle));
+    rx.recv().unwrap_or(false)
+}
 
 fn error_dialog(app: &AppHandle, message: impl Into<String>) {
     app.dialog().message(message).title(TITLE).kind(MessageDialogKind::Error).blocking_show();
@@ -174,9 +310,20 @@ fn on_exit(app: AppHandle) -> impl FnOnce(String) + Send + 'static {
     }
 }
 
-fn spawn_host(app: &AppHandle, restart_token: Option<&str>) -> Result<(Host, Ready), String> {
+// A restart of the running companion (Restart companion, crash recovery, an update that did not install): same token,
+// and Quit meanwhile stops it.
+fn spawn_host(app: &AppHandle, restart_token: Option<&str>) -> Result<(Host, Ready), host::StartError> {
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    let shell = app.try_state::<Shell>();
+    let abort = shell.as_ref().map_or(&NEVER, |s| &s.quitting);
+    start_host(app, restart_token, abort, |_| {})
+}
+
+fn start_host(app: &AppHandle, restart_token: Option<&str>, abort: &AtomicBool, on_progress: impl Fn(&str) + Send + 'static) -> Result<(Host, Ready), host::StartError> {
     let (bun, script) = paths(app)?;
-    host::spawn(&bun, &script, &app.package_info().version.to_string(), restart_token, on_event(app.clone()), on_request(app.clone()), on_exit(app.clone()))
+    let version = app.package_info().version.to_string();
+    let autostart = AUTOSTART.load(Ordering::SeqCst);
+    host::spawn(&bun, &script, &version, restart_token, autostart, abort, on_progress, on_event(app.clone()), on_request(app.clone()), on_exit(app.clone()))
 }
 
 // A request from the companion that only the shell can answer: the dashboard's ⋯ menu asks for an app update (also from a
@@ -206,23 +353,67 @@ fn boot(app: AppHandle) {
     if update::startup(&app) == update::Boot::Exit {
         return;
     }
+    // A login entry left pointing at an older install (an update, a reinstall to another folder) points here again.
+    match autostart::repair() {
+        Ok(true) => eprintln!("login entry: pointed at {}", std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()),
+        Ok(false) => {}
+        Err(e) => eprintln!("login entry: {e}"),
+    }
+    // The tray and the window first, so something answers the click at once. A login launch stays in the tray; after an
+    // app update the "Updated to X" window is on screen, and the dashboard shows once it loads, as before.
+    let autostart = AUTOSTART.load(Ordering::SeqCst);
+    if autostart {
+        SHOW_DASHBOARD.store(false, Ordering::SeqCst);
+    }
+    let quiet = autostart || app.get_webview_window(update::WINDOW).is_some();
+    *STARTUP.lock() = Some(json!({ "state": "starting", "stage": "launch", "attempt": 1 }));
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(e) = create_tray(&handle) {
+            eprintln!("tray: {e}");
+        }
+        create_main(&handle, quiet);
+    });
+    #[cfg(windows)]
+    {
+        let handle = app.clone();
+        thread::spawn(move || quit_on_installer_request(handle));
+    }
     // An app update started by the previous version hands over its token (update::install_ready), so the window and
     // copied phone links reconnect to the new version instead of asking for a token that changed. Normal launches have
     // none. Like a companion restart, the launch skips the `omp update` check: the app update just ran.
     let carried = std::env::var("OMP_WEB_DESKTOP_TOKEN").ok().filter(|token| !token.is_empty());
-    let (host, ready) = match spawn_host(&app, carried.as_deref()) {
-        Ok(started) => started,
-        Err(e) => {
-            // A version swapped in moments ago whose companion does not start: the previous one comes back instead.
-            if update::companion_failed(&app, &e) {
-                return;
+    let mut attempt = 0;
+    let (host, ready) = loop {
+        attempt += 1;
+        if attempt > 1 {
+            set_startup(&app, json!({ "state": "starting", "stage": "launch", "attempt": attempt }));
+        }
+        let progress = app.clone();
+        match start_host(&app, carried.as_deref(), &START_ABORT, move |stage| startup_stage(&progress, stage)) {
+            Ok(started) => break started,
+            Err(e) if e.aborted || START_ABORT.load(Ordering::SeqCst) => return app.exit(0),
+            Err(e) => {
+                // A version swapped in moments ago whose companion does not start: the previous one comes back instead.
+                if update::companion_failed(&app, &e.to_string()) {
+                    return;
+                }
+                log_startup(&app, &format!("attempt {attempt} failed: {}", e.to_string().replace('\n', " | ")));
+                let log = log_crash(&app, &format!("The companion did not start (attempt {attempt}).\n\n{e}"));
+                // A login launch tries once more by itself: a hiccup right after sign-in must not greet the user with an error.
+                if autostart && attempt == 1 {
+                    if !wait_unless_quit(AUTOSTART_RETRY) {
+                        return app.exit(0);
+                    }
+                    continue;
+                }
+                if !startup_failed(&app, &e, log) {
+                    return app.exit(0);
+                }
             }
-            error_dialog(&app, e);
-            app.exit(1);
-            return;
         }
     };
-    let links = fetch_links(&host);
+    log_startup(&app, &format!("ready on attempt {attempt}{}: {}", if autostart { " (login launch)" } else { "" }, ready.timings));
     app.manage(Shell {
         host: Mutex::new(Arc::new(host)),
         port: ready.port,
@@ -230,30 +421,38 @@ fn boot(app: AppHandle) {
         lan: Mutex::new(ready.lan),
         screen: Mutex::new(ready.screen),
         viewer: Mutex::new(None),
-        links: Mutex::new(links),
+        links: Mutex::new(Vec::new()),
         quitting: AtomicBool::new(false),
         host_closed: AtomicBool::new(false),
-        told_about_tray: AtomicBool::new(false),
         crashes: Mutex::new(Vec::new()),
         hung: AtomicBool::new(false),
         restarting: AtomicBool::new(false),
         update: Mutex::new(None),
         updating: AtomicBool::new(false),
     });
+    *STARTUP.lock() = None;
+    // Quit chosen just as the companion became ready: it found no shell to stop, so stop it here.
+    if START_ABORT.load(Ordering::SeqCst) {
+        stop_companion(&app, false);
+        return app.exit(0);
+    }
+    // The tray gets its full menu, and the window moves from the startup page to the dashboard.
+    refresh_menu(&app);
+    let url = main_url(&app.state::<Shell>());
     let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Err(e) = create_tray(&handle) {
-            eprintln!("tray: {e}");
-        }
-        create_main(&handle);
+    let _ = app.run_on_main_thread(move || match handle.get_webview("main") {
+        Some(webview) => drop(webview.navigate(url)),
+        None => create_main(&handle, !SHOW_DASHBOARD.load(Ordering::SeqCst)),
+    });
+    // Phone links ask Tailscale, which can be slow right after sign-in: they reach the tray when found.
+    let handle = app.clone();
+    thread::spawn(move || {
+        let shell = handle.state::<Shell>();
+        *shell.links.lock() = fetch_links(&shell.host());
+        refresh_menu(&handle);
     });
     let handle = app.clone();
     thread::spawn(move || watchdog(handle));
-    #[cfg(windows)]
-    {
-        let handle = app.clone();
-        thread::spawn(move || quit_on_installer_request(handle));
-    }
     // Development builds run the repo's files; only installed releases update themselves.
     if !cfg!(debug_assertions) {
         thread::spawn(move || update_loop(app));
@@ -278,7 +477,9 @@ fn restart(app: &AppHandle) {
             host.wait_exit(Duration::from_secs(10));
             recover(app, format!("The restarted companion listened on port {} instead of {}.", ready.port, shell.port));
         }
-        Err(e) => recover(app, e),
+        // Quit while it was starting.
+        Err(e) if e.aborted => {}
+        Err(e) => recover(app, e.to_string()),
     }
 }
 
@@ -328,7 +529,8 @@ fn recover(app: &AppHandle, mut reason: String) {
                 host.wait_exit(Duration::from_secs(10));
                 reason = format!("The restarted companion listened on port {} instead of {}.", ready.port, shell.port);
             }
-            Err(e) => reason = e,
+            Err(e) if e.aborted => return,
+            Err(e) => reason = e.to_string(),
         }
     }
 }
@@ -391,14 +593,25 @@ fn watchdog(app: AppHandle) {
 
 // Appends to companion-crashes.log in the app's log folder; the previous log is kept as .old once it passes 1 MB.
 fn log_crash(app: &AppHandle, reason: &str) -> Option<PathBuf> {
+    append_log(app, "companion-crashes", &format!("--- {} UTC, app {}\n{}\n", utc_now(), app.package_info().version, reason.trim()))
+}
+
+// startup.log beside it: one line per launch with how long each startup stage took, and each failed attempt. A slow
+// start after a reboot leaves a trace to read: "first output" is Bun's own cold start (antivirus scanning it right after
+// Windows starts shows here), "modules" loading the companion, "sessions" reading the saved sessions.
+fn log_startup(app: &AppHandle, line: &str) -> Option<PathBuf> {
+    append_log(app, "startup", &format!("{} UTC, app {}: {}", utc_now(), app.package_info().version, line.trim()))
+}
+
+fn append_log(app: &AppHandle, name: &str, text: &str) -> Option<PathBuf> {
     let dir = app.path().app_log_dir().ok()?;
     fs::create_dir_all(&dir).ok()?;
-    let file = dir.join("companion-crashes.log");
+    let file = dir.join(format!("{name}.log"));
     if fs::metadata(&file).is_ok_and(|m| m.len() > 1_000_000) {
-        let _ = fs::rename(&file, dir.join("companion-crashes.old.log"));
+        let _ = fs::rename(&file, dir.join(format!("{name}.old.log")));
     }
     let mut out = fs::OpenOptions::new().create(true).append(true).open(&file).ok()?;
-    writeln!(out, "--- {} UTC, app {}\n{}\n", utc_now(), app.package_info().version, reason.trim()).ok()?;
+    writeln!(out, "{text}").ok()?;
     Some(file)
 }
 
@@ -633,18 +846,24 @@ fn attention_count(title: &str) -> Option<i64> {
     count.parse().ok().filter(|n| *n > 0)
 }
 
-fn create_main(app: &AppHandle) {
-    let shell = app.state::<Shell>();
-    let url = main_url(&shell);
+// The main window opens on the bundled startup page while the companion starts, and moves to the dashboard once it runs
+// (boot). Built again by show_main after a page-side window.close(), on the dashboard if the companion runs by then.
+// quiet: built hidden (a login launch, or the update window on screen); it shows when the dashboard loads.
+fn create_main(app: &AppHandle, quiet: bool) {
+    let url = match app.try_state::<Shell>() {
+        Some(shell) => WebviewUrl::External(main_url(&shell)),
+        None => WebviewUrl::App(STARTING_PAGE.into()),
+    };
     // Shown on the first finished load only: no white flash, and later reloads don't pop a window hidden in the tray.
     let shown = Arc::new(AtomicBool::new(false));
-    let built = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+    let built = WebviewWindowBuilder::new(app, "main", url)
         .title(TITLE)
         .inner_size(1400.0, 900.0)
+        .min_inner_size(360.0, 600.0)
         .disable_drag_drop_handler()
         .visible(false)
-        .on_navigation(nav_guard(app.clone(), shell.port))
-        .on_new_window(new_window_handler(app.clone(), shell.port))
+        .on_navigation(main_nav_guard(app.clone()))
+        .on_new_window(main_new_window_handler(app.clone()))
         // The dashboard badges document.title with sessions that need attention ("(2) OMP Control Room"); the taskbar
         // shows the title, and on macOS the Dock icon carries the count as its badge.
         .on_document_title_changed(|window, title| {
@@ -657,18 +876,58 @@ fn create_main(app: &AppHandle) {
             if payload.event() != PageLoadEvent::Finished {
                 return;
             }
+            let first = !shown.swap(true, Ordering::SeqCst);
+            // The startup page: what is happening so far, then the window (unless it starts quietly).
+            if own_page(payload.url()) {
+                push_startup(window.app_handle());
+                if first && !quiet {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+                return;
+            }
             // A reloaded dashboard redraws the bar of a browser that is still open.
             browser_state(window.app_handle());
-            if !shown.swap(true, Ordering::SeqCst) {
-                let _ = window.show();
-                let _ = window.set_focus();
+            if !DASHBOARD_LOADED.swap(true, Ordering::SeqCst) {
+                if SHOW_DASHBOARD.load(Ordering::SeqCst) {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                } else if AUTOSTART.load(Ordering::SeqCst) && !TOLD_ABOUT_TRAY.swap(true, Ordering::SeqCst) {
+                    let _ = window.app_handle().notification().builder().title(TITLE).body(format!("{TITLE} is running in {TRAY}.")).show();
+                }
                 // This version works: confirm a fresh update, close the "Updated to X" screen, clean up.
                 update::dashboard_ready(window.app_handle());
+            } else if first && !quiet {
+                let _ = window.show();
+                let _ = window.set_focus();
             }
         })
         .build();
     if let Err(e) = built {
         error_dialog(app, format!("Could not open the window: {e}"));
+    }
+}
+
+// The startup page's buttons (/__startup/<action>) are acted on here; once the companion runs, the dashboard's guards apply.
+fn main_nav_guard(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
+    move |url| {
+        if own_page(url) {
+            let Some(action) = url.path().strip_prefix("/__startup/") else { return true };
+            let (app, action) = (app.clone(), action.to_owned());
+            thread::spawn(move || startup_action(&app, &action));
+            return false;
+        }
+        match app.try_state::<Shell>() {
+            Some(shell) => nav_guard(app.clone(), shell.port)(url),
+            None => false,
+        }
+    }
+}
+
+fn main_new_window_handler(app: AppHandle) -> impl Fn(Url, NewWindowFeatures) -> NewWindowResponse<Wry> + Send + Sync + 'static {
+    move |url, features| match app.try_state::<Shell>() {
+        Some(shell) => new_window_handler(app.clone(), shell.port)(url, features),
+        None => NewWindowResponse::Deny,
     }
 }
 
@@ -681,8 +940,7 @@ fn show_main(app: &AppHandle) {
             let _ = window.set_focus();
         }
         // A page-side window.close() destroys the window; rebuild it instead of leaving a windowless app.
-        None if app.try_state::<Shell>().is_some() => create_main(app),
-        None => {}
+        None => create_main(app, false),
     }
 }
 
@@ -700,7 +958,27 @@ fn update_item(shell: &Shell) -> UpdateItem {
     }
 }
 
-fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, links: &[(String, String)], update: &UpdateItem) -> tauri::Result<Menu<Wry>> {
+// Start with Windows (macOS: Open at Login). The check mark is read from the login entry itself every time the menu is built.
+fn autostart_item(app: &AppHandle, on: bool) -> tauri::Result<CheckMenuItem<Wry>> {
+    CheckMenuItem::with_id(app, "autostart", autostart::LABEL, true, on, None::<&str>)
+}
+
+// While the companion starts: Open, what it is doing (or Retry after a failed start), Start with Windows and Quit.
+fn starting_menu(app: &AppHandle, failed: bool, autostart: bool) -> tauri::Result<Menu<Wry>> {
+    let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
+    let status = if failed {
+        MenuItem::with_id(app, "start_retry", "Could not start — Retry", true, None::<&str>)?
+    } else {
+        MenuItem::new(app, "Starting…", false, None::<&str>)?
+    };
+    let autostart_item = autostart_item(app, autostart)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &status, &autostart_item, &separator, &quit])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, links: &[(String, String)], update: &UpdateItem, autostart: bool) -> tauri::Result<Menu<Wry>> {
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let lan_item = CheckMenuItem::with_id(app, "lan", "Allow phones on my network", true, lan, None::<&str>)?;
     let screen_label = match viewer {
@@ -708,6 +986,7 @@ fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, li
         None => "Allow screen sharing and control".to_owned(),
     };
     let screen_item = CheckMenuItem::with_id(app, "screen", screen_label, true, screen, None::<&str>)?;
+    let autostart_item = autostart_item(app, autostart)?;
     let link_items: Vec<MenuItem<Wry>> = if links.is_empty() {
         vec![MenuItem::new(app, "No network address found", false, None::<&str>)?]
     } else {
@@ -737,6 +1016,7 @@ fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, li
     if cfg!(windows) {
         items.push(&screen_item);
     }
+    items.push(&autostart_item);
     items.push(&separator);
     if let Some(item) = &update_item {
         items.push(item);
@@ -745,24 +1025,84 @@ fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, li
     Menu::with_items(app, &items)
 }
 
+// What the tray shows: the companion's state once it runs, its startup before.
+enum MenuState {
+    Starting { failed: bool },
+    Running { lan: bool, screen: bool, viewer: Option<String>, links: Vec<(String, String)>, update: UpdateItem },
+}
+
+fn menu_state(app: &AppHandle) -> MenuState {
+    match app.try_state::<Shell>() {
+        Some(shell) => MenuState::Running {
+            lan: *shell.lan.lock(),
+            screen: *shell.screen.lock(),
+            viewer: shell.viewer.lock().clone(),
+            links: shell.links.lock().clone(),
+            update: update_item(&shell),
+        },
+        None => MenuState::Starting { failed: STARTUP.lock().as_ref().is_some_and(|s| s["state"] == "error") },
+    }
+}
+
+fn tray_menu(app: &AppHandle, state: &MenuState, autostart: bool) -> tauri::Result<Menu<Wry>> {
+    match state {
+        MenuState::Starting { failed } => starting_menu(app, *failed, autostart),
+        MenuState::Running { lan, screen, viewer, links, update } => build_menu(app, *lan, *screen, viewer.as_deref(), links, update, autostart),
+    }
+}
+
+fn tray_tooltip(state: &MenuState) -> String {
+    match state {
+        MenuState::Starting { failed: false } => format!("{TITLE} — starting…"),
+        MenuState::Starting { failed: true } => format!("{TITLE} — could not start"),
+        MenuState::Running { viewer: Some(address), .. } => format!("{TITLE} — {address} is viewing this PC"),
+        MenuState::Running { .. } => TITLE.to_owned(),
+    }
+}
+
 fn refresh_menu(app: &AppHandle) {
-    let shell = app.state::<Shell>();
-    let lan = *shell.lan.lock();
-    let screen = *shell.screen.lock();
-    let viewer = shell.viewer.lock().clone();
-    let links = shell.links.lock().clone();
-    let update = update_item(&shell);
+    let state = menu_state(app);
+    // Read here, off the event loop where it can be: a registry value (Windows) or a file (macOS).
+    let autostart = autostart::is_enabled();
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let (Some(tray), Ok(menu)) = (handle.tray_by_id("main"), build_menu(&handle, lan, screen, viewer.as_deref(), &links, &update)) {
+        if let (Some(tray), Ok(menu)) = (handle.tray_by_id("main"), tray_menu(&handle, &state, autostart)) {
             let _ = tray.set_menu(Some(menu));
-            let tooltip = match &viewer {
-                Some(address) => format!("{TITLE} — {address} is viewing this PC"),
-                None => TITLE.to_owned(),
-            };
-            let _ = tray.set_tooltip(Some(tooltip));
+            let _ = tray.set_tooltip(Some(tray_tooltip(&state)));
         }
     });
+}
+
+// The tray's Start with Windows / Open at Login: the login entry is written or removed at once, and that entry is the
+// saved choice. The menu is rebuilt from what is really there, so a write that failed never shows as done.
+fn toggle_autostart(app: &AppHandle) {
+    let on = !autostart::is_enabled();
+    match autostart::set(on) {
+        Ok(()) if on => {
+            // Said once, the first time it is turned on.
+            let marker = app.path().app_config_dir().ok().map(|d| d.join("start-at-login-confirmed"));
+            if marker.as_ref().is_some_and(|m| !m.exists()) {
+                if let Some(m) = &marker {
+                    let _ = m.parent().map(fs::create_dir_all);
+                    let _ = fs::write(m, b"");
+                }
+                #[cfg(target_os = "macos")]
+                let body = format!("{TITLE} will open when you log in, in the menu bar.");
+                #[cfg(not(target_os = "macos"))]
+                let body = format!("{TITLE} will start when you sign in to Windows.");
+                let _ = app.notification().builder().title(TITLE).body(body).show();
+            }
+        }
+        Ok(()) => {}
+        Err(e) => {
+            app.dialog()
+                .message(format!("Could not change {}\n\n{e}", autostart::LABEL))
+                .title(TITLE)
+                .kind(MessageDialogKind::Error)
+                .show(|_| {});
+        }
+    }
+    refresh_menu(app);
 }
 
 fn toggle_lan(app: &AppHandle) {
@@ -813,9 +1153,13 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     // Off the event loop: requests and dialogs below block.
     let app = app.clone();
     thread::spawn(move || match id.as_str() {
+        "autostart" => toggle_autostart(&app),
+        "quit" => quit(&app, false),
+        "start_retry" => startup_action(&app, "retry"),
+        // Only in the running menu: the companion's own settings.
+        _ if app.try_state::<Shell>().is_none() => {}
         "lan" => toggle_lan(&app),
         "screen" => toggle_screen(&app),
-        "quit" => quit(&app, false),
         "update" => install_update(&app),
         "check_update" => check_now(&app),
         "update_window" => update::focus(&app),
@@ -830,9 +1174,9 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 fn create_tray(app: &AppHandle) -> tauri::Result<()> {
-    let shell = app.state::<Shell>();
-    let menu = build_menu(app, *shell.lan.lock(), *shell.screen.lock(), shell.viewer.lock().as_deref(), &shell.links.lock(), &update_item(&shell))?;
-    let tray = TrayIconBuilder::with_id("main").tooltip(TITLE).menu(&menu).on_menu_event(on_menu_event);
+    let state = menu_state(app);
+    let menu = tray_menu(app, &state, autostart::is_enabled())?;
+    let tray = TrayIconBuilder::with_id("main").tooltip(tray_tooltip(&state)).menu(&menu).on_menu_event(on_menu_event);
     // macOS: a monochrome template image that the menu bar tints for its light or dark look, and the menu on click like
     // every other menu bar item (Open is its first entry; the Dock icon opens the window too).
     #[cfg(target_os = "macos")]
@@ -918,9 +1262,9 @@ fn on_app_menu_event(app: &AppHandle, event: MenuEvent) {
     if event.id().as_ref() != "app_quit" {
         return;
     }
-    // Still starting: no session to save yet, and a Bun that is starting stops when the app's pipe to it closes.
+    // Still starting: no session to save yet; boot stops the starting Bun and ends the app.
     if app.try_state::<Shell>().is_none() {
-        return app.exit(0);
+        return quit_starting(app);
     }
     // Off the event loop: quit() asks and waits for the companion.
     let app = app.clone();
@@ -930,7 +1274,7 @@ fn on_app_menu_event(app: &AppHandle, event: MenuEvent) {
 // for_update: a newer installer asked (quit_on_installer_request), so there is no prompt and the new version resumes the
 // sessions that were working. The tray's and the app menu's Quit ask first and leave them paused.
 fn quit(app: &AppHandle, for_update: bool) {
-    let shell = app.state::<Shell>();
+    let Some(shell) = app.try_state::<Shell>() else { return quit_starting(app) };
     // An update being installed quits by itself.
     if update::applying() || shell.quitting.swap(true, Ordering::SeqCst) {
         return;
@@ -1024,22 +1368,26 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     if window.label() != "main" {
         return;
     }
-    let Some(shell) = window.try_state::<Shell>() else { return };
-    if shell.quitting.load(Ordering::SeqCst) {
-        return;
+    match window.try_state::<Shell>() {
+        Some(shell) if shell.quitting.load(Ordering::SeqCst) => return,
+        Some(_) => {}
+        // Still starting: the startup window hides too, and the dashboard doesn't pop it back up once ready.
+        None => SHOW_DASHBOARD.store(false, Ordering::SeqCst),
     }
     // Closing hides to the tray (macOS: the menu bar and Dock) so running agents keep working; Quit lives in its menu.
     api.prevent_close();
     let _ = window.hide();
-    if !shell.told_about_tray.swap(true, Ordering::SeqCst) {
-        let _ = window.app_handle().notification().builder().title(TITLE).body(format!("Still running in {TRAY}.")).show();
-    }
+    tell_about_tray(window.app_handle());
 }
 
 fn main() {
     // The update warm-up: started once from the staged folder so antivirus scans the new exe before the restart.
     if std::env::args().any(|a| a == "--omp-warmup") {
         return;
+    }
+    // Started by the login entry (Start with Windows / Open at Login): stay in the tray.
+    if std::env::args().any(|a| a == autostart::ARG) {
+        AUTOSTART.store(true, Ordering::SeqCst);
     }
     // Started by the version that just swapped this one in: wait until it is gone, or the single-instance check below
     // would hand this launch to it.
@@ -1050,7 +1398,17 @@ fn main() {
     let builder = tauri::Builder::default()
         // First: a second instance focuses the first and never reaches setup or the Bun spawn. During an update it shows
         // the update window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| if update::busy() { update::focus(app) } else { show_main(app) }))
+        // A second login launch (the entry run again while the app runs) stays quiet.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if args.iter().any(|a| a == autostart::ARG) {
+                return;
+            }
+            if update::busy() {
+                update::focus(app)
+            } else {
+                show_main(app)
+            }
+        }))
         // VISIBLE excluded: quitting while hidden in the tray must not start the next launch invisible.
         .plugin(
             tauri_plugin_window_state::Builder::default()

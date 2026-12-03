@@ -43,7 +43,10 @@ async function startHost(t, setup, env = {}, nodeArgs = []) {
     for (;;) {
       const { value, done } = await lines.next();
       if (done) throw new Error('host closed stdout');
-      try { return JSON.parse(value); } catch {}
+      let msg;
+      try { msg = JSON.parse(value); } catch { continue; }
+      // Startup progress (stages and heartbeats) comes before ready; the tests read what follows it.
+      if (msg?.event !== 'progress') return msg;
     }
   };
   let id = 0;

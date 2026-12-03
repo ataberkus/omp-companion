@@ -1,5 +1,7 @@
 // Companion host for the Tauri shell: runs the companion and talks line-delimited JSON over stdin/stdout.
-// Events: {"event":"ready","port","token","lan"} (lan: network access restored from the last launch) | {"event":"fatal","message"} | {"event":"attention","title","body"} (a session finished, failed or asks something)
+// Events: {"event":"progress","stage","ms"} (startup: each stage as it begins, ms since the host started, repeated as a
+//   heartbeat every few seconds until ready; stages: runtime, environment, modules, port, sessions, network | listen)
+//   | {"event":"ready","port","token","lan"} (lan: network access restored from the last launch) | {"event":"fatal","message"} | {"event":"attention","title","body"} (a session finished, failed or asks something)
 //   | {"event":"screen","address"} (a device started viewing and controlling this PC; address null when it stopped)
 //   | {"event":"restart"} (Restart companion, or the restart after an OMP SDK update: the host exits next, and the shell starts a new one)
 //   | {"event":"quit-progress","done","total"} (an update quit stopping the sessions, before its reply).
@@ -12,13 +14,42 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
+import { lookup } from 'node:dns/promises';
 import { adoptLoginShellEnv } from './shell-env.mjs';
+
+// stdout carries only protocol lines; the shell ignores anything that is not JSON.
+const send = (msg, cb) => process.stdout.write(JSON.stringify(msg) + '\n', cb);
+
+// Startup progress. The shell waits as long as the host keeps reporting (a stage, or this heartbeat), so a cold start
+// right after Windows boots, slow but moving, never fails; it shows the stage in its startup window and keeps the
+// timings in startup.log. Each stage's time also goes to stderr for the crash log's tail.
+const startedAt = Date.now();
+let stage = '', stageAt = startedAt;
+const progress = name => {
+  const now = Date.now();
+  if (stage) console.error(`Startup: ${stage} took ${now - stageAt} ms`);
+  stage = name; stageAt = now;
+  send({ event: 'progress', stage, ms: now - startedAt });
+};
+const heartbeat = setInterval(() => send({ event: 'progress', stage, ms: Date.now() - startedAt }), 5000);
+const startupDone = () => {
+  clearInterval(heartbeat);
+  if (stage) console.error(`Startup: ${stage} took ${Date.now() - stageAt} ms; ready ${Date.now() - startedAt} ms after the host started.`);
+  stage = '';
+};
+progress('runtime');
+// A login launch (Start with Windows / Open at Login): the network may not be up yet, so the OMP update check waits for it.
+const autostart = process.env.OMP_WEB_AUTOSTART === '1';
+delete process.env.OMP_WEB_AUTOSTART;
 
 // A macOS app opened from Finder or the Dock gets launchd's bare environment: take the login shell's (PATH, API keys,
 // OMP_* settings) first. The companion's modules are imported only afterwards because they read the environment as they load.
+progress('environment');
 const shellEnv = await adoptLoginShellEnv();
+if (shellEnv.ms) console.error(`Startup: reading the login shell's environment took ${shellEnv.ms} ms.`);
 // stdout carries the protocol, so this goes to stderr (the Tauri shell keeps its tail for crash reports).
 if (shellEnv.error) console.error(`Could not read your login shell's environment (${shellEnv.error}); added to PATH: ${shellEnv.added.join(', ') || 'nothing'}.`);
+progress('modules');
 const { busySessions, createCompanion, portBusy, startupUpdate, tailscaleKeeper, tailscaleSelf } = await import('../companion/server.mjs');
 const { restartHandoff } = await import('../companion/system.mjs');
 const { defaultDataDir } = await import('../companion/update.mjs');
@@ -63,10 +94,8 @@ function listenOn(srv, host) {
   });
 }
 
-// stdout carries only protocol lines; the shell ignores anything that is not JSON.
-const send = (msg, cb) => process.stdout.write(JSON.stringify(msg) + '\n', cb);
 // Exit in the write callback: on Windows a pipe write can still be pending when exit() runs.
-const fatal = message => send({ event: 'fatal', message }, () => process.exit(1));
+const fatal = message => { clearInterval(heartbeat); send({ event: 'fatal', message }, () => process.exit(1)); };
 
 // The companion asks the shell for what only it can do ({"req":N,"what":…} on stdout); the shell answers with
 // {"res":N,…} on stdin. The app update is the first: the dashboard says what it found, then the app restarts.
@@ -288,17 +317,62 @@ function listen() {
   });
 }
 
+// A previous companion still shutting down (a quit or restart moments ago, the session before a sign-out) can hold the
+// port for a few seconds: wait that long before calling it another running companion.
+const PORT_WAIT = 5000;
+async function portFree() {
+  for (const until = Date.now() + PORT_WAIT; ;) {
+    if (!await portBusy(port)) return true;
+    if (Date.now() >= until) return false;
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+// Right after sign-in the network (Wi-Fi, DNS, a VPN) often comes up after the app: a login launch looks the update
+// server up until it resolves, for at most NETWORK_WAIT, before the OMP update check runs.
+const NETWORK_WAIT = 5 * 60 * 1000;
+async function networkUp() {
+  for (const until = Date.now() + NETWORK_WAIT; ;) {
+    const found = await Promise.race([lookup('github.com').then(() => true, () => false), new Promise(r => setTimeout(r, 5000, false))]);
+    if (found) return true;
+    if (Date.now() >= until) return false;
+    await new Promise(r => setTimeout(r, 15000));
+  }
+}
+
+// The OMP update runs after ready, never in the way of the dashboard: the companion starts with the OMP that is installed.
+// It used to run first, with up to 45 s for `omp update`, and right after Windows starts (no network or DNS yet) that
+// wait plus a cold Bun went past the shell's limit ("did not start within 60 seconds"). A newer OMP SDK installed here
+// loads in a new process, so the companion restarts once no session is working (restartWhenIdle). Without OMP it is
+// installed here too, in the background. Older SDK copies are never pruned here: sessions may have loaded one.
+async function backgroundUpdate(skipCli) {
+  if (process.env.OMP_WEB_NO_UPDATE === '1') return;
+  // Leaves the first seconds to the dashboard's own requests; a login launch first waits for the network.
+  await new Promise(r => setTimeout(r, autostart ? 15000 : 3000));
+  if (closing) return;
+  if (autostart && !skipCli && !await networkUp()) {
+    console.error('The network did not come up within 5 minutes of signing in; the OMP update check is skipped until the next start (Settings › Update checks now).');
+    skipCli = true;
+  }
+  if (closing) return;
+  const settle = r => { if (r?.status === 'installed' && !closing) companion.restartWhenIdle(); };
+  try {
+    const update = await startupUpdate({ skipCli, prune: false, log: m => console.error(m) });
+    settle(update.sdk);
+    update.sdkLate?.then(settle).catch(() => {});
+  } catch (e) { console.error(`The OMP update check failed: ${e.message}`); }
+}
+
 async function main() {
   listen();
   // Before createCompanion: it pauses running sessions and saves workspace.json, which would clobber a live companion.
-  if (await portBusy(port)) return fatal(alreadyRunning);
-  // Taken before the OMP update below, which can use up to 45 s of the note's freshness.
+  progress('port');
+  if (!await portFree()) return fatal(alreadyRunning);
+  progress('sessions');
   const resume = await takeUpdateNote();
-  // The shell gives up on a host that is not ready within 60 s, reading the login shell included; an update cut short
-  // starts with the installed OMP, and an OMP install (no omp found) cut short finishes in the background while the
-  // companion starts without the CLI. stdout carries the protocol, so update and install progress go to stderr.
-  // A restart skips the `omp update` check (the shell sets OMP_WEB_NO_CLI_UPDATE) while still syncing the OMP SDK.
-  const update = await startupUpdate({ timeout: 45000 - (shellEnv.ms || 0), log: m => console.error(m) });
+  // A restart skips the `omp update` check (the shell sets OMP_WEB_NO_CLI_UPDATE) while still syncing the OMP SDK. Read
+  // now and removed before OMP processes can inherit it.
+  const skipCli = process.env.OMP_WEB_NO_CLI_UPDATE === '1';
   delete process.env.OMP_WEB_NO_CLI_UPDATE;
   // OMP_WEB_NO_TOKEN=1 (read by createCompanion) embeds the token in the page: phones need no token, anyone on the LAN gets control.
   // Attention events become native notifications in the shell; it skips them while the main window has focus.
@@ -325,19 +399,24 @@ async function main() {
   const screen = await savedScreen();
   try { companion = await createCompanion({ desktop: true, onAttention, screen, onScreen, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
-  // An OMP SDK whose install outlived the startup limit loads only in a new process: restart once no session is working.
-  update?.sdkLate?.then(r => r?.status === 'installed' && companion.restartWhenIdle()).catch(() => {});
   const { server } = companion;
-  const onStartError = e => fatal(e.code === 'EADDRINUSE' ? alreadyRunning : `The companion could not start: ${e.message}`);
-  server.once('error', onStartError);
-  // Network access comes back as it was left (savedLan), before ready, so the tray shows the state the host is in.
-  server.listen(port, '127.0.0.1', async () => {
-    server.off('error', onStartError);
-    // setLan opens the tailnet listener itself when the LAN bind fails; with the LAN open, 0.0.0.0 covers the tailnet.
-    if (await savedLan()) await setLan(true).catch(e => console.error(`Could not allow phones on the network again: ${e.message}`));
-    else openTailnet();
-    send({ event: 'ready', port, token: companion.token, lan, screen: companion.setScreen(screen) });
-  });
+  // Network access comes back as it was left (savedLan) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no
+  // rebind and the tray shows the state the host is in at ready. Should 0.0.0.0 fail, the app starts on 127.0.0.1 alone.
+  const wantLan = await savedLan();
+  progress(wantLan ? 'network' : 'listen');
+  let listened = await listenOn(server, wantLan ? '0.0.0.0' : '127.0.0.1');
+  if (listened === true) lan = wantLan;
+  else if (wantLan) {
+    console.error(`Could not allow phones on the network again: ${listened?.message || 'listening did not finish within 10 s'}`);
+    listened = await listenOn(server, '127.0.0.1');
+  }
+  if (listened !== true) return fatal(listened?.code === 'EADDRINUSE' ? alreadyRunning : `The companion could not start: ${listened?.message || `listening on port ${port} did not finish within 10 s`}`);
+  // With the LAN open, 0.0.0.0 covers the tailnet; otherwise its listener opens in the background (Tailscale's lookup
+  // never holds up ready) and follows Tailscale from there.
+  if (!lan) openTailnet();
+  startupDone();
+  send({ event: 'ready', port, token: companion.token, lan, screen: companion.setScreen(screen) });
+  void backgroundUpdate(skipCli);
 }
 
 main();
