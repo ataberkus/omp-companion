@@ -209,14 +209,24 @@ async function takeUpdateNote() {
   return restartHandoff(text, Date.now(), UPDATE_NOTE_MAX_AGE)?.resume ?? [];
 }
 
-// "Allow phones on my network" is remembered across launches: a phone paired over the LAN (192.168.x.x) must reach the PC
-// again after a reboot, an app update or a quit without anyone opening the tray first. Only the tray changes it (the lan
-// command); crash recovery and Restart companion start the new host with it already applied.
+// "Allow phones on my network" and "Allow screen sharing and control" are remembered across launches: a phone paired over
+// the LAN (192.168.x.x) must reach the PC again after a reboot, an app update or a quit without anyone opening the tray
+// first. Only the tray changes them (the lan and screen commands); crash recovery and Restart companion start the new host
+// with them already applied.
 const networkFile = path.join(defaultDataDir(), 'desktop-network.json');
-const savedLan = async () => (await fs.readFile(networkFile, 'utf8').then(JSON.parse).catch(() => null))?.lan === true;
-async function saveLan(on) {
-  await fs.mkdir(path.dirname(networkFile), { recursive: true, mode: 0o700 });
-  await fs.writeFile(networkFile, JSON.stringify({ lan: on }), { mode: 0o600 });
+const savedNetwork = async () => (await fs.readFile(networkFile, 'utf8').then(JSON.parse).catch(() => null)) || {};
+const savedLan = async () => (await savedNetwork()).lan === true;
+const savedScreen = async () => (await savedNetwork()).screen === true;
+// One save at a time, each merging into the file, so a lan and a screen toggle never overwrite each other's choice.
+let saving = Promise.resolve();
+function saveNetwork(patch) {
+  const run = saving.then(async () => {
+    const next = { ...(await savedNetwork()), ...patch };
+    await fs.mkdir(path.dirname(networkFile), { recursive: true, mode: 0o700 });
+    await fs.writeFile(networkFile, JSON.stringify(next), { mode: 0o600 });
+  });
+  saving = run.catch(() => {});
+  return run;
 }
 
 const commands = {
@@ -224,10 +234,14 @@ const commands = {
   // The choice is saved once it took effect; one that failed (setLan threw) leaves the saved choice as it was.
   lan: async msg => {
     const result = await setLan(Boolean(msg.on));
-    await saveLan(result.lan).catch(e => console.error(`Could not save the network access setting: ${e.message}`));
+    await saveNetwork({ lan: result.lan }).catch(e => console.error(`Could not save the network access setting: ${e.message}`));
     return result;
   },
-  screen: msg => ({ screen: companion.setScreen(Boolean(msg.on)) }),
+  screen: async msg => {
+    const screen = companion.setScreen(Boolean(msg.on));
+    await saveNetwork({ screen }).catch(e => console.error(`Could not save the screen sharing setting: ${e.message}`));
+    return { screen };
+  },
   links: async () => ({ links: phoneLinks(os.networkInterfaces(), port, companion.password ? '' : companion.token, await tailscaleSelf()) }),
 };
 
@@ -290,7 +304,7 @@ async function main() {
   // Attention events become native notifications in the shell; it skips them while the main window has focus.
   const verbs = { review: 'is ready for review', error: 'failed', question: 'is asking a question' };
   const onAttention = a => send({ event: 'attention', title: `${a.title} ${verbs[a.kind] || 'needs you'}`.slice(0, 200), body: a.detail || 'Open OMP Control Room to continue.' });
-  // Screen sharing starts off at every launch; only the tray turns it on (OMP_WEB_SCREEN doesn't apply here).
+  // Screen sharing comes back as the tray left it (savedScreen); OMP_WEB_SCREEN doesn't apply here.
   const onScreen = v => send({ event: 'screen', address: v?.address ?? null });
   // A host the shell restarts after a crash, or the first one after an app update, keeps the window's token (unless a
   // password is the token); createCompanion saves it as this PC's token. Removed from the environment at once, so OMP's
@@ -308,7 +322,8 @@ async function main() {
   };
   // The dashboard's ⋯ menu, also from a phone: the shell checks, downloads, installs and restarts into a newer version.
   const appUpdate = () => askShell('app-update');
-  try { companion = await createCompanion({ desktop: true, onAttention, screen: false, onScreen, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
+  const screen = await savedScreen();
+  try { companion = await createCompanion({ desktop: true, onAttention, screen, onScreen, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
   // An OMP SDK whose install outlived the startup limit loads only in a new process: restart once no session is working.
   update?.sdkLate?.then(r => r?.status === 'installed' && companion.restartWhenIdle()).catch(() => {});
@@ -321,7 +336,7 @@ async function main() {
     // setLan opens the tailnet listener itself when the LAN bind fails; with the LAN open, 0.0.0.0 covers the tailnet.
     if (await savedLan()) await setLan(true).catch(e => console.error(`Could not allow phones on the network again: ${e.message}`));
     else openTailnet();
-    send({ event: 'ready', port, token: companion.token, lan });
+    send({ event: 'ready', port, token: companion.token, lan, screen: companion.setScreen(screen) });
   });
 }
 
