@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "local-dist/starting.html"
+        ],
+        "createdAt": "2026-12-03T21:35:24.970Z",
+        "reason": "agent triage: the only one-sided border colors in this file are the .spinner ring (border-radius:50%, border-top-color/border-right-color as the spinning arc), not a side-tab on a box"
+      }
+    ]
+  }
+}

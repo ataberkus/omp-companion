@@ -80,7 +80,9 @@ export const defaultDataDir=()=>process.env.OMP_WEB_DATA_DIR||path.join(os.homed
 // installed next (syncOmpSdk). Whatever of the time budget the CLI step left goes to that install; one still
 // running when the budget ends finishes in the background and counts from the next start. So does an OMP install,
 // with its SDK install after it. setup: installOmp's and ompSetup's injectables (tests).
-export async function startupUpdate({entry=process.env.OMP_BIN||'omp',timeout=10*60*1000,log=console.log,dataDir=defaultDataDir(),env=process.env,setup={},skipCli=false}={}){
+// prune=false (the desktop host, which runs this after the companion started): older SDK copies are kept, since sessions
+// may have loaded one already. The result carries the SDK step's own result as sdk (or sdkLate while it still runs).
+export async function startupUpdate({entry=process.env.OMP_BIN||'omp',timeout=10*60*1000,log=console.log,dataDir=defaultDataDir(),env=process.env,setup={},skipCli=false,prune=true}={}){
  if(env.OMP_WEB_NO_UPDATE==='1')return {status:'skipped'};
  skipCli=skipCli||env.OMP_WEB_NO_CLI_UPDATE==='1';
  const deadline=Date.now()+timeout,platform=setup.platform||process.platform;
@@ -116,10 +118,10 @@ export async function startupUpdate({entry=process.env.OMP_BIN||'omp',timeout=10
  // Older SDK copies are pruned only while no session can have loaded one, i.e. before the budget ends.
  let late=false;
  await fs.mkdir(dataDir,{recursive:true,mode:0o700});
- const sync=sdkSync(()=>!late);
+ const sync=sdkSync(()=>prune&&!late);
  const sdk=await untilDeadline(sync);
  if(sdk){if(sdk.output)log(sdk.output);}
  else{late=true;log('Installing the matching OMP SDK continues in the background; sessions use it from the next start.');sync.then(r=>r.output&&log(r.output));}
  // sdkLate: a caller that can restart does so once it resolves installed (sessions loaded the older SDK meanwhile).
- return late?{...result,sdkLate:sync}:result;
+ return late?{...result,sdkLate:sync}:{...result,sdk};
 }

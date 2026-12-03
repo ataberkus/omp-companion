@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="color-scheme" content="dark light"/>
+<title>OMP Control Room</title>
+<link rel="stylesheet" href="app.css"/>
+<!-- The desktop app's startup window (boot() in src-tauri/src/main.rs): shown at once while the companion starts, then
+     replaced by the dashboard. No IPC: Rust calls window.ompStartup(state) with
+     {"state":"starting","stage","attempt"} or {"state":"error","message","stage","tail","timings","log","details"}, and the
+     buttons navigate to /__startup/<action> (retry, logs, copy, quit, hide), which the app cancels and acts on. -->
+<style>
+body{overflow:auto;display:flex;min-height:100%;user-select:none;-webkit-user-select:none}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:28px 24px;max-width:480px;width:100%;margin:0 auto;box-sizing:border-box}
+.head{display:flex;align-items:center;gap:12px}
+.head .logo{flex:none;width:44px;height:44px;border-radius:12px;font-size:24px}
+.head h1{margin:0;font-size:19px;line-height:1.25;letter-spacing:-.02em;font-weight:650}
+.head p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.stage{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--card)}
+.spinner{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid var(--input);border-top-color:var(--accent);animation:spin .9s linear infinite}
+.stage .text{min-width:0;overflow-wrap:anywhere;font-weight:600}
+.stage .time{margin-left:auto;flex:none;font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.hint{margin:0;color:var(--muted);font-size:13px}
+.error{display:flex;flex-direction:column;gap:10px}
+.error .message{margin:0;padding:10px 12px;border-radius:9px;border:1px solid color-mix(in oklch,var(--red) 45%,transparent);background:color-mix(in oklch,var(--red) 10%,transparent);color:var(--fg);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.error .facts{margin:0;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.error details{font-size:12.5px;color:var(--muted)}
+.error summary{cursor:pointer;padding:4px 0}
+.error pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px var(--mono);margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--card);border:1px solid var(--border);user-select:text;-webkit-user-select:text;max-height:40vh;overflow:auto}
+.foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.foot .btn{min-height:44px}
+.foot .spacer{flex:1}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation:none;border-top-color:var(--accent);border-right-color:var(--accent)}}
+</style>
+</head>
+<body>
+<main id="view" aria-labelledby="title"></main>
+<div id="say" class="skip-link" role="status" aria-live="polite" aria-atomic="true"></div>
+<script>
+(() => {
+  'use strict';
+  const view = document.getElementById('view');
+  const say = document.getElementById('say');
+  // The host's stages (desktop/host.mjs), plus the shell's own "launch" before Bun says anything.
+  const STAGES = {
+    launch: 'Starting runtime…',
+    runtime: 'Starting runtime…',
+    environment: 'Reading your environment…',
+    modules: 'Loading the companion…',
+    port: 'Checking that port 4545 is free…',
+    sessions: 'Loading sessions…',
+    network: 'Opening network access…',
+    listen: 'Opening the dashboard…',
+  };
+  const label = (stage) => STAGES[stage] || (stage ? `Starting (${stage})…` : 'Starting…');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const btn = (action, text, primary = false, ghost = false) => `<button type="button" class="btn${primary ? ' primary' : ''}${ghost ? ' ghost' : ''}" data-act="${action}">${esc(text)}</button>`;
+  const head = (title, sub) => `<div class="head"><div class="logo" aria-hidden="true">π</div><div><h1 id="title" tabindex="-1">${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div></div>`;
+  let last = null, lastKey = '', since = Date.now(), attempt = 0, timer = 0;
+
+  const elapsed = () => Math.floor((Date.now() - since) / 1000);
+  function tick() {
+    const t = view.querySelector('.time');
+    if (t) t.textContent = `${elapsed()} s`;
+    const hint = view.querySelector('.slow');
+    if (hint) hint.hidden = elapsed() < 15;
+  }
+
+  function render(s) {
+    let html, key = s.state, focus = null, speak = '';
+    if (s.state === 'error') {
+      const facts = [s.stage && `Stopped at: ${label(s.stage).replace(/…$/, '')} (${s.stage})`, s.log && `Log: ${s.log}`].filter(Boolean);
+      html = head('OMP Control Room could not start', 'Your sessions are safe; nothing was lost.')
+        + `<div class="error" role="alert"><p class="message">${esc(s.message || 'The companion did not start.')}</p>`
+        + (facts.length ? `<p class="facts">${facts.map(esc).join('<br/>')}</p>` : '')
+        + (s.tail || s.timings ? `<details><summary>Details</summary><pre>${esc([s.timings && `Timings: ${s.timings}`, s.tail].filter(Boolean).join('\n\n'))}</pre></details>` : '')
+        + '</div>'
+        + `<div class="foot">${btn('quit', 'Quit', false, true)}<span class="spacer"></span>${btn('logs', 'Open log folder')}${btn('copy', 'Copy details')}${btn('retry', 'Retry', true)}</div>`;
+      focus = 'retry';
+      speak = `OMP Control Room could not start. ${s.message || ''}`;
+      key += s.message;
+    } else {
+      if ((s.attempt || 1) !== attempt) { attempt = s.attempt || 1; since = Date.now(); }
+      html = head('Starting OMP Control Room', attempt > 1 ? `Trying again (attempt ${attempt})` : 'Your dashboard opens here in a moment.')
+        + `<div class="stage" role="progressbar" aria-label="Starting"><span class="spinner" aria-hidden="true"></span><span class="text">${esc(label(s.stage))}</span><span class="time" aria-hidden="true">${elapsed()} s</span></div>`
+        + '<p class="hint slow" hidden>This takes longer right after the computer starts, while it scans the app and brings the network up.</p>'
+        + `<div class="foot">${btn('hide', 'Hide to tray', false, true)}</div>`;
+      speak = label(s.stage);
+      key += attempt;
+    }
+    const hadFocus = document.activeElement?.dataset?.act;
+    view.innerHTML = html;
+    if (key !== lastKey) {
+      lastKey = key;
+      (focus && view.querySelector(`[data-act="${focus}"]`) || view.querySelector('#title'))?.focus();
+    } else if (hadFocus) {
+      view.querySelector(`[data-act="${hadFocus}"]`)?.focus();
+    }
+    if (speak && say.textContent !== speak) say.textContent = speak;
+    clearInterval(timer);
+    if (s.state !== 'error') { timer = setInterval(tick, 1000); tick(); }
+  }
+
+  const go = (action) => { location.href = '/__startup/' + action; };
+  view.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'copy') { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy details'; }, 1500); }
+    if (act === 'retry') { b.disabled = true; setTimeout(() => { b.disabled = false; }, 1500); }
+    go(act);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); go('hide'); }
+    else if (e.key === 'Enter' && last?.state === 'error' && !e.target.closest?.('button,summary')) { e.preventDefault(); go('retry'); }
+  });
+
+  window.ompStartup = (s) => {
+    if (!s || typeof s !== 'object') return;
+    last = s;
+    render(s);
+  };
+  // Until the app says what is happening (it does as soon as this page has loaded).
+  render({ state: 'starting', stage: 'launch' });
+})();
+</script>
+</body>
+</html>

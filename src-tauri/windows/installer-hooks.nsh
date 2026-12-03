@@ -180,4 +180,13 @@ FunctionEnd
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro OMP_REMOVE_RESOURCES
   ${EndIf}
+  ; Start with Windows (src-tauri/src/autostart.rs): the login entry and Task Manager's on/off for it go with the app.
+  ; An uninstall run as part of an update (/UPDATE) keeps them: the user's choice outlives updates, and the app points
+  ; the entry at its new exe at its next start. Install and update never create the entry; only the tray does.
+  ClearErrors
+  ${GetOptions} $CMDLINE "/UPDATE" $R0
+  ${If} ${Errors}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "OMP Control Room"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "OMP Control Room"
+  ${EndIf}
 !macroend
