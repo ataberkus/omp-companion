@@ -173,8 +173,11 @@ function event(s,f){
   }
   // Titles are asked for by the prompt dispatch (titleSession), never from an assistant message here: a message_start can
   // belong to an imported/restored turn, a collab mirror or a helper, and no model request may follow one without the user.
+  // The user's own message landing in OMP's conversation releases the title its prompt asked for (titleSession).
   if(f.type==='message_end'){
-   const m=f.message||{};if(m.role==='assistant'){const ct=usageTokens(m.usage);if(ct)s.contextTokens=ct;s._rateLimit=m.stopReason==='error'?rateLimitHint(m.errorMessage):undefined;s._connectionLost=m.stopReason==='error'?connectionHint(m.errorMessage):undefined;
+   const m=f.message||{};
+   if(m.role==='user'&&!f.mirrored&&!(m.synthetic&&m.attribution==='agent')){s._promptLanded=s._promptId;if(s._titleWanted!==undefined&&s._titleWanted===s._promptId)titleSession(s,runners.get(s.id));}
+   if(m.role==='assistant'){const ct=usageTokens(m.usage);if(ct)s.contextTokens=ct;s._rateLimit=m.stopReason==='error'?rateLimitHint(m.errorMessage):undefined;s._connectionLost=m.stopReason==='error'?connectionHint(m.errorMessage):undefined;
     // The provider answered: automatic resends after lost connections count from zero again.
     if(m.stopReason!=='error'&&m.stopReason!=='aborted')delete s._connectionAttempt;
     // A provider error, or an Antigravity CLI failure relayed as reply text (antigravityFailure). OMP may end such a reply in
@@ -376,19 +379,26 @@ async function start(s){
  }
  // The status reply can arrive after the prompt resolves, so stay silent until it shows up (or a few seconds pass).
  async function advisorStatus(s,runner){s._silentAdvisorUntil=Date.now()+5000;try{await runner.prompt({message:'/advisor status'});}catch{s._silentAdvisorUntil=0;}}
- // The session's automatic title: OMP's RPC mode never titles a session, so the companion asks with /rename once the user's
- // own prompt is admitted. Its title model is OMP's tiny/smol role (the session's model when neither is configured). It is
- // never asked of an assistant message that arrived on its own (an imported or terminal turn, a collab mirror, a helper),
- // and never before the user has sent anything: opening a session runs no model request.
- function titleSession(s,runner){
-  if(!s.autoTitle||!runner?.alive||s._titling>Date.now())return;
-  // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
-  if(s.engine==='claude'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
-  // _titling is a deadline: a /rename cancelled by Stop prints nothing, so the flag must lapse on its own. _titleChat covers
-  // the command text too, which can land after that deadline (see event()).
-  s._titling=Date.now()+60000;s._titleChat=Date.now()+120000;
-  runner.prompt({message:'/rename'}).catch(e=>{delete s._titling;notice(s,'warning',`Automatic title: ${e.message}`);});
- }
+// The session's automatic title: OMP's RPC mode never titles a session, so the companion asks with /rename once the user's
+// own prompt is in OMP's conversation. Its title model is OMP's tiny/smol role (the session's model when neither is
+// configured). It is never asked of an assistant message that arrived on its own (an imported or terminal turn, a collab
+// mirror, a helper), and never before the user has sent anything: opening a session runs no model request.
+function titleSession(s,runner){
+ if(!s.autoTitle||!runner?.alive)return;
+ // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
+ if(s.engine==='claude'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
+ // /rename names the conversation OMP holds, and OMP admits a prompt before its message joins that conversation (prewalk
+ // and other setup run in between): asked at admission, the first prompt's /rename finds nothing to name and answers
+ // "Could not generate a session title". So the request waits for the prompt's user message to land (event()).
+ if(s._promptLanded!==s._promptId){s._titleWanted=s._promptId;return;}
+ delete s._titleWanted;
+ // A /rename still in flight answers for this prompt too (a new run's agent_start lifts the deadline first).
+ if(s._titling>Date.now())return;
+ // _titling is a deadline: a /rename cancelled by Stop prints nothing, so the flag must lapse on its own. _titleChat covers
+ // the command text too, which can land after that deadline (see event()).
+ s._titling=Date.now()+60000;s._titleChat=Date.now()+120000;
+ runner.prompt({message:'/rename'}).catch(e=>{delete s._titling;notice(s,'warning',`Automatic title: ${e.message}`);});
+}
  async function refresh(s,runner){const promptId=s._promptId,run=s._run;try{const state=await runner.state();
   if(state){s.tps=typeof state.tokensPerSecond==='number'?state.tokensPerSecond:undefined;s.fast={enabled:!!state.fastModeEnabled,active:!!state.fastModeActive};if(typeof state.autoCompactionEnabled==='boolean')s.autoCompaction=state.autoCompactionEnabled;s.modes={steering:state.steeringMode,...(state.followUpMode?{followUp:state.followUpMode}:{}),interrupt:state.interruptMode};}
   if(state){s._planSupported=typeof state.planMode?.enabled==='boolean';if(s._planSupported)s.planMode=state.planMode;else delete s.planMode;if(state.planReview)s._planReview=state.planReview;else delete s._planReview;}
