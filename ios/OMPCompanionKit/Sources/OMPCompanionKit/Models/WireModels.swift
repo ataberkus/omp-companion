@@ -485,6 +485,9 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var thinking: String?
     public var tokens: Int?
     public var cost: Double?
+    /// What the session's subagents cost (nested ones included), from their transcripts; Claude Code sessions have none,
+    /// since their `cost` already covers their subagents.
+    public var subagentCost: Double?
     public var contextPercent: Double?
     public var contextTokens: Int?
     public var contextWindow: Int?
@@ -577,6 +580,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         thinking: String? = nil,
         tokens: Int? = nil,
         cost: Double? = nil,
+        subagentCost: Double? = nil,
         contextPercent: Double? = nil,
         contextTokens: Int? = nil,
         contextWindow: Int? = nil,
@@ -661,6 +665,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self.thinking = thinking
         self.tokens = tokens
         self.cost = cost
+        self.subagentCost = subagentCost
         self.contextPercent = contextPercent
         self.contextTokens = contextTokens
         self.contextWindow = contextWindow
@@ -750,6 +755,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         thinking = c.lenient(String.self, forKey: .thinking)
         tokens = c.lenient(Int.self, forKey: .tokens)
         cost = c.lenient(Double.self, forKey: .cost)
+        subagentCost = c.lenient(Double.self, forKey: .subagentCost)
         contextPercent = c.lenient(Double.self, forKey: .contextPercent)
         contextTokens = c.lenient(Int.self, forKey: .contextTokens)
         contextWindow = c.lenient(Int.self, forKey: .contextWindow)
@@ -858,6 +864,12 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var draftKey: String { "session:\(id)" }
 
     public var isClaude: Bool { engine == ClaudeCode.engine }
+
+    /// The session's cost with its subagents' (the web header's total); nil when neither is known.
+    public var totalCost: Double? {
+        guard cost != nil || subagentCost != nil else { return nil }
+        return (cost ?? 0) + max(subagentCost ?? 0, 0)
+    }
 
     /// A Claude Code session's model: opus, sonnet, haiku or a full model id.
     public var claudeModelID: String {

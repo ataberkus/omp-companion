@@ -380,7 +380,7 @@ extension DashboardView {
                     .foregroundStyle(palette.cyan)
             }
             Spacer(minLength: 0)
-            if let cost = session.cost, cost > 0 {
+            if let cost = session.totalCost, cost > 0 {
                 Text(CompanionFormatters.formatCost(cost))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(palette.muted)
