@@ -224,6 +224,7 @@ function event(s,f){
   if(f.type==='session_settled'){dropSteers(s);if(s.status==='running')settle(s);else if(!s.uiRequests?.length)finishWork(s);}
   if(f.type==='subagent_progress'||f.type==='subagent_lifecycle'){const p=f.payload||f;const id=p.progress?.id||p.id||p.subagentId;
    if(id){s.subagentList??=[];const prev=s.subagentList.find(x=>x.id===id);const next=subagentView({...prev,...p,id,progress:p.progress||prev?.progress,status:p.status||p.progress?.status||p.phase||prev?.status});if(prev)Object.assign(prev,next);else s.subagentList.push(next);s.subagentList=s.subagentList.slice(-50);
+    ctx.refreshSubagentCost?.(s);
     const key=s.id+':'+id;let thought=subagentThoughts.get(key);
     if(!thought||p.status==='started'||(thought.file&&next.sessionFile&&!samePath(thought.file,next.sessionFile))){thought={parentId:s.id,text:'',at:now(),streaming:false};subagentThoughts.set(key,thought);if(subagentThoughts.size>256)subagentThoughts.delete(subagentThoughts.keys().next().value);}
     thought.file=next.sessionFile||thought.file;thought.active=/run|pend|start|queue/i.test(next.status);if(!thought.active)thought.streaming=false;
@@ -411,6 +412,8 @@ function titleSession(s,runner){
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
   if(state?.isSettled===true&&s.engine!=='claude'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;s.todos=Array.isArray(state?.todoPhases)?state.todoPhases:[];if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;s.contextPercent=typeof cu?.percent==='number'?cu.percent:undefined;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagents=list.length;s.subagentList=list.slice(-50).map(subagentView);
+  // The header's total adds what the subagents cost (history.mjs refreshSubagentCost).
+  ctx.refreshSubagentCost?.(s);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}
   if(state?.isSettled===true&&s.engine!=='claude'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
  // A prompt recorded without OMP's entry ID: sent before the companion bound prompts, or a binding that failed.

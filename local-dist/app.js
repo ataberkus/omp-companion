@@ -1946,6 +1946,13 @@
     return (plan ? `<button class="phone-only" data-plan-toggle="${esc(s.id)}" aria-pressed="${on}" title="Toggle native plan mode (Alt+Shift+P)" ${busy ? 'disabled' : ''}><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>Plan mode (read-only planning)</button>` : '')
       + `<button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button><button class="phone-only" data-act="mathSize" aria-haspopup="dialog" aria-controls="mathSize">Formula size…</button><div class="menu-sep phone-only"></div>`;
   }
+  // The session's cost with what its subagents cost (subagentCost, companion/history.mjs: their transcripts, nested ones
+  // included). Claude Code sessions have none: their turn cost already covers their subagents.
+  function sessionCostMeta(s) {
+    const own = s.cost || 0, subs = s.subagentCost > 0 ? s.subagentCost : 0;
+    const tip = subs ? `Session cost: $${own.toFixed(2)} for this session + $${subs.toFixed(2)} for its subagents` : 'Session cost';
+    return `<span title="${esc(tip)}">$${(own + subs).toFixed(2)}</span>`;
+  }
   function renderTopbarSession(s) {
     const p = projectOf(s), cc = isClaude(s), live = cliLiveOfSession(s);
     const extra = [
@@ -1956,7 +1963,7 @@
       s.copying ? `<button type="button" class="btn-reset pill" data-act="copyCancel" title="Stop copying the folder and remove this session">Copying the folder · Cancel</button>` : '',
       cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort"><span aria-hidden="true">◆</span> ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
-      s.tokens ? `<span>${fmtTokens(s.tokens)} tokens${s.cost || s.advisor?.cost > 0 ? ' · <span title="Session cost">$' + (s.cost || 0).toFixed(2) + '</span>' : ''}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">$${s.advisor.cost.toFixed(2)}</span>` : ''}</span>` : '',
+      s.tokens ? `<span>${fmtTokens(s.tokens)} tokens${s.cost || s.subagentCost > 0 || s.advisor?.cost > 0 ? ' · ' + sessionCostMeta(s) : ''}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">$${s.advisor.cost.toFixed(2)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
       cc && s._turnCost > 0 ? `<span title="Cost of the last turn">turn ${usd4(s._turnCost)}</span>` : '',
       s.status === 'running' && s.tps ? `<span title="Output speed">${s.tps.toFixed(0)} tok/s</span>` : '',

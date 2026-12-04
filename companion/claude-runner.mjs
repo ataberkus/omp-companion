@@ -214,7 +214,8 @@ export function claudeTodoReminder(phases){
 // Claude's per-token list price is not in its stream, but each result's modelUsage gives a model's cost with its token
 // counts. Anthropic prices every token kind as a fixed multiple of the input price (output 5×, cache reads 0.1×, 5-minute
 // cache writes 1.25×, 1-hour ones 2×; web searches $0.01 each), so one result is enough to learn a model's input price.
-// A subagent's cost is that price times its own tokens: an estimate, never added to the turn's cost (claude_result).
+// A subagent's cost is that price times its own tokens: an estimate, never added to the turn's cost (claude_result) or the
+// session's, because total_cost_usd and modelUsage already count every call in the process, its subagents' included.
 const UNIT_PRICE=new Map();
 const weighted=u=>(u.input||0)+5*(u.output||0)+0.1*(u.cacheRead||0)+1.25*(u.cacheWrite5m||0)+2*(u.cacheWrite1h||0);
 function learnPrices(modelUsage){

@@ -62,6 +62,34 @@ export function createHistory(ctx){
   const linked=new Set(tasks.map(t=>t.id)),linkedFiles=agents.map(a=>a.sessionFile).filter(Boolean);
   return {dir,tasks,agents,subagents:subagents.filter(x=>!linked.has(x.name)&&!linkedFiles.some(f=>samePath(f,x.file))),logs:jobs};
  }
+ // What a panel OMP session's subagents cost, for the header's total beside the session's own cost: every transcript in
+ // its folder, nested subagents' (<folder>/<parent>/<parent>.<child>.jsonl) included, plus registry entries whose transcript
+ // lives elsewhere (a collab guest's copy). Each transcript counts once (by path), so a running subagent in both the
+ // registry and the folder adds once. Advisor transcripts (__advisor*) stay out: the header shows the advisor apart.
+ // Claude Code sessions get none: their turn cost (total_cost_usd) already covers their subagents' calls.
+ const advisorName=n=>/(^|\.)__advisor(\.|$)/.test(n);
+ async function subagentCost(sessionFile,registry=[]){
+  const files=new Map();
+  const walk=async(d,depth)=>{let es=[];try{es=await fs.readdir(d,{withFileTypes:true});}catch{return;}
+   await Promise.all(es.map(async e=>{const f=path.join(d,e.name);
+    if(e.isDirectory()){if(depth<8&&!advisorName(e.name))await walk(f,depth+1);}
+    else if(e.isFile()&&e.name.endsWith('.jsonl')&&!advisorName(e.name.slice(0,-6)))files.set(pathKey(f),f);}));};
+  await walk(sessionFile.replace(/\.jsonl$/,''),0);
+  for(const a of registry)if(a?.sessionFile&&String(a.sessionFile).endsWith('.jsonl')&&!advisorName(path.basename(a.sessionFile,'.jsonl')))files.set(pathKey(a.sessionFile),path.resolve(a.sessionFile));
+  const costs=await Promise.all([...files.values()].map(async f=>{try{return await transcriptCost(f,await fs.stat(f));}catch{return 0;}}));
+  return costs.reduce((a,b)=>a+b,0);
+ }
+ // Keeps s.subagentCost current: one count at a time per session, at most one every 3 s; a call meanwhile counts again after.
+ const costRuns=new Map();
+ function refreshSubagentCost(s){
+  if(!s?.sessionFile||s.engine==='claude')return;
+  const run=costRuns.get(s.id);if(run){run.again=true;return;}
+  const r={again:false};costRuns.set(s.id,r);
+  (async()=>{try{do{r.again=false;
+   const c=await subagentCost(s.sessionFile,s.subagentList);
+   if(c!==(s.subagentCost||0)){if(c>0)s.subagentCost=c;else delete s.subagentCost;ctx.scheduleSave?.([],true);}
+   await new Promise(ok=>{setTimeout(ok,3000).unref?.();});}while(r.again);}finally{costRuns.delete(s.id);}})().catch(()=>{});
+ }
  const sessionFileParam=value=>{const file=path.resolve(text(value,'Session file',4000));if(!file.endsWith('.jsonl')||!samePath(path.dirname(path.dirname(file)),ompSessionsDir))throw error('Not an OMP session file.');return file;};
  // Every session file of every project folder, newest first (ties by path, so identical polls give identical ETags);
  // `limit` keeps the newest that many for callers that want a few (the folder picker's recent list).
@@ -107,5 +135,5 @@ export function createHistory(ctx){
  // companion; a request meanwhile waits for it rather than reading the same heads again, then lists from the cache.
  let warming=loadHeads().then(()=>readNativeSessions()).catch(()=>{});
  const listNativeSessions=async limit=>{if(warming){await warming;warming=undefined;}return readNativeSessions(limit);};
- return {background,sessionFileParam,ompSessionsDir,insideSessions,listNativeSessions,flushHeads};
+ return {background,sessionFileParam,ompSessionsDir,insideSessions,listNativeSessions,flushHeads,refreshSubagentCost};
 }
