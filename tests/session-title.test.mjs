@@ -27,6 +27,9 @@ test('prompt-derived titles are replaced by the title OMP generates', async t =>
       }
       setImmediate(() => {
         this.emit({ type: 'agent_start' });
+        const message = { role: 'user', content: [{ type: 'text', text: c.message }] };
+        this.emit({ type: 'message_start', message });
+        this.emit({ type: 'message_end', message });
         this.emit({ type: 'message_start', message: { role: 'assistant', content: [] } });
         this.emit({ type: 'message_start', message: { role: 'assistant', content: [] } });
         this.emit({ type: 'session_settled' });

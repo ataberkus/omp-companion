@@ -30,7 +30,12 @@ async function boot(t, { omp, sessions = [] }) {
 }
 
 const session = (over = {}) => ({ id: 'session', projectId: 'project', title: 'Chat', status: 'paused', cwd: process.cwd(), provider: 'opencode-go', model: 'muse-spark-1.3-contributor', native: false, messages: [], todos: [], createdAt: now(), updatedAt: now(), ...over });
-const fake = () => fakeOmp({ state: () => ({ isSettled: true, todoPhases: [], model: { provider: 'opencode-go', id: 'muse-spark-1.3-contributor' } }) });
+// OMP puts a prompt's user message in its conversation after admitting the prompt: the automatic title waits for it.
+function landed(c) { if (!/^\//.test(c.message)) setImmediate(() => { const message = { role: 'user', content: [{ type: 'text', text: c.message }] }; this.emit({ type: 'message_start', message }); this.emit({ type: 'message_end', message }); }); }
+const fake = () => fakeOmp({ state: () => ({ isSettled: true, todoPhases: [], model: { provider: 'opencode-go', id: 'muse-spark-1.3-contributor' } }), prompt(c) { landed.call(this, c); return {}; } });
+const tick = () => new Promise(r => setTimeout(r, 50));
+const renames = omp => omp.sent('prompt').map(([c]) => c.message).filter(m => m === '/rename');
+async function until(ready) { for (let n = 0; n < 200 && !ready(); n++) await tick(); }
 
 test('a quick-start or resume with nothing typed starts no OMP, and its options apply before the first prompt', async t => {
   const omp = fake();
@@ -54,6 +59,7 @@ test('a quick-start or resume with nothing typed starts no OMP, and its options 
   const [promptStatus] = await request(`/sessions/${session.id}/command`, { type: 'prompt', message: 'go' });
   assert.equal(promptStatus, 200);
   assert.equal(omp.sessions.length, 1);
+  await until(() => renames(omp).length);
   const prompts = omp.sent('prompt').map(([c]) => c.message);
   assert.equal(prompts[0], '/advisor on', 'the advisor choice precedes the first prompt');
   assert.ok(prompts.indexOf('/advisor on') < prompts.indexOf('go'));
@@ -78,6 +84,7 @@ test('an assistant message no user prompt caused never asks for a title', async 
   assert.deepEqual(omp.sent('prompt').map(([c]) => c.message).filter(m => m === '/rename'), [], 'no /rename from an assistant message alone');
 
   await request(`/sessions/${created.id}/command`, { type: 'prompt', message: 'name this' });
+  await until(() => renames(omp).length);
   assert.deepEqual(omp.sent('prompt').map(([c]) => c.message).filter(m => m === '/rename'), ['/rename'], 'the user\'s prompt asks once');
 });
 
@@ -85,8 +92,10 @@ test('an automatic prompt (a restart or a resend) never asks for a title', async
   const omp = fake();
   const { request } = await boot(t, { omp, sessions: [session({ id: 'restart', autoTitle: true }), session({ id: 'user', autoTitle: true })] });
   await request('/sessions/restart/command', { type: 'prompt', message: 'Continue where you left off; the companion was restarted.', resume: true });
+  await tick();
   assert.ok(!omp.last.calls.some(c => c.method === 'prompt' && c.args[0]?.message === '/rename'), 'a companion resume of its own turn is not a user prompt');
   await request('/sessions/user/command', { type: 'prompt', message: 'real ask' });
+  await until(() => renames(omp).length);
   assert.ok(omp.last.calls.some(c => c.method === 'prompt' && c.args[0]?.message === '/rename'), 'a prompt the user sent asks once');
 });
 
@@ -96,6 +105,7 @@ test('a failed automatic title is a notice that names the work, not a reply in t
     state: () => ({ isSettled: true, todoPhases: [], model: { provider: 'opencode-go', id: 'muse-spark-1.3-contributor' } }),
     prompt(c) {
       if (c.message === '/rename') { setImmediate(() => this.emit({ type: 'command_output', text: `Rename failed: ${refusal}` })); return { agentInvoked: false }; }
+      landed.call(this, c);
       return { agentInvoked: true };
     },
   });
