@@ -326,6 +326,9 @@
   // the turn, and the viewed history rows' transcript validators.
   S.live = { rev: 0, sessions: {}, taken: {} }; S.liveTag = { tag: '' }; S.liveAt = 0; S.liveReady = false; S.ompLive = { rev: 0, sessions: {}, taken: {} }; S.ompLiveTag = { tag: '' }; S.ompLiveReady = false; S.takeoverAsked = new Set(); S.previewTags = new Map(); S.previewLive = new Set(); S.previewAt = 0; S.takingOver = false;
   try { S.expandAll = localStorage.getItem('omp-expand-activity') === '1'; S.diffMode = localStorage.getItem('omp-diff-mode') || ''; S.groupBy = localStorage.getItem('omp-group-by') || 'time'; S.finishedKind = localStorage.getItem('omp-finished-kind') || 'all'; } catch {}
+  // Per-device UI memory: the status filter and the side panel's tab (sidebar width, folding, grouping, engine and
+  // focus are kept beside their own setters).
+  try { const f = localStorage.getItem('omp-filter'); if (['all', 'active', 'panel', 'archived'].includes(f)) S.filter = f; const t = localStorage.getItem('omp-side-tab'); if (t === 'plan' || t === 'activity') S.sideTab = t; } catch {}
   S.advReviews = true; S.advImportant = false; S.advHidden = false;
   try { S.advReviews = localStorage.getItem('omp-adv-reviews') !== '0'; S.advImportant = localStorage.getItem('omp-adv-important') === '1'; S.advHidden = localStorage.getItem('omp-adv-hidden') === '1'; } catch {}
   // Phones: the composer shrinks to one row while OMP works (omp-compact-composer, on unless '0'); plugins hidden from the
@@ -402,6 +405,7 @@
     if (action) { const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = action.label; b.onclick = () => { el.remove(); action.run(); }; el.appendChild(b); }
     $('#toasts').appendChild(el);
     setTimeout(() => el.remove(), kind === 'err' ? 6000 : action ? 8000 : 3500);
+    return el;
   }
   // start.bat or the desktop app starts the companion again on the same port and token; wait until a new process (new instance id) answers.
   // Then reload: this page still runs the app.js it loaded, so dashboard changes (and new companion APIs) take effect
@@ -648,6 +652,60 @@
     try { localStorage.setItem('omp-group-by', S.groupBy); } catch {}
     renderList();
   }
+  function setFilter(f) {
+    S.filter = ['active', 'panel', 'archived'].includes(f) ? f : 'all';
+    try { localStorage.setItem('omp-filter', S.filter); } catch {}
+    renderList();
+  }
+  function setEngineFilter(v) {
+    S.engineFilter = v;
+    try { localStorage.setItem('omp-engine-filter', S.engineFilter); } catch {}
+    syncEngineFilter(); renderList();
+    if (current().kind === 'settings' && !current().engine && settingsEngine() !== S.set.engine) { S.view = ''; route(); }
+  }
+  // Density: compact (the default) or comfortable rows, bars and settings rows. boot.js applies the saved one before paint.
+  const density = () => document.documentElement?.dataset?.density === 'comfortable' ? 'comfortable' : 'compact';
+  function setDensity(d, save = true) {
+    d = d === 'comfortable' ? 'comfortable' : 'compact';
+    const root = document.documentElement;
+    if (root?.dataset) root.dataset.density = d;
+    if (save) try { localStorage.setItem('omp-density', d); } catch {}
+    document.querySelectorAll('button[data-density]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.density === d)); b.classList.toggle('on', b.dataset.density === d); });
+    const b = $('#densityBtn');
+    if (b) { b.title = `Density: ${d} (click for ${d === 'compact' ? 'comfortable' : 'compact'})`; b.setAttribute('aria-label', 'Density: ' + d); }
+    if (save && current().kind === 'settings') renderSettings();
+    return d;
+  }
+  // Desktop: the sidebar folds away and comes back with ☰, its ⟨ button or the palette. Remembered on this device.
+  const sideCollapsed = () => !!document.documentElement?.classList?.contains('side-collapsed');
+  function setSideCollapsed(on) {
+    document.documentElement?.classList?.toggle('side-collapsed', on);
+    try { localStorage.setItem('omp-side-collapsed', on ? '1' : '0'); } catch {}
+    document.querySelectorAll('[data-act="nav"]').forEach(b => b.setAttribute('aria-expanded', String(!on)));
+    if (on) main()?.querySelector('[data-act="nav"]')?.focus(); else $('#search')?.focus();
+  }
+  // A long left swipe removes a session from the panel; the companion hears of it only once the toast's Undo has had its
+  // time (a page closed meanwhile drops the removal, as Undo would). key → { timer, note }.
+  const pendingHide = new Map();
+  let swipeEnd = 0;
+  function hideLater(key) {
+    const id = key.slice(2), s = S.store?.sessions.find(x => x.id === id);
+    if (!s) return;
+    if (s.status === 'running' || s.status === 'queued') { toast('Stop the session before removing it from the panel.', 'err'); return; }
+    const undo = () => { const p = pendingHide.get(key); if (!p) return; clearTimeout(p.timer); pendingHide.delete(key); renderList(); };
+    const note = toast(`Removed “${s.title}” from the panel`, '', { label: 'Undo', run: undo });
+    const timer = setTimeout(async () => {
+      if (!pendingHide.has(key)) return;
+      pendingHide.delete(key); note?.remove();
+      try { await api(`/sessions/${id}/command?lean=1`, { type: 'hide' }); await refresh(); refreshNative(); if (current().kind === 'session' && current().id === id) location.hash = '#/new'; }
+      catch (e) { renderList(); toast(e.message, 'err'); }
+    }, 6000);
+    pendingHide.set(key, { timer, note });
+    renderList();
+  }
+  const SKEL_LIST = `<div class="skel-list" role="status" aria-label="Loading sessions">${'<div class="skel-row" aria-hidden="true"><span class="skel dot"></span><span class="skel t"></span><span class="skel a"></span><span class="skel m"></span></div>'.repeat(9)}</div>`;
+  const SKEL_SET = (rows = 6) => `<div class="skel-set" aria-hidden="true"><span class="skel h"></span>${'<div class="skel-set-row"><div><span class="skel n"></span><span class="skel d"></span></div><span class="skel c"></span></div>'.repeat(rows)}</div>`;
+  const loadingThread = label => `<div class="working" role="status"><span class="spinner"></span> ${esc(label)}</div><div class="skel-thread" aria-hidden="true"><span class="skel u"></span><span class="skel l"></span><span class="skel l2"></span><span class="skel l3"></span><span class="skel u"></span><span class="skel l"></span><span class="skel l2"></span></div>`;
 
   const CHEV = '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   // A project header's live counts: working, waiting for you, new since you looked.
@@ -687,7 +745,7 @@
   function sidebarItems(every) {
     const words = searchWords(), isIn = w => w.length > 3 && w.startsWith('in:');
     const scope = words.filter(isIn).map(w => w.slice(3)), terms = words.filter(w => !isIn(w));
-    let all = every.filter(it => terms.every(w => it.text.includes(w)) && (!scope.length || scope.some(s => it.folder.toLowerCase().includes(s) || norm(it.cwd).includes(norm(s)))) && (!S.focus || norm(it.cwd) === S.focus));
+    let all = every.filter(it => !pendingHide.has(it.key) && terms.every(w => it.text.includes(w)) && (!scope.length || scope.some(s => it.folder.toLowerCase().includes(s) || norm(it.cwd).includes(norm(s)))) && (!S.focus || norm(it.cwd) === S.focus));
     if (S.filter === 'active') all = all.filter(it => it.needsReview || it.working || ['review', 'error'].includes(it.status));
     if (S.filter === 'panel') all = all.filter(it => it.panel);
     if (S.engineFilter === 'omp' || S.engineFilter === 'claude') all = all.filter(it => it.engine === S.engineFilter);
@@ -702,7 +760,7 @@
     // A phone's closed drawer is off screen: once it holds a list, the list waits (listStale) until the drawer opens (setNav).
     if (phone() && !$('#app')?.classList?.contains('nav-open') && list.children?.length) { listStale = true; renderConn(); return; }
     listStale = false;
-    if (!S.store) { setKeyed(list, []); return; }
+    if (!S.store) { setKeyed(list, S.token ? [['skel', SKEL_LIST]] : []); return; }
     const q = searchWords().join(' ');
     const every = items();
     const all = sidebarItems(every);
@@ -743,10 +801,11 @@
     const parts = groups.flatMap(g => { const shut = !q && collapsed.has(g.key); return [['g:' + g.key, groupHead(g, shut)], ...(shut ? [] : g.arr).map(it => rowHtml(it, sel, g.kind === 'attention' ? 'a' : 'r', g.kind !== 'project'))]; });
     if (!parts.length) parts.push(['empty', `<div class="empty-list">${q ? 'No sessions match your search.' : S.focus ? 'No sessions in this workspace.' : S.filter === 'archived' ? 'No archived sessions.' : S.engineFilter === 'claude' ? 'No Claude Code sessions yet. Pick Claude Code on New session, or run claude in a terminal.' : 'No sessions yet. Start one with “New session”.'}</div>`]);
     setKeyed(list, parts); // only rows whose markup changed are rebuilt: hover, focus, scroll and running animations survive polls
-    document.querySelectorAll('#filters [data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === S.filter)));
+    document.querySelectorAll('#filters [data-filter]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.filter === S.filter)); b.classList.toggle('on', b.dataset.filter === S.filter); });
     syncEngineFilter();
     document.querySelectorAll('[data-groupby]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.groupby === S.groupBy)); b.classList.toggle('on', b.dataset.groupby === S.groupBy); });
     const sr = $('#sortRecent'); if (sr) sr.hidden = S.groupBy !== 'project';
+    syncViewSummary();
     const fc = $('#focusChip');
     if (fc) {
       const f = S.focus && every.find(it => norm(it.cwd) === S.focus), p = S.focus && !f && S.store.projects.find(x => norm(x.path) === S.focus);
@@ -755,11 +814,41 @@
     }
     renderConn();
   }
+  // The sidebar's view button says what differs from the defaults (all engines, grouped by status), so a filtered list
+  // never reads as "everything".
+  function syncViewSummary() {
+    const btn = $('#viewBtn'), out = $('#viewSummary');
+    if (!btn || !out) return;
+    const eng = { omp: 'OMP', claude: 'Claude Code' }[S.engineFilter] || 'All engines';
+    out.textContent = `${eng}, by ${S.groupBy === 'project' ? 'project' : 'status'}`;
+    btn.classList.toggle('on', S.engineFilter === 'omp' || S.engineFilter === 'claude' || S.groupBy === 'project');
+    btn.setAttribute('aria-label', 'View options: ' + out.textContent);
+  }
   let listStale = false;
   function renderConn() {
     $('#conn').className = 'conn ' + (S.online ? 'on' : S.online === false ? 'off' : '');
     $('#conn').title = S.online ? 'Connected to the local companion' : 'Companion not reachable';
     $('#conn').setAttribute('aria-label', $('#conn').title);
+    renderNavBadge();
+  }
+  // The mobile Sessions tab counts what the sidebar's "Needs you" holds: open questions, failures and finished work to
+  // review, news since you looked. Counted from the store, not items(): it runs on every poll while the drawer is shut.
+  function renderNavBadge() {
+    const b = $('#tabBadge');
+    if (!b || !phone() || !S.store) { if (b) b.hidden = true; return; }
+    const arch = archivedKeys();
+    let need = attn.cli.size;
+    for (const s of S.store.sessions) if (!s.hidden && (s.uiRequests?.length || ((s.status === 'review' || s.status === 'error' || attn.unseen.has(s.id)) && !arch.has('s:' + s.id)))) need++;
+    const text = need > 99 ? '99+' : need ? String(need) : '';
+    if (b.textContent !== text) b.textContent = text;
+    b.hidden = !need;
+    b.closest('.tab')?.setAttribute('aria-label', need ? `Sessions, ${need} waiting for you` : 'Sessions');
+  }
+  // Which page the tab bar and the sidebar footer mark as current, and html[data-view] for view-specific layout.
+  function syncNav(kind) {
+    const root = document.documentElement;
+    if (root?.dataset && root.dataset.view !== kind) root.dataset.view = kind;
+    document.querySelectorAll('[data-page]').forEach(a => { if (a.dataset.page === kind) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
   const ICON_FOCUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>';
   const ICON_PLUS = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
@@ -795,6 +884,7 @@
     setNav(false);
     if (!S.token) return renderConnect();
     const c = current();
+    syncNav(c.kind);
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
@@ -1135,7 +1225,7 @@
     if (!S.token || c.kind === 'home' || c.kind === 'settings' || c.kind === 'tools' || c.kind === 'spend' || c.kind === 'screen') return;
     if (c.kind === 'sub') { loadSub(c.file); renderSub(c.file); return; }
     if (c.kind === 'changes') { if (S.store) renderChanges(c); return; }
-    if (!S.store) { $('#thread').innerHTML = '<div class="working"><span class="spinner"></span> Loading…</div>'; return; }
+    if (!S.store) { $('#thread').innerHTML = loadingThread('Loading…'); return; }
     loadBg(bgFile());
     if (c.kind === 'session') {
       const s = S.store.sessions.find(x => x.id === c.id);
@@ -1144,7 +1234,7 @@
       renderSide(s);
       renderTopbarSession(s);
       // Another session's poll may still be in S.store; only the thread waits for this one's messages, the chrome renders now.
-      if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = '<div class="working"><span class="spinner"></span> Loading…</div>'; }
+      if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = loadingThread('Loading…'); }
       else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task, history: !isClaude(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : {}) }); }
       renderExtras(s);
       renderBtw(s);
@@ -5038,11 +5128,11 @@
   }
 
   // ---------- OMP command-line tools ----------
-  S.tools = { catalog: null, jobs: [], tool: 'commit', action: '', values: {}, cwd: '', error: '' };
+  S.tools = { catalog: null, jobs: [], tool: 'commit', action: '', values: {}, cwd: '', error: '', q: '' };
   function buildTools() {
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="title-block"><h1>OMP tools</h1><div class="meta"><span>Run OMP's command-line tools from here. Output appears below each form.</span></div></div></div>
-      <div class="settings"><nav class="set-nav" id="toolNav"></nav><div class="set-main"><div id="toolForm"><div class="working"><span class="spinner"></span> Loading tools…</div></div><div id="toolJobs"></div></div></div>`;
+      <div class="settings"><nav class="set-nav" id="toolNav"><input type="search" id="toolQ" class="nav-search" placeholder="Filter tools" aria-label="Filter tools" autocomplete="off" spellcheck="false" value="${esc(S.tools.q)}" hidden><div id="toolNavList" class="nav-list"></div></nav><div class="set-main"><div id="toolForm"><div class="working"><span class="spinner"></span> Loading tools…</div>${SKEL_SET(4)}</div><div id="toolJobs"></div></div></div>`;
     loadTools();
   }
   // revs=1: every job carries its revision. Polls then name the jobs held at theirs (have=<id>.<rev>,…): one unchanged comes
@@ -5111,8 +5201,13 @@
   }
   function renderToolNav() {
     const T = S.tools, running = id => T.jobs.filter(j => j.tool === id && j.status === 'running').length;
-    $('#toolNav').innerHTML = Object.entries(T.catalog).map(([id, t]) => `<a href="#" data-tool="${esc(id)}" class="${id === T.tool ? 'on' : ''}" ${id === T.tool ? 'aria-current="page"' : ''}>${esc(t.title)}<span>${running(id) ? '<i title="Running" aria-hidden="true">●</i><span class="sr-only">Running</span>' : ''}</span></a>`).join('')
-      + `<a href="#" data-tool="${DISK}" class="${T.tool === DISK ? 'on' : ''}" ${T.tool === DISK ? 'aria-current="page"' : ''}>Disk space<span>${S.disk.data?.job ? '<i title="Running" aria-hidden="true">●</i><span class="sr-only">Running</span>' : ''}</span></a>`;
+    const list = $('#toolNavList') || $('#toolNav'), q = $('#toolQ');
+    if (!list) return;
+    const all = [...Object.entries(T.catalog).map(([id, t]) => [id, t.title, running(id)]), [DISK, 'Disk space', S.disk.data?.job ? 1 : 0]];
+    if (q) q.hidden = all.length < 8;
+    const words = T.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = words.length ? all.filter(([id, title]) => id === T.tool || words.every(w => (title + ' ' + id + ' ' + (T.catalog[id]?.description || '')).toLowerCase().includes(w))) : all;
+    list.innerHTML = shown.map(([id, title, run]) => `<a href="#" data-tool="${esc(id)}" class="${id === T.tool ? 'on' : ''}" ${id === T.tool ? 'aria-current="page"' : ''}>${esc(title)}<span>${run ? '<i title="Running" aria-hidden="true">●</i><span class="sr-only">Running</span>' : ''}</span></a>`).join('') || '<p class="nav-empty">No tool matches.</p>';
   }
   function toolValues(form) {
     const a = S.tools.catalog[S.tools.tool].actions[S.tools.action], values = {};
@@ -5293,7 +5388,14 @@
   }
 
   // ---------- spend ----------
-  S.spend = { rows: null, error: '', syncing: false, syncError: '' };
+  S.spend = { rows: null, error: '', syncing: false, syncError: '', q: '' };
+  let spendModels = [];
+  // The model table alone follows the search box, so typing keeps its focus and the page doesn't move.
+  function spendModelRows() {
+    const words = S.spend.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = words.length ? spendModels.filter(([k]) => words.every(w => k.toLowerCase().includes(w))) : spendModels;
+    return shown.map(([k, v]) => `<tr><td class="model">${esc(k)}</td><td class="num">${usd(v.today)}</td><td class="num">${usd(v.month)}</td><td class="num">${usd(v.all)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${words.length ? 'No model matches your search.' : 'No usage recorded yet.'}</td></tr>`;
+  }
   let spendPoll;
   function buildSpend() {
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
@@ -5317,7 +5419,7 @@
     if (!el) return;
     const { rows, error, syncing, syncError } = S.spend;
     const note = error || syncError ? `<div class="msg system err" style="margin-top:16px"><div class="bubble">${esc(error || `OMP usage stats did not sync: ${syncError}`)}</div></div>` : syncing ? `<div class="working" style="margin-top:16px"><span class="spinner"></span> Syncing new sessions into OMP's usage stats…${rows ? ' Figures update when it finishes.' : ''}</div>` : '';
-    if (!rows) { el.innerHTML = note || '<div class="working" style="margin-top:16px"><span class="spinner"></span> Loading OMP usage stats…</div>'; return; }
+    if (!rows) { el.innerHTML = note || `<div class="skel-cards" role="status" aria-label="Loading OMP usage stats">${'<div aria-hidden="true"><span class="skel k"></span><span class="skel v"></span></div>'.repeat(3)}</div>${SKEL_SET(5)}`; return; }
     // ponytail: OMP rolls up per UTC hour, so a half-hour timezone shifts 30 min of spend across midnight.
     const day = t => new Date(t).toLocaleDateString('sv'); // local YYYY-MM-DD
     const today = day(Date.now()), month = today.slice(0, 7);
@@ -5329,16 +5431,17 @@
     }
     const byCost = (a, b) => b[1] - a[1];
     const sorted = [...models].filter(([, v]) => v.all > 0).sort((a, b) => b[1].month - a[1].month || b[1].all - a[1].all);
+    spendModels = sorted;
     const monthName = new Date().toLocaleDateString('en', { month: 'long', year: 'numeric' });
     // Claude Code turns (model claude-code/<model>, the companion's own ledger), summed as one engine.
     const cl = zero(); for (const [k, v] of models) if (k.startsWith('claude-code/')) for (const p of ['today', 'month', 'all']) cl[p] += v[p];
-    el.innerHTML = `${note}<div class="spend-cards">${[['Today', total.today], [monthName, total.month], ['All time', total.all]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${usd(v)}</b></div>`).join('')}</div>${cl.all > 0 ? `<p class="sub">Claude Code: ${usd(cl.today)} today · ${usd(cl.month)} this month · ${usd(cl.all)} all time</p>` : ''}
-      <section class="set-group"><h2>By model</h2><div class="md"><div class="table-wrap"><table><thead><tr><th>Model</th><th class="num">Today</th><th class="num">This month</th><th class="num">All time</th></tr></thead><tbody>
-        ${sorted.map(([k, v]) => `<tr><td class="model">${esc(k)}</td><td class="num">${usd(v.today)}</td><td class="num">${usd(v.month)}</td><td class="num">${usd(v.all)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No usage recorded yet.</td></tr>'}
+    keepFocus(el, () => { el.innerHTML = `${note}<div class="spend-cards">${[['Today', total.today], [monthName, total.month], ['All time', total.all]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${usd(v)}</b></div>`).join('')}</div>${cl.all > 0 ? `<p class="sub">Claude Code: ${usd(cl.today)} today · ${usd(cl.month)} this month · ${usd(cl.all)} all time</p>` : ''}
+      <section class="set-group"><h2>By model</h2>${sorted.length > 6 ? `<div class="spend-tools"><input type="search" id="spendQ" class="set-search" placeholder="Filter models" aria-label="Filter models" autocomplete="off" spellcheck="false" value="${esc(S.spend.q)}"></div>` : ''}<div class="md"><div class="table-wrap"><table><thead><tr><th>Model</th><th class="num">Today</th><th class="num">This month</th><th class="num">All time</th></tr></thead><tbody id="spendModels">
+        ${spendModelRows()}
       </tbody></table></div></div></section>
       <section class="set-group"><h2>${esc(monthName)} by day</h2><div class="md"><div class="table-wrap"><table><thead><tr><th>Day</th><th class="num">Total</th><th>Models</th></tr></thead><tbody>
         ${[...days].sort((a, b) => b[0].localeCompare(a[0])).map(([d, x]) => `<tr><td>${esc(new Date(d + 'T12:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td class="num"><b>${usd([...x.values()].reduce((a, b) => a + b, 0))}</b></td><td class="muted model">${[...x].sort(byCost).map(([m, c]) => `${esc(m)} ${usd(c)}`).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No spend this month.</td></tr>'}
-      </tbody></table></div></div></section>`;
+      </tbody></table></div></div></section>`; });
   }
 
   // ---------- screen ----------
@@ -5958,7 +6061,7 @@
       <div class="settings"><nav class="set-nav" id="setNav"></nav>
         <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
           <label class="check"><input type="checkbox" id="setChanged" ${S.set.changed ? 'checked' : ''}> Changed only</label></div>
-          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : 'OMP'} settings…</div></div></div></div>`;
+          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : 'OMP'} settings…</div>${SKEL_SET(8)}</div></div></div>`;
     renderUpdateStatus();refreshUpdater();loadSettings();
   }
   function renderUpdateStatus() {
@@ -6034,7 +6137,22 @@
       return `<a href="#" data-setgroup="${esc(g)}" class="${n ? '' : 'dim'}">${esc(groupLabel(g))}<span>${m ? `<i title="${m} changed">●</i>` : ''}${n}</span></a>`;
     }).join('') : '');
   }
-  function renderSettings() {
+  function renderSettings() { renderSettingsBody(); spySettings(); }
+  // Scroll-spy: the section nav marks the section at the top of the page while it scrolls.
+  let setSpy = null, setSpyOn = '';
+  function spySettings() {
+    const nav = $('#setNav'), list = $('#setList');
+    const mark = () => nav?.querySelectorAll('a[data-setgroup]').forEach(a => a.classList.toggle('on', 'sg-' + a.dataset.setgroup === setSpyOn));
+    if (!nav || !list || typeof IntersectionObserver !== 'function') return;
+    setSpy?.disconnect();
+    setSpy = new IntersectionObserver(entries => {
+      const top = entries.filter(x => x.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (top && top.target.id !== setSpyOn) { setSpyOn = top.target.id; mark(); }
+    }, { rootMargin: '0px 0px -70% 0px' });
+    list.querySelectorAll('section[id^="sg-"]').forEach(s => setSpy.observe(s));
+    mark();
+  }
+  function renderSettingsBody() {
     const d = S.set.data;
     if (S.set.engine === 'claude') {
       const html = claudeSection() + dashboardSection() + hotkeysSection();
@@ -6042,7 +6160,7 @@
       keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
       return;
     }
-    if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : ''); }); return; }
+    if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : `<div role="status" aria-label="Reading OMP settings">${SKEL_SET(8)}</div>`); }); return; }
     renderSettingsChrome();
     const groups = d ? (() => { const by = new Map(settingGroups(d).map(g => [g, []])); for (const x of settingsView()) (by.get(x.group) || by.set(x.group, []).get(x.group)).push(x); return [...by].filter(([, list]) => list.length).map(([g, list]) => `<section class="set-group" id="sg-${esc(g)}"><h2>${esc(groupLabel(g))}${g === 'internal' ? ' <small>used by OMP itself; change with care</small>' : ''}</h2>${list.map(settingRow).join('')}</section>`).join(''); })() : (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : '');
     keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + enhanceSection() + pluginsSection() + mcpSection() + (groups || (d ? '<div class="history-note">No settings match.</div>' : '')); });
@@ -6095,6 +6213,8 @@
         <div class="set-ctl">${perm === 'default' ? '<button class="btn sm" data-act="notifyEnable" aria-describedby="dash-notify-name">Allow notifications</button>' : `<span class="muted">${perm === 'granted' ? 'On' : perm === 'desktop' ? 'Desktop app' : perm === 'denied' ? 'Blocked' : 'Unavailable'}</span>`}</div></div>` : '',
       rowShown('dashboard Open in editor vscode cursor windsurf reveal show in folder file manager links diffs ' + EDITOR_LABELS.map(e => e[1]).join(' '), ed !== 'auto') ? `<div class="set-row ${ed !== 'auto' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-editor-name">Open in editor${ed !== 'auto' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Where file links in diffs and tool calls open, on the computer running the companion. Editors open through their <code>vscode://</code>-style links; Show in folder selects the file in the file manager.</div>${ed !== 'auto' ? '<div class="set-def">Default: <code>Automatic</code></div>' : ''}</div>
         <div class="set-ctl"><select data-editor aria-labelledby="dash-editor-name">${EDITOR_LABELS.map(([v, t]) => `<option value="${v}" ${v === ed ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>` : '',
+      rowShown('dashboard Density compact comfortable rows spacing layout this device', density() !== 'compact') ? `<div class="set-row ${density() !== 'compact' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-density-name">Density${density() !== 'compact' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">How tightly session rows, bars and settings rows are spaced. Saved on this device.</div>${density() !== 'compact' ? '<div class="set-def">Default: <code>Compact</code></div>' : ''}</div>
+        <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-density-name">${['compact', 'comfortable'].map(d => `<button type="button" data-density="${d}" class="${density() === d ? 'on' : ''}" aria-pressed="${density() === d}">${d === 'compact' ? 'Compact' : 'Comfortable'}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
         <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div>` : '',
     ].join('');
@@ -6623,7 +6743,7 @@
     S.view = 'connect';
     setKeyed($('#list'), []); // not innerHTML: setKeyed's record of the rendered rows must stay true for the next renderList
     main().innerHTML = `<div class="center"><form class="card" id="connectForm">
-      <h2>Connect to your companion</h2>
+      <div class="connect-head"><div class="logo" aria-hidden="true">π</div><div><h2>Connect to your companion</h2><span>OMP Control Room</span></div></div>
       <p>Enter the password set with <code>OMP_WEB_PASSWORD</code>, or the connection token printed by <code>node companion/server.mjs</code>. Opening the printed link also works.</p>
       <input id="tokenInput" type="password" placeholder="Password or connection token" aria-label="Password or connection token" autocomplete="current-password" autofocus>
       <button class="btn primary">Connect</button>
@@ -7120,13 +7240,15 @@
     closeCtx();
     // Messages and jobs also carry data-key (render keying); only session rows navigate.
     const item = t.closest('.item[data-key]');
-    if (item) { openItem(item.dataset.key); return; }
+    if (item) { if (Date.now() - swipeEnd < 450) return; openItem(item.dataset.key); return; }
     const go = t.closest('[data-go]');
     if (go) { goFolder(go.dataset.go); return; }
     const f = t.closest('[data-filter]');
-    if (f) { S.filter = f.dataset.filter; document.querySelectorAll('[data-filter]').forEach(b => b.classList.toggle('on', b === f)); renderList(); return; }
+    if (f) { setFilter(f.dataset.filter); return; }
     const ef = t.closest('[data-engine-filter]');
-    if (ef) { S.engineFilter = ef.dataset.engineFilter; try { localStorage.setItem('omp-engine-filter', S.engineFilter); } catch {} syncEngineFilter(); renderList(); if (current().kind === 'settings' && !current().engine && settingsEngine() !== S.set.engine) { S.view = ''; route(); } return; }
+    if (ef) { setEngineFilter(ef.dataset.engineFilter); return; }
+    const dn = t.closest('button[data-density]');
+    if (dn) { setDensity(dn.dataset.density); return; }
     const ep = t.closest('[data-engine-pick]');
     if (ep) { if (!ep.disabled) pickEngine(ep.dataset.enginePick); return; }
     const tl = t.closest('[data-tool]');
@@ -7144,7 +7266,10 @@
     const a = t.closest('[data-act]');
     if (!a) return;
     const act = a.dataset.act, c = current();
-    if (act === 'nav') setNav(!$('#app').classList.contains('nav-open'), true);
+    if (act === 'nav') { if (sideCollapsed() && !phone()) setSideCollapsed(false); else setNav(!$('#app').classList.contains('nav-open'), true); }
+    else if (act === 'sideCollapse') setSideCollapsed(!sideCollapsed());
+    else if (act === 'density') setDensity(density() === 'compact' ? 'comfortable' : 'compact');
+    else if (act === 'help') openHelp();
     // Formula size sheet (sidebar Σ, or ⋯ › Formula size… on phones): the drawer closes so the thread's formulas show
     // behind it and grow with the slider.
     else if (act === 'mathSize') {
@@ -7242,7 +7367,7 @@
     else if (['side', 'openPlan', 'sideTab', 'closeSide'].includes(act)) {
       const shown = S.sideCounts?.total && S.sideTab === 'plan' ? 'plan' : 'activity';
       S.sideOpen = act === 'closeSide' ? false : act === 'side' && S.sideOpen && shown === 'activity' ? false : true;
-      if (act !== 'closeSide') S.sideTab = act === 'openPlan' ? 'plan' : act === 'sideTab' ? a.dataset.tab : 'activity';
+      if (act !== 'closeSide') { S.sideTab = act === 'openPlan' ? 'plan' : act === 'sideTab' ? a.dataset.tab : 'activity'; try { localStorage.setItem('omp-side-tab', S.sideTab); } catch {} }
       try { localStorage.setItem('omp-side', S.sideOpen ? '1' : '0'); } catch {}
       $('#topbar')._html = ''; update();
     }
@@ -7404,31 +7529,70 @@
     const i = list.findIndex(it => it.key === sel);
     openItem(list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length].key);
   }
-  // Ctrl/⌘+K: jump to a session or start one in a workspace by typing part of its title, folder, prompt or model.
+  // Ctrl/⌘+K: the command palette. Jump to a session, start one in a workspace, or run a command (filters, pages, theme,
+  // density, sidebar) by typing part of its name; a leading > lists commands only.
+  const ICON_CMD = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l4 4-4 4M12 16h7"/></svg>';
+  const MOD = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘' : 'Ctrl';
+  function paletteActions() {
+    const go = h => () => { location.hash = h; };
+    const on = (cur, v) => cur === v ? 'current' : '';
+    return [
+      { label: 'New session', keywords: 'start create launch', kbd: 'Alt+N', run: () => newSession() },
+      { label: 'Next session that needs you', keywords: 'attention waiting review jump', kbd: 'Alt+J', run: () => stepAttention(1) },
+      { label: 'Show all sessions', keywords: 'filter all', hint: on(S.filter, 'all'), run: () => setFilter('all') },
+      { label: 'Show active sessions', keywords: 'filter active working review', hint: on(S.filter, 'active'), run: () => setFilter('active') },
+      { label: 'Show sessions in the panel', keywords: 'filter panel', hint: on(S.filter, 'panel'), run: () => setFilter('panel') },
+      { label: 'Show archived sessions', keywords: 'filter archived archive', hint: on(S.filter, 'archived'), run: () => setFilter('archived') },
+      { label: 'Engine: all', keywords: 'filter engine omp claude code both', hint: on(S.engineFilter || 'all', 'all'), run: () => setEngineFilter('all') },
+      { label: 'Engine: OMP only', keywords: 'filter engine omp', hint: on(S.engineFilter, 'omp'), run: () => setEngineFilter('omp') },
+      { label: 'Engine: Claude Code only', keywords: 'filter engine claude code', hint: on(S.engineFilter, 'claude'), run: () => setEngineFilter('claude') },
+      { label: 'Group sessions by status', keywords: 'group by time status', hint: on(S.groupBy, 'time'), run: () => setGroupBy('time') },
+      { label: 'Group sessions by project', keywords: 'group by project workspace folder', hint: on(S.groupBy, 'project'), run: () => setGroupBy('project') },
+      { label: 'Open Settings', keywords: 'preferences config page', run: go('#/settings') },
+      { label: 'Open Tools', keywords: 'commit worktree stats share skills plugins page', run: go('#/tools') },
+      { label: 'Open Spend', keywords: 'cost money usage dollars page', run: go('#/spend') },
+      { label: 'Open Screen', keywords: 'remote desktop control page', run: go('#/screen') },
+      { label: `Theme: ${THEMES[THEMES[theme] ? theme : 'system'][0].slice(7)}, switch`, keywords: 'theme dark light system appearance toggle', run: cycleTheme },
+      { label: `Density: ${density()}, switch to ${density() === 'compact' ? 'comfortable' : 'compact'}`, keywords: 'density compact comfortable spacing rows', run: () => setDensity(density() === 'compact' ? 'comfortable' : 'compact') },
+      ...(phone() ? [] : [{ label: sideCollapsed() ? 'Show sidebar' : 'Hide sidebar', keywords: 'sidebar collapse expand toggle fold', run: () => setSideCollapsed(!sideCollapsed()) }]),
+      { label: 'Keyboard shortcuts', keywords: 'help keys hotkeys', kbd: '?', run: openHelp },
+    ];
+  }
   function switcherRows(query) {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean), hit = s => words.every(w => s.includes(w));
+    const cmdOnly = query.trimStart().startsWith('>'), words = query.replace(/^\s*>/, '').toLowerCase().split(/\s+/).filter(Boolean), hit = s => words.every(w => s.includes(w));
+    const acts = paletteActions().filter(a => hit((a.label + ' ' + a.keywords).toLowerCase())).slice(0, words.length || cmdOnly ? 20 : 6).map(a => ({ a }));
+    if (cmdOnly) return acts;
     const all = items(), ws = new Map();
     for (const p of S.store?.projects || []) if (!p.hidden) ws.set(norm(p.path), { cwd: p.path, folder: p.name, color: p.color });
     for (const it of all) if (!ws.has(norm(it.cwd)) && !it.hiddenWs) ws.set(norm(it.cwd), { cwd: it.cwd, folder: it.folder, color: it.color });
     const sessions = all.filter(it => (!(it.archived || it.hiddenWs) || it.needsReview || it.working) && hit(it.text + ' ' + it.folder.toLowerCase())).slice(0, words.length ? 12 : 8).map(it => ({ it }));
-    const folders = [...ws.values()].filter(w => hit((w.folder + ' ' + w.cwd).toLowerCase())).slice(0, 8).map(w => ({ w }));
-    return [...sessions, ...folders];
+    const folders = [...ws.values()].filter(w => hit((w.folder + ' ' + w.cwd).toLowerCase())).slice(0, words.length ? 6 : 4).map(w => ({ w }));
+    return words.length ? [...sessions, ...acts, ...folders] : [...sessions, ...folders, ...acts];
   }
-  function openSwitcher() {
-    modal('Go to', `<input id="swInput" class="sw-input" placeholder="Session or workspace…" aria-label="Session or workspace" role="combobox" aria-controls="swList" aria-expanded="true" aria-autocomplete="list" autocomplete="off" spellcheck="false"><div id="swList" class="sw-list" role="listbox" aria-label="Results"></div><div class="sw-foot"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>Enter</kbd> open · <kbd>Esc</kbd> close</div>`);
+  function openSwitcher(prefix = '') {
+    modal('Go to', `<input id="swInput" class="sw-input" placeholder="Search sessions, workspaces and commands…" aria-label="Search sessions, workspaces and commands" role="combobox" aria-controls="swList" aria-expanded="true" aria-autocomplete="list" autocomplete="off" spellcheck="false"><div id="swList" class="sw-list" role="listbox" aria-label="Results"></div><div class="sw-foot"><kbd>↑</kbd><kbd>↓</kbd> select, <kbd>Enter</kbd> open, <kbd>&gt;</kbd> commands only, <kbd>Esc</kbd> close</div>`);
     const m = $('#modal');
     if (!m) return;
     m.classList.add('switcher'); m._switcher = { hi: 0, rows: [] };
+    const input = $('#swInput'); if (prefix) input.value = prefix;
     renderSwitcher();
-    $('#swInput').focus();
+    input.focus();
   }
+  const kbdHtml = combo => combo.split(/\s*,\s*/).map(c => c.split('+').map(k => `<kbd>${esc(k === 'Ctrl' ? MOD : k)}</kbd>`).join('')).join(' ');
   function renderSwitcher() {
     const m = $('#modal'), sw = m?._switcher, input = $('#swInput');
     if (!sw || !input) return;
     sw.rows = switcherRows(input.value); sw.hi = Math.max(0, Math.min(sw.hi, sw.rows.length - 1));
-    $('#swList').innerHTML = sw.rows.map((r, i) => `<button type="button" class="sw-row${i === sw.hi ? ' hi' : ''}" role="option" id="sw-${i}" aria-selected="${i === sw.hi}" data-swi="${i}" tabindex="-1">${r.it
-      ? `<span class="dot ${r.it.needsReview ? 'review' : r.it.status}"></span><span class="sw-t">${esc(r.it.title)}</span><span class="sw-ws" style="--pc:${esc(r.it.color)}">${esc(r.it.folder)}</span><span class="sw-ago">${esc(ago(r.it.updatedAt))}</span>`
-      : `<span class="sw-plus" aria-hidden="true">${ICON_PLUS}</span><span class="sw-t">New session in <b>${esc(r.w.folder)}</b></span><span class="sw-ws sw-path" style="--pc:${esc(r.w.color)}" title="${esc(r.w.cwd)}">${esc(midPath(r.w.cwd))}</span><span></span>`}</button>`).join('') || '<div class="sw-empty">No session or workspace matches.</div>';
+    let last = '';
+    $('#swList').innerHTML = sw.rows.map((r, i) => {
+      const kind = r.a ? 'Commands' : r.it ? 'Sessions' : 'New session in a workspace', head = kind !== last ? `<div class="sw-label" role="presentation">${kind}</div>` : '';
+      last = kind;
+      return head + `<button type="button" class="sw-row${i === sw.hi ? ' hi' : ''}" role="option" id="sw-${i}" aria-selected="${i === sw.hi}" data-swi="${i}" tabindex="-1">${r.a
+        ? `<span class="sw-act" aria-hidden="true">${ICON_CMD}</span><span class="sw-t">${esc(r.a.label)}</span><span class="sw-hint">${r.a.hint ? esc(r.a.hint) : ''}</span><span>${r.a.kbd ? kbdHtml(r.a.kbd) : ''}</span>`
+        : r.it
+        ? `<span class="dot ${r.it.needsReview ? 'review' : r.it.status}"></span><span class="sw-t">${esc(r.it.title)}</span><span class="sw-ws" style="--pc:${esc(r.it.color)}">${esc(r.it.folder)}</span><span class="sw-ago">${esc(ago(r.it.updatedAt))}</span>`
+        : `<span class="sw-plus" aria-hidden="true">${ICON_PLUS}</span><span class="sw-t">New session in <b>${esc(r.w.folder)}</b></span><span class="sw-ws sw-path" style="--pc:${esc(r.w.color)}" title="${esc(r.w.cwd)}">${esc(midPath(r.w.cwd))}</span><span></span>`}</button>`;
+    }).join('') || '<div class="sw-empty">No session, workspace or command matches.</div>';
     input.setAttribute('aria-activedescendant', sw.rows.length ? 'sw-' + sw.hi : '');
     $('#sw-' + sw.hi)?.scrollIntoView({ block: 'nearest' });
   }
@@ -7436,7 +7600,32 @@
     const r = $('#modal')?._switcher?.rows[i];
     if (!r) return;
     closeModal();
-    if (r.it) openItem(r.it.key); else newSession(r.w.cwd);
+    if (r.a) r.a.run(); else if (r.it) openItem(r.it.key); else newSession(r.w.cwd);
+  }
+  // ?: every keyboard shortcut on one sheet, the composer's own (Settings › Hotkeys) included as they are set.
+  function openHelp() {
+    const h = hotkeys();
+    const sec = (title, rows) => `<section class="keys-sec"><h4>${title}</h4><dl class="keys">${rows.filter(r => r[1]).map(([what, keys]) => `<dt>${esc(what)}</dt><dd>${kbdHtml(keys)}</dd>`).join('')}</dl></section>`;
+    modal('Keyboard shortcuts', sec('Anywhere', [
+      ['Command palette: sessions, workspaces, commands', 'Ctrl+K'],
+      ['Search sessions', '/'],
+      ['New session', 'Alt+N'],
+      ['Next / previous session that needs you', 'Alt+J, Alt+K'],
+      ['Close a menu or dialog, clear the search', 'Esc'],
+      ['This sheet', '?'],
+    ]) + sec('In a session', [
+      ['Previous / next prompt in the thread', 'Alt+↑, Alt+↓'],
+      ['Plan mode on or off', 'Alt+Shift+P'],
+    ]) + sec('Message box', [
+      ['Send (steers a running turn)', 'Enter'],
+      ['New line', 'Shift+Enter'],
+      ...HOTKEYS.map(([a, label]) => [label, h[a]]),
+      ['Next / previous model role', 'Ctrl+P, Ctrl+Shift+P'],
+      ['Enhance the draft', 'Ctrl+Shift+E'],
+      ['Take the suggested completion', 'Tab'],
+      ['Claude Code permission mode', 'Shift+Tab'],
+    ]) + `<p class="muted" style="margin:14px 0 0;font-size:12px">Change the message box keys in <a href="#/settings" data-modal-close>Settings › Hotkeys</a>.</p>`);
+    $('#modal')?.classList.add('help-sheet');
   }
   // Theme: follow the system, or always light / dark. Saved in this browser; boot.js applies it before the first paint.
   const THEMES = { system: ['Theme: system', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>'], light: ['Theme: light', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'], dark: ['Theme: dark', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'] };
@@ -7450,7 +7639,8 @@
   }
   let theme = 'system'; try { theme = localStorage.getItem('omp-theme') || 'system'; } catch {}
   theme = applyTheme(theme);
-  $('#themeBtn')?.addEventListener('click', () => { const order = Object.keys(THEMES); theme = applyTheme(order[(order.indexOf(theme) + 1) % order.length]); try { localStorage.setItem('omp-theme', theme); } catch {} toast(THEMES[theme][0]); });
+  function cycleTheme() { const order = Object.keys(THEMES); theme = applyTheme(order[(order.indexOf(theme) + 1) % order.length]); try { localStorage.setItem('omp-theme', theme); } catch {} toast(THEMES[theme][0]); }
+  $('#themeBtn')?.addEventListener('click', cycleTheme);
   // Formula size: a slider in the sidebar footer (beside the theme toggle on phones) scales every rendered formula through
   // --math-scale, so nothing re-renders. Saved in this browser; the popover previews a formula at the chosen size.
   const MATH_PREVIEW = String.raw`f(t)=\dfrac{e^{t}-e^{-2t}}{t}`;
@@ -7589,8 +7779,10 @@
       drafts.set(S.view, t.value); S.slash = null; renderSlash(); composerSoon(t); predictWord(t);
     }
     else if (t.id === 'search') { S.search = t.value; renderList(); }
+    else if (t.id === 'toolQ') { S.tools.q = t.value; if (S.tools.catalog) renderToolNav(); }
     else if (t.id === 'setSearch') { S.set.q = t.value; renderSettings(); }
     else if (t.id === 'setChanged') { S.set.changed = t.checked; renderSettings(); }
+    else if (t.id === 'spendQ') { S.spend.q = t.value; const tb = $('#spendModels'); if (tb) tb.innerHTML = spendModelRows(); }
     else if (t.id === 'pickerQ') { S.picker.q = t.value; S.picker.hi = 0; S.picker.tapped = -1; renderPicker(); }
     else if (t.id === 'homePrompt') {
       const u = S.enhanceUndo.get(S.view);
@@ -7842,9 +8034,57 @@
       else if (innerWidth <= 1100 && S.sideOpen && $('#tasks') && !$('#tasks').hidden) { S.sideOpen = false; $('#topbar')._html = ''; update(); }
       return;
     }
-    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !overlayOpen()) { e.preventDefault(); $('#search').focus(); }
+    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !overlayOpen()) { e.preventDefault(); $('#search').focus(); return; }
+    if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !t.isContentEditable && !overlayOpen()) { e.preventDefault(); openHelp(); }
   });
   $('#newBtn').addEventListener('click', () => newSession());
+  // Touch swipe on a session row: right pins (or unpins), left archives (or restores); a long left swipe on a panel
+  // session removes it from the panel. Each has Undo in its toast. Vertical moves stay the list's scroll (pan-y), and
+  // the row slides over a label without changing the list's layout.
+  let swipe = null;
+  const SWIPE_ARM = 72;
+  const swipeReset = () => { if (!swipe) return; const { row } = swipe; row.classList.remove('swiping', 'left', 'armed', 'danger'); row.style.removeProperty('--sx'); row.removeAttribute('data-swipe'); swipe = null; };
+  $('#list')?.addEventListener?.('pointerdown', e => {
+    if (e.pointerType !== 'touch' || S.groupDrag) return;
+    const row = e.target.closest?.('.item-row'), item = row?.querySelector('.item[data-key]');
+    if (!item || !e.target.closest('.item')) return;
+    swipe = { row, key: item.dataset.key, x: e.clientX, y: e.clientY, dx: 0, on: false, w: row.offsetWidth || 300, action: '' };
+  }, { passive: true });
+  $('#list')?.addEventListener?.('pointermove', e => {
+    if (!swipe || e.pointerType !== 'touch') return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    if (!swipe.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // a scroll
+      if (Math.abs(dx) < 12) return;
+      swipe.on = true; swipe.row.classList.add('swiping');
+      swipe.it = items().find(x => x.key === swipe.key);
+    }
+    const it = swipe.it, live = it && (it.status === 'running' || it.status === 'queued');
+    const max = swipe.w * 0.85, x = Math.max(-max, Math.min(max * 0.6, dx));
+    const far = x < 0 && -x > swipe.w * 0.6 && swipe.key.startsWith('s:') && !live;
+    swipe.dx = x;
+    swipe.action = x > 0 ? 'pin' : far ? 'hide' : live ? '' : 'archive';
+    swipe.row.style.setProperty('--sx', Math.round(x) + 'px');
+    swipe.row.dataset.swipe = x > 0 ? (it?.pinned ? 'Unpin' : 'Pin') : far ? 'Remove from panel' : live ? 'Running' : it?.archived ? 'Restore' : 'Archive';
+    swipe.row.classList.toggle('left', x < 0);
+    swipe.row.classList.toggle('armed', Math.abs(x) >= SWIPE_ARM && !!swipe.action);
+    swipe.row.classList.toggle('danger', far);
+  }, { passive: true });
+  const swipeDone = e => {
+    if (!swipe) return;
+    const { on, dx, key, action, it } = swipe;
+    swipeReset();
+    if (!on) return;
+    swipeEnd = Date.now();
+    if (e.type === 'pointercancel' || Math.abs(dx) < SWIPE_ARM || !action || !it) return;
+    try { globalThis.navigator?.vibrate?.(8); } catch {}
+    if (action === 'pin') setPinned(key, !it.pinned);
+    else if (action === 'archive') setArchived(key, !it.archived);
+    else hideLater(key);
+  };
+  $('#list')?.addEventListener?.('pointerup', swipeDone);
+  $('#list')?.addEventListener?.('pointercancel', swipeDone);
+  setDensity(density(), false);
   document.querySelectorAll('[data-groupby]').forEach(b => b.addEventListener('click', () => setGroupBy(b.dataset.groupby)));
   $('#sortRecent')?.addEventListener('click', sortGroupsByRecent);
   $('#scrim').addEventListener('click', () => setNav(false, true));

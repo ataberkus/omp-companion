@@ -11,19 +11,19 @@
      {"state":"starting","stage","attempt"} or {"state":"error","message","stage","tail","timings","log","details"}, and the
      buttons navigate to /__startup/<action> (retry, logs, copy, quit, hide), which the app cancels and acts on. -->
 <style>
-body{overflow:auto;display:flex;min-height:100%;user-select:none;-webkit-user-select:none}
-main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:28px 24px;max-width:480px;width:100%;margin:0 auto;box-sizing:border-box}
-.head{display:flex;align-items:center;gap:12px}
-.head .logo{flex:none;width:44px;height:44px;border-radius:12px;font-size:24px}
-.head h1{margin:0;font-size:19px;line-height:1.25;letter-spacing:-.02em;font-weight:650}
-.head p{margin:2px 0 0;color:var(--muted);font-size:13px}
-.stage{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--card)}
+body{overflow:auto;display:flex;min-height:100%;user-select:none;-webkit-user-select:none;background:radial-gradient(ellipse 70% 45% at 50% 0%,var(--accent-soft),transparent 70%) no-repeat,var(--bg)}
+main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:var(--sp-4);padding:var(--sp-6) var(--sp-5);max-width:460px;width:100%;margin:0 auto;box-sizing:border-box}
+.head{display:flex;align-items:center;gap:var(--sp-3)}
+.head .logo{flex:none;width:40px;height:40px;border-radius:var(--r-lg);font-size:22px}
+.head h1{margin:0;font-size:var(--fs-xl);line-height:1.25;letter-spacing:-.02em;font-weight:650}
+.head p{margin:2px 0 0;color:var(--muted);font-size:var(--fs-md)}
+.stage{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3) var(--sp-4);border:1px solid var(--border);border-radius:var(--r-lg);background:var(--card)}
 .spinner{flex:none;width:18px;height:18px;border-radius:50%;border:2px solid var(--input);border-top-color:var(--accent);animation:spin .9s linear infinite}
 .stage .text{min-width:0;overflow-wrap:anywhere;font-weight:600}
 .stage .time{margin-left:auto;flex:none;font:12px var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
-.hint{margin:0;color:var(--muted);font-size:13px}
+.hint{margin:0;color:var(--muted);font-size:var(--fs-md)}
 .error{display:flex;flex-direction:column;gap:10px}
-.error .message{margin:0;padding:10px 12px;border-radius:9px;border:1px solid color-mix(in oklch,var(--red) 45%,transparent);background:color-mix(in oklch,var(--red) 10%,transparent);color:var(--fg);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.error .message{margin:0;padding:10px 12px;border-radius:var(--r-md);border:1px solid color-mix(in oklch,var(--red) 45%,transparent);background:color-mix(in oklch,var(--red) 10%,transparent);color:var(--fg);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .error .facts{margin:0;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .error details{font-size:12.5px;color:var(--muted)}
 .error summary{cursor:pointer;padding:4px 0}

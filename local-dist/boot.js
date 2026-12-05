@@ -1,9 +1,13 @@
-// Runs before the page paints (app.js loads at the end of <body>): the saved theme and sidebar width apply without a flash.
+// Runs before the page paints (app.js loads at the end of <body>): the saved theme, density, sidebar width and folded
+// sidebar apply without a flash.
 try {
+  const root = document.documentElement;
   const t = localStorage.getItem('omp-theme');
-  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  if (t === 'light' || t === 'dark') root.dataset.theme = t;
+  root.dataset.density = localStorage.getItem('omp-density') === 'comfortable' ? 'comfortable' : 'compact';
   const w = Number(localStorage.getItem('omp-side-w'));
-  if (w >= 220 && w <= 520) document.documentElement.style.setProperty('--side-w', w + 'px');
+  if (w >= 220 && w <= 520) root.style.setProperty('--side-w', w + 'px');
+  if (localStorage.getItem('omp-side-collapsed') === '1') root.classList.add('side-collapsed');
 } catch {}
 // Phones, touch screens and data-saving or slow links get html.lean (and .low-data) before the first paint, so app.css
 // drops its costly effects from the start; app.js keeps the classes current (rotation, a changed connection).
