@@ -3000,6 +3000,22 @@ public struct ScreenInfoResponse: Codable, Hashable, Sendable {
 public struct ScreenViewerInfo: Codable, Hashable, Sendable {
     public var address: String?
     public var since: String?
+    /// What the PC reports about input for this viewer: the desktop state and the window in front, when it refuses
+    /// remote input (runs as administrator, or a protected app such as an antivirus prompt).
+    public var input: ScreenViewerInput?
+}
+
+public struct ScreenViewerInput: Codable, Hashable, Sendable {
+    /// normal, locked, secure (administrator prompt, sign-in) or saver.
+    public var desktop: String?
+    public var blocked: ScreenBlockedWindow?
+}
+
+public struct ScreenBlockedWindow: Codable, Hashable, Sendable {
+    public var app: String?
+    public var title: String?
+    /// elevated or protected.
+    public var reason: String?
 }
 
 public struct ScreenTicketResponse: Codable, Hashable, Sendable {

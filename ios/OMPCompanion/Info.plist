@@ -61,6 +61,8 @@
 	<array>
 		<string>dev.omp.companion.refresh</string>
 	</array>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

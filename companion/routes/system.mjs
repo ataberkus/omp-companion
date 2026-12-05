@@ -26,7 +26,7 @@ export function systemRoutes(ctx){
     for(const ip of ipv6s)if(port)tailnetUrls.push(`http://[${ip}]:${port}`);
     json({port,host:req.headers.host||'',tailscale:ts,tailnetUrls,lanUrls:port?lan.map(ip=>`http://${ip}:${port}`):[]});return;
    },
-   'GET /api/screen':async({json})=>{json({supported:screenSupported,enabled:ctx.screenOn,desktop:Boolean(options.desktop),viewer:ctx.viewer&&{address:ctx.viewer.address,since:ctx.viewer.since}});return;},
+   'GET /api/screen':async({json})=>{json({supported:screenSupported,enabled:ctx.screenOn,desktop:Boolean(options.desktop),viewer:ctx.viewer&&{address:ctx.viewer.address,since:ctx.viewer.since,input:{...ctx.viewer.input}}});return;},
    'POST /api/screen/ticket':async({req,json})=>{
     if(!screenSupported)throw error('Screen sharing works when the companion runs on Windows.',409);
     if(!ctx.screenOn)throw screenOff();
