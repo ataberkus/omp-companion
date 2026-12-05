@@ -19,8 +19,13 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const STDERR_TAIL: usize = 4000;
 // Startup is given as long as it keeps moving: the host reports each stage ({"event":"progress"}, plus a heartbeat every
 // few seconds), and any stderr output counts too. A cold disk right after Windows starts (Defender scanning a fresh Bun
-// and its modules) is slow but moving; only a host that says nothing for STALL is stuck. HARD_CAP bounds the whole start.
+// and its modules) is slow but moving; only a host that says nothing for STALL is stuck. The heartbeat is a timer in the
+// host's event loop, so the host keeps work that holds the loop (importing OMP's SDK) until after ready (desktop/host.mjs).
+// Before its first output nothing in Bun runs that could report: the first launch after a boot waits for the antivirus to
+// scan bun.exe and the host's files, so the "launch" stage has FIRST_OUTPUT, as long as the process is still there.
+// HARD_CAP bounds the whole start.
 const STALL: Duration = Duration::from_secs(30);
+const FIRST_OUTPUT: Duration = Duration::from_secs(90);
 const HARD_CAP: Duration = Duration::from_secs(180);
 const POLL: Duration = Duration::from_millis(100);
 
@@ -372,16 +377,20 @@ pub fn spawn(
             host.wait_exit(Duration::from_secs(5));
             return Err(fail("Startup was cancelled.".into(), true));
         }
-        let (idle, total, stage) = {
+        let (idle, total, stage, in_stage, silent_start) = {
             let w = watch.lock();
-            (w.alive.elapsed(), w.started.elapsed(), w.stage.clone())
+            let in_stage = w.timings.last().map_or(w.started.elapsed(), |(_, ms)| w.started.elapsed().saturating_sub(Duration::from_millis(*ms as u64)));
+            (w.alive.elapsed(), w.started.elapsed(), w.stage.clone(), in_stage, w.first_output.is_none())
         };
-        if idle >= STALL || total >= HARD_CAP {
+        let stall = if silent_start { FIRST_OUTPUT } else { STALL };
+        if idle >= stall || total >= HARD_CAP {
             host.wait_exit(Duration::ZERO);
-            let message = if idle >= STALL {
-                format!("The companion stopped making progress: nothing happened for {} seconds while it was at the \"{stage}\" stage.", idle.as_secs())
+            let message = if idle >= stall && silent_start {
+                format!("The companion's runtime (Bun) printed nothing for {} seconds after it was started. Right after the computer starts, an antivirus scan can hold it up; Retry usually works once that is done.", idle.as_secs())
+            } else if idle >= stall {
+                format!("The companion stopped making progress: nothing happened for {} seconds while it was at the \"{stage}\" stage ({} s into that stage).", idle.as_secs(), in_stage.as_secs())
             } else {
-                format!("The companion was still starting after {} seconds (at the \"{stage}\" stage).", total.as_secs())
+                format!("The companion was still starting after {} seconds (at the \"{stage}\" stage, {} s into it).", total.as_secs(), in_stage.as_secs())
             };
             // A moment for the killed process's last stderr to arrive.
             thread::sleep(Duration::from_millis(200));

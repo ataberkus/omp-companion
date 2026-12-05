@@ -25,7 +25,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { error, now, samePath } from './util.mjs';
 import { readSessionHead, toolRecord, toolSummary } from './transcript.mjs';
-import { ompSources } from './omp-sdk.mjs';
+import { ompSources, preheat } from './omp-sdk.mjs';
 import { openOmpInPanel } from './routes/sessions.mjs';
 import { PENDING_MS, DONE_MIN_MS, processAlive, iso, windowsProcesses, windowsStarts, unixProcesses, linuxArgv, sameStart, startMs, closeProcess, liveLoop, changeFeed, takeoverBook } from './cli-live-common.mjs';
 
@@ -110,13 +110,14 @@ export function createOmpLive(ctx){
  const panelOn=k=>{const all=onFile(k);return all.find(s=>!s.hidden)||all[0];};
  const panelRuns=k=>onFile(k).some(s=>ctx.runners?.get(s.id));
  // OMP's own lease probe (session-storage.ts), loaded once from the SDK the companion runs; null where it cannot load
- // (Node, an older OMP): files are then matched without it, as uncertain.
+ // (Node, an older OMP): files are then matched without it, as uncertain. Its files are read ahead first (preheat), as for
+ // sessions: the import holds the event loop while it runs.
  async function lease(){
   if(leaseFn!==undefined)return leaseFn;
   leaseFn=null;
   if(!process.versions.bun||!enabled||injected)return leaseFn;
   try{const src=ompSources(ctx.ompEntry,ctx.dataDir)[0],f=path.join(src,'session','session-storage.ts');
-   if(existsSync(f)){const m=await import(pathToFileURL(f).href);if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
+   if(existsSync(f)){await preheat(src);const m=await import(pathToFileURL(f).href);if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
   catch(e){console.error('OMP live: the session lease cannot be probed:',e.message);}
   return leaseFn;
  }

@@ -43,14 +43,19 @@ main{flex:1;display:flex;flex-direction:column;justify-content:center;gap:18px;p
   'use strict';
   const view = document.getElementById('view');
   const say = document.getElementById('say');
-  // The host's stages (desktop/host.mjs), plus the shell's own "launch" before Bun says anything.
+  // The host's stages (desktop/host.mjs, createCompanion's steps among them), plus the shell's own "launch" before Bun says anything.
   const STAGES = {
     launch: 'Starting runtime…',
     runtime: 'Starting runtime…',
     environment: 'Reading your environment…',
     modules: 'Loading the companion…',
     port: 'Checking that port 4545 is free…',
+    settings: 'Reading your settings…',
+    files: 'Preparing the companion’s files…',
     sessions: 'Loading sessions…',
+    setup: 'Setting up the companion…',
+    cleanup: 'Cleaning up unfinished folder copies…',
+    save: 'Saving sessions…',
     network: 'Opening network access…',
     listen: 'Opening the dashboard…',
   };
