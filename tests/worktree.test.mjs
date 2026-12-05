@@ -300,28 +300,28 @@ test('Disk space: the scan sizes each worktree, ignored files included, with its
   assert.ok(cleaned.worktrees[0].bytes < r.bytes - 4000);
 });
 
-test('Disk space: a clean archived worktree is removed; dirty, ahead and running ones are refused unless confirmed', async t => {
+test('Disk space: a clean archived worktree is removed; dirty and ahead ones are kept unless confirmed, running ones fail', async t => {
   const { root, wt, app } = await setup(t);
   const s = app().store.sessions.find(x => x.id === 'w');
   app().store.archived.push('s:w');
   assert.equal((await storageRun(app(), '/scan')).worktrees[0].safe, true);
 
-  // Uncommitted work: refused without confirm, the folder stays.
+  // Uncommitted work: kept without confirm (a skip naming what it would lose, not a failure), the folder stays.
   await writeFile(join(wt, 'feature.txt'), 'feature\n');
   let v = await storageRun(app(), '/remove', { sessions: ['w'] });
-  assert.equal(v.results[0].ok, false); assert.match(v.results[0].error, /1 uncommitted change/);
+  assert.deepEqual([v.results[0].ok, v.results[0].skipped, v.results[0].error], [false, true, undefined]); assert.match(v.results[0].lost.join(), /1 uncommitted change/);
   assert.ok(await exists(wt));
 
-  // Commits main lacks: refused too (removal deletes the branch).
+  // Commits main lacks: kept too (removal deletes the branch).
   await git(wt, 'add', '.'); await git(wt, 'commit', '-m', 'Add feature');
   v = await storageRun(app(), '/remove', { sessions: ['w'] });
-  assert.match(v.results[0].error, /1 commit not in main/);
+  assert.match(v.results[0].lost.join(), /1 commit not in main/);
   assert.notEqual(await git(root, 'branch', '--list', 'omp-web/abcd1234'), '');
 
-  // A working session is refused even when confirmed.
+  // A working session fails even when confirmed.
   s.status = 'running';
   v = await storageRun(app(), '/remove', { sessions: ['w'], confirm: true });
-  assert.match(v.results[0].error, /Wait for OMP to finish/);
+  assert.equal(v.results[0].skipped, undefined); assert.match(v.results[0].error, /Wait for OMP to finish/);
   assert.ok(await exists(wt));
   s.status = 'review';
   // Sessions not in their own worktree are never touched.
@@ -339,7 +339,7 @@ test('Disk space: a clean archived worktree is removed; dirty, ahead and running
   assert.deepEqual((await storageRun(app(), '/scan')).worktrees, []);
 });
 
-test('Disk space: removing all archived worktrees takes the safe ones, refuses ones with unmerged work and leaves the rest', async t => {
+test('Disk space: removing all archived worktrees takes the safe ones, keeps ones with unmerged work and leaves the rest', async t => {
   const { root, wt, app } = await setup(t);
   // Nothing archived: nothing to remove.
   const [code, r] = await storage(app(), '/remove', { archived: true });
@@ -361,11 +361,11 @@ test('Disk space: removing all archived worktrees takes the safe ones, refuses o
   const v = await storageRun(app(), '/remove', { archived: true });
   const by = Object.fromEntries(v.results.map(x => [x.key, x]));
   assert.deepEqual(Object.keys(by).sort(), ['ahead', 'dirty', 'w'], 'only archived worktrees are targeted');
-  assert.deepEqual([by.w.ok, by.w.freed], [true, 0], 'no scan row, so nothing counted as freed');
+  assert.deepEqual([by.w.ok, by.w.freed, by.w.title], [true, null, 'Add feature'], 'no scan row, so freed is unknown; still named');
   assert.equal(await exists(wt), false);
   assert.equal(await git(root, 'branch', '--list', 'omp-web/abcd1234'), '');
-  assert.equal(by.dirty.ok, false); assert.match(by.dirty.error, /1 uncommitted change/);
-  assert.equal(by.ahead.ok, false); assert.match(by.ahead.error, /1 commit not in main/);
+  assert.deepEqual([by.dirty.ok, by.dirty.skipped, by.dirty.title], [false, true, 'dirty']); assert.match(by.dirty.lost.join(), /1 uncommitted change/);
+  assert.deepEqual([by.ahead.ok, by.ahead.skipped], [false, true]); assert.match(by.ahead.lost.join(), /1 commit not in main/);
   for (const d of Object.values(extra)) assert.ok(await exists(d), d);
   assert.notEqual(await git(root, 'branch', '--list', 'omp-web/kept'), '');
 });
@@ -417,7 +417,7 @@ test('Disk space: folders no session uses are listed as orphans and removed with
 
   await writeFile(join(orphan, 'wip.txt'), 'wip\n');
   let v = await storageRun(app(), '/remove', { orphans: [orphan] });
-  assert.match(v.results[0].error, /uncommitted change/);
+  assert.deepEqual([v.results[0].skipped, v.results[0].orphan], [true, true]); assert.match(v.results[0].lost.join(), /uncommitted change/);
   v = await storageRun(app(), '/remove', { orphans: orphans.map(o => o.dir), confirm: true });
   assert.deepEqual(v.results.map(r => r.ok), [true, true, true], JSON.stringify(v.results));
   for (const d of [orphan, stray, wt]) assert.equal(await exists(d), false, d);

@@ -5110,7 +5110,7 @@
     for (const id of D.sel) if (!d.worktrees.some(r => r.id === id && r.safe)) D.sel.delete(id);
     clearTimeout(diskPoll);
     if (d.job) diskPoll = setTimeout(() => { if (current().kind === 'tools' && S.tools.tool === DISK) loadDisk(); }, 1000);
-    else if (was && was.kind !== 'scan') { const ok = d.results.filter(r => r.ok), freed = ok.reduce((n, r) => n + (r.freed || 0), 0), failed = d.results.length - ok.length; toast(`${was.kind === 'clean' ? 'Cleaned' : 'Removed'} ${ok.length} · freed ${fmtSize(freed)}${failed ? ` · ${failed} refused` : ''}`, failed ? 'err' : undefined); }
+    else if (was && was.kind !== 'scan') { const o = diskOutcome(was.kind, d.results); toast(o.text, o.failed.length ? 'err' : undefined); }
   }
   async function diskStart(path, body) {
     try { setDisk(await api('/storage/' + path, body)); } catch (e) { toast(e.message, 'err'); }
@@ -5122,15 +5122,40 @@
     !r.exists ? 'folder missing' : r.dirty == null ? '' : r.mode === 'copy' ? r.dirty ? `<span class="err">${r.dirty} not applied to the folder${r.conflicts ? `, ${r.conflicts} conflicting` : ''}</span>` : 'nothing to apply' : r.dirty ? `<span class="err">${r.dirty} uncommitted</span>` : 'clean',
     r.ahead == null ? '' : r.ahead ? `<span class="err">${r.ahead} ${r.ahead === 1 ? 'commit' : 'commits'} not in ${esc(r.base)}</span>` : r.base ? `merged into ${esc(r.base)}` : '<span class="err">project folder not on a branch</span>',
   ].filter(Boolean).join(' · ');
+  const diskCount = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  // Why Remove all archived keeps a scanned worktree that is not safe: OMP works in it, it could not be read, or removing
+  // it would lose work (lost: one phrase per kind of work, from the companion). force: Remove anyway can take it.
+  const keepReason = r => r.busy ? 'OMP is working in it' : r.error ? r.error : r.lost?.length ? 'would lose ' + r.lost.join(' and ') : r.problem || 'not safe to remove';
+  // The last removal or cleanup, as one line: what went and what it freed (null freed: never measured), what was kept
+  // because removing it would lose work (skipped), and what failed. Shared by the toast and the results box.
+  function diskOutcome(kind, results) {
+    const ok = results.filter(r => r.ok), kept = results.filter(r => r.skipped), failed = results.filter(r => !r.ok && !r.skipped);
+    const measured = ok.filter(r => r.freed != null), unmeasured = ok.length - measured.length;
+    const noun = results.every(r => r.orphan) ? ['folder', 'folders'] : ['worktree', 'worktrees'];
+    const head = ok.length ? `${kind === 'clean' ? 'Cleaned' : 'Removed'} ${diskCount(ok.length, ...noun)}${measured.length ? ` · freed ${fmtSize(measured.reduce((n, r) => n + r.freed, 0))}` : ''}${unmeasured ? ` (${unmeasured} not measured)` : ''}` : `Nothing ${kind === 'clean' ? 'cleaned' : 'removed'}`;
+    const text = [head, kept.length ? `${kept.length} kept: removing ${kept.length === 1 ? 'it' : 'them'} would lose work` : '', failed.length ? `${failed.length} failed` : ''].filter(Boolean).join(' · ');
+    return { ok, kept, failed, text };
+  }
+  // One worktree or folder that was kept or could not go, with why and what to do next: open its session (to merge,
+  // apply or commit the work), or Remove anyway, whose confirm says exactly what is lost. The title is its own line, so a
+  // long or cut-off title never runs into the reason.
+  const diskItem = ({ key, title, orphan, why, bytes, force }, off) => `<li><span class="disk-item-title">${orphan ? `<code>${esc(title || key)}</code>` : `<a href="#/s/${encodeURIComponent(key)}">${esc(title || key)}</a>`}</span>
+    <span class="disk-item-why">${esc(why)}${bytes != null ? ` · ${fmtSize(bytes)}` : ''}</span>${orphan && !force ? '' : `<span class="disk-item-acts">${orphan ? '' : `<a class="btn sm ghost" href="#/s/${encodeURIComponent(key)}">Open session</a>`}${force ? `<button class="btn sm danger" data-disk="removeAnyway" data-key="${esc(key)}"${off}>Remove anyway…</button>` : ''}</span>`}</li>`;
   function renderDisk() {
     const el = $('#toolForm'), D = S.disk, d = D.data;
     if (!el) return;
     if (!d) { if (!D.loading && !D.error) loadDisk(); setIfChanged(el, D.error ? `<div class="msg system err"><div class="bubble">${esc(D.error)}</div></div>` : '<div class="working"><span class="spinner"></span> Loading…</div>'); return; }
     const job = d.job, off = job ? ' disabled' : '', rows = [...d.worktrees].sort((a, b) => b.bytes - a.bytes), orphans = [...d.orphans].sort((a, b) => b.bytes - a.bytes), locations = d.locations || [];
     const sum = (list, f) => list.reduce((n, r) => n + (f(r) || 0), 0), all = [...rows, ...orphans];
-    const sel = rows.filter(r => D.sel.has(r.id)), safe = rows.filter(r => r.safe), archived = rows.filter(r => r.archived);
-    const failed = d.results.filter(r => !r.ok), label = k => rows.find(r => r.id === k)?.title || orphans.find(o => o.dir === k)?.name || k;
-    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const sel = rows.filter(r => D.sel.has(r.id)), safe = rows.filter(r => r.safe);
+    // Remove all archived takes the safe archived worktrees plus archived ones the last scan has no row for (the companion
+    // checks those when removing); the rest are kept, and listed with why before anything is clicked.
+    const archived = rows.filter(r => r.archived), archGo = archived.filter(r => r.safe), archKeep = archived.filter(r => !r.safe), unscanned = d.unscanned || [];
+    const archN = archGo.length + unscanned.length, out = !job && d.results.length ? diskOutcome(d.resultsOf, d.results) : null, count = diskCount;
+    const keptRow = r => diskItem({ key: r.id, title: r.title, why: keepReason(r), bytes: r.bytes, force: !r.busy && !r.error && !!r.lost?.length }, off);
+    const keptResult = r => diskItem({ key: r.key, title: r.title, orphan: r.orphan, why: 'Would lose ' + r.lost.join(' and '), bytes: r.bytes, force: true }, off);
+    const failedResult = r => diskItem({ key: r.key, title: r.title, orphan: r.orphan, why: r.error }, off);
+    const keepWhy = [[archKeep.filter(r => !r.busy && !r.error && r.lost?.length).length, 'would lose work'], [archKeep.filter(r => r.busy).length, 'in use'], [archKeep.filter(r => !r.busy && r.error).length, 'unreadable']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ');
     // A collapsible block: open as the user left it (S.disk.open, set by the toggle listener), else open by default.
     const group = (key, open, sum, body) => `<details class="disk-group" data-key="disk:${esc(key)}" data-def="${open ? 1 : 0}"${(D.open.get('disk:' + key) ?? open) ? ' open' : ''}><summary>${sum}</summary>${body}</details>`;
     const linkedTitle = r => r.linked ? ` title="${fmtSize(r.linked)} of it is hardlinked from elsewhere and is not freed"` : '';
@@ -5148,7 +5173,9 @@
       <div class="disk-acts"><button class="btn sm primary" data-disk="scan"${off}>${d.scannedAt ? 'Measure again' : 'Measure worktrees'}</button>
         <span class="muted">${job ? `<span class="spinner"></span> ${job.kind === 'scan' ? 'Measuring' : job.kind === 'clean' ? 'Cleaning' : 'Removing'} ${job.done} of ${job.total}…` : d.scannedAt ? `Measured ${esc(ago(d.scannedAt))}` : 'Not measured yet: walking big worktrees can take a few minutes.'}</span></div>
       ${d.error ? `<div class="msg system err"><div class="bubble">${esc(d.error)}</div></div>` : ''}
-      ${failed.length ? `<div class="msg system err"><div class="bubble">${failed.map(r => `${esc(label(r.key))}: ${esc(r.error)}`).join('<br>')}</div></div>` : ''}
+      ${out ? `<div class="disk-outcome${out.failed.length ? ' err' : out.ok.length ? '' : ' warn'}" role="status"><p><b>${esc(out.text)}.</b></p>
+        ${out.kept.length ? `<p class="muted">${out.kept.length === 1 ? 'This one has' : 'These have'} work that is not in the project yet. Open the session to merge, apply or commit what you want to keep, then remove it, or remove it anyway.</p><ul class="disk-items">${out.kept.map(keptResult).join('')}</ul>` : ''}
+        ${out.failed.length ? `<ul class="disk-items err">${out.failed.map(failedResult).join('')}</ul>` : ''}</div>` : ''}
       ${all.length || locations.length ? group('overview', true, `Overview <span class="muted">${fmtSize(locations.length ? total : sum(all, r => r.bytes))}</span>`, `<div class="spend-cards">${locations.length ? `<div title="Every location under All OMP data${sum(locations, l => l.linked) ? `; ${fmtSize(sum(locations, l => l.linked))} of it is hardlinked from elsewhere` : ''}"><span>All OMP data</span><b>${fmtSize(total)}</b></div>` : ''}
         <div><span>${count(all.length, 'worktree folder', 'worktree folders')}</span><b>${fmtSize(sum(all, r => r.bytes))}</b></div>
         <div><span>Build output and untracked files</span><b>${fmtSize(sum(all, r => r.bytes - (r.tracked ?? 0)))}</b></div>
@@ -5157,7 +5184,8 @@
       ${locations.length ? `<section class="set-group">${group('data', true, `<h2>All OMP data</h2> <span class="muted">${count(locations.length, 'location', 'locations')} · ${fmtSize(total)}</span>`, `<p class="set-desc">Shown only. Session worktrees are removed below; OMP's own session store and blobs are cleaned with <a href="#" data-tool="gc">Storage cleanup (gc)</a>. Deleting these folders by hand can break running sessions.</p>
         ${locGroups.map(([g, name, list]) => group('data:' + g, true, `${esc(name)} <span class="muted">${fmtSize(sum(list, l => l.bytes))}</span>`, `<div class="md"><div class="table-wrap"><table><thead><tr><th>Location</th><th>Path</th><th class="num">Size</th></tr></thead><tbody>${[...list].sort((a, b) => b.bytes - a.bytes).map(locRow).join('')}</tbody></table></div></div>`)).join('')}`)}</section>` : ''}
       ${rows.length ? `<section class="set-group">${group('worktrees', true, `<h2>Session worktrees and folder copies</h2> <span class="muted">${count(rows.length, 'folder', 'folders')} · ${fmtSize(sum(rows, r => r.bytes))}</span>`, `
-        <div class="disk-acts"><button class="btn sm danger" data-disk="removeSelected"${off || (sel.length ? '' : ' disabled')}>Remove selected (${sel.length}, ${fmtSize(sum(sel, r => r.bytes))})</button><button class="btn sm danger" data-disk="removeArchived"${off || (archived.length ? '' : ' disabled')}>Remove all archived (${archived.length}, ${fmtSize(sum(archived, r => r.bytes))})</button><span class="muted">Only safe worktrees can be selected: archived, hidden or done, with nothing uncommitted and every commit already in the project's branch (a folder copy: every change applied to the folder). Others have their own Remove, which says what would be lost. Remove all archived skips archived worktrees with unmerged or uncommitted work.</span></div>
+        <div class="disk-acts"><button class="btn sm danger" data-disk="removeSelected"${off || (sel.length ? '' : ' disabled')}>Remove selected (${sel.length}, ${fmtSize(sum(sel, r => r.bytes))})</button><button class="btn sm danger" data-disk="removeArchived"${off || (archN ? '' : ' disabled')}${archN ? '' : ` title="${archived.length ? 'Every archived worktree is kept; see the list below' : 'No archived session has a worktree'}"`}>Remove all archived (${archN}, ${fmtSize(sum(archGo, r => r.bytes))}${unscanned.length ? ' + unmeasured' : ''})</button><span class="muted">Only safe worktrees can be selected: archived, hidden or done, with nothing uncommitted and every commit already in the project's branch (a folder copy: every change applied to the folder). Others have their own Remove, which says what would be lost. Remove all archived removes only the safe archived ones and keeps the rest.${unscanned.length ? ` ${count(unscanned.length, 'archived session is', 'archived sessions are')} not measured yet; ${unscanned.length === 1 ? 'it is' : 'they are'} checked when removing and kept if removing would lose work.` : ''}</span></div>
+        ${archKeep.length && !out?.kept.length ? group('kept', archKeep.length <= 3, `${count(archKeep.length, 'archived worktree', 'archived worktrees')} kept by Remove all archived <span class="muted">${esc(keepWhy)}</span>`, `<ul class="disk-items">${archKeep.map(keptRow).join('')}</ul>`) : ''}
         ${byProject.map(([name, list]) => group('project:' + name, list.some(r => r.safe || r.archived), `${esc(name)} <span class="muted">${count(list.length, 'worktree', 'worktrees')} · ${fmtSize(sum(list, r => r.bytes))}</span>`, `<div class="md"><div class="table-wrap"><table><thead><tr><th></th><th>Session</th><th>State</th><th class="num">Size</th><th class="num">Build output</th><th></th></tr></thead><tbody>
         ${list.map(worktreeRow).join('')}
         </tbody></table></div></div>`)).join('')}`)}</section>` : ''}
@@ -5181,9 +5209,19 @@
       return diskStart('remove', { sessions: sel.map(x => x.id) });
     }
     if (act === 'removeArchived') {
-      const arch = d.worktrees.filter(x => x.archived);
-      if (!arch.length || !confirm(`Remove every archived session's worktree (${arch.length === 1 ? '1 worktree' : `${arch.length} worktrees`}, ${fmtSize(arch.reduce((n, x) => n + x.bytes, 0))}) and ${arch.length === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\nArchived worktrees with uncommitted changes or commits not in their project's branch, and sessions OMP is still working in, are skipped. ${arch.length === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
+      const arch = d.worktrees.filter(x => x.archived), go = arch.filter(x => x.safe), keep = arch.filter(x => !x.safe), un = d.unscanned || [], n = go.length + un.length;
+      const kept = keep.slice(0, 8).map(x => `• ${x.title || x.id}: ${keepReason(x)}`).concat(keep.length > 8 ? [`• and ${keep.length - 8} more`] : []);
+      if (!n || !confirm(`Remove ${diskCount(n, 'archived worktree', 'archived worktrees')}${go.length ? ` (${fmtSize(go.reduce((s, x) => s + x.bytes, 0))}${un.length ? ' + unmeasured' : ''})` : ''} and ${n === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${go.length ? `${go.length === 1 ? 'It has' : `${go.length === n ? 'Each has' : `${go.length} of them have`}`} nothing uncommitted and every commit already in its project's branch.` : ''}${un.length ? ` ${diskCount(un.length, 'archived session was', 'archived sessions were')} archived since the last measure: each is checked first and kept if removing it would lose work.` : ''}${keep.length ? `\n\nKept (${keep.length}):\n${kept.join('\n')}` : ''}\n\n${n === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
       return diskStart('remove', { archived: true });
+    }
+    if (act === 'removeAnyway') {
+      // From a kept result (fresh from the removal) or a kept scan row: what removing it anyway loses, said exactly.
+      const key = btn.dataset.key, x = d.results.find(y => y.skipped && y.key === key), row = d.worktrees.find(y => y.id === key);
+      const lost = x?.lost || row?.lost || [], orphan = !!x?.orphan, copy = x ? !!x.copy : row?.mode === 'copy', branch = x?.branch || row?.branch, bytes = x?.bytes ?? row?.bytes;
+      if (!lost.length) return;
+      const size = bytes != null ? ` (${fmtSize(bytes)})` : '';
+      if (!confirm(orphan ? `Delete the folder ${key}${size} anyway?\n\nThis loses ${lost.join(' and ')}. Its branch stays.` : `Remove ${x?.title || row?.title || key} anyway?\n\nThis deletes ${copy ? `its folder copy${size}` : `its worktree folder${size} and branch ${branch}`} and loses ${lost.join(' and ')}.${copy ? ' The project folder is not touched.' : ' Commits survive only if they were pushed somewhere else.'}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
+      return diskStart('remove', orphan ? { orphans: [key], confirm: true } : { sessions: [key], confirm: true });
     }
     if (act === 'remove' && r) {
       const loses = r.dirty || r.ahead || !r.base || r.problem;
