@@ -48,7 +48,13 @@ export { addInstallDirs, busySessions, installOmp, portBusy, startupUpdate, tail
 addInstallDirs();
 // Pure helpers, exported for tests.
 export const internals={launchOptions,launchArgs,agySessionArgs,AGY_PROMPT,AGY_TOOLS,claudeSessionArgs,claudePermissionMode,CLAUDE_MODEL_RE,CLAUDE_PERMISSION_MODES,treeView,todoPhases,claudeEnhanceSelector,enhanceModel,enhanceArgs,enhanceInput,stepLabel,cleanEnhanced,ENHANCE_TIMEOUT_MS,ENHANCE_OVERLAY,ENHANCE_SYSTEM,ENHANCE_GUARD,ENHANCE_MODES,gitDiffFiles,editorUrl,shutdownCommand,restartHandoff,screenCommands};
+// options.onStage(name): each startup step as it begins (files, sessions, setup, cleanup, save), for the desktop host's
+// startup progress. options.deferStart: the caller runs start() once it listens (the desktop host after ready, the server
+// entry below); otherwise createCompanion runs it before it resolves. start() is everything that may load OMP's SDK
+// (warming it, resuming sessions, an automatic resume that is due, the live watchers' lease probe) or wait on git for
+// each session (discarding drafts): none of that holds up the dashboard.
 export async function createCompanion(options={}){
+ const stage=name=>options.onStage?.(name);
  // OMP_WEB_PASSWORD: a password you choose becomes the connection token, so the same Bearer check enforces it. It is never served in the page.
  const password=options.password??process.env.OMP_WEB_PASSWORD??'';
  if(password&&!/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(password))throw new Error('OMP_WEB_PASSWORD must be printable ASCII without leading or trailing spaces (browsers cannot send other characters in the Authorization header).');
@@ -69,7 +75,8 @@ export async function createCompanion(options={}){
  const ompEntry=options.ompCommand||process.env.OMP_BIN||'omp',ompSource=/\.ts$/i.test(ompEntry);
  const ompExecutable=ompSource?'bun':ompEntry,ompPrefix=ompSource?[path.resolve(ompEntry)]:[];
  const execOmp=(args,opts)=>exec(ompExecutable,[...ompPrefix,...args],opts);
- const omp=options.omp||ompHost(ompEntry,{dataDir});omp.warm?.();
+ const omp=options.omp||ompHost(ompEntry,{dataDir});
+ stage('files');
  await fs.mkdir(dataDir,{recursive:true,mode:0o700});
  if(!password)token=await savedToken(dataDir,token);
  // One system prompt file per Enhance mode and tests/smoke setting (enhance-system.md is `full` with both off).
@@ -83,6 +90,7 @@ export async function createCompanion(options={}){
  // calls one created after it through ctx. Kept per companion: tests run several in one process.
  const ctx={options,password,token,exposeToken,publicHosts,dataDir,ompEntry,ompSource,ompExecutable,ompPrefix,execOmp,omp,enhanceOverlay,enhanceSystemFile,enhanceGuard,enhanceClaudeGuard};
  const use=api=>Object.defineProperties(ctx,Object.getOwnPropertyDescriptors(api));
+ stage('sessions');
  use(await openStore(ctx));
  use(await createDrafts(ctx));
  use(await createPush(ctx));
@@ -94,6 +102,7 @@ export async function createCompanion(options={}){
  const subagentThoughts=new Map();
  const tailscaleLookup=()=>((options.tailscale||tailscaleSelf)().catch(()=>null));
  Object.assign(ctx,{allowedOrigins,runners,launches,locks,instance,canRestart,canAppUpdate,appVersion:options.appVersion||'',subagentThoughts,tailscaleLookup});
+ stage('setup');
  use(createToolImages(ctx));
  use(createMessages(ctx));
  use(createSlashCommands(ctx));
@@ -136,20 +145,30 @@ export async function createCompanion(options={}){
  // update quit hands them to the new version to resume. onProgress: see pauseSessions.
  const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);return paused;};
  // Folder copies the companion was making when it stopped: unfinished, so removed (workspaces.mjs recoverCopies).
+ stage('cleanup');
  await ctx.recoverCopies().catch(e=>console.error('Folder copy cleanup failed:',e.message));
- // Drafts left by a closed tab or a crash: the in-tab draft text is gone, so the session would come back empty.
- for(const s of store.sessions.filter(x=>x.draft))await discardDraft(s).catch(e=>console.error('Draft cleanup failed:',e.message));
- // An automatic resume (rate limit, lost connection) saved before a restart: re-armed; one already due fires right away.
- for(const s of store.sessions)if(s.rateLimitResume||s.connectionResume)armResume(s);
- // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().
- ctx.claudeLive.start();ctx.ompLive.start();
- // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
- // or update note) carry on; an automatic resume is re-armed above instead. Normal starts, quits and crash recovery pass none, so they stay paused.
- {const resume=new Set(Array.isArray(options.resume)?options.resume:[]);
-  for(const s of store.sessions)if(resume.has(s.id)&&s.status==='paused'&&!s.hidden&&!s.rateLimitResume&&!s.connectionResume)void resumeAfterRestart(s).catch(e=>console.error('Automatic resume failed:',e.message));}
+ stage('save');
+ await persist();
+ let started;
+ const start=()=>started??=(async()=>{
+  // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
+  omp.warm?.();
+  // Drafts left by a closed tab or a crash: the in-tab draft text is gone, so the session would come back empty.
+  for(const s of store.sessions.filter(x=>x.draft)){if(ctx.closing)return;await discardDraft(s).catch(e=>console.error('Draft cleanup failed:',e.message));}
+  if(ctx.closing)return;
+  // An automatic resume (rate limit, lost connection) saved before a restart: re-armed; one already due fires right away.
+  for(const s of store.sessions)if(s.rateLimitResume||s.connectionResume)armResume(s);
+  // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().
+  ctx.claudeLive.start();ctx.ompLive.start();
+  // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
+  // or update note) carry on; an automatic resume is re-armed above instead. Normal starts, quits and crash recovery pass none, so they stay paused.
+  {const resume=new Set(Array.isArray(options.resume)?options.resume:[]);
+   for(const s of store.sessions)if(resume.has(s.id)&&s.status==='paused'&&!s.hidden&&!s.rateLimitResume&&!s.connectionResume)void resumeAfterRestart(s).catch(e=>console.error('Automatic resume failed:',e.message));}
+ })();
+ if(!options.deferStart)await start();
 // closeScreen: the desktop host rebinds a listener (LAN toggle, tailnet), and a device that lost access must not keep watching; the viewer reconnects if still allowed.
 // flush: runs any batched save now and resolves once everything changed so far is on disk.
-await persist();return {server,serve,closeServer,unserve,store,token,password:Boolean(password),close,flush:saveNow,setScreen,restartWhenIdle,closeScreen:()=>dropViewer(1001,'The companion changed its network access.')};
+return {server,serve,closeServer,unserve,store,token,password:Boolean(password),start,close,flush:saveNow,setScreen,restartWhenIdle,closeScreen:()=>dropViewer(1001,'The companion changed its network access.')};
 }
 // The token saved in dataDir, or a new one written there. A file that does not hold one (empty, edited) is replaced.
 // handed: the token a restart or app update carried over. It is the one every open window and paired phone uses, so it
@@ -185,8 +204,10 @@ if(mainEntry&&process.versions.bun){
  // A restart skips the OMP update check (Settings has one-click omp update), while still syncing a newer SDK.
  const update=await startupUpdate(handoff?{skipCli:true}:{});
  const app=await createCompanion({
+  // start() runs once it listens: loading OMP and resuming sessions never hold up the first page.
+  deferStart:true,
   ...(handoff?.token&&!process.env.OMP_WEB_PASSWORD?{token:handoff.token}:{}),
-  // Sessions that were working when the restart began; createCompanion resumes those it still has.
+  // Sessions that were working when the restart began; start() resumes those it still has.
   ...(handoff?.resume?{resume:handoff.resume}:{}),
   ...(restartExit?{restart:async resume=>{
    // A password is the token, so only the generated token is handed over (createCompanion keeps it in connection-token too).
@@ -200,6 +221,7 @@ if(mainEntry&&process.versions.bun){
  });
  update?.sdkLate?.then(r=>r.status==='installed'&&app.restartWhenIdle());
  app.server.listen(port,host,async()=>{
+  app.start().catch(e=>console.error('Starting the companion\'s background work failed:',e.message));
   // The token travels in the URL fragment, which browsers never send to the server or in Referer headers. A password is never printed.
   const frag=process.env.OMP_WEB_NO_TOKEN==='1'||app.password?'':`#token=${app.token}`;
   const link=`http://${wild?'127.0.0.1':host}:${port}/${frag}`;

@@ -1,6 +1,7 @@
 // OMP's SDK for in-process sessions. The companion ships one (@oh-my-pi/pi-coding-agent in its node_modules), but
 // `omp update` only replaces the OMP CLI. So each update also installs the SDK release matching the updated CLI under
-// <data dir>/omp-sdk/<version>, and sessions load the newest copy there when it is newer than the shipped one.
+// <data dir>/omp-sdk/<version>, and sessions load the newest copy there when it is newer than the shipped one and fits
+// this companion (unfitParts): a copy that does not is never imported, and one that failed to load is set aside for good.
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
@@ -25,6 +26,18 @@ export const RUNTIME_FILES = {
  sessionMod: 'session/session-manager.ts', agentRegistry: 'registry/agent-registry.ts', agentLifecycle: 'registry/agent-lifecycle.ts', ircBus: 'irc/bus.ts',
 };
 
+/** The packages beside the SDK that companion/omp.mjs imports (by module specifier); a copy where one does not resolve
+ *  cannot run sessions. OMP 19 reorganised @oh-my-pi/pi-tui, for one: its copies failed every start on theme. */
+export const RUNTIME_PACKAGES = { oauth: '@oh-my-pi/pi-ai/oauth', tuiTheme: '@oh-my-pi/pi-tui/theme', words: '@oh-my-pi/pi-tui/prompt/word-completion' };
+
+/** What a copy's src/ lacks of what the companion imports: missing files, and (under Bun, whose resolver loads sessions)
+ *  package specifiers that do not resolve from it. Empty when it fits. Synchronous and cheap: a few dozen stats. */
+export function unfitParts(src) {
+ const missing = Object.values(RUNTIME_FILES).filter(f => !existsSync(path.join(src, f)));
+ if (process.versions.bun) for (const spec of Object.values(RUNTIME_PACKAGES)) { try { Bun.resolveSync(spec, src); } catch { missing.push(spec); } }
+ return missing;
+}
+
 export function compareVersions(a, b) {
  const x = a.split('.').map(Number), y = b.split('.').map(Number);
  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
@@ -43,13 +56,36 @@ export const versionAt = src => { try { return JSON.parse(readFileSync(path.join
 const store = dataDir => path.join(dataDir, 'omp-sdk');
 const srcIn = dir => path.join(dir, 'node_modules', ...PACKAGE.split('/'), 'src');
 
-/** Installed SDK copies newer than the bundled SDK, newest first: their src/ folders. */
+// A version whose copy does not fit this companion, or failed to load in it, leaves <version>.unfit in the store: newer
+// copies skip it, and syncOmpSdk installs it again only once the companion changed (another app version may fit it).
+const companionId = (() => { let id; return () => id ??= (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '?'; } catch { return '?'; } })(); })();
+const unfitFile = (dataDir, version) => path.join(store(dataDir), `${version}.unfit`);
+function unfitReason(dataDir, version) {
+ try { const note = JSON.parse(readFileSync(unfitFile(dataDir, version), 'utf8')); return note?.companion === companionId() ? String(note.reason || 'unknown') : null; }
+ catch { return null; }
+}
+
+/** Sets an SDK version aside: records why in <version>.unfit and removes its copy (no session in this process loaded it).
+ *  `src` is the copy's src/ folder; anything outside the store (the bundled SDK, a checkout) is left alone. */
+export async function setAside(dataDir, src, reason) {
+ const rel = path.relative(store(dataDir), src).split(/[\\/]/);
+ if (!dataDir || rel.length < 2 || !VERSION.test(rel[0])) return;
+ const version = rel[0];
+ console.error(`OMP SDK ${version} does not fit this companion (${reason}); it is set aside and sessions use the next SDK.`);
+ try {
+  await fs.writeFile(unfitFile(dataDir, version), JSON.stringify({ at: Date.now(), companion: companionId(), reason: String(reason).slice(0, 500) }));
+  await fs.rm(path.join(store(dataDir), version), { recursive: true, force: true });
+ } catch (e) { console.error(`Could not set OMP SDK ${version} aside: ${e.message}`); }
+}
+
+/** Installed SDK copies newer than the bundled SDK that fit this companion, newest first: their src/ folders. */
 function newerCopies(dataDir) {
  const bundled = versionAt(bundledSrc());
  let names;
  try { names = readdirSync(store(dataDir)); } catch { return []; }
- return names.filter(n => VERSION.test(n) && (!bundled || compareVersions(n, bundled) > 0) && existsSync(path.join(srcIn(path.join(store(dataDir), n)), 'sdk.ts')))
-  .sort((a, b) => compareVersions(b, a)).map(n => srcIn(path.join(store(dataDir), n)));
+ return names.filter(n => VERSION.test(n) && (!bundled || compareVersions(n, bundled) > 0) && !unfitReason(dataDir, n))
+  .sort((a, b) => compareVersions(b, a)).map(n => srcIn(path.join(store(dataDir), n)))
+  .filter(src => existsSync(path.join(src, 'sdk.ts')) && !unfitParts(src).length);
 }
 
 /** Folders of OMP's TypeScript sources to load sessions from, preferred first: the checkout whose cli.ts OMP_BIN names,
@@ -103,16 +139,21 @@ async function sync({ entry, dataDir, prune = () => false, timeout = 20 * 60 * 1
    if (prune()) await pruneStore(root, copy ? active : undefined);
    return { status: 'current', version: active };
   }
+  const unfit = unfitReason(dataDir, version);
+  if (unfit) return { status: 'skipped', version, output: `OMP SDK ${version} does not fit this companion (${unfit}); sessions keep OMP ${active}. Update the companion.` };
+  // A copy of this version that is there but not used (files gone, a dependency missing) is installed again: a repair.
+  // Should the fresh install not fit either, the version is set aside (setAside) and not installed again.
   const dir = path.join(root, version), tmp = `${dir}.partial-${process.pid}`;
   await fs.rm(tmp, { recursive: true, force: true });
   await fs.mkdir(tmp, { recursive: true });
   await fs.writeFile(path.join(tmp, 'package.json'), JSON.stringify({ name: 'omp-companion-sdk', private: true, dependencies: { [PACKAGE]: version } }, null, 1));
   try { await exec(process.versions.bun ? process.execPath : 'bun', ['install', '--production', '--no-progress'], { cwd: tmp, timeout, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }); }
   catch (e) { await fs.rm(tmp, { recursive: true, force: true }).catch(() => {}); return { status: 'error', output: `Installing OMP SDK ${version} failed; sessions keep OMP ${active}. ${errorTail(e)}` }; }
-  const src = srcIn(tmp), missing = Object.values(RUNTIME_FILES).filter(f => !existsSync(path.join(src, f)));
-  if (versionAt(src) !== version || missing.length) {
+  const src = srcIn(tmp), missing = versionAt(src) === version ? unfitParts(src) : ['package.json'];
+  if (missing.length) {
    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
-   return { status: 'error', output: `OMP SDK ${version} does not fit this companion${missing.length ? ` (missing ${missing.join(', ')})` : ''}; sessions keep OMP ${active}. Update the companion.` };
+   await setAside(dataDir, srcIn(dir), `missing ${missing.join(', ')}`);
+   return { status: 'error', version, output: `OMP SDK ${version} does not fit this companion (missing ${missing.join(', ')}); sessions keep OMP ${active}. Update the companion.` };
   }
   await fs.rm(dir, { recursive: true, force: true });
   await fs.rename(tmp, dir);
@@ -121,9 +162,47 @@ async function sync({ entry, dataDir, prune = () => false, timeout = 20 * 60 * 1
  } catch (e) { return { status: 'error', output: `OMP SDK update failed: ${errorTail(e)}` }; }
 }
 
-/** Deletes every entry of the SDK store except `keep` (a version folder). */
+/** Deletes every entry of the SDK store except `keep` (a version folder) and the notes of versions set aside. */
 async function pruneStore(root, keep) {
  let names;
  try { names = await fs.readdir(root); } catch { return; }
- await Promise.all(names.filter(n => n !== keep).map(n => fs.rm(path.join(root, n), { recursive: true, force: true }).catch(() => {})));
+ await Promise.all(names.filter(n => n !== keep && !n.endsWith('.unfit')).map(n => fs.rm(path.join(root, n), { recursive: true, force: true }).catch(() => {})));
+}
+
+// Bun loads a module graph on its JavaScript thread, file after file: importing OMP's SDK (~8000 files) held the event
+// loop for its whole length. Warm, that is under a second; right after the PC starts, with a cold disk and antivirus
+// scanning each file as it opens, it took 16 s here and more than 30 s on slower PCs, and nothing else ran meanwhile.
+// preheat() reads those files first with asynchronous reads (other threads; the antivirus scan happens there too), so the
+// import that follows finds them cached and scanned. Once per folder per process; never throws.
+const PREHEAT_EXT = /\.(?:[cm]?js|tsx?|json|node|wasm)$/i, PREHEAT_SKIP = new Set(['.bin', '.cache']);
+const preheats = new Map();
+export function preheat(src) {
+ // The node_modules folder holding the SDK and its dependencies; a checkout (OMP_BIN=…/cli.ts) has its package folder.
+ const parts = path.resolve(src).split(/[\\/]/), at = parts.lastIndexOf('node_modules');
+ const root = at > 0 ? parts.slice(0, at + 1).join(path.sep) : path.dirname(path.resolve(src));
+ let run = preheats.get(root);
+ if (!run) { run = readTree(root).catch(e => console.error(`Reading OMP's files ahead failed (${e.message}); loading it directly.`)); preheats.set(root, run); }
+ return run;
+}
+async function readTree(root) {
+ const started = Date.now(), files = [], dirs = [root];
+ while (dirs.length) {
+  const dir = dirs.pop();
+  for (const e of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+   if (e.isDirectory()) { if (!PREHEAT_SKIP.has(e.name)) dirs.push(path.join(dir, e.name)); }
+   else if (e.isFile() && PREHEAT_EXT.test(e.name) && !e.name.endsWith('.d.ts')) files.push(path.join(dir, e.name));
+  }
+ }
+ let bytes = 0, next = 0;
+ const worker = async () => {
+  const buf = Buffer.allocUnsafe(1 << 20);
+  while (next < files.length) {
+   const fh = await fs.open(files[next++], 'r').catch(() => null);
+   if (!fh) continue;
+   try { for (let n; (n = (await fh.read(buf, 0, buf.length, null)).bytesRead) > 0;) bytes += n; } catch {} finally { await fh.close().catch(() => {}); }
+  }
+ };
+ await Promise.all(Array.from({ length: 16 }, worker));
+ const ms = Date.now() - started;
+ console.error(`OMP: read ${files.length} files (${Math.round(bytes / 1048576)} MB) under ${root} in ${ms} ms before loading it${ms > 5000 ? ' (a cold disk or an antivirus scan)' : ''}.`);
 }

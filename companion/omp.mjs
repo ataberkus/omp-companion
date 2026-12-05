@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { GoalController, goalSlashHost } from './goal-host.mjs';
 import { loadPlanMode } from './plan-host.mjs';
 import { loadCommandHosts, unhostedMessage } from './command-hosts.mjs';
-import { RUNTIME_FILES, ompSources, versionAt } from './omp-sdk.mjs';
+import { RUNTIME_FILES, RUNTIME_PACKAGES, ompSources, preheat, setAside, versionAt } from './omp-sdk.mjs';
 import { loadCustomUI, customUI } from './custom-ui.mjs';
 import { loadMcpConfig } from './mcp-config.mjs';
 import { scopeIrc, treeRoot } from './irc-scope.mjs';
@@ -21,12 +21,14 @@ import { scopeIrc, treeRoot } from './irc-scope.mjs';
 export const NOT_RUNNING = 'OMP process is not running.';
 const READY_MS = 30000;
 
-// An SDK copy that fails to load (a newer OMP that moved files the companion imports, say) falls back to the next one.
-async function loadFirst(sources) {
+// An SDK copy that fails to load (a newer OMP that moved files the companion imports, say) falls back to the next one;
+// onFail(src, error) hears of each that did. Each folder's files are read ahead first (preheat), so the import, which holds
+// Bun's event loop while it runs, does not also wait for a cold disk and antivirus scans.
+async function loadFirst(sources, onFail) {
  if (!process.versions.bun) throw new Error('OMP sessions need the Bun runtime. Start the companion with `node companion/server.mjs` or `bun companion/server.mjs`.');
  for (let i = 0; ; i++) {
-  try { return await runtime(sources[i]); }
-  catch (e) { if (i === sources.length - 1) throw e; console.error(`OMP in ${sources[i]} could not load (${e.message}); using ${sources[i + 1]}.`); }
+  try { await preheat(sources[i]); return await runtime(sources[i]); }
+  catch (e) { if (i === sources.length - 1) throw e; console.error(`OMP in ${sources[i]} could not load (${e.message}); using ${sources[i + 1]}.`); onFail?.(sources[i], e); }
  }
 }
 
@@ -47,7 +49,7 @@ async function loadRuntime(src) {
  const names = Object.keys(RUNTIME_FILES);
  const [modules, oauth, tuiTheme, words, forkPlan, goalSlash, mcpReauth, sessionSettle, restore, mcpManager] = await Promise.all([
   Promise.all(names.map(name => at(RUNTIME_FILES[name]))),
-  pkg('@oh-my-pi/pi-ai/oauth'), pkg('@oh-my-pi/pi-tui/theme'), pkg('@oh-my-pi/pi-tui/prompt/word-completion'),
+  pkg(RUNTIME_PACKAGES.oauth), pkg(RUNTIME_PACKAGES.tuiTheme), pkg(RUNTIME_PACKAGES.words),
   // Plan-mode and /goal hosting ship only in some OMP builds; state() reports plan mode only when it does.
   optional('modes/rpc/rpc-plan-mode.ts'), optional('modes/rpc/rpc-goal-slash.ts'),
   // OMP 18.12.6+: `/mcp reauth` reconnects the server in the running session.
@@ -142,7 +144,8 @@ export function ompHost(entry, { dataDir } = {}) {
  const load = () => loaded ??= (async () => {
   const sources = ompSources(entry, dataDir);
   pendingSrc = sources[0];
-  const rt = await loadFirst(sources);
+  // A newer copy that does not load is set aside (omp-sdk.mjs setAside): the next start neither imports it nor warns again.
+  const rt = await loadFirst(sources, (src, e) => { if (dataDir) void setAside(dataDir, src, e.message); });
   loadedSrc = rt.src;
   // Remember an unimportable newer copy so drift checks don't restart in a loop.
   if (sources[0] && rt.src !== sources[0]) skippedVersion = versionAt(sources[0]);

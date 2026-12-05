@@ -1,6 +1,7 @@
 // Companion host for the Tauri shell: runs the companion and talks line-delimited JSON over stdin/stdout.
 // Events: {"event":"progress","stage","ms"} (startup: each stage as it begins, ms since the host started, repeated as a
-//   heartbeat every few seconds until ready; stages: runtime, environment, modules, port, sessions, network | listen)
+//   heartbeat every few seconds until ready; stages: runtime, environment, modules, port, settings, then createCompanion's
+//   files, sessions, setup, cleanup, save, then network | listen)
 //   | {"event":"ready","port","token","lan"} (lan: network access restored from the last launch) | {"event":"fatal","message"} | {"event":"attention","title","body"} (a session finished, failed or asks something)
 //   | {"event":"screen","address"} (a device started viewing and controlling this PC; address null when it stopped)
 //   | {"event":"restart"} (Restart companion, or the restart after an OMP SDK update: the host exits next, and the shell starts a new one)
@@ -23,6 +24,10 @@ const send = (msg, cb) => process.stdout.write(JSON.stringify(msg) + '\n', cb);
 // Startup progress. The shell waits as long as the host keeps reporting (a stage, or this heartbeat), so a cold start
 // right after Windows boots, slow but moving, never fails; it shows the stage in its startup window and keeps the
 // timings in startup.log. Each stage's time also goes to stderr for the crash log's tail.
+// The heartbeat is a timer: it fires only while the event loop is free. Nothing on the way to ready may hold the loop
+// (importing OMP's SDK did, for over 30 s after a cold boot, and the shell took the silence for a hang): such work runs
+// in companion.start() after ready. A heartbeat that comes late says so on stderr, naming the stage, so a report tells a
+// step that held the loop (slow, synchronous) from one that waited (no late heartbeat, the stage just ran long).
 const startedAt = Date.now();
 let stage = '', stageAt = startedAt;
 const progress = name => {
@@ -31,7 +36,14 @@ const progress = name => {
   stage = name; stageAt = now;
   send({ event: 'progress', stage, ms: now - startedAt });
 };
-const heartbeat = setInterval(() => send({ event: 'progress', stage, ms: Date.now() - startedAt }), 5000);
+const BEAT = 5000;
+let beatAt = Date.now();
+const heartbeat = setInterval(() => {
+  const now = Date.now(), held = now - beatAt - BEAT;
+  beatAt = now;
+  if (held > 2000) console.error(`Startup: the event loop was held for about ${Math.round(held / 1000)} s at the "${stage}" stage (${now - stageAt} ms into it).`);
+  send({ event: 'progress', stage, ms: now - startedAt });
+}, BEAT);
 const startupDone = () => {
   clearInterval(heartbeat);
   if (stage) console.error(`Startup: ${stage} took ${Date.now() - stageAt} ms; ready ${Date.now() - startedAt} ms after the host started.`);
@@ -244,8 +256,6 @@ async function takeUpdateNote() {
 // with them already applied.
 const networkFile = path.join(defaultDataDir(), 'desktop-network.json');
 const savedNetwork = async () => (await fs.readFile(networkFile, 'utf8').then(JSON.parse).catch(() => null)) || {};
-const savedLan = async () => (await savedNetwork()).lan === true;
-const savedScreen = async () => (await savedNetwork()).screen === true;
 // One save at a time, each merging into the file, so a lan and a screen toggle never overwrite each other's choice.
 let saving = Promise.resolve();
 function saveNetwork(patch) {
@@ -368,8 +378,10 @@ async function main() {
   // Before createCompanion: it pauses running sessions and saves workspace.json, which would clobber a live companion.
   progress('port');
   if (!await portFree()) return fatal(alreadyRunning);
-  progress('sessions');
+  // The resume note and the network/screen choices of the last launch: small files, but a cold disk can be slow.
+  progress('settings');
   const resume = await takeUpdateNote();
+  const network = await savedNetwork(), screen = network.screen === true, wantLan = network.lan === true;
   // A restart skips the `omp update` check (the shell sets OMP_WEB_NO_CLI_UPDATE) while still syncing the OMP SDK. Read
   // now and removed before OMP processes can inherit it.
   const skipCli = process.env.OMP_WEB_NO_CLI_UPDATE === '1';
@@ -378,7 +390,7 @@ async function main() {
   // Attention events become native notifications in the shell; it skips them while the main window has focus.
   const verbs = { review: 'is ready for review', error: 'failed', question: 'is asking a question' };
   const onAttention = a => send({ event: 'attention', title: `${a.title} ${verbs[a.kind] || 'needs you'}`.slice(0, 200), body: a.detail || 'Open OMP Control Room to continue.' });
-  // Screen sharing comes back as the tray left it (savedScreen); OMP_WEB_SCREEN doesn't apply here.
+  // Screen sharing comes back as the tray left it (desktop-network.json); OMP_WEB_SCREEN doesn't apply here.
   const onScreen = v => send({ event: 'screen', address: v?.address ?? null });
   // A host the shell restarts after a crash, or the first one after an app update, keeps the window's token (unless a
   // password is the token); createCompanion saves it as this PC's token. Removed from the environment at once, so OMP's
@@ -396,13 +408,13 @@ async function main() {
   };
   // The dashboard's ⋯ menu, also from a phone: the shell checks, downloads, installs and restarts into a newer version.
   const appUpdate = () => askShell('app-update');
-  const screen = await savedScreen();
-  try { companion = await createCompanion({ desktop: true, onAttention, screen, onScreen, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
+  // Its steps report as their own stages (files, sessions, setup, cleanup, save). Loading OMP's SDK, resuming the sessions
+  // of the resume note and discarding drafts wait for start() after ready (deferStart): none of them holds up the window.
+  try { companion = await createCompanion({ desktop: true, deferStart: true, onStage: progress, onAttention, screen, onScreen, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
   const { server } = companion;
-  // Network access comes back as it was left (savedLan) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no
+  // Network access comes back as it was left (desktop-network.json) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no
   // rebind and the tray shows the state the host is in at ready. Should 0.0.0.0 fail, the app starts on 127.0.0.1 alone.
-  const wantLan = await savedLan();
   progress(wantLan ? 'network' : 'listen');
   let listened = await listenOn(server, wantLan ? '0.0.0.0' : '127.0.0.1');
   if (listened === true) lan = wantLan;
@@ -416,6 +428,10 @@ async function main() {
   if (!lan) openTailnet();
   startupDone();
   send({ event: 'ready', port, token: companion.token, lan, screen: companion.setScreen(screen) });
+  const begun = Date.now();
+  companion.start().then(
+    () => console.error(`Startup: the work after ready (draft cleanup, resumed sessions; OMP loads on its own) was under way ${Date.now() - begun} ms after ready.`),
+    e => console.error(`The companion's background work after ready failed: ${e.message}`));
   void backgroundUpdate(skipCli);
 }
 

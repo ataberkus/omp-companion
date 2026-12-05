@@ -596,9 +596,11 @@ fn log_crash(app: &AppHandle, reason: &str) -> Option<PathBuf> {
     append_log(app, "companion-crashes", &format!("--- {} UTC, app {}\n{}\n", utc_now(), app.package_info().version, reason.trim()))
 }
 
-// startup.log beside it: one line per launch with how long each startup stage took, and each failed attempt. A slow
+// startup.log beside it: one line per launch with when each startup stage began, and each failed attempt. A slow
 // start after a reboot leaves a trace to read: "first output" is Bun's own cold start (antivirus scanning it right after
-// Windows starts shows here), "modules" loading the companion, "sessions" reading the saved sessions.
+// Windows starts shows here), "modules" loading the companion, "sessions" reading the saved sessions, and so on through
+// createCompanion's steps (desktop/host.mjs). The crash log's stderr tail adds each stage's length and any heartbeat the
+// host's event loop held back ("the event loop was held for about N s"): a step that held it, not one that waited.
 fn log_startup(app: &AppHandle, line: &str) -> Option<PathBuf> {
     append_log(app, "startup", &format!("{} UTC, app {}: {}", utc_now(), app.package_info().version, line.trim()))
 }
