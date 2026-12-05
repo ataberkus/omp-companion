@@ -1,5 +1,10 @@
 @font-face{font-family:Geist;font-style:normal;font-weight:100 900;font-display:swap;src:url(fonts/geist-latin-wght-normal.woff2) format('woff2')}
 @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:swap;src:url(fonts/jetbrains-mono-latin-wght-normal.woff2) format('woff2')}
+/* Emoji newer than Windows 10's Segoe UI Emoji (Unicode 13+, e.g. 🪛 🫠) would show as a box: this fills only those
+   code points (plus ZWJ, VS16, skin tones and tag letters for their sequences), with Twemoji glyphs. Subset of Mozilla's
+   Twemoji.Mozilla.ttf v0.7.0 (COLR, graphics CC-BY 4.0 Twitter, Inc. and contributors) to what seguiemj.ttf lacks. The
+   unicode-range means it is only fetched for text that has one; systems whose emoji font has them use theirs first. */
+@font-face{font-family:"OMP Emoji";font-style:normal;font-display:swap;src:url(fonts/twemoji-emoji13.woff2) format('woff2');unicode-range:U+200D,U+FE0F,U+1F3F4,U+1F3FB-1F3FF,U+1F6D6-1F6D7,U+1F6DD-1F6DF,U+1F6FB-1F6FC,U+1F7F0,U+1F90C,U+1F972,U+1F977-1F979,U+1F9A3-1F9A4,U+1F9AB-1F9AD,U+1F9CB-1F9CC,U+1FA74,U+1FA7B-1FA7C,U+1FA83-1FA86,U+1FA96-1FAAC,U+1FAB0-1FABA,U+1FAC0-1FAC5,U+1FAD0-1FAD9,U+1FAE0-1FAE7,U+1FAF0-1FAF6,U+E0062-E0063,U+E0065,U+E0067,U+E006C,U+E006E,U+E0073-E0074,U+E0077,U+E007F}
 /* Palette follows omp.sh: near-black surfaces, hairline white borders, magenta → violet → cyan brand gradient. */
 :root{
   --bg:#09090b;--panel:#0c0c0f;--card:#111114;--raised:#16161a;--hover:#1c1c21;--active:#24242a;
@@ -19,7 +24,7 @@
   --diff-add-bg:#2ea04326;--diff-add-ln:#2ea04333;--diff-add-mark:#2ea04366;--diff-del-bg:#f8514926;--diff-del-ln:#f8514933;--diff-del-mark:#f8514966;
   --diff-ln-bg:#ffffff05;--diff-none:#ffffff06;
   --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,"Cascadia Code",Menlo,Consolas,monospace;
-  --sans:Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --sans:Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","OMP Emoji";
   --z-raised:1;--z-sticky:2;--z-float:5;--z-tasks:15;--z-bar:20;--z-scrim:30;--z-sidebar:40;--z-menu:60;--z-modal:90;--z-picker:95;--z-lightbox:100;--z-toast:110;
   color-scheme:dark;
 }
@@ -1084,6 +1089,18 @@ img.msg-image,.attach-preview img,.queued-image img{cursor:zoom-in}
 .disk-group>summary{cursor:pointer;margin:8px 0}
 .disk-group>summary h2{display:inline;margin:0}
 .disk-group .disk-group{margin-left:12px}
+/* The last removal's outcome (neutral when something went, amber when nothing did, red with failures) and the lists of
+   kept or failed worktrees: title on its own line, then why, then Open / Remove anyway; wraps down to a 360 px pane. */
+.disk-outcome{margin:12px 0;padding:10px 14px;border-radius:9px;border:1px solid var(--border);background:var(--raised);font-size:13px;max-width:1000px}
+.disk-outcome.warn{background:color-mix(in oklch,var(--amber) 7%,transparent);border-color:color-mix(in oklch,var(--amber) 25%,transparent)}
+.disk-outcome.err{border-color:color-mix(in oklch,var(--red) 25%,transparent)}
+.disk-outcome p{margin:0 0 6px}
+.disk-items{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;max-width:1000px}
+.disk-items li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 0;border-top:1px solid var(--border);min-width:0}
+.disk-item-title{flex:1 1 100%;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.disk-item-why{flex:1 1 220px;min-width:0;color:var(--muted);overflow-wrap:anywhere}
+.disk-items.err .disk-item-why{color:var(--red)}
+.disk-item-acts{display:flex;flex-wrap:wrap;gap:6px}
 
 /* Screen: the PC's display fills the stage; touch-action:none hands every gesture to the page (tap, drag, pinch). */
 .screen-view{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}

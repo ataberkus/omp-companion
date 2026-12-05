@@ -21,7 +21,8 @@ export function createStorage(ctx){
  const deleteWorktree=(...args)=>ctx.deleteWorktree(...args);
  const worktreesDir=path.join(dataDir,'worktrees');
  void purgeDeleted(worktreesDir);
- const state={scannedAt:null,worktrees:[],orphans:[],locations:[],results:[],error:''};
+ // results: what the last removal or cleanup did per item; resultsOf: which of the two ('remove' | 'clean').
+ const state={scannedAt:null,worktrees:[],orphans:[],locations:[],results:[],resultsOf:'',error:''};
  let job=null,run=null;
  const busy=s=>['running','queued'].includes(s.status)||!!s._task||!!s._bash;
  const listed=s=>s.isolated&&(isCopy(s)||s.branch?.startsWith('omp-web/'))&&!s.worktreeRemoved;
@@ -78,7 +79,7 @@ export function createStorage(ctx){
  async function sessionRow(s){
   const p=store.projects.find(x=>x.id===s.projectId);
   const row={id:s.id,title:s.title,project:p?.name||'',cwd:s.cwd,branch:s.branch,status:s.status,archived:store.archived.includes('s:'+s.id),hidden:!!s.hidden,busy:busy(s)||!!s.copying,...(isCopy(s)?{mode:'copy',copyOf:s.copyOf||p?.path||''}:{})};
-  try{const st=await worktreeStatus(s,{light:true});Object.assign(row,{exists:st.exists,base:st.base,ahead:st.ahead,behind:st.behind,dirty:st.dirty},st.problem?{problem:st.problem}:{},st.mode==='copy'?{conflicts:st.counts?.conflict||0}:{});}
+  try{const st=await worktreeStatus(s,{light:true});Object.assign(row,{exists:st.exists,base:st.base,ahead:st.ahead,behind:st.behind,dirty:st.dirty,lost:lostWork(st)},st.problem?{problem:st.problem}:{},st.mode==='copy'?{conflicts:st.counts?.conflict||0}:{});}
   catch(e){Object.assign(row,{error:e.message,exists:await exists(s.cwd)});}
   Object.assign(row,row.exists?await measure(s.cwd):{bytes:0,tracked:0,linked:0});
   row.safe=safe(row);return row;
@@ -117,11 +118,14 @@ export function createStorage(ctx){
  };
  function start(kind,total,work){
   if(job)throw error(`Wait for the current ${job.kind==='scan'?'scan':'cleanup'} to finish.`,409);
-  job={kind,done:0,total,startedAt:now()};state.results=[];state.error='';
+  job={kind,done:0,total,startedAt:now()};state.results=[];state.resultsOf=kind;state.error='';
   run=(async()=>{try{await work(job);}catch(e){state.error=e.message;}finally{job=null;}})();
   return view();
  }
- const view=()=>({job,...state});
+ // unscanned: archived sessions with a worktree the last scan has no row for (archived or isolated since); Remove all
+ // archived still checks and removes them, so the pane counts them before it is clicked.
+ const archivedListed=()=>store.sessions.filter(s=>listed(s)&&store.archived.includes('s:'+s.id));
+ const view=()=>({job,...state,unscanned:state.scannedAt?archivedListed().filter(s=>!state.worktrees.some(r=>r.id===s.id)).map(s=>({id:s.id,title:s.title,branch:s.branch,...(isCopy(s)?{copy:true}:{})})):[]});
  function scan(){
   return start('scan',0,async j=>{
    const sessions=store.sessions.filter(listed),folders=await orphanDirs(),places=await locationList();
@@ -133,7 +137,10 @@ export function createStorage(ctx){
    state.scannedAt=now();
   });
  }
+ // What removing a worktree would lose, one phrase each; empty when nothing (scan rows carry it as lost).
  const lostWork=st=>st.mode==='copy'?(st.problem?['changes that cannot be read']:st.dirty?[`${st.dirty} ${st.dirty===1?'change':'changes'} not applied to ${st.root}`]:[]):st.rootDirty===null?['commits and changes git cannot read']:[st.dirty===null&&st.exists?'uncommitted changes git cannot read':st.dirty?`${st.dirty} uncommitted ${st.dirty===1?'change':'changes'}`:'',st.ahead?`${st.ahead} ${st.ahead===1?'commit':'commits'} not in ${st.base}`:'',st.base?'':`commits ${st.root} cannot be compared with (it is not on a branch)`].filter(Boolean);
+ // A removal refused only because it would lose work, without confirm: the job reports it as kept (skipped), not failed.
+ const kept=lost=>Object.assign(error(`Removing it would lose ${lost.join(' and ')}.`,409),{lost});
  async function removeSession(id,confirm){
   const s=store.sessions.find(x=>x.id===id);
   if(!s)throw error('Session not found.',404);
@@ -141,13 +148,13 @@ export function createStorage(ctx){
   if(busy(s))throw error('Wait for OMP to finish first.',409);
   const st=await worktreeStatus(s);
   const lost=lostWork(st);
-  if(lost.length&&!confirm)throw error(`${isCopy(s)?'The folder copy':s.branch} has ${lost.join(' and ')}, which removing it would lose. Confirm to remove it anyway.`,409);
+  if(lost.length&&!confirm)throw kept(lost);
   await deleteWorktree(s,st.root);
  }
  async function removeOrphan(dir,confirm){
   const o=await orphanInfo(dir);
   if(!o){if(!await exists(dir))return;throw error('A session uses this folder now.',409);}
-  if(o.dirty&&!confirm)throw error(`${o.name} has ${o.dirty} uncommitted ${o.dirty===1?'change':'changes'}, which removing it would lose. Confirm to remove it anyway.`,409);
+  if(o.dirty&&!confirm)throw kept([`${o.dirty} uncommitted ${o.dirty===1?'change':'changes'}`]);
   // Branches stay: with no session to say which work they hold, deleting one could lose commits.
   if(!await discardFolder(o.dir))throw error(`Windows still holds the ${o.copy?'folder copy':'worktree folder'}. Close programs using it and try again.`,409);
   if(o.root)await git(o.root,['worktree','prune']).catch(()=>{});
@@ -155,20 +162,37 @@ export function createStorage(ctx){
  const list=(v,what)=>{if(v===undefined)return [];if(!Array.isArray(v)||v.length>1000||v.some(x=>typeof x!=='string'||!x||x.length>4096))throw error(`${what} must be a list of strings.`);return [...new Set(v)];};
  // sessions: session IDs whose worktree and omp-web/ branch go; orphans: folder paths from the scan's orphans;
  // archived: true adds every archived session that still has a worktree, chosen here so ones the last scan missed count.
- // Without confirm, any with uncommitted changes or commits the project's branch lacks is refused instead.
+ // Without confirm, any with uncommitted changes or commits the project's branch lacks is kept: its result is
+ // {ok:false,skipped:true,lost:[…]} (its scan row gets the fresh lost), while a real failure is {ok:false,error}.
+ // Every result names what it was (title, and branch/copy or orphan) so ones without a scan row still read right;
+ // freed is null when the last scan never measured it.
  function remove({sessions,orphans,archived,confirm}={}){
   const ids=list(sessions,'sessions'),dirs=list(orphans,'orphans').map(d=>path.isAbsolute(d)?path.resolve(d):'');
   if(dirs.some(d=>!d||(!samePath(path.dirname(d),worktreesDir)&&!removedOwner(d))))throw error('orphans must be worktree folders the scan listed.');
   if(archived===true){
-   const found=store.sessions.filter(s=>listed(s)&&store.archived.includes('s:'+s.id)).map(s=>s.id);
+   const found=archivedListed().map(s=>s.id);
    if(!found.length&&!ids.length&&!dirs.length)throw error('No archived session has a worktree to remove.');
    for(const id of found)if(!ids.includes(id))ids.push(id);
   }
   if(!ids.length&&!dirs.length)throw error('Choose worktrees to remove.');
   return start('remove',ids.length+dirs.length,async j=>{
-   const done=(key,rows,match,e)=>{const row=rows.find(match);state.results.push(e?{key,ok:false,error:e.message}:{key,ok:true,freed:row?.bytes||0});if(!e&&row)rows.splice(rows.indexOf(row),1);j.done++;};
-   for(const id of ids){if(ctx.closing)return;try{await removeSession(id,confirm===true);done(id,state.worktrees,r=>r.id===id);}catch(e){done(id,state.worktrees,r=>r.id===id,e);}}
-   for(const d of dirs){if(ctx.closing)return;try{await removeOrphan(d,confirm===true);done(d,state.orphans,r=>samePath(r.dir,d));}catch(e){done(d,state.orphans,r=>samePath(r.dir,d),e);}}
+   const done=(key,about,rows,match,e)=>{
+    const row=rows.find(match);
+    if(!e){state.results.push({key,...about,ok:true,freed:row?row.bytes:null});if(row)rows.splice(rows.indexOf(row),1);}
+    else if(e.lost){state.results.push({key,...about,ok:false,skipped:true,lost:e.lost,bytes:row?row.bytes:null});if(row)Object.assign(row,{lost:e.lost,safe:false});}
+    else state.results.push({key,...about,ok:false,error:e.message});
+    j.done++;
+   };
+   for(const id of ids){
+    if(ctx.closing)return;
+    const s=store.sessions.find(x=>x.id===id),about=s?{title:s.title,branch:s.branch,...(isCopy(s)?{copy:true}:{})}:{};
+    try{await removeSession(id,confirm===true);done(id,about,state.worktrees,r=>r.id===id);}catch(e){done(id,about,state.worktrees,r=>r.id===id,e);}
+   }
+   for(const d of dirs){
+    if(ctx.closing)return;
+    const about={orphan:true,title:path.basename(d)};
+    try{await removeOrphan(d,confirm===true);done(d,about,state.orphans,r=>samePath(r.dir,d));}catch(e){done(d,about,state.orphans,r=>samePath(r.dir,d),e);}
+   }
   });
  }
  // `git clean -fdX`: deletes only what .gitignore matches (dependencies, build output, also ignored local files such as
@@ -179,8 +203,8 @@ export function createStorage(ctx){
   return start('clean',ids.length,async j=>{
    for(const id of ids){
     if(ctx.closing)return;
+    const s=store.sessions.find(x=>x.id===id),title=s?.title;
     try{
-     const s=store.sessions.find(x=>x.id===id);
      if(!s||!listed(s))throw error('Only sessions in their own worktree or folder copy can be cleaned this way.',409);
      if(busy(s)||s.copying)throw error('Wait for OMP to finish first.',409);
      if(!await exists(s.cwd))throw error(isCopy(s)?'The folder copy no longer exists.':'The worktree folder no longer exists.',409);
@@ -188,8 +212,8 @@ export function createStorage(ctx){
      await gitRun(s.cwd,['clean','-fdX'],{timeout:CLEAN_TIMEOUT});
      const row=await sessionRow(s),i=state.worktrees.findIndex(r=>r.id===id);
      if(i>=0)state.worktrees[i]=row;
-     state.results.push({key:id,ok:true,freed:before===undefined?0:Math.max(0,before-row.bytes)});
-    }catch(e){state.results.push({key:id,ok:false,error:e.message});}
+     state.results.push({key:id,title,ok:true,freed:before===undefined?null:Math.max(0,before-row.bytes)});
+    }catch(e){state.results.push({key:id,title,ok:false,error:e.message});}
     j.done++;
    }
   });

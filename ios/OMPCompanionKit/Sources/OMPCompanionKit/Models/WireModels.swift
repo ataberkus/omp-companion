@@ -2886,6 +2886,10 @@ public struct StorageResponse: Codable, Hashable, Sendable {
     public var orphans: [StorageOrphan]
     public var locations: [StorageLocation]
     public var results: [StorageActionResult]
+    /// Which job produced `results`: "remove" or "clean" ("scan" leaves them empty).
+    public var resultsOf: String?
+    /// Archived sessions with a worktree the last scan has no row for: Remove all archived checks and removes them too.
+    public var unscanned: [StorageUnscanned]?
     public var error: String?
     /// POST /api/storage/clear-attachments only: how many PDF/video attachments it deleted and the bytes freed.
     public var cleared: StorageCleared?
@@ -2901,6 +2905,13 @@ public struct StorageJob: Codable, Hashable, Sendable {
     public var total: Int?
     public var done: Int?
     public var startedAt: String?
+}
+
+public struct StorageUnscanned: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var title: String?
+    public var branch: String?
+    public var copy: Bool?
 }
 
 public struct StorageWorktree: Codable, Identifiable, Hashable, Sendable {
@@ -2924,6 +2935,8 @@ public struct StorageWorktree: Codable, Identifiable, Hashable, Sendable {
     public var tracked: Int64?
     public var linked: Int64?
     public var safe: Bool?
+    /// What removing it would lose, one phrase each (uncommitted changes, commits not in the base branch…); empty when nothing.
+    public var lost: [String]?
     /// "copy" for a folder copy (dirty then counts its changes not applied to the folder).
     public var mode: String?
     public var copyOf: String?
@@ -2960,11 +2973,20 @@ public struct StorageLocation: Codable, Identifiable, Hashable, Sendable {
     public var clearable: Bool?
 }
 
+/// One item of the last removal or cleanup. ok: it went (freed: bytes, null when never measured). skipped: kept
+/// because removing it would lose `lost` (remove again with confirm to take it anyway). Otherwise `error` is a real failure.
 public struct StorageActionResult: Codable, Identifiable, Hashable, Sendable {
-    public var id: String { "\(key ?? ""):\(error ?? "")" }
+    public var id: String { key ?? "" }
     public var key: String?
+    public var title: String?
+    public var branch: String?
+    public var copy: Bool?
+    public var orphan: Bool?
     public var ok: Bool?
     public var freed: Int64?
+    public var skipped: Bool?
+    public var lost: [String]?
+    public var bytes: Int64?
     public var error: String?
 }
 
