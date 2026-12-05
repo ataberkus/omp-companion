@@ -6,7 +6,6 @@ import UIKit
 
 public struct TerminalScreenView: View {
     @Environment(\.ompPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AppStore
     public let session: SessionSummary
 
@@ -15,10 +14,8 @@ public struct TerminalScreenView: View {
     @State private var isLoadingInfo = false
     @State private var infoError: String?
 
-    @State private var zoomScale: CGFloat = 1.0
-    @State private var baseZoomScale: CGFloat = 1.0
-    @State private var remoteText: String = ""
-    @State private var rightClickMode = false
+    /// The live remote control is full screen; closing it disconnects and lets go of everything held on the PC.
+    @State private var showRemote = false
 
     public init(store: AppStore, session: SessionSummary) {
         self.store = store
@@ -65,7 +62,7 @@ public struct TerminalScreenView: View {
                     }
                 }
 
-                // 2. Host Remote Screen Streaming (`companion/screen.mjs` WebSocket)
+                // 2. Host Remote Screen Streaming (`companion/screen.mjs` WebSocket), live in a full-screen view.
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Label("Host Desktop Screen", systemImage: "display")
@@ -74,29 +71,26 @@ public struct TerminalScreenView: View {
 
                         Spacer()
 
-                        if socket.state.isConnected && socket.fpsEstimate > 0 {
-                            Text(String(format: "%.0f fps", socket.fpsEstimate))
-                                .font(.caption2.monospacedDigit())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(palette.greenSoft, in: Capsule())
-                                .foregroundStyle(palette.green)
-                        }
-
                         Button {
                             Task { await store.openTerminalOnHost(path: session.cwd) }
                         } label: {
                             Label("Open Terminal", systemImage: "terminal")
                                 .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
                         }
                         .buttonStyle(.bordered)
                         .disabled(!store.canPerformMutatingActions)
                     }
 
                     if let infoError {
-                        Text(infoError)
-                            .font(.caption)
-                            .foregroundStyle(palette.red)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(infoError)
+                                .font(.caption)
+                                .foregroundStyle(palette.red)
+                            Button("Check again") { Task { await loadScreenInfo() } }
+                                .buttonStyle(.bordered)
+                                .frame(minHeight: 44)
+                        }
                     }
 
                     if let info = screenInfo, !info.supported || !info.enabled {
@@ -105,14 +99,20 @@ public struct TerminalScreenView: View {
                             title: info.supported ? String(localized: "Screen Sharing Disabled", bundle: .main) : String(localized: "Screen Sharing Unavailable", bundle: .main),
                             message: info.supported
                                 ? String(localized: "Enable \"Allow screen sharing and control\" from the OMP Control Room tray menu on the host, or start the companion with OMP_WEB_SCREEN=1.", bundle: .main)
-                                : String(localized: "Host remote desktop streaming requires a Windows companion host with screen sharing support.", bundle: .main)
+                                : String(localized: "Host remote desktop streaming requires a Windows companion host with screen sharing support.", bundle: .main),
+                            actionTitle: info.supported ? String(localized: "Check again", bundle: .main) : nil,
+                            action: info.supported ? { Task { await loadScreenInfo() } } : nil
                         )
-                    } else {
-                        screenControlsBar
-                        screenCanvasSection
-                        if socket.state.isConnected {
-                            remoteAccessoryKeyboardBar
+                    } else if screenInfo == nil && isLoadingInfo {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text("Checking screen sharing on the PC…")
+                                .font(.caption)
+                                .foregroundStyle(palette.muted)
                         }
+                        .frame(minHeight: 44)
+                    } else if screenInfo != nil {
+                        screenLauncher
                     }
                 }
                 .ompCard(palette)
@@ -123,262 +123,81 @@ public struct TerminalScreenView: View {
         .task(id: session.id) {
             await loadScreenInfo()
         }
+        .onAppear {
+            socket.onSharingOff = {
+                showRemote = false
+                Task { await loadScreenInfo() }
+            }
+        }
         .onDisappear {
+            // A full-screen cover hides this view too; only leaving the session ends the remote control.
+            if !showRemote { socket.disconnect() }
+        }
+        .fullScreenCover(isPresented: $showRemote, onDismiss: {
             socket.disconnect()
+            Task {
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                await loadScreenInfo()
+            }
+        }) {
+            ScreenRemoteView(
+                store: store,
+                socket: socket,
+                onReconnect: { Task { await connectScreen() } },
+                onClose: { showRemote = false }
+            )
+            .environment(\.ompPalette, palette)
         }
     }
 
-    // MARK: - Screen Controls & Canvas
+    // MARK: - Launcher
 
     @ViewBuilder
-    private var screenControlsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                if socket.state.isConnected {
-                    Button {
-                        socket.disconnect()
-                    } label: {
-                        Label("Disconnect", systemImage: "xmark.circle.fill")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.red)
-                } else {
-                    Button {
-                        Task { await connectScreen() }
-                    } label: {
-                        Label(socket.state == .connecting ? "Connecting…" : "Connect Live Screen", systemImage: "play.fill")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.accent)
-                    .disabled(!store.canPerformMutatingActions || socket.state == .connecting)
-                }
-
-                if !socket.monitors.isEmpty {
-                    Menu {
-                        ForEach(socket.monitors) { mon in
-                            Button {
-                                socket.sendConfig(monitor: mon.index)
-                            } label: {
-                                HStack {
-                                    Text("\(mon.name) (\(mon.width)×\(mon.height))")
-                                    if mon.index == socket.selectedMonitor {
-                                        Image(systemName: "checkmark")
-                                    }
-                                }
-                            }
-                        }
-                    } label: {
-                        Label(
-                            socket.monitors.first(where: { $0.index == socket.selectedMonitor })?.name ?? "Display",
-                            systemImage: "rectangle.on.rectangle"
-                        )
-                        .font(.caption.weight(.medium))
-                    }
-                    .buttonStyle(.bordered)
-                }
-
-                Menu {
-                    ForEach([960, 1280, 1600, 1920], id: \.self) { w in
-                        Button("\(w)px width") { socket.sendConfig(width: w) }
-                    }
-                    Divider()
-                    ForEach([40, 60, 80, 90], id: \.self) { q in
-                        Button("Quality \(q)%") { socket.sendConfig(quality: q) }
-                    }
-                } label: {
-                    Label("\(socket.captureWidth)p · \(socket.captureQuality)%", systemImage: "slider.horizontal.3")
-                        .font(.caption.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-
-                if socket.state.isConnected {
-                    Toggle(isOn: $rightClickMode) {
-                        Text("Right-Click Tap")
-                            .font(.caption.weight(.medium))
-                    }
-                    .toggleStyle(.button)
-
-                    Button {
-                        socket.requestRefresh()
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel("Refresh frame")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var screenCanvasSection: some View {
-        switch socket.state {
-        case .error(let msg):
-            Text(msg)
-                .font(.caption)
-                .foregroundStyle(palette.red)
-        case .closed(_, let reason):
-            Text("Screen session closed: \(reason)")
-                .font(.caption)
-                .foregroundStyle(palette.amber)
-        default:
-            EmptyView()
-        }
-
-        if let cgImage = socket.currentFrame {
-            let aspect = CGFloat(max(1, socket.frameWidth)) / CGFloat(max(1, socket.frameHeight))
-            GeometryReader { geo in
-                let baseW = geo.size.width
-                let baseH = geo.size.width / aspect
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .aspectRatio(aspect, contentMode: .fit)
-                    .frame(width: baseW, height: baseH)
-                    .scaleEffect(zoomScale)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        SpatialTapGesture(count: 2)
-                            .onEnded { _ in
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                                    zoomScale = 1.0
-                                    baseZoomScale = 1.0
-                                }
-                            }
-                    )
-                    .gesture(
-                        SpatialTapGesture()
-                            .onEnded { val in
-                                let nx = Double(val.location.x / max(1, baseW))
-                                let ny = Double(val.location.y / max(1, baseH))
-                                let btn = rightClickMode ? 2 : 0
-                                socket.sendButton(btn, down: true, normalizedX: nx, normalizedY: ny)
-                                socket.sendButton(btn, down: false, normalizedX: nx, normalizedY: ny)
-                                store.notificationManager.triggerHaptic(.lightTap)
-                            }
-                    )
-                    .gesture(
-                        DragGesture(minimumDistance: 6)
-                            .onChanged { val in
-                                let nx = Double(val.location.x / max(1, baseW))
-                                let ny = Double(val.location.y / max(1, baseH))
-                                socket.sendMove(normalizedX: nx, normalizedY: ny)
-                            }
-                    )
-                    .simultaneousGesture(
-                        MagnifyGesture()
-                            .onChanged { val in
-                                zoomScale = min(3.0, max(1.0, baseZoomScale * val.magnification))
-                            }
-                            .onEnded { _ in
-                                baseZoomScale = zoomScale
-                            }
-                    )
-            }
-            .aspectRatio(aspect, contentMode: .fit)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderStrong, lineWidth: 1))
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(palette.codeBackground)
-                    .frame(height: 220)
-                VStack(spacing: 8) {
-                    Image(systemName: "desktopcomputer")
-                        .font(.largeTitle)
-                        .foregroundStyle(palette.muted)
-                    Text(socket.state == .connecting ? "Negotiating screen stream…" : "Tap Connect Live Screen to stream and control the host display.")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var remoteAccessoryKeyboardBar: some View {
+    private var screenLauncher: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    hostKeyChip("Esc", code: "Escape")
-                    hostKeyChip("Tab", code: "Tab")
-                    hostKeyChip("Enter", code: "Enter")
-                    hostKeyChip("⌫", code: "Backspace")
-                    hostKeyChip("↑", code: "ArrowUp")
-                    hostKeyChip("↓", code: "ArrowDown")
-                    hostKeyChip("←", code: "ArrowLeft")
-                    hostKeyChip("→", code: "ArrowRight")
-                    Button("Ctrl+C") {
-                        socket.sendKey(code: "ControlLeft", down: true)
-                        socket.tapKey(code: "KeyC")
-                        socket.sendKey(code: "ControlLeft", down: false)
-                    }
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(palette.red)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                    Button("Scroll ↑") { socket.sendWheel(dy: 240) }
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                    Button("Scroll ↓") { socket.sendWheel(dy: -240) }
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                }
+            if let viewer = screenInfo?.viewer {
+                Text(viewerNote(viewer))
+                    .font(.caption)
+                    .foregroundStyle(palette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
             HStack(spacing: 8) {
-                TextField("Send text to host window…", text: $remoteText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.callout.monospaced())
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.send)
-                    .onSubmit {
-                        let out = remoteText
-                        remoteText = ""
-                        socket.sendText(out + "\n")
-                    }
-
-                Button("Type") {
-                    let out = remoteText
-                    remoteText = ""
-                    socket.sendText(out)
-                }
-                .buttonStyle(.bordered)
-                .disabled(remoteText.isEmpty)
-
-                Button("Send ↵") {
-                    let out = remoteText
-                    remoteText = ""
-                    socket.sendText(out + "\n")
+                Button {
+                    showRemote = true
+                    Task { await connectScreen() }
+                } label: {
+                    Label("Connect", systemImage: "play.fill")
+                        .font(.callout.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 6)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(palette.accent)
+                .disabled(!store.canPerformMutatingActions)
+
+                Button {
+                    Task { await loadScreenInfo() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Check again")
             }
+            Text("Opens the PC's screen full size: tap to click, drag to select, pinch to zoom, with keys, clipboard and windows a tap away. Anything you hold is let go when you leave.")
+                .font(.caption)
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    @ViewBuilder
-    private func hostKeyChip(_ title: String, code: String) -> some View {
-        Button(title) {
-            socket.tapKey(code: code)
-            store.notificationManager.triggerHaptic(.lightTap)
+    private func viewerNote(_ viewer: ScreenViewerInfo) -> String {
+        let who = viewer.address ?? String(localized: "Another device", bundle: .main)
+        var text = "\(who) is viewing this PC now"
+        if let blocked = viewer.input?.blocked {
+            text += ", and \(blocked.app ?? blocked.title ?? "a window") in front doesn't accept remote control"
         }
-        .font(.caption.monospaced().weight(.semibold))
-        .foregroundStyle(palette.foreground)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border, lineWidth: 1))
+        return text + ". Connecting takes over from it."
     }
 
     private func loadScreenInfo() async {

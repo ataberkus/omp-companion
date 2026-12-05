@@ -16,6 +16,10 @@ for(let i=0;i<26;i++)SCREEN_KEYS.set('Key'+String.fromCharCode(65+i),65+i);
 for(let i=0;i<10;i++){SCREEN_KEYS.set('Digit'+i,48+i);SCREEN_KEYS.set('Numpad'+i,0x60+i);}
 for(let i=1;i<=24;i++)SCREEN_KEYS.set('F'+i,0x6f+i);
 // One viewer message as helper command lines; '' for anything malformed. Pointer positions are 0..1 across the shared monitor.
+// ping: the viewer is still there (sent every 2 s while live); the helper then lets go of every held key and button by itself
+// when pings stop for 5 s (phone locked, app backgrounded, network gone). caret: report the text caret with the cursor.
+// clipboard: get, set (text) or watch (on: report each change). windows: list the windows to switch to. window: focus, close
+// or minimize one of them by id.
 export function screenCommands(m){
  if(!m||typeof m!=='object')return '';
  const num=(v,lo,hi)=>typeof v==='number'&&Number.isFinite(v)?Math.round(Math.min(hi,Math.max(lo,v))):null;
@@ -39,6 +43,14 @@ export function screenCommands(m){
    }
    flush();return out;
   }
+  case 'ping':return 'z\n';
+  case 'caret':return typeof m.on==='boolean'?`y ${m.on?1:0}\n`:'';
+  case 'clipboard':
+   if(m.op==='get')return 'v g\n';
+   if(m.op==='watch')return typeof m.on==='boolean'?`v w ${m.on?1:0}\n`:'';
+   return m.op==='set'&&typeof m.text==='string'&&m.text.length<=16000?`v s ${Buffer.from(m.text,'utf8').toString('base64')}\n`:'';
+  case 'windows':return 'l\n';
+  case 'window':{const op={focus:'f',close:'c',minimize:'m'}[m.op];return op&&Number.isInteger(m.id)&&m.id>0&&m.id<=0xffffffff?`n ${op} ${m.id}\n`:'';}
   case 'config':{const mon=num(m.monitor??-1,-1,63),w=num(m.width??1280,320,7680),q=num(m.quality??60,10,95);return mon===null||w===null||q===null?'':`c ${mon} ${w} ${q}\n`;}
  }
  return '';
@@ -65,13 +77,15 @@ export function createScreen(ctx){
  function dropViewer(code=1000,reason='',notify=true){
   const v=viewer;if(!v)return;viewer=null;clearInterval(v.ping);
   if(!v.socket.destroyed)wsClose(v.socket,code,reason);
-  const h=v.helper;if(h&&h.exitCode===null){h.stdin.end('x\nq\n');const t=setTimeout(()=>h.kill(),3000);t.unref();h.once('exit',()=>clearTimeout(t));}
+  // The helper lets go of what it holds; a release Windows dropped (a protected window in front) it sends again once it can
+  // arrive, for up to a minute, so it is only killed after that.
+  const h=v.helper;if(h&&h.exitCode===null){h.stdin.end('x\nq\n');const t=setTimeout(()=>h.kill(),65000);t.unref();h.once('exit',()=>clearTimeout(t));}
   if(notify)try{options.onScreen?.(null);}catch(e){console.error('Screen hook failed:',e.message);}
  }
  // Commands wait in `queue` until the helper exists; frame credits start with the viewer's first config, so no frame is captured at the wrong size.
  const toHelper=(v,s)=>{if(!s)return;if(v.helper)v.helper.stdin.write(s);else v.queue+=s;};
  function startHelper(v){
-  const [cmd,args]=options.screenCommand||[path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command','Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:OMP_SCREEN_SOURCE)) -ReferencedAssemblies System.Drawing,System.Windows.Forms; [OmpScreenHelper]::Run()']];
+  const [cmd,args]=options.screenCommand||[path.join(process.env.SystemRoot||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-NonInteractive','-Command','Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:OMP_SCREEN_SOURCE)) -ReferencedAssemblies System.Drawing,System.Windows.Forms,Accessibility; [OmpScreenHelper]::Run()']];
   const source=path.join(dataDir,'screen-helper.cs');
   return (options.screenCommand?Promise.resolve():syncFile(source,SCREEN_HELPER)).then(()=>{
    if(viewer!==v)return;
@@ -83,7 +97,10 @@ export function createScreen(ctx){
     while(out.length>=4){
      const n=out.readUInt32LE(0);if(n>64*1024*1024){h.kill();return;}if(out.length<4+n)break;
      const msg=out.subarray(4,4+n);out=out.subarray(4+n);
-     if(viewer===v)msg[0]===1?wsSend(v.socket,2,msg):wsSend(v.socket,1,msg.subarray(1));
+     if(viewer!==v)continue;
+     if(msg[0]===1){wsSend(v.socket,2,msg);continue;}
+     const text=msg.subarray(1);wsSend(v.socket,1,text);
+     if(/^\{"t":"(desktop|focus|clipboard)"/.test(text.subarray(0,20).toString('latin1')))noteHelper(v,text);
     }
    });
    h.on('error',e=>{err=e.message;});
@@ -91,9 +108,17 @@ export function createScreen(ctx){
    h.stdin.write(v.queue);v.queue='';
   });
  }
+ // What GET /api/screen reports about input (desktop state, the window keys go to), and the PC's own notice when the
+ // viewer reads this PC's clipboard (once per viewer: remote control should never be silent on the PC itself).
+ function noteHelper(v,text){
+  let m;try{m=JSON.parse(text.toString('utf8'));}catch{return;}
+  if(m.t==='desktop')v.input.desktop=String(m.state||'normal');
+  else if(m.t==='focus')v.input.blocked=m.blocked?{app:m.app||null,title:m.title||null,reason:m.reason||null}:null;
+  else if(m.t==='clipboard'&&typeof m.text==='string'&&!v.clipNoted){v.clipNoted=true;try{options.onScreenNote?.(`${v.address} copied text from this PC's clipboard.`);}catch(e){console.error('Screen hook failed:',e.message);}}
+ }
  function startViewer(socket,head,address){
   if(viewer)dropViewer(4001,'Another device is now viewing this PC.',false);
-  const v={socket,address:peer(address),since:now(),lastSeen:Date.now(),buf:Buffer.from(head),queue:'',started:false};
+  const v={socket,address:peer(address),since:now(),lastSeen:Date.now(),buf:Buffer.from(head),queue:'',started:false,input:{desktop:'normal',blocked:null},clipNoted:false};
   viewer=v;socket.setNoDelay(true);
   socket.on('close',()=>{if(viewer===v)dropViewer();});
   socket.on('data',d=>{v.lastSeen=Date.now();v.buf=v.buf.length?Buffer.concat([v.buf,d]):d;readViewer(v);});
@@ -118,6 +143,8 @@ export function createScreen(ctx){
    if(op!==1)continue;
    let m;try{m=JSON.parse(data.toString('utf8'));}catch{continue;}
    toHelper(v,screenCommands(m));
+   // The viewer times the round trip for its connection-quality indicator.
+   if(m?.t==='ping'&&Number.isSafeInteger(m.id))wsSend(v.socket,1,Buffer.from(`{"t":"pong","id":${m.id}}`));
    if(m?.t==='config'&&!v.started){v.started=true;toHelper(v,'f 2\n');}
   }
  }

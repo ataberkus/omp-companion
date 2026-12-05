@@ -4,6 +4,7 @@
 //   files, sessions, setup, cleanup, save, then network | listen)
 //   | {"event":"ready","port","token","lan"} (lan: network access restored from the last launch) | {"event":"fatal","message"} | {"event":"attention","title","body"} (a session finished, failed or asks something)
 //   | {"event":"screen","address"} (a device started viewing and controlling this PC; address null when it stopped)
+//   | {"event":"screen-note","text"} (the viewer read this PC's clipboard: shown as a notification on the PC)
 //   | {"event":"restart"} (Restart companion, or the restart after an OMP SDK update: the host exits next, and the shell starts a new one)
 //   | {"event":"quit-progress","done","total"} (an update quit stopping the sessions, before its reply).
 // Requests: {"id","cmd":"busy"|"lan"|"screen"|"links"|"quit",...} → {"id","ok":true,...} | {"id","ok":false,"error"}.
@@ -392,6 +393,8 @@ async function main() {
   const onAttention = a => send({ event: 'attention', title: `${a.title} ${verbs[a.kind] || 'needs you'}`.slice(0, 200), body: a.detail || 'Open OMP Control Room to continue.' });
   // Screen sharing comes back as the tray left it (desktop-network.json); OMP_WEB_SCREEN doesn't apply here.
   const onScreen = v => send({ event: 'screen', address: v?.address ?? null });
+  // Something the viewer did that the PC's user should know about (reading the clipboard): a notification in the shell.
+  const onScreenNote = text => send({ event: 'screen-note', text });
   // A host the shell restarts after a crash, or the first one after an app update, keeps the window's token (unless a
   // password is the token); createCompanion saves it as this PC's token. Removed from the environment at once, so OMP's
   // tools and CLI runs never inherit it.
@@ -410,7 +413,7 @@ async function main() {
   const appUpdate = () => askShell('app-update');
   // Its steps report as their own stages (files, sessions, setup, cleanup, save). Loading OMP's SDK, resuming the sessions
   // of the resume note and discarding drafts wait for start() after ready (deferStart): none of them holds up the window.
-  try { companion = await createCompanion({ desktop: true, deferStart: true, onStage: progress, onAttention, screen, onScreen, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
+  try { companion = await createCompanion({ desktop: true, deferStart: true, onStage: progress, onAttention, screen, onScreen, onScreenNote, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
   const { server } = companion;
   // Network access comes back as it was left (desktop-network.json) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no

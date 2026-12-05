@@ -267,7 +267,7 @@ fn on_event(app: AppHandle) -> impl Fn(Value) + Send + 'static {
             let viewer = msg["address"].as_str().map(str::to_owned);
             // Turning sharing off in the tray also ends the view; the person who clicked it needs no toast for that.
             let body = match &viewer {
-                Some(address) => Some(format!("{address} is now viewing and controlling this PC. Turn off screen sharing in the tray to stop it.")),
+                Some(address) => Some(format!("{address} is now viewing and controlling this PC (mouse, keyboard and clipboard). Turn off screen sharing in the tray to stop it.")),
                 None if *shell.screen.lock() => Some("Nobody is viewing this PC's screen anymore.".to_owned()),
                 None => None,
             };
@@ -276,6 +276,12 @@ fn on_event(app: AppHandle) -> impl Fn(Value) + Send + 'static {
                 let _ = app.notification().builder().title(TITLE).body(body).show();
             }
             refresh_menu(&app);
+        }
+        // The viewer read this PC's clipboard: remote control is never silent on the PC itself.
+        Some("screen-note") => {
+            if let Some(text) = msg["text"].as_str() {
+                let _ = app.notification().builder().title(TITLE).body(text).show();
+            }
         }
         Some("restart") => {
             if let Some(shell) = app.try_state::<Shell>() {

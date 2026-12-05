@@ -41,6 +41,8 @@ public enum HapticKind: Sendable {
     case warning
     case error
     case lightTap
+    /// A firmer tap: a remote long press (right click) or the start of a drag.
+    case mediumTap
     case selection
 }
 
@@ -129,6 +131,8 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
             UINotificationFeedbackGenerator().notificationOccurred(.error)
         case .lightTap:
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .mediumTap:
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .selection:
             UISelectionFeedbackGenerator().selectionChanged()
         }

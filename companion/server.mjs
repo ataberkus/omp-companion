@@ -216,8 +216,9 @@ if(mainEntry&&process.versions.bun){
    // Exit with the restart code even if close() fails, so start.bat still starts the companion again.
    return async()=>{try{await app.close();}finally{process.exit(restartExit);}};
   }}:{}),
-  // Remote control should never be silent on the PC itself.
-  onScreen:v=>console.log(v?`Screen: ${v.address} is now viewing and controlling this PC.`:'Screen: the viewer disconnected.'),
+  // Remote control should never be silent on the PC itself: who is viewing, and when the viewer reads this PC's clipboard.
+  onScreen:v=>console.log(v?`Screen: ${v.address} is now viewing and controlling this PC (mouse, keyboard and clipboard).`:'Screen: the viewer disconnected.'),
+  onScreenNote:text=>console.log(`Screen: ${text}`),
  });
  update?.sdkLate?.then(r=>r.status==='installed'&&app.restartWhenIdle());
  app.server.listen(port,host,async()=>{
