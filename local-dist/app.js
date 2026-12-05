@@ -828,6 +828,7 @@
       <div class="composer-wrap">
         <section class="btw" id="btw" aria-label="Side question" hidden><div class="btw-head" id="btwHead"></div><div class="btw-body" id="btwBody" aria-live="polite"></div><div id="btwForm"></div></section>
         <div class="extras" id="extras" hidden></div>
+        <div class="sr-only" id="alertLive" aria-live="polite"></div>
         <div class="questions" id="questions" aria-live="polite" hidden></div>
         <div class="queued-messages" id="queued" hidden></div>
         <div class="status-line" id="statusLine"></div>
@@ -979,16 +980,42 @@
     el.style.height = 'auto';
     let cap = composerMax();
     // The phone composer's draft also stays inside the stack's budget, beside the toolbar under it.
-    if (el.id === 'input' && phone()) { const box = el.closest?.('.composer'), chrome = (box?.offsetHeight || 0) - (el.offsetHeight || 0); if (chrome >= 0) cap = Math.max(44, Math.min(cap, stackBudget() - chrome - 8)); }
+    if (el.id === 'input' && phone()) { const box = el.closest?.('.composer'), chrome = (box?.offsetHeight || 0) - (el.offsetHeight || 0); if (chrome >= 0) cap = Math.max(44, Math.min(cap, stackBudget() - chrome - onComposer() - 8)); }
     el.style.height = Math.min(el.scrollHeight, cap) + 'px';
+    if (el.id === 'input') fitStack();
   };
   // Typing is not the only thing that changes how tall a draft is: re-fit the composer when its width changes (sidebar,
   // side panels, rotation, shown again after being hidden) and when the window or the visible area (keyboard) changes the cap.
   const fitWidths = new WeakMap();
   const fitObserver = new ResizeObserver(entries => { for (const e of entries) { const w = Math.round(e.contentRect.width); if (fitWidths.get(e.target) !== w) { fitWidths.set(e.target, w); autosize(e.target); } } });
   const fitComposer = el => { autosize(el); fitObserver.disconnect(); fitObserver.observe(el); };
-  const fitStack = () => { const wrap = $('.composer-wrap'); if (wrap && phone()) wrap.style.setProperty?.('--stack-max', stackBudget() + 'px'); };
-  const refit = () => { fitStack(); for (const el of [$('#input'), $('#homePrompt')]) if (el) autosize(el); };
+  // What sits on the phone composer and must stay in view with it: the status line, the queue tab, the first alert row,
+  // the plugin box and strip (#extras' children). The rest of the alerts (#alertMore) take what the budget leaves.
+  const outerH = el => {
+    if (!el || el.hidden) return 0;
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+    return (el.offsetHeight || 0) + (cs ? (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0) : 0);
+  };
+  const onComposer = () => {
+    const ex = $('#extras');
+    let h = outerH($('#statusLine')) + outerH($('#queued'));
+    if (ex && !ex.hidden) for (const c of ex.children || []) if (c.id !== 'alertMore') h += outerH(c);
+    return h;
+  };
+  // The stack's budget is a share of the screen, but it never cuts into the composer and what sits on it: below that
+  // floor the stack would scroll inside itself, pinned to the composer, and clip the alert rows at its top edge under
+  // the chat. Over the budget the chat yields instead (.body keeps its minimum); the folded-out alert list is held to
+  // what the budget leaves (--tray-max, at least two rows) and scrolls in itself.
+  const fitStack = () => {
+    const wrap = $('.composer-wrap');
+    if (!wrap || !phone()) return;
+    const budget = stackBudget(), cs = typeof getComputedStyle === 'function' ? getComputedStyle(wrap) : null;
+    const floor = outerH($('.composer')) + onComposer() + (cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0);
+    const more = $('#alertMore'), tray = Math.max(92, budget - floor);
+    wrap.style.setProperty?.('--tray-max', Math.round(tray) + 'px');
+    wrap.style.setProperty?.('--stack-max', Math.ceil(Math.max(budget, floor + (more && !more.hidden ? Math.min(more.scrollHeight || 0, tray) + 6 : 0))) + 'px');
+  };
+  const refit = () => { for (const el of [$('#input'), $('#homePrompt')]) if (el) autosize(el); fitStack(); };
   addEventListener('resize', refit);
   window.visualViewport?.addEventListener('resize', refit);
   // Crossing into or out of the phone layout changes the composer's buttons and the plugin strip's markup.
@@ -1015,7 +1042,7 @@
     wrap.classList.toggle('busy', busy); wrap.classList.toggle('compact', compact); wrap.classList.toggle('has-draft', draft);
     const tog = $('.composer-toggle');
     if (tog) { const label = compact ? 'Show composer options' : 'Hide composer options'; tog.setAttribute('aria-expanded', String(!compact)); tog.setAttribute('aria-label', label); tog.title = label; }
-    fitStack(); autosize(input); pinStack();
+    autosize(input); pinStack();
     if (stuck) sc.scrollTop = sc.scrollHeight;
   }
   // Over its budget the stack scrolls; it rests at its bottom, so what sits on the composer (queue tab, plugin strip) shows
@@ -1023,7 +1050,9 @@
   // waits for an answer up there, or the focus is in one of those panels.
   function pinStack() {
     const w = $('.composer-wrap'), a = document.activeElement;
-    if (!w || !phone() || w._scrolled || w.scrollHeight <= w.clientHeight || !$('#questions')?.hidden || (a && w.contains(a) && !$('.composer')?.contains(a))) return;
+    if (!w || !phone()) return;
+    fitStack();
+    if (w._scrolled || w.scrollHeight <= w.clientHeight || !$('#questions')?.hidden || (a && w.contains(a) && !$('.composer')?.contains(a))) return;
     w.scrollTop = w.scrollHeight;
   }
   const syncComposerMode = () => { if (current().kind === 'session') composerMode(S.store?.sessions.find(x => x.id === current().id)); };
@@ -3971,38 +4000,62 @@
 
   // ---------- extension UI: links, widgets, status, notifications ----------
   const plain = v => String(v).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+  // Alerts (open-link request, /loop, file overlaps) in order of importance. The first one is always a full row with its
+  // buttons; the rest go in one list under it that holds a few rows and scrolls in itself. Phones fold that list behind a
+  // "+N" button on the first row (S.alertsOpen), and every alert there is one line. Nothing here is a live region (each
+  // render rebuilds these nodes, which would read them again); #alertLive announces an alert once, when it first shows.
+  const ovSig = o => o.count + '\n' + o.files.join('\n');
+  const alertSaid = new Set(); // session id + NUL + alert key already announced
   function renderExtras(s) {
-    const el = $('#extras'), parts = [];
+    const el = $('#extras'), mobile = phone(), alerts = [], parts = [];
     const link = s?._openUrl && S.urlDismissed !== s._openUrl.id ? s._openUrl : null;
     const safeUrl = link && /^(https?:|mailto:)/i.test(link.url);
-    if (link) parts.push(`<div class="extra-link"><span class="grow">${esc(link.instructions || 'OMP needs you to open this link to continue.')}</span>${safeUrl ? `<a class="btn sm primary" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">Open link</a>` : `<code>${esc(link.url)}</code>`}<button class="btn sm ghost" data-copy-text="${esc(link.url)}">Copy</button><button class="btn sm ghost" data-act="dismissUrl" data-id="${esc(link.id)}" aria-label="Dismiss link">✕</button></div>`);
+    if (link) { const text = link.instructions || 'OMP needs you to open this link to continue.'; alerts.push({ key: 'link:' + link.id, say: text, cls: 'extra-link', body: `<span class="grow" title="${esc(text)}">${esc(text)}</span>${safeUrl ? `<a class="btn sm primary" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">Open link</a>` : `<code>${esc(link.url)}</code>`}<button class="btn sm ghost" data-copy-text="${esc(link.url)}">Copy</button><button class="btn sm ghost" data-act="dismissUrl" data-id="${esc(link.id)}" aria-label="Dismiss link">✕</button>` }); }
     // /loop: what it repeats and its budget; Stop pauses it (the next prompt resumes it), this turns it off.
-    if (s?._loop) parts.push(`<div class="extra-loop" role="status"><span aria-hidden="true">↻</span><span class="grow">${esc(s._loop.description)}${s._loop.prompt ? ` · <span class="loop-prompt" title="${esc(s._loop.prompt)}">${esc(s._loop.prompt)}</span>` : ''}${s._loop.state === 'paused' ? ' · send a prompt to resume' : ''}</span><button class="btn sm ghost" data-act="loopOff" title="Turn loop mode off (/loop off)">Stop loop</button></div>`);
+    if (s?._loop) alerts.push({ key: 'loop', say: 'Loop: ' + s._loop.description, cls: 'extra-loop', body: `<span aria-hidden="true">↻</span><span class="grow">${esc(s._loop.description)}${s._loop.prompt ? ` · <span class="loop-prompt" title="${esc(s._loop.prompt)}">${esc(s._loop.prompt)}</span>` : ''}${s._loop.state === 'paused' ? ' · send a prompt to resume' : ''}</span><button class="btn sm ghost" data-act="loopOff" title="Turn loop mode off (/loop off)">Stop loop</button>` });
+    // Another active session in the same folder (no worktree) edited the same files: one may overwrite the other.
+    // Phones show one line (who + a file-count toggle); the explanation and paths appear only when expanded. ✕ hides one
+    // until its files change (S.overlapDismissed: session id → the file list it was dismissed at).
+    for (const o of s?._overlaps || []) {
+      if (S.overlapDismissed?.get(o.id) === ovSig(o)) continue;
+      const open = S.overlapOpen?.has(o.id), n = Math.max(o.count, o.files.length), files = `${n} file${n === 1 ? '' : 's'}`;
+      alerts.push({ key: 'ov:' + o.id, say: `Also edited by ${o.title}: ${files}`, cls: 'extra-overlap' + (open ? ' open' : ''), body: `<span aria-hidden="true">⚠</span><span class="grow">Also edited by <a href="#/s/${esc(o.id)}" title="${esc(o.title)}">${esc(o.title)}</a><span class="ov-why">, which works in the same folder without its own worktree:</span> <span class="ov-files">${o.files.map(f => openLink(f, '', esc(shortPath(f)))).join(', ')}${o.count > o.files.length ? ` and ${o.count - o.files.length} more` : ''}.</span></span><button class="ov-toggle" data-act="toggleOverlap" data-id="${esc(o.id)}" aria-expanded="${!!open}" aria-label="${open ? 'Hide' : 'Show'} the ${files} also edited by ${esc(o.title)}">${files} ${open ? '▴' : '▾'}</button><button class="ov-close" data-act="dismissOverlap" data-id="${esc(o.id)}" aria-label="Dismiss this overlap warning until its files change" title="Dismiss until the files change">✕</button>` });
+    }
+    if (alerts.length) {
+      const [first, ...rest] = alerts, folded = mobile && !S.alertsOpen;
+      const more = mobile && rest.length ? `<button class="alerts-more" data-act="toggleAlerts" aria-expanded="${!folded}" aria-controls="alertMore" aria-label="${folded ? 'Show' : 'Hide'} ${rest.length} more alert${rest.length === 1 ? '' : 's'}">+${rest.length} ${folded ? '▾' : '▴'}</button>` : '';
+      parts.push(`<div class="${first.cls} alert-head">${first.body}${more}</div>`);
+      if (rest.length) parts.push(`<div class="alert-more" id="alertMore"${folded ? ' hidden' : ''}>${rest.map(a => `<div class="${a.cls}">${a.body}</div>`).join('')}</div>`);
+    }
+    const fresh = alerts.filter(a => !alertSaid.has(s.id + '\0' + a.key));
+    for (const a of fresh) alertSaid.add(s.id + '\0' + a.key);
+    const live = $('#alertLive');
+    if (live && fresh.length) live.textContent = fresh.map(a => a.say).join('. ');
     // Phones: plugins take one sideways-scrolling row of pills (status) and folded cards (widgets); the full text is in the
-    // Plugins sheet. Plugins hidden there ("Show in strip" off) leave the row and the cards, not the sheet.
-    const mobile = phone(), plugins = pluginsOf(s), changed = [];
+    // Plugins sheet. Plugins hidden there ("Show in strip" off) leave the row and the cards, not the sheet. Widgets and
+    // status lines share one box that scrolls in itself (.extra-plugins), so they never squeeze the alerts.
+    const plugins = pluginsOf(s), changed = [];
     if (mobile) {
-      const shown = plugins.filter(p => !S.hiddenPlugins.has(p.key));
-      for (const p of shown) if (p.widget) parts.push(p.key === 'collab-qr' ? `<pre class="extra-widget" title="collab-qr">${esc(p.widget)}</pre>`
+      const shown = plugins.filter(p => !S.hiddenPlugins.has(p.key)), cards = [];
+      for (const p of shown) if (p.widget) cards.push(p.key === 'collab-qr' ? `<pre class="extra-widget" title="collab-qr">${esc(p.widget)}</pre>`
         : `<details class="extra-wdg" data-key="wdg:${esc(p.key)}"><summary><b>${esc(p.key)}</b><span class="wdg-first">${barText(p.widget.split('\n').find(l => l.trim()) || '')}</span></summary><pre>${esc(p.widget)}</pre></details>`);
+      if (cards.length) parts.push(`<div class="extra-plugins">${cards.join('')}</div>`);
       const pills = shown.filter(p => p.status);
       for (const p of pills) { const k = s.id + '\0' + p.key, was = pillPrev.get(k); if (was !== undefined && was !== p.status) changed.push(p.key); pillPrev.set(k, p.status); }
       // One plugin: its pill opens the sheet. More, or every pill hidden: a Plugins (N) pill too, the way back to hidden ones.
       const all = plugins.length > 1 || (plugins.length && !pills.length) ? `<button type="button" class="ext-pill ext-all" data-act="plugins" aria-haspopup="dialog" aria-label="All plugins (${plugins.length})">Plugins (${plugins.length})</button>` : '';
       if (pills.length || all) parts.push(`<div class="extra-strip" data-key="strip" role="group" aria-label="Plugin status">${pills.map(p => `<button type="button" class="ext-pill" data-plugin-open="${esc(p.key)}" aria-haspopup="dialog" aria-label="${esc(p.key)}: ${esc(p.status)}" title="${esc(p.status)}"><b>${esc(p.key)}</b><span class="ext-val">${barText(p.status)}</span></button>`).join('')}${all}</div>`);
     } else {
-      for (const [key, lines] of Object.entries(s?._widgets || {})) parts.push(`<pre class="extra-widget" title="${esc(key)}">${esc(plain(lines.join('\n')))}</pre>`);
+      const out = Object.entries(s?._widgets || {}).map(([key, lines]) => `<pre class="extra-widget" title="${esc(key)}">${esc(plain(lines.join('\n')))}</pre>`);
       const status = Object.entries(s?._status || {});
-      if (status.length) parts.push(`<div class="extra-status">${status.map(([k, v]) => `<span title="${esc(k)}">${esc(plain(v))}</span>`).join('')}</div>`);
-    }
-    // Another active session in the same folder (no worktree) edited the same files: one may overwrite the other.
-    // Phones show one line (who + a file-count toggle); the explanation and paths appear only when expanded.
-    for (const o of s?._overlaps || []) {
-      const open = S.overlapOpen?.has(o.id), n = Math.max(o.count, o.files.length);
-      parts.push(`<div class="extra-overlap${open ? ' open' : ''}" role="status"><span aria-hidden="true">⚠</span><span class="grow">Also edited by <a href="#/s/${esc(o.id)}">${esc(o.title)}</a><span class="ov-why">, which works in the same folder without its own worktree:</span> <span class="ov-files">${o.files.map(f => openLink(f, '', esc(shortPath(f)))).join(', ')}${o.count > o.files.length ? ` and ${o.count - o.files.length} more` : ''}.</span></span><button class="ov-toggle" data-act="toggleOverlap" data-id="${esc(o.id)}" aria-expanded="${!!open}">${n} file${n === 1 ? '' : 's'} ${open ? '▴' : '▾'}</button></div>`);
+      if (status.length) out.push(`<div class="extra-status">${status.map(([k, v]) => `<span title="${esc(k)}">${esc(plain(v))}</span>`).join('')}</div>`);
+      if (out.length) parts.push(`<div class="extra-plugins">${out.join('')}</div>`);
     }
     el.hidden = !parts.length;
-    setIfChanged(el, parts.join(''));
+    const html = parts.join(''), resized = el._html !== html;
+    setIfChanged(el, html);
+    // The draft's height cap leaves room for what sits on the composer: re-fit it (and the stack's budget) when that changes.
+    if (resized && mobile) { const input = $('#input'); if (input) autosize(input); }
     // A changed status flashes its pill once (a still highlight with reduced motion).
     for (const k of changed) {
       const pill = el.querySelector(`[data-plugin-open="${CSS.escape(k)}"]`), cls = reduceMotion() ? 'flash-still' : 'flash';
@@ -7175,6 +7228,11 @@
     else if (act === 'dismissUrl') { S.urlDismissed = a.dataset.id; update(); }
     else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off' });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
+    else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
+    else if (act === 'dismissOverlap') {
+      const o = S.store?.sessions.find(x => x.id === current().id)?._overlaps?.find(x => x.id === a.dataset.id);
+      if (o) { (S.overlapDismissed ||= new Map()).set(o.id, ovSig(o)); update(); $('#input')?.focus(); }
+    }
     else if (['rename', 'branch', 'editLast', 'regenerate', 'handoff', 'export', 'stats', 'login', 'accounts'].includes(act)) {
       closeMenu(a.closest('.menu'));
       if (act === 'rename') { const s = S.store.sessions.find(x => x.id === c.id); const name = prompt('Session name', s?.title || ''); if (name?.trim() && name.trim() !== s?.title) sessionAction({ type: 'rename', name: name.trim() }); }
