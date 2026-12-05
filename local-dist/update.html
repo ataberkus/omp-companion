@@ -8,13 +8,13 @@
 <!-- The desktop app's update window (src-tauri/src/update.rs). No IPC: Rust calls window.ompUpdate(state) with what to
      show, and the buttons navigate to /__update/<action>, which the app cancels and acts on. -->
 <style>
-body{overflow:auto;display:flex;flex-direction:column;min-height:100%;user-select:none;-webkit-user-select:none}
-main{flex:1;display:flex;flex-direction:column;gap:16px;padding:24px 26px 20px;max-width:620px;width:100%;margin:0 auto}
+body{overflow:auto;display:flex;flex-direction:column;min-height:100%;user-select:none;-webkit-user-select:none;background:radial-gradient(ellipse 70% 40% at 50% 0%,var(--accent-soft),transparent 70%) no-repeat,var(--bg)}
+main{flex:1;display:flex;flex-direction:column;gap:var(--sp-4);padding:var(--sp-5) var(--sp-5) var(--sp-4);padding-bottom:max(var(--sp-4),env(safe-area-inset-bottom,0px));max-width:620px;width:100%;margin:0 auto}
 main[hidden]{display:none}
-.head{display:flex;align-items:center;gap:12px}
-.head .logo{flex:none;width:40px;height:40px;border-radius:11px;font-size:22px}
-.head h1{margin:0;font-size:19px;line-height:1.25;letter-spacing:-.02em;font-weight:650}
-.head p{margin:2px 0 0;color:var(--muted);font-size:13px}
+.head{display:flex;align-items:center;gap:var(--sp-3)}
+.head .logo{flex:none;width:40px;height:40px;border-radius:var(--r-lg);font-size:22px}
+.head h1{margin:0;font-size:var(--fs-xl);line-height:1.25;letter-spacing:-.02em;font-weight:650}
+.head p{margin:2px 0 0;color:var(--muted);font-size:var(--fs-md)}
 .lead{margin:0;color:var(--fg-soft)}
 .size{display:inline-flex;align-self:flex-start;gap:6px;padding:3px 9px;border-radius:999px;background:var(--accent-soft);border:1px solid var(--accent-line);font-size:12.5px;font-weight:600;color:var(--fg)}
 .warn{margin:0;padding:10px 12px;border-radius:9px;border:1px solid color-mix(in oklch,var(--amber) 45%,transparent);background:color-mix(in oklch,var(--amber) 10%,transparent);color:var(--fg);font-size:13px}
