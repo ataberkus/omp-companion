@@ -26,6 +26,12 @@ public struct SessionDetailView: View {
     @State private var showShutdownConfirm = false
     @State private var showRestartConfirm = false
     @State private var renameDraft = ""
+    /// Alerts past the first one, folded behind its "+N" button unless expanded.
+    @State private var bannersExpanded = false
+    /// The overlap warning's file list, opened from its row.
+    @State private var overlapFilesShown = false
+    /// The overlap warning the user dismissed (its `overlapKey`); a change in who or which files brings it back.
+    @State private var dismissedOverlapKey: String?
     public init(store: AppStore, session: SessionSummary) {
         self.store = store
         self.session = session
@@ -339,129 +345,273 @@ public struct SessionDetailView: View {
 
     // MARK: - Session Alerts & Contextual Banners
 
+    /// One alert above the transcript. Order of `activeBanners` is importance: the first is always shown as a full row
+    /// with its action; the rest fold behind its "+N" button, so several alerts take one row instead of the screen.
+    private enum SessionBanner: Identifiable {
+        case planReview
+        case retry(RetryState)
+        case openUrl(OpenUrlPrompt)
+        case overlaps([SessionOverlap])
+        case notice(SessionNotice)
+
+        var id: String {
+            switch self {
+            case .planReview: return "plan"
+            case .retry: return "retry"
+            case .openUrl(let prompt): return "url:\(prompt.id)"
+            case .overlaps: return "overlaps"
+            case .notice(let notice): return "notice:\(notice.id)"
+            }
+        }
+
+        var overlapList: [SessionOverlap]? {
+            if case .overlaps(let list) = self { return list }
+            return nil
+        }
+    }
+
+    /// Identifies an overlap warning by who and which files, so a dismissed one returns when its files change.
+    private func overlapKey(_ overlaps: [SessionOverlap]) -> String {
+        overlaps.map { "\($0.id)|\($0.count ?? 0)|\(($0.files ?? []).joined(separator: ","))" }.joined(separator: "\n")
+    }
+
+    private var activeBanners: [SessionBanner] {
+        var list: [SessionBanner] = []
+        if liveSession.hasPlanReviewPending { list.append(.planReview) }
+        if let retry = liveSession._retry { list.append(.retry(retry)) }
+        if let prompt = liveSession._openUrl { list.append(.openUrl(prompt)) }
+        if let overlaps = liveSession._overlaps, !overlaps.isEmpty, overlapKey(overlaps) != dismissedOverlapKey {
+            list.append(.overlaps(overlaps))
+        }
+        // Newest notice first, at most two.
+        list.append(contentsOf: (liveSession._notices ?? []).suffix(2).reversed().map { SessionBanner.notice($0) })
+        return list
+    }
+
     @ViewBuilder
     private var sessionStatusBanners: some View {
-        let hasBanners = liveSession.hasPlanReviewPending
-            || liveSession._retry != nil
-            || liveSession._openUrl != nil
-            || !(liveSession._overlaps?.isEmpty ?? true)
-            || liveSession._rateLimit != nil
-            || liveSession.connectionResume != nil
-            || !(liveSession._notices?.isEmpty ?? true)
-
-        if hasBanners {
+        let banners = activeBanners
+        if let first = banners.first {
+            let rest = Array(banners.dropFirst())
+            let overlaps = banners.lazy.compactMap(\.overlapList).first
+            let overlapsVisible = first.overlapList != nil || bannersExpanded
             VStack(spacing: 6) {
-                if liveSession.hasPlanReviewPending {
-                    Button {
-                        showPlanReviewSheet = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.text.magnifyingglass")
-                                .foregroundStyle(palette.amber)
-                            Text(liveSession._planReview?.title ?? "Native Plan Ready for Review")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.foreground)
-                            Spacer()
-                            Text("Review")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(palette.amber)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(palette.amberSoft, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if let retry = liveSession._retry {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.mini)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("Retrying (attempt \(retry.attempt ?? 1)\(retry.maxAttempts.map { "/\($0)" } ?? ""))")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.amber)
-                            if let err = retry.error, !err.isEmpty {
-                                Text(err)
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.muted)
-                                    .lineLimit(2)
+                HStack(spacing: 4) {
+                    bannerRow(first)
+                    if !rest.isEmpty {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) { bannersExpanded.toggle() }
+                        } label: {
+                            HStack(spacing: 2) {
+                                Text("+\(rest.count)")
+                                Image(systemName: bannersExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption2.weight(.bold))
                             }
-                        }
-                        Spacer()
-                        Button("Abort Retry") {
-                            Task { await store.abortActiveSession() }
-                        }
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.red)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.amberSoft, in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                if let openUrlPrompt = liveSession._openUrl {
-                    HStack(spacing: 8) {
-                        Image(systemName: "person.badge.key.fill")
-                            .foregroundStyle(palette.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(openUrlPrompt.title ?? "Sign In Required")
-                                .font(.caption.weight(.semibold))
-                            if let inst = openUrlPrompt.instructions, !inst.isEmpty {
-                                Text(inst).font(.caption2).foregroundStyle(palette.muted).lineLimit(2)
-                            }
-                        }
-                        Spacer()
-                        if let u = URL(string: openUrlPrompt.url) {
-                            Button("Open") {
-                                openURL(u)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(palette.accent)
-                            .controlSize(.small)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                if let overlaps = liveSession._overlaps, !overlaps.isEmpty {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.2")
-                            .foregroundStyle(palette.amber)
-                        Text("File overlap with: \(overlaps.compactMap(\.title).joined(separator: ", "))")
-                            .font(.caption2)
+                            .font(.caption.weight(.bold))
                             .foregroundStyle(palette.foreground)
-                            .lineLimit(2)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(palette.amberSoft.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                if let notices = liveSession._notices, !notices.isEmpty {
-                    ForEach(notices.suffix(2)) { n in
-                        HStack(spacing: 8) {
-                            Image(systemName: n.level == "error" ? "xmark.octagon.fill" : "info.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(n.level == "error" ? palette.red : (n.level == "warning" ? palette.amber : palette.accent))
-                            Text(n.text)
-                                .font(.caption2)
-                                .foregroundStyle(palette.foreground)
-                                .lineLimit(2)
-                            Spacer()
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(palette.raised, in: RoundedRectangle(cornerRadius: 10))
+                            .contentShape(Rectangle())
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(n.level == "error" ? palette.redSoft : palette.raised, in: RoundedRectangle(cornerRadius: 8))
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(bannersExpanded ? "Hide \(rest.count) more alerts" : "Show \(rest.count) more alerts")
                     }
+                }
+                if bannersExpanded, !rest.isEmpty {
+                    // A few rows at most; more scroll inside the list, so the transcript keeps the screen.
+                    ViewThatFits(in: .vertical) {
+                        bannerList(rest)
+                        ScrollView { bannerList(rest) }
+                            .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(maxHeight: 160)
+                    .transition(.opacity)
+                }
+                if overlapFilesShown, overlapsVisible, let overlaps {
+                    overlapFileList(overlaps)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(palette.surface)
         }
+    }
+
+    private func bannerList(_ banners: [SessionBanner]) -> some View {
+        VStack(spacing: 6) {
+            ForEach(banners) { bannerRow($0) }
+        }
+    }
+
+    /// Every banner is one line, at least 44 pt tall, with its action at the trailing edge; long text truncates on screen
+    /// and VoiceOver still reads it whole.
+    @ViewBuilder
+    private func bannerRow(_ banner: SessionBanner) -> some View {
+        switch banner {
+        case .planReview:
+            Button {
+                showPlanReviewSheet = true
+            } label: {
+                bannerShell(background: palette.amberSoft) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .foregroundStyle(palette.amber)
+                    Text(liveSession._planReview?.title ?? "Native Plan Ready for Review")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(palette.foreground)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("Review")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.amber)
+                        .padding(.trailing, 8)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+        case .retry(let retry):
+            bannerShell(background: palette.amberSoft) {
+                ProgressView().controlSize(.mini)
+                Text(retryLine(retry))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.amber)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Abort Retry") {
+                    Task { await store.abortActiveSession() }
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(palette.red)
+                .frame(minHeight: 44)
+                .padding(.trailing, 8)
+                .fixedSize()
+            }
+
+        case .openUrl(let prompt):
+            bannerShell(background: palette.accentSoft) {
+                Image(systemName: "person.badge.key.fill")
+                    .foregroundStyle(palette.accent)
+                Text([prompt.title ?? "Sign In Required", prompt.instructions ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if let url = URL(string: prompt.url) {
+                    Button("Open") {
+                        openURL(url)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(palette.accent)
+                    .controlSize(.small)
+                    .frame(minHeight: 44)
+                    .fixedSize()
+                }
+            }
+
+        case .overlaps(let overlaps):
+            let fileCount = overlaps.reduce(0) { $0 + max($1.count ?? 0, $1.files?.count ?? 0) }
+            bannerShell(background: palette.amberSoft.opacity(0.6)) {
+                Image(systemName: "exclamationmark.2")
+                    .foregroundStyle(palette.amber)
+                Text("Also edited by \(overlaps.compactMap(\.title).joined(separator: ", "))")
+                    .font(.caption2)
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if fileCount > 0 {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { overlapFilesShown.toggle() }
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text("\(fileCount) file\(fileCount == 1 ? "" : "s")")
+                            Image(systemName: overlapFilesShown ? "chevron.up" : "chevron.down")
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.amber)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .accessibilityLabel(overlapFilesShown ? "Hide the overlapping files" : "Show the \(fileCount) overlapping files")
+                }
+                Button {
+                    dismissedOverlapKey = overlapKey(overlaps)
+                    overlapFilesShown = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(palette.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss this overlap warning until its files change")
+            }
+
+        case .notice(let notice):
+            bannerShell(background: notice.level == "error" ? palette.redSoft : palette.raised) {
+                Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : "info.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(notice.level == "error" ? palette.red : (notice.level == "warning" ? palette.amber : palette.accent))
+                Text(notice.text)
+                    .font(.caption2)
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func bannerShell<Content: View>(background: Color, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 8) { content() }
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(background, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func retryLine(_ retry: RetryState) -> String {
+        let attempt = "Retrying (attempt \(retry.attempt ?? 1)\(retry.maxAttempts.map { "/\($0)" } ?? ""))"
+        guard let err = retry.error, !err.isEmpty else { return attempt }
+        return "\(attempt) · \(err)"
+    }
+
+    /// The overlapping sessions' files, opened from the overlap row: a few lines, the rest scroll.
+    private func overlapFileList(_ overlaps: [SessionOverlap]) -> some View {
+        let list = VStack(alignment: .leading, spacing: 4) {
+            ForEach(overlaps) { overlap in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(overlap.title ?? "Another session")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(palette.foreground)
+                        .lineLimit(1)
+                    ForEach(overlap.files ?? [], id: \.self) { file in
+                        Text(file)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    let more = (overlap.count ?? 0) - (overlap.files?.count ?? 0)
+                    if more > 0 {
+                        Text("and \(more) more")
+                            .font(.caption2)
+                            .foregroundStyle(palette.muted)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        return ViewThatFits(in: .vertical) {
+            list
+            ScrollView { list }
+                .scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxHeight: 120)
+        .background(palette.amberSoft.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
     }
 
     // MARK: - Transcript Action Callbacks

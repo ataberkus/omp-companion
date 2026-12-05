@@ -1030,14 +1030,25 @@ img.msg-image,.attach-preview img,.queued-image img{cursor:zoom-in}
 @media (max-width:820px),(pointer:coarse){.lightbox{padding:max(12px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))}}
 .msg-image{border:1px solid var(--border);transition:filter .12s,border-color .12s}.msg-image:hover,.attach-preview img:hover,.queued-image img:hover{filter:brightness(1.12);border-color:var(--accent)}
 
-/* extension UI above the composer */
-.extras{max-width:860px;max-height:min(30vh,220px);max-height:min(30dvh,220px);overflow-y:auto;margin:0 auto 10px;display:flex;flex-direction:column;gap:8px}
+/* extension UI above the composer. #extras lays out no box of its own (display:contents): its rows are the stack's own
+   flex items, so the first alert row keeps its height (never squashed to a sliver and scrolled inside a capped box
+   under the chat), while the rest of the alerts (.alert-more) and plugin output (.extra-plugins) each hold a few rows
+   and scroll in themselves. */
+.extras{display:contents}
 .extras[hidden]{display:none}
+.extras>*{width:100%;max-width:860px;min-width:0;margin:0 auto 8px}
+.extras>:last-child{margin-bottom:10px}
+.alert-more,.extra-plugins{display:flex;flex-direction:column;gap:8px;max-height:min(24vh,200px);max-height:min(24dvh,200px);overflow-y:auto;overscroll-behavior:contain}
+.alert-more{min-height:40px}
+.alert-more[hidden]{display:none}
 .extra-link{display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-soft);font-size:13px}
-.extra-link .grow{flex:1;overflow-wrap:anywhere}
+.extra-link .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.extra-link .btn{flex:none}
+.extra-link code{min-width:0;overflow-wrap:anywhere}
 .extra-loop{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-soft);font-size:13px}
 .extra-loop .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .extra-loop .loop-prompt{color:var(--muted)}
+.extra-loop .btn{flex:none}
 .extra-widget{margin:0;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);font:12px/1.5 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:160px;overflow-y:auto}
 /* The collab room's QR code (collab-host.mjs): half-block rows must touch to scan, so no line gap, wrap or height cap. */
 .extra-widget[title="collab-qr"]{width:max-content;max-width:100%;max-height:none;overflow-x:auto;line-height:1;white-space:pre;color:var(--fg)}
@@ -1255,10 +1266,31 @@ img.msg-image,.attach-preview img,.queued-image img{cursor:zoom-in}
 /* subagent stop / steer */
 .job-acts{display:flex;gap:6px;margin-top:4px}
 /* sessions editing the same files */
-.extra-overlap{display:flex;align-items:flex-start;gap:8px;padding:8px 12px;border:1px solid color-mix(in oklch,var(--amber) 35%,transparent);border-radius:10px;background:color-mix(in oklch,var(--amber) 9%,transparent);font-size:13px;color:var(--fg)}
-.extra-overlap .grow{flex:1;overflow-wrap:anywhere}.extra-overlap>span:first-child{color:var(--amber)}
+.extra-overlap{display:flex;align-items:flex-start;gap:8px;padding:8px 8px 8px 12px;border:1px solid color-mix(in oklch,var(--amber) 35%,transparent);border-radius:10px;background:color-mix(in oklch,var(--amber) 9%,transparent);font-size:13px;color:var(--fg)}
+.extra-overlap .grow{flex:1;min-width:0;overflow-wrap:anywhere}.extra-overlap>span:first-child{color:var(--amber)}
+.extra-overlap .ov-files{display:block;margin-top:2px;max-height:6.6em;overflow-y:auto;overscroll-behavior:contain}
 .ov-toggle{display:none}
-@media (max-width:820px){.extra-overlap{align-items:center;gap:6px;padding:4px 6px 4px 10px;font-size:12px;line-height:1.4}.extra-overlap .grow{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.extra-overlap .ov-why,.extra-overlap .ov-files{display:none}.extra-overlap.open{align-items:flex-start}.extra-overlap.open .grow{white-space:normal}.extra-overlap.open .ov-files{display:block;margin-top:2px}.ov-toggle{display:block;flex-shrink:0;padding:4px 6px;border:0;border-radius:6px;background:none;color:var(--amber);font:inherit;white-space:nowrap;cursor:pointer}.ov-toggle:focus-visible{outline:2px solid var(--accent)}}
+.ov-toggle,.ov-close,.alerts-more{flex:none;align-items:center;justify-content:center;padding:2px 6px;border:0;border-radius:6px;background:none;color:var(--muted);font:inherit;white-space:nowrap;cursor:pointer}
+.ov-close{display:inline-flex;line-height:1.5}
+.ov-close:hover,.alerts-more:hover,.ov-toggle:hover{background:var(--hover);color:var(--fg)}
+:is(.ov-toggle,.ov-close,.alerts-more):focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* Phones and landscape phones: every alert is one line with 44 px targets; an overlap opens to its file list (which
+   scrolls past about five lines), and the rest of the alerts fold behind the first row's +N button. */
+@media (max-width:820px),(pointer:coarse) and (max-height:500px){
+  .extra-link,.extra-loop,.extra-overlap{align-items:center;gap:2px;min-height:46px;padding:0 2px 0 10px;font-size:12.5px;line-height:1.4}
+  :is(.extra-link,.extra-loop,.extra-overlap) .grow{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  :is(.extra-link,.extra-loop,.extra-overlap)>span[aria-hidden]{flex:none;margin-right:4px}
+  .extra-link code{flex:0 1 auto;max-width:34%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  :is(.extra-link,.extra-loop) .btn{padding:0 10px}
+  .extra-overlap .ov-why,.extra-overlap .ov-files{display:none}
+  .extra-overlap.open{align-items:flex-start}
+  .extra-overlap.open>span:first-child,.extra-overlap.open .grow{padding-top:12px}
+  .extra-overlap.open .grow{white-space:normal;padding-bottom:10px}
+  .extra-overlap.open .ov-files{display:block;max-height:7em}
+  .ov-toggle,.ov-close,.alerts-more{display:inline-flex;min-height:44px;min-width:44px;padding:0 8px;border-radius:8px}
+  .ov-toggle{color:var(--amber)}
+  .alerts-more{color:var(--fg);font-weight:600}
+}
 .item .overlap{color:var(--amber)}
 .item .wt{color:var(--violet)}
 .item .fork,.title-block .fork{color:var(--accent)}
@@ -1476,7 +1508,12 @@ img.msg-image,.attach-preview img,.queued-image img{cursor:zoom-in}
   .composer-wrap>.slash{order:2}
   .composer-wrap>.queued-messages{order:3}
   .composer-wrap>.composer{order:4}
-  .extras{gap:6px;margin-bottom:6px}
+  /* Alerts and plugin rows sit on the status line, in view with the composer (fitStack keeps the budget above them);
+     panels scrolled away over the budget are the side question and asks above. */
+  .extras>*{order:1;flex-shrink:0;margin-bottom:6px}
+  .extras>:last-child{margin-bottom:6px}
+  .alert-more{max-height:var(--tray-max,min(30dvh,184px));gap:6px}
+  .extra-plugins{max-height:min(20dvh,136px);gap:6px}
 
   /* Queue: a tab on the composer's top edge; expanded it shows about three messages and scrolls the rest. */
   .composer-wrap>.queued-messages{width:auto;max-width:none;max-height:min(220px,30dvh);margin:0 12px -1px;padding:4px 10px;border-bottom:0;border-radius:12px 12px 0 0;box-shadow:none;background:var(--panel)}
