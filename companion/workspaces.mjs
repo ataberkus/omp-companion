@@ -57,9 +57,11 @@ export function createWorkspaces(ctx){
  // worktrees) or, for a folder git cannot make one of (not a repository, no commits yet), a copy of the folder ('copy',
  // folder-copy.mjs) in the same place, <dataDir>/worktrees/<id>, on a branch of the same name in its own repository.
  // A failed copy never falls back to the folder itself: keeping it untouched is the point of asking for isolation.
+ // Isolation is opt-in only: anything but isolate === true (missing, false, a string from an older client) makes none,
+ // and the session works in the project folder on its current branch.
  async function createSession(p,{title,prompt='',isolate=false,model,provider,native=false,sessionFile,messages=[],selector,thinking,launch,draft=false}){
   const id=randomUUID();let cwd=p.path;let branch=p.branch;let isolation;const notes=[];
-  if(isolate){const wt=path.join(dataDir,'worktrees',id);const b='omp-web/'+id.slice(0,8);creatingWorktrees.add(wt);
+  if(isolate===true){const wt=path.join(dataDir,'worktrees',id);const b='omp-web/'+id.slice(0,8);creatingWorktrees.add(wt);
    try{await addWorktree(p.path,wt,b);isolation='worktree';}
    catch(e){
     if(!e.copyInstead)notes.push(`No git worktree could be made (${e.message.replace(/\.$/,'')}), so this session works in a copy of the folder instead.`);

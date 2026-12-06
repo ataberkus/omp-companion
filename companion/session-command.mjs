@@ -46,7 +46,7 @@ export function createSessionCommand(ctx){
  // A session's engine, switched only while nothing runs: the runner stops, and the next send starts the other engine. The
  // panel keeps the transcript; the new engine starts a conversation of its own. The folder, isolation and branch stay as
  // they are (s.cwd, s.isolated, s.isolation, s.copyOf, s.branch): either engine starts in s.cwd, the worktree or folder
- // copy included, and Claude Code never makes a worktree of its own there.
+ // copy included, and neither engine makes a branch or worktree of its own there (claude-git-guard.mjs, omp-git-guard.mjs).
  async function switchEngine(s,engine){
   if(!['omp','claude'].includes(engine))throw error('Engine must be omp or claude.');
   if((s.engine||'omp')===engine)return s;
