@@ -1510,8 +1510,8 @@
   // not remove the session the enhance is about to use. The draft moves only when the enhance starts there, so a start
   // given up (failed, or New session left for another view meanwhile) leaves it on New session.
   const homeStartBody = l => homeEngine() === 'claude'
-    ? { path: l.path, engine: 'claude', isolate: !!S.home.isolate, model: S.home.claudeModel || S.claude?.prefs?.model || 'sonnet', ...(S.home.claudeEffort ? { thinking: S.home.claudeEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
-    : { path: l.path, isolate: !!S.home.isolate, model: S.home.model, thinking: S.home.thinking, fast: !!S.home.fast && fastOk(S.home.model), autoApprove: !!S.home.autoApprove, ...(S.home.advisor === undefined ? {} : { advisor: S.home.advisor }), ...(S.home.launch ? { launch: S.home.launch } : {}) };
+    ? { path: l.path, engine: 'claude', isolate: S.home.isolate === true, model: S.home.claudeModel || S.claude?.prefs?.model || 'sonnet', ...(S.home.claudeEffort ? { thinking: S.home.claudeEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
+    : { path: l.path, isolate: S.home.isolate === true, model: S.home.model, thinking: S.home.thinking, fast: !!S.home.fast && fastOk(S.home.model), autoApprove: !!S.home.autoApprove, ...(S.home.advisor === undefined ? {} : { advisor: S.home.advisor }), ...(S.home.launch ? { launch: S.home.launch } : {}) };
   async function enhanceFromHome() {
     const l = S.home.listing, home = S.view;
     if (!l || S.sending.has(home) || enhanceBlocked(S.home.prompt, attached().filter(a => a.image).length)) return;
@@ -7144,17 +7144,26 @@
     if (current().kind === 'home') renderHome();
   }
   // New-session choices per folder (worktree, launch options, model), so a workspace starts the way it did last time.
-  // Kept in this browser; a folder with nothing saved keeps the current choices.
+  // Kept in this browser. Launch options and model are saved by a start, and a folder with none saved keeps the current
+  // ones. The worktree box is saved whenever it is ticked or unticked, and a folder always shows its own: unticked unless
+  // it was last ticked there (never carried over from the folder before, and anything but a saved true reads as unticked).
   function rememberWsDefaults(path) {
     const all = loadLS('omp-ws-defaults', {}), k = norm(path);
     delete all[k];
-    all[k] = { isolate: !!S.home.isolate, launch: S.home.launch || null, model: S.home.model || '', thinking: S.home.thinking || '' };
+    all[k] = { isolate: S.home.isolate === true, launch: S.home.launch || null, model: S.home.model || '', thinking: S.home.thinking || '' };
+    trimObj(all, 100); saveLS('omp-ws-defaults', all);
+  }
+  function rememberWsIsolate(path, on) {
+    const all = loadLS('omp-ws-defaults', {}), k = norm(path), d = all[k];
+    delete all[k];
+    all[k] = { ...(d && typeof d === 'object' ? d : {}), isolate: on === true };
     trimObj(all, 100); saveLS('omp-ws-defaults', all);
   }
   function applyWsDefaults(path) {
     const d = loadLS('omp-ws-defaults', {})[norm(path)];
-    if (!d) return;
-    S.home.isolate = !!d.isolate; S.home.launch = d.launch || undefined; S.home.model = d.model || ''; S.home.thinking = d.thinking || '';
+    S.home.isolate = d?.isolate === true;
+    if (!d || !('model' in d)) return;
+    S.home.launch = d.launch || undefined; S.home.model = d.model || ''; S.home.thinking = d.thinking || '';
   }
   function newSession(dir) {
     if (dir) { S.home.listing = null; goFolder(dir); }
@@ -8215,8 +8224,9 @@
     }
     else if (t.id === 'swInput') { $('#modal')._switcher.hi = 0; renderSwitcher(); }
     else if (t.id === 'isolate') {
-      S.home.isolate = t.checked;
+      S.home.isolate = t.checked === true;
       const l = S.home.listing, cc = homeEngine() === 'claude', mode = isoMode(l), lb = t.closest('label'), hint = $('#isoHint'), tag = $('#isoTag');
+      if (l) rememberWsIsolate(l.path, S.home.isolate);
       if (lb) lb.title = isolateHint(cc, t.checked, mode);
       if (tag) tag.innerHTML = t.checked ? `<span class="tag" title="${esc(isolateHint(cc, true, mode))}">${mode === 'copy' ? 'folder copy' : 'worktree'}</span>` : '';
       if (t.checked) loadEstimate(l);

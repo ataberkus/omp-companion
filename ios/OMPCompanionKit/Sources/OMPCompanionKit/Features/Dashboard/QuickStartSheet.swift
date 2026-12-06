@@ -253,8 +253,9 @@ public struct QuickStartSheet: View {
                         }
                     }
 
-                    // Sent for both engines (quick-start's isolate): the companion's worktree is the only one a session
-                    // gets, since a Claude Code session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS).
+                    // Sent for both engines (quick-start's isolate, off unless toggled here): the companion's worktree is
+                    // the only one a session gets, since neither engine makes its own (claude-runner.mjs
+                    // CLAUDE_BLOCKED_TOOLS, omp-git-guard.js).
                     Toggle(isOn: $isolate) {
                         VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                             Text(copyMode ? "Isolate in a Folder Copy" : "Isolate in Git Worktree")

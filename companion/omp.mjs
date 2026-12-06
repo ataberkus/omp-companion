@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GoalController, goalSlashHost } from './goal-host.mjs';
 import { loadPlanMode } from './plan-host.mjs';
 import { loadCommandHosts, unhostedMessage } from './command-hosts.mjs';
@@ -20,6 +20,15 @@ import { scopeIrc, treeRoot } from './irc-scope.mjs';
 
 export const NOT_RUNNING = 'OMP process is not running.';
 const READY_MS = 30000;
+// The OMP extension every panel session loads: refuses tool calls that would create, switch, rename or delete a branch
+// or worktree (omp-git-guard.mjs).
+const GIT_GUARD = fileURLToPath(new URL('./omp-git-guard.mjs', import.meta.url));
+// OMP's worktree settings, held off on each session's settings copy (#open). Settings an older OMP lacks are skipped.
+const PANEL_WORKTREE_SETTINGS = [['task.isolation.enabled', false], ['worktree.onStart', 'off'], ['worktree.clone', false]];
+// OMP's `/wt` (alias `/worktree`) moves the session into a new worktree on a new branch: refused in a panel session,
+// whose only isolation is the one chosen on New session.
+const WORKTREE_COMMANDS = new Set(['wt', 'worktree']);
+const WORKTREE_REFUSED = 'OMP Control Room sessions never move into a worktree of their own: /wt would create a branch and worktree you did not ask for. To work isolated, start a new session with "Isolated git worktree" ticked; to use another branch, switch it yourself in a terminal.';
 
 // An SDK copy that fails to load (a newer OMP that moved files the companion imports, say) falls back to the next one;
 // onFail(src, error) hears of each that did. Each folder's files are read ahead first (preheat), so the import, which holds
@@ -238,6 +247,11 @@ class OmpSession {
   if (parsed.approvalMode) rt.toolSettings.cfgToolsApprovalMode.override(settings, parsed.approvalMode);
   for (const setting of rt.configRegistry.all()) if (setting.definition.protocolDefault?.includes('rpc')) setting.pinDefault(settings);
   if (parsed.smol || parsed.slow || parsed.plan) settings.overrideModelRoles({ smol: parsed.smol, slow: parsed.slow, plan: parsed.plan });
+  // OMP's own worktree system stays off in a panel session, as Claude Code's does (claude-runner.mjs): the companion's
+  // omp-web/<id> worktree or folder copy, chosen on New session, is the only isolation a session gets. No isolated
+  // subagents, no worktree at start, no clone-first `git worktree add` (refused anyway by omp-git-guard.mjs). This
+  // session's settings copy only: `omp worktree` on the Tools page runs the CLI with the user's own settings.
+  for (const [id, value] of PANEL_WORKTREE_SETTINGS) rt.configRegistry.lookup(id)?.override(settings, value);
   const scoped = await main.resolveScopedModels(parsed, rt.modelRegistry, settings);
   main.normalizeContinueSessionArgs(parsed, args);
   // A new session (no --resume/--continue) gets no session manager here and OMP would make one inside createAgentSession,
@@ -248,6 +262,9 @@ class OmpSession {
   if (typeof parsed.resume === 'string' && !resumed) throw new Error('Resume cancelled: session was not moved.');
   const sessionManager = resumed ?? rt.sessionMod.SessionManager.create(cwd);
   const options = await main.buildSessionOptions(parsed, scoped, sessionManager, rt.modelRegistry, settings);
+  // The branch and worktree guard (omp-git-guard.mjs), on every start (restarts, --resume, launch-option changes) and for
+  // every subagent: an explicit extension path loads even with --no-extensions, and worker-thread subagents load it too.
+  options.additionalExtensionPaths = [...(options.additionalExtensionPaths ?? []), GIT_GUARD];
   const eventBus = new bus.EventBus(), subagentEventBus = new bus.EventBus();
   Object.assign(options, {
    cwd, settings, authStorage: rt.authStorage, modelRegistry: rt.modelRegistry, hasUI: true, allowSessionModelFallback: false, settingsApproval: false,
@@ -424,7 +441,8 @@ class OmpSession {
   const list = await rt.available.buildAvailableSlashCommands(s);
   const hosted = this.#hosted.flatMap(h => h.commands());
   const own = new Set([...(this.#plan ? ['plan', 'plan-review'] : []), ...(rt.goalSlash ? ['goal'] : []), ...hosted.map(c => c.name)]);
-  const all = [...(this.#plan?.commands() ?? []), ...(rt.goalSlash?.rpcGoalCommands(s) ?? []), ...hosted, ...list.filter(c => !own.has(c.name))];
+  // OMP's /wt is left out (WORKTREE_COMMANDS): a panel session never moves into a worktree of its own.
+  const all = [...(this.#plan?.commands() ?? []), ...(rt.goalSlash?.rpcGoalCommands(s) ?? []), ...hosted, ...list.filter(c => !own.has(c.name) && !(WORKTREE_COMMANDS.has(c.name) && (c.source ?? 'builtin') === 'builtin'))];
   // Built-ins OMP ships only for its terminal UI and nothing here runs: rejected instead of reaching the model as text,
   // unless an extension, custom or file command of that name takes them.
   const taken = new Set(all.flatMap(c => [c.name, ...(c.aliases ?? [])]));
@@ -533,6 +551,7 @@ class OmpSession {
     // Companion-hosted built-ins first (they may refine a text-mode built-in, like /todo edit), then OMP's.
     const parsed = this.#rt.slashParse.parseSlashCommand(text);
     const host = parsed ? this.#hosted.find(h => h.claims ? h.claims(parsed) : h.names.includes(parsed.name)) : undefined;
+    if (!host && parsed && WORKTREE_COMMANDS.has(parsed.name)) throw new Error(WORKTREE_REFUSED);
     const abort = new AbortController();
     let builtin, background = false;
     this.#builtinAborts.add(abort);

@@ -5,6 +5,8 @@
 // the model to "branch first" before committing on the default branch, which is how chart-app ended up on a feature branch.
 // Claude Code runs this with the tool call as JSON on stdin; exit 2 blocks the call and stderr goes back to the model. Any
 // other exit (unreadable input included) lets the call run. Self-contained: no imports beyond Node/Bun built-ins.
+// OMP panel sessions refuse the same commands with the same message: omp-git-guard.mjs, an OMP extension, imports
+// guardReason and guardMessage from here.
 import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
@@ -96,6 +98,8 @@ export function guardReason(command,cwd,depth=0){
   if(CD.has(cmd)){const to=args.find(x=>!x.startsWith('-'));if(to)dir=path.resolve(dir,to);continue;}
   if(cmd==='git'){const why=gitReason(args,dir);if(why)return {why,command:seg.join(' ')};continue;}
   if(cmd==='gh'&&args[0]==='pr'&&args[1]==='checkout')return {why:'switch the checked-out branch to a pull request',command:seg.join(' ')};
+  // OMP's CLI worktrees: `omp worktree add` makes a branch and worktree, `clear` removes agent-managed ones.
+  if(cmd==='omp'&&args[0]==='worktree'&&['add','clear'].includes(args[1]))return {why:args[1]==='add'?'add a git worktree':'remove git worktrees',command:seg.join(' ')};
   let inner='';
   if(EVAL.has(cmd))inner=args.filter(x=>!/^-command$/i.test(x)).join(' ');
   else if(SHELLS.has(cmd)){const k=args.findIndex(x=>/^(-\w*c|\/c|\/k|-command|--command|-e|--)$/i.test(x));if(k>=0)inner=args.slice(k+1).join(' ');}

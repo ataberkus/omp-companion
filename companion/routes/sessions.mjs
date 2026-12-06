@@ -121,12 +121,12 @@ export function sessionRoutes(ctx){
     const p=store.projects.find(p=>p.id===body.projectId);if(!p)throw error('Project not found.');const title=text(body.title,'Session title',120);const prompt=text(body.prompt,'Initial prompt',200000);
     const engine=engineParam(body);
     // Created without its prompt, which is sent once the session is a Claude Code one (createSession would start OMP for it).
-    // A Claude Code session gets the companion's worktree only when asked (isolate:true), as on quick-start, the New
-    // session screen's route: Claude makes no branch or worktree of its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS), so
-    // without it the session works in the project folder on its current branch. OMP's default here stays on (the iOS
-    // client's createSession sends isolate:true by default).
+    // A session of either engine gets the companion's worktree or folder copy only when asked (isolate:true, as on
+    // quick-start, the New session screen's route): a missing, false or non-boolean isolate (an older client) makes none,
+    // and the session works in the project folder on its current branch. Neither engine makes a branch or worktree of
+    // its own there (claude-runner.mjs CLAUDE_BLOCKED_TOOLS, omp-git-guard.js).
     if(engine==='claude'){const model=claudeModelParam(body),{thinking}=modelChoice({thinking:body.thinking});const s=await createSession(p,{title,isolate:body.isolate===true});useClaude(s,model,thinking);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
-    json(await createSession(p,{title,prompt,isolate:body.isolate!==false,model:body.model,provider:body.provider}),201);return;
+    json(await createSession(p,{title,prompt,isolate:body.isolate===true,model:body.model,provider:body.provider}),201);return;
    },
    // Composer drafts (debounced from every device), with their images (see drafts.mjs).
    'POST /api/draft':async({body,json})=>{json(await saveDraft(body));return;},
