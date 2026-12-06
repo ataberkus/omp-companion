@@ -6,17 +6,33 @@ import UIKit
 
 public struct GitDiffView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AppStore
     public let session: SessionSummary
 
     private enum DiffSectionTab: String, CaseIterable, Identifiable {
-        case workingTree = "Working Tree"
-        case commits = "Commits"
-        case worktree = "Worktree"
+        case workingTree
+        case commits
+        case worktree
 
         var id: String { rawValue }
+    }
+
+    private enum DiffBaseOption: String, CaseIterable, Identifiable {
+        case start
+        case head
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .start: return String(localized: "Since session start", bundle: .main)
+            case .head: return String(localized: "Since HEAD", bundle: .main)
+            }
+        }
     }
 
     @State private var section: DiffSectionTab = .workingTree
@@ -80,58 +96,61 @@ public struct GitDiffView: View {
     public var body: some View {
         VStack(spacing: 0) {
             // Section & Base Controls
-            VStack(spacing: 8) {
-                Picker("Changes View", selection: $section) {
-                    ForEach(DiffSectionTab.allCases) { tab in
-                        if tab == .worktree && session.isolated != true {
-                            EmptyView()
-                        } else {
-                            Text(tab == .worktree && isCopy ? "Copy" : tab.rawValue).tag(tab)
-                        }
-                    }
-                }
-                .pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                OMPSegmentedControl(visibleTabs, selection: $section, title: { tabTitle($0) })
 
                 if section == .workingTree {
-                    HStack(spacing: 8) {
-                        Picker("Base", selection: $diffBase) {
-                            Text("Since Session Start").tag("start")
-                            Text("Since HEAD").tag("head")
-                        }
-                        .pickerStyle(.segmented)
-                        .onChange(of: diffBase) { _, _ in
+                    HStack(spacing: OMPSpace.xs) {
+                        OMPSegmentedControl(
+                            DiffBaseOption.allCases,
+                            selection: Binding(
+                                get: { DiffBaseOption(rawValue: diffBase) ?? .start },
+                                set: { diffBase = $0.rawValue }
+                            ),
+                            title: { $0.title }
+                        )
+                        Spacer(minLength: 0)
+                        OMPIconButton("arrow.clockwise", label: String(localized: "Refresh git diff", bundle: .main), tint: palette.muted) {
                             Task { await loadWorkingTree() }
-                        }
-
-                        Button {
-                            Task { await loadWorkingTree() }
-                        } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.subheadline)
-                                .padding(8)
-                                .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .disabled(isLoading || !store.canPerformMutatingActions)
-                        .accessibilityLabel("Refresh git diff")
+                    }
+                    .onChange(of: diffBase) { _, _ in
+                        Task { await loadWorkingTree() }
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(palette.surface)
-            .overlay(alignment: .bottom) { Divider().overlay(palette.border) }
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.background)
+            .overlay(alignment: .bottom) { hairline }
 
             if let errorMessage {
-                HStack(spacing: 8) {
+                HStack(spacing: OMPSpace.sm) {
                     Image(systemName: "exclamationmark.triangle.fill")
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.red)
+                        .accessibilityHidden(true)
                     Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
-                    Spacer()
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.foreground)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        Task { await loadActiveSection() }
+                    } label: {
+                        Text("Retry")
+                            .font(OMPFont.meta.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(10)
+                .padding(.horizontal, OMPSpace.md)
                 .background(palette.redSoft)
+                .accessibilityElement(children: .combine)
             }
 
             switch section {
@@ -158,8 +177,8 @@ public struct GitDiffView: View {
                 onDelete: { deleteNote(id: draft.id) }
             )
         }
-        .confirmationDialog(isCopy ? "Delete Folder Copy?" : "Delete Worktree & Branch?", isPresented: $pendingDeleteWorktree, titleVisibility: .visible) {
-            Button(isCopy ? "Delete Folder Copy" : "Delete Worktree & Branch", role: .destructive) {
+        .confirmationDialog(isCopy ? "Delete folder copy?" : "Delete worktree and branch?", isPresented: $pendingDeleteWorktree, titleVisibility: .visible) {
+            Button(isCopy ? "Delete folder copy" : "Delete worktree and branch", role: .destructive) {
                 Task { await runWorktreeAction("delete") }
             }
             Button("Cancel", role: .cancel) {}
@@ -173,8 +192,8 @@ public struct GitDiffView: View {
                 Text("Removes the isolated folder and its branch from disk. Your OMP session transcript stays in history.")
             }
         }
-        .confirmationDialog("Apply and Delete the Copy?", isPresented: $pendingApplyDelete, titleVisibility: .visible) {
-            Button("Apply and Delete", role: .destructive) {
+        .confirmationDialog("Apply and delete the copy?", isPresented: $pendingApplyDelete, titleVisibility: .visible) {
+            Button("Apply and delete", role: .destructive) {
                 let changed = worktreeStatus?.changed ?? []
                 Task { await runCopyAction("apply-delete", picked: changed.filter { !copySkipped.contains($0.path) }, total: changed.count) }
             }
@@ -190,24 +209,50 @@ public struct GitDiffView: View {
         }
     }
 
+    private var hairline: some View {
+        Rectangle()
+            .fill(palette.border)
+            .frame(height: 1)
+    }
+
+    private var visibleTabs: [DiffSectionTab] {
+        DiffSectionTab.allCases.filter { $0 != .worktree || session.isolated == true }
+    }
+
+    private func tabTitle(_ tab: DiffSectionTab) -> String {
+        switch tab {
+        case .workingTree: return String(localized: "Working tree", bundle: .main)
+        case .commits: return String(localized: "Commits", bundle: .main)
+        case .worktree: return isCopy ? String(localized: "Copy", bundle: .main) : String(localized: "Worktree", bundle: .main)
+        }
+    }
+
     // MARK: - Working Tree Diff
 
     @ViewBuilder
     private var workingTreeContent: some View {
         if isLoading && displayedChanges == nil {
-            SkeletonListPlaceholder(count: 5)
-                .padding()
+            ScrollView {
+                SkeletonListPlaceholder(count: 5)
+                    .padding(OMPSpace.md)
+            }
         } else if let diffData = displayedChanges {
             if diffData.files.isEmpty {
-                OMPEmptyStateView(
-                    systemImage: "checkmark.seal",
-                    title: String(localized: "Working Tree Clean", bundle: .main),
-                    message: diffBase == "start"
-                        ? String(localized: "No uncommitted changes since this session began.", bundle: .main)
-                        : String(localized: "No uncommitted changes relative to HEAD.", bundle: .main),
-                    actionTitle: store.canPerformMutatingActions ? String(localized: "Refresh", bundle: .main) : nil
-                ) {
-                    Task { await loadWorkingTree() }
+                ScrollView {
+                    OMPEmptyStateView(
+                        systemImage: "checkmark.seal",
+                        title: String(localized: "Working tree clean", bundle: .main),
+                        message: diffBase == "start"
+                            ? String(localized: "No uncommitted changes since this session began.", bundle: .main)
+                            : String(localized: "No uncommitted changes relative to HEAD.", bundle: .main),
+                        actionTitle: store.canPerformMutatingActions ? String(localized: "Refresh", bundle: .main) : nil
+                    ) {
+                        Task { await loadWorkingTree() }
+                    }
+                    .padding(.top, OMPSpace.xl)
+                }
+                .refreshable {
+                    await loadWorkingTree()
                 }
             } else {
                 let reviews = Dictionary(diffData.files.map { ($0.id, fileReview($0)) }, uniquingKeysWith: { first, _ in first })
@@ -215,34 +260,31 @@ public struct GitDiffView: View {
                 ScrollViewReader { proxy in
                     VStack(spacing: 0) {
                         // Summary + Jump-to-file index bar
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                Text(diffData.files.count == 1 ? "1 file" : "\(diffData.files.count) files")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(palette.foreground)
-                                Text("+\(totalStats.additions)")
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .foregroundStyle(palette.green)
-                                Text("-\(totalStats.deletions)")
-                                    .font(.caption.monospacedDigit().weight(.bold))
-                                    .foregroundStyle(palette.red)
-                                Label("\(viewedCount)/\(diffData.files.count) viewed", systemImage: viewedCount == diffData.files.count ? "checkmark.square.fill" : "checkmark.square")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(viewedCount == diffData.files.count ? palette.green : palette.muted)
-                                Spacer()
-                                if let omitted = diffData.untrackedOmitted, omitted > 0 {
-                                    Text("\(omitted) untracked omitted")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.amber)
+                        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: OMPSpace.sm) {
+                                    diffTotals(fileCount: diffData.files.count)
+                                    viewedSummary(viewedCount, of: diffData.files.count)
+                                    Spacer(minLength: OMPSpace.sm)
+                                    untrackedNote(diffData.untrackedOmitted)
+                                }
+                                VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                                    HStack(spacing: OMPSpace.sm) {
+                                        diffTotals(fileCount: diffData.files.count)
+                                    }
+                                    HStack(spacing: OMPSpace.sm) {
+                                        viewedSummary(viewedCount, of: diffData.files.count)
+                                        untrackedNote(diffData.untrackedOmitted)
+                                    }
                                 }
                             }
 
                             if !reviewNotes.isEmpty || horizontalSizeClass == .regular {
-                                HStack(spacing: 8) {
+                                HStack(spacing: OMPSpace.sm) {
                                     if !reviewNotes.isEmpty {
                                         requestChangesButton
                                     }
-                                    Spacer()
+                                    Spacer(minLength: 0)
                                     if horizontalSizeClass == .regular {
                                         layoutPicker
                                     }
@@ -250,56 +292,59 @@ public struct GitDiffView: View {
                             }
 
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 6) {
+                                HStack(spacing: OMPSpace.xs) {
                                     ForEach(diffData.files) { f in
                                         let shortName = URL(fileURLWithPath: f.path).lastPathComponent
                                         let review = reviews[f.id]
                                         Button {
-                                            withAnimation(reduceMotion ? nil : .default) {
+                                            withAnimation(OMPMotion.standard(reduceMotion)) {
                                                 if review?.viewed != true { collapsedFiles.remove(f.id) }
                                                 proxy.scrollTo(f.id, anchor: .top)
                                             }
                                         } label: {
-                                            HStack(spacing: 4) {
+                                            HStack(spacing: OMPSpace.xs) {
                                                 if review?.viewed == true {
                                                     Image(systemName: "checkmark")
-                                                        .font(.caption2.weight(.bold))
+                                                        .font(OMPFont.micro.weight(.bold))
                                                         .foregroundStyle(palette.green)
                                                 }
-                                                Text(shortName)
+                                                Text(verbatim: shortName)
+                                                    .lineLimit(1)
                                                 if let count = review?.notes.count, count > 0 {
                                                     Label("\(count)", systemImage: "text.bubble")
                                                         .labelStyle(.titleAndIcon)
                                                         .foregroundStyle(palette.muted)
                                                 }
                                             }
-                                            .font(.caption2.monospaced())
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(palette.raised, in: Capsule())
-                                            .foregroundStyle(palette.accent)
-                                            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                                            .opacity(review?.viewed == true ? 0.7 : 1)
+                                            .font(OMPFont.monoMicro)
+                                            .foregroundStyle(review?.viewed == true ? palette.muted : palette.foreground)
+                                            .padding(.horizontal, OMPSpace.sm)
+                                            .frame(minHeight: 28)
+                                            .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous).stroke(palette.border, lineWidth: 1))
+                                            .frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(chipAccessibilityLabel(shortName, review: review))
+                                        .accessibilityHint("Jumps to this file")
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(palette.surface)
-                        .overlay(alignment: .bottom) { Divider().overlay(palette.border) }
+                        .padding(.horizontal, OMPSpace.md)
+                        .padding(.top, OMPSpace.xs)
+                        .background(palette.background)
+                        .overlay(alignment: .bottom) { hairline }
 
                         ScrollView {
-                            LazyVStack(spacing: 12) {
+                            LazyVStack(spacing: density == .compact ? OMPSpace.sm : OMPSpace.md) {
                                 ForEach(diffData.files) { file in
                                     diffFileCard(file, cwd: diffData.cwd, review: reviews[file.id])
                                         .id(file.id)
                                 }
                             }
-                            .padding(12)
+                            .padding(OMPSpace.md)
                         }
                         .refreshable {
                             await loadWorkingTree()
@@ -308,11 +353,53 @@ public struct GitDiffView: View {
                 }
             }
         } else {
-            OMPEmptyStateView(
-                systemImage: "doc.text.magnifyingglass",
-                title: String(localized: "Inspect Changes", bundle: .main),
-                message: String(localized: "Load the git diff for \(session.cwd).", bundle: .main)
-            )
+            ScrollView {
+                OMPEmptyStateView(
+                    systemImage: "doc.text.magnifyingglass",
+                    title: String(localized: "Inspect changes", bundle: .main),
+                    message: String(localized: "Load the git diff for \(session.cwd).", bundle: .main),
+                    actionTitle: String(localized: "Refresh", bundle: .main)
+                ) {
+                    Task { await loadWorkingTree() }
+                }
+                .padding(.top, OMPSpace.xl)
+            }
+            .refreshable {
+                await loadWorkingTree()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func diffTotals(fileCount: Int) -> some View {
+        Text(fileCount == 1 ? "1 file" : "\(fileCount) files")
+            .font(OMPFont.meta.weight(.semibold))
+            .foregroundStyle(palette.foreground)
+            .fixedSize()
+        Text(verbatim: "+\(totalStats.additions)")
+            .font(OMPFont.meta.monospacedDigit().weight(.semibold))
+            .foregroundStyle(palette.green)
+            .fixedSize()
+        Text(verbatim: "-\(totalStats.deletions)")
+            .font(OMPFont.meta.monospacedDigit().weight(.semibold))
+            .foregroundStyle(palette.red)
+            .fixedSize()
+    }
+
+    private func viewedSummary(_ viewedCount: Int, of total: Int) -> some View {
+        Label("\(viewedCount)/\(total) viewed", systemImage: viewedCount == total ? "checkmark.square.fill" : "checkmark.square")
+            .font(OMPFont.micro.monospacedDigit())
+            .foregroundStyle(viewedCount == total ? palette.green : palette.muted)
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private func untrackedNote(_ omitted: Int?) -> some View {
+        if let omitted, omitted > 0 {
+            Text("\(omitted) untracked omitted")
+                .font(OMPFont.micro)
+                .foregroundStyle(palette.amber)
+                .fixedSize()
         }
     }
 
@@ -346,8 +433,13 @@ public struct GitDiffView: View {
         let showAll = showAllLinesFiles.contains(file.id)
         let displayedRows = showAll ? rows : Array(rows.prefix(180))
 
+        // Path and controls on one line; at accessibility text sizes the controls drop below the path.
+        let headerLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: OMPSpace.sm))
+
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            headerLayout {
                 Button {
                     if isViewed {
                         if isCollapsed { expandedViewedFiles.insert(file.id) } else { expandedViewedFiles.remove(file.id) }
@@ -357,114 +449,124 @@ public struct GitDiffView: View {
                         collapsedFiles.insert(file.id)
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: OMPSpace.xs) {
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                            .font(.caption2.weight(.bold))
+                            .font(OMPFont.micro.weight(.bold))
                             .foregroundStyle(palette.muted)
                             .accessibilityHidden(true)
 
-                        Text((file.op ?? "modify").uppercased())
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(opColor(file.op).opacity(0.16), in: Capsule())
-                            .foregroundStyle(opColor(file.op))
+                        OMPTag(opLabel(file.op), tint: opColor(file.op))
+                            .fixedSize()
 
-                        Text(relativeDisplayPath(file.path, cwd: cwd))
-                            .font(.caption.monospaced().weight(.semibold))
+                        Text(verbatim: relativeDisplayPath(file.path, cwd: cwd))
+                            .font(OMPFont.mono.weight(.semibold))
                             .foregroundStyle(isViewed ? palette.muted : palette.foreground)
                             .lineLimit(2)
-                            .truncationMode(.head)
+                            .truncationMode(.middle)
                             .multilineTextAlignment(.leading)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .layoutPriority(1)
                 .accessibilityValue(isCollapsed ? "Collapsed" : "Expanded")
+                .accessibilityHint("Shows or hides the diff")
 
-                Spacer()
+                HStack(spacing: OMPSpace.sm) {
+                    Spacer(minLength: 0)
 
-                HStack(spacing: 4) {
-                    if stats.additions > 0 {
-                        Text("+\(stats.additions)")
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .foregroundStyle(palette.green)
-                    }
-                    if stats.deletions > 0 {
-                        Text("-\(stats.deletions)")
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .foregroundStyle(palette.red)
-                    }
-                }
-
-                if let review {
-                    if !review.notes.isEmpty {
-                        Label("\(review.notes.count)", systemImage: "text.bubble")
-                            .labelStyle(.titleAndIcon)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(review.notes.count == 1 ? "1 comment" : "\(review.notes.count) comments")
-                    }
-
-                    Button {
-                        setViewed(!review.viewed, file: file, signature: review.signature)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: review.viewed ? "checkmark.square.fill" : "square")
-                                .accessibilityHidden(true)
-                            Text("Viewed")
+                    HStack(spacing: OMPSpace.xs) {
+                        if stats.additions > 0 {
+                            Text(verbatim: "+\(stats.additions)")
+                                .font(OMPFont.micro.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(palette.green)
                         }
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(review.viewed ? palette.green : palette.muted)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        if stats.deletions > 0 {
+                            Text(verbatim: "-\(stats.deletions)")
+                                .font(OMPFont.micro.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(palette.red)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Viewed")
-                    .accessibilityValue(review.viewed ? "Marked viewed" : "Not viewed")
-                    .accessibilityHint("Folds the file until its diff changes again")
-                    .accessibilityAddTraits(review.viewed ? .isSelected : [])
-                }
+                    .fixedSize()
 
-                Menu {
-                    Button {
-                        Task { await store.openInEditor(path: file.path, cwd: cwd) }
-                    } label: {
-                        Label("Open in Host Editor", systemImage: "macwindow")
-                    }
-                    #if canImport(UIKit)
-                    Button {
-                        UIPasteboard.general.string = file.path
-                        store.showToast(String(localized: "Copied file path", bundle: .main))
-                    } label: {
-                        Label("Copy Path", systemImage: "doc.on.doc")
-                    }
-                    if let raw = file.diff, !raw.isEmpty {
+                    if let review {
+                        if !review.notes.isEmpty {
+                            Label("\(review.notes.count)", systemImage: "text.bubble")
+                                .labelStyle(.titleAndIcon)
+                                .font(OMPFont.micro.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .fixedSize()
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(review.notes.count == 1 ? "1 comment" : "\(review.notes.count) comments")
+                        }
+
                         Button {
-                            UIPasteboard.general.string = raw
-                            store.showToast(String(localized: "Copied patch diff", bundle: .main))
+                            setViewed(!review.viewed, file: file, signature: review.signature)
                         } label: {
-                            Label("Copy Patch", systemImage: "text.alignleft")
+                            HStack(spacing: OMPSpace.xs) {
+                                Image(systemName: review.viewed ? "checkmark.square.fill" : "square")
+                                    .accessibilityHidden(true)
+                                Text("Viewed")
+                            }
+                            .font(OMPFont.micro.weight(.semibold))
+                            .foregroundStyle(review.viewed ? palette.green : palette.muted)
+                            .fixedSize()
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Viewed")
+                        .accessibilityValue(review.viewed ? "Marked viewed" : "Not viewed")
+                        .accessibilityHint("Folds the file until its diff changes again")
+                        .accessibilityAddTraits(review.viewed ? .isSelected : [])
                     }
-                    #endif
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.muted)
-                        .minTouchTarget()
+
+                    Menu {
+                        Button {
+                            Task { await store.openInEditor(path: file.path, cwd: cwd) }
+                        } label: {
+                            Label("Open in host editor", systemImage: "macwindow")
+                        }
+                        #if canImport(UIKit)
+                        Button {
+                            UIPasteboard.general.string = file.path
+                            store.showToast(String(localized: "Copied file path", bundle: .main))
+                        } label: {
+                            Label("Copy path", systemImage: "doc.on.doc")
+                        }
+                        if let raw = file.diff, !raw.isEmpty {
+                            Button {
+                                UIPasteboard.general.string = raw
+                                store.showToast(String(localized: "Copied patch diff", bundle: .main))
+                            } label: {
+                                Label("Copy patch", systemImage: "text.alignleft")
+                            }
+                        }
+                        #endif
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(OMPFont.body.weight(.semibold))
+                            .foregroundStyle(palette.muted)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("File actions")
                 }
-                .accessibilityLabel("File actions")
             }
-            .padding(10)
-            .background(palette.raised)
+            .padding(.leading, OMPSpace.sm)
+            .background(palette.card)
+            .overlay(alignment: .bottom) {
+                if !isCollapsed { hairline }
+            }
 
             if !isCollapsed {
                 if rows.isEmpty {
                     Text("No textual diff available (binary or empty change)")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
-                        .padding(10)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(OMPSpace.md)
                 } else {
                     if split {
                         splitDiffRows(displayedRows, file: file, review: review)
@@ -473,17 +575,23 @@ public struct GitDiffView: View {
                     }
 
                     if rows.count > 180 && !showAll {
-                        Button("Show All \(rows.count) Lines") {
+                        Button {
                             showAllLinesFiles.insert(file.id)
+                        } label: {
+                            Text("Show all \(rows.count) lines")
+                                .font(OMPFont.meta.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, OMPSpace.md)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
-                        .font(.caption.weight(.semibold))
-                        .padding(10)
+                        .buttonStyle(.plain)
                     }
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous).stroke(palette.border, lineWidth: 1))
     }
 
     // MARK: - Diff Rows
@@ -608,14 +716,14 @@ public struct GitDiffView: View {
             Button {
                 noteDraft = DiffNoteDraft(path: file.path, anchor: anchor, quote: line.text)
             } label: {
-                Label("Comment on Line \(anchor.line)", systemImage: "text.bubble")
+                Label("Comment on line \(anchor.line)", systemImage: "text.bubble")
             }
         }
         #if canImport(UIKit)
         Button {
             UIPasteboard.general.string = line.text
         } label: {
-            Label("Copy Line", systemImage: "doc.on.doc")
+            Label("Copy line", systemImage: "doc.on.doc")
         }
         #endif
     }
@@ -646,40 +754,51 @@ public struct GitDiffView: View {
     }
 
     private func noteCard(_ note: DiffReviewNote) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+            HStack(spacing: OMPSpace.xs) {
                 Image(systemName: "text.bubble.fill")
                     .accessibilityHidden(true)
-                Text(note.side == .old ? "Comment · line \(note.line) (removed)" : "Comment · line \(note.line)")
-                Spacer(minLength: 8)
-                Button("Edit") {
+                Text(note.side == .old ? "Line \(note.line) (removed)" : "Line \(note.line)")
+                    .lineLimit(1)
+                Spacer(minLength: OMPSpace.sm)
+                Button {
                     noteDraft = DiffNoteDraft(editing: note)
+                } label: {
+                    Text("Edit")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Edit comment on line \(note.line)")
-                Button("Delete", role: .destructive) {
+                Button(role: .destructive) {
                     deleteNote(id: note.id)
+                } label: {
+                    Text("Delete")
+                        .foregroundStyle(palette.red)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(palette.red)
+                .buttonStyle(.plain)
                 .accessibilityLabel("Delete comment on line \(note.line)")
             }
-            .font(.caption2.weight(.semibold))
+            .font(OMPFont.micro.weight(.semibold))
             .foregroundStyle(palette.accent)
+            .frame(minHeight: 32)
 
             Text(note.text)
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.foreground)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
-        .padding(8)
+        .padding(.horizontal, OMPSpace.sm)
+        .padding(.bottom, OMPSpace.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.accentLine, lineWidth: 1))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.accentLine, lineWidth: 1))
+        .padding(.horizontal, OMPSpace.sm)
+        .padding(.vertical, OMPSpace.xs)
     }
 
     private var layoutPicker: some View {
@@ -699,28 +818,32 @@ public struct GitDiffView: View {
             Button(role: .destructive) {
                 discardAllNotes()
             } label: {
-                Label("Discard All Comments", systemImage: "trash")
+                Label("Discard all comments", systemImage: "trash")
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: OMPSpace.xs) {
                 if isSendingReview {
                     ProgressView()
                         .controlSize(.mini)
                 } else {
                     Image(systemName: "paperplane.fill")
+                        .accessibilityHidden(true)
                 }
-                Text("Request Changes")
-                Text("\(reviewNotes.count)")
-                    .monospacedDigit()
-                    .padding(.horizontal, 5)
+                Text("Request changes")
+                    .lineLimit(1)
+                Text(verbatim: "\(reviewNotes.count)")
+                    .font(OMPFont.count)
+                    .padding(.horizontal, OMPSpace.xs)
                     .background(palette.accent.opacity(0.2), in: Capsule())
             }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(palette.accentSoft, in: Capsule())
+            .font(OMPFont.meta.weight(.semibold))
             .foregroundStyle(palette.accent)
-            .overlay(Capsule().stroke(palette.accentLine, lineWidth: 1))
+            .padding(.horizontal, OMPSpace.md)
+            .frame(minHeight: 32)
+            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous).stroke(palette.accentLine, lineWidth: 1))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         } primaryAction: {
             Task { await requestChanges() }
         }
@@ -741,65 +864,92 @@ public struct GitDiffView: View {
     @ViewBuilder
     private var commitsContent: some View {
         if isLoading && gitLog == nil {
-            SkeletonListPlaceholder(count: 6)
-                .padding()
+            ScrollView {
+                SkeletonListPlaceholder(count: 6)
+                    .padding(OMPSpace.md)
+            }
         } else if let log = gitLog {
             List {
                 Section {
-                    HStack {
-                        Label(log.branch, systemImage: "arrow.triangle.branch")
-                            .font(.subheadline.monospaced().weight(.semibold))
-                            .foregroundStyle(palette.accent)
-                        Spacer()
+                    HStack(spacing: OMPSpace.sm) {
+                        Label {
+                            Text(verbatim: log.branch)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } icon: {
+                            Image(systemName: "arrow.triangle.branch")
+                        }
+                        .font(OMPFont.mono.weight(.semibold))
+                        .foregroundStyle(palette.foreground)
+                        .ompFullValue(log.branch, title: String(localized: "Branch", bundle: .main))
+                        Spacer(minLength: OMPSpace.sm)
                         if log.ahead > 0 || log.behind > 0 {
                             Text("↑\(log.ahead) ↓\(log.behind)")
-                                .font(.caption.monospacedDigit())
+                                .font(OMPFont.micro.monospacedDigit())
                                 .foregroundStyle(palette.muted)
+                                .fixedSize()
+                                .accessibilityLabel(Text("\(log.ahead) ahead, \(log.behind) behind"))
                         }
                     }
-                    .listRowBackground(palette.card)
+                    .frame(minHeight: 44)
+                    .ompListRow(palette, density: density)
                 }
 
-                Section("Recent Commits (\(log.commits.count))") {
+                Section {
+                    if log.commits.isEmpty {
+                        Text("No commits yet")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
+                            .frame(minHeight: 44)
+                            .ompListRow(palette, density: density)
+                    }
                     ForEach(log.commits) { commit in
                         Button {
                             selectedCommit = commit
                             Task { await loadCommitDetail(sha: commit.sha) }
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack(spacing: 6) {
-                                    Text(commit.short)
-                                        .font(.caption2.monospaced().weight(.bold))
-                                        .foregroundStyle(palette.accent)
-                                    if commit.session == true {
-                                        Text("SESSION")
-                                            .font(.caption2.weight(.bold))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(palette.greenSoft, in: Capsule())
-                                            .foregroundStyle(palette.green)
-                                    }
-                                    Spacer()
-                                    Text(CompanionFormatters.relativeDate(commit.date))
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.muted)
-                                }
+                            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
                                 Text(commit.subject)
-                                    .font(.subheadline.weight(.medium))
+                                    .font(OMPFont.rowTitle)
                                     .foregroundStyle(palette.foreground)
-                                    .lineLimit(2)
-                                Text(commit.author)
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.muted)
+                                    .lineLimit(density.rowTitleLineLimit)
+                                    .multilineTextAlignment(.leading)
+                                HStack(spacing: OMPSpace.sm) {
+                                    Text(verbatim: commit.short)
+                                        .font(OMPFont.monoMicro.weight(.semibold))
+                                        .foregroundStyle(palette.accent)
+                                        .fixedSize()
+                                    if commit.session == true {
+                                        OMPTag(String(localized: "Session", bundle: .main), tint: palette.green)
+                                            .fixedSize()
+                                    }
+                                    Text(verbatim: commit.author)
+                                        .font(OMPFont.micro)
+                                        .foregroundStyle(palette.muted)
+                                        .lineLimit(1)
+                                    Spacer(minLength: OMPSpace.sm)
+                                    Text(CompanionFormatters.relativeDate(commit.date))
+                                        .font(OMPFont.micro)
+                                        .foregroundStyle(palette.muted)
+                                        .fixedSize()
+                                }
                             }
-                            .padding(.vertical, 3)
+                            .padding(.vertical, density.rowVerticalPadding)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
-                        .listRowBackground(palette.card)
+                        .buttonStyle(.plain)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityHint("Shows the commit's changes")
+                        .ompListRow(palette, density: density)
                     }
+                } header: {
+                    OMPSectionHeader(String(localized: "Recent commits", bundle: .main), count: log.commits.count)
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            .background(palette.background)
             .refreshable {
                 await loadGitLog()
             }
@@ -807,11 +957,20 @@ public struct GitDiffView: View {
                 commitDetailSheet(commit)
             }
         } else {
-            OMPEmptyStateView(
-                systemImage: "clock",
-                title: String(localized: "No Git History", bundle: .main),
-                message: String(localized: "Repository commit log will appear here.", bundle: .main)
-            )
+            ScrollView {
+                OMPEmptyStateView(
+                    systemImage: "clock",
+                    title: String(localized: "No git history", bundle: .main),
+                    message: String(localized: "Repository commit log will appear here.", bundle: .main),
+                    actionTitle: String(localized: "Refresh", bundle: .main)
+                ) {
+                    Task { await loadGitLog() }
+                }
+                .padding(.top, OMPSpace.xl)
+            }
+            .refreshable {
+                await loadGitLog()
+            }
         }
     }
 
@@ -819,17 +978,26 @@ public struct GitDiffView: View {
     private func commitDetailSheet(_ commit: GitCommitSummary) -> some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: density == .compact ? OMPSpace.sm : OMPSpace.md) {
                     if let detail = selectedCommitDetail, detail.sha == commit.sha {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xs) {
                             Text(detail.message)
-                                .font(.headline)
+                                .font(OMPFont.title)
                                 .foregroundStyle(palette.foreground)
-                            Text("\(detail.author) · \(commit.short)")
-                                .font(.caption)
-                                .foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                            HStack(spacing: OMPSpace.sm) {
+                                Text(verbatim: detail.author)
+                                    .lineLimit(1)
+                                Text(verbatim: commit.short)
+                                    .font(OMPFont.mono)
+                                    .fixedSize()
+                            }
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
                         }
-                        .ompCard(palette)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .ompCard(palette, padding: density.cardPadding, radius: OMPRadius.lg)
 
                         ForEach(detail.files) { f in
                             diffFileCard(f, cwd: detail.cwd, review: nil)
@@ -838,7 +1006,7 @@ public struct GitDiffView: View {
                         SkeletonListPlaceholder(count: 4)
                     }
                 }
-                .padding()
+                .padding(OMPSpace.md)
             }
             .background(palette.background)
             .navigationTitle("Commit \(commit.short)")
@@ -867,38 +1035,42 @@ public struct GitDiffView: View {
         let held = picked.filter { $0.conflict == true && !copyOverwrite.contains($0.path) }.count
         let applying = picked.count - held
         let blocked = session.isWorking || !store.canPerformMutatingActions || wt.problem != nil
-        Section("Folder Copy") {
-            LabeledContent("Copy Folder", value: wt.cwd ?? "-")
-            LabeledContent("Applies to", value: wt.root ?? "-")
+        Section {
+            truncatedValueRow(String(localized: "Copy folder", bundle: .main), value: wt.cwd ?? "-")
+            truncatedValueRow(String(localized: "Applies to", bundle: .main), value: wt.root ?? "-")
             LabeledContent("Changes", value: copySummary(wt))
             if let n = wt.rootChanged, n > 0 {
                 Text("\(n) file(s) changed in the folder since the copy; Refresh brings them in.")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let problem = wt.problem, !problem.isEmpty {
                 Text(problem)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+        } header: {
+            OMPSectionHeader(String(localized: "Folder copy", bundle: .main))
         }
         .listRowBackground(palette.card)
 
         if !changed.isEmpty {
             Section {
                 ForEach(changed.prefix(500)) { change in
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: OMPSpace.xs) {
                         Toggle(isOn: Binding(
                             get: { !copySkipped.contains(change.path) },
                             set: { on in if on { copySkipped.remove(change.path) } else { copySkipped.insert(change.path) } }
                         )) {
-                            HStack(spacing: 6) {
-                                Text(copyMark(change.op))
-                                    .font(.caption.monospaced().weight(.bold))
+                            HStack(spacing: OMPSpace.xs) {
+                                Text(verbatim: copyMark(change.op))
+                                    .font(OMPFont.mono.weight(.bold))
                                     .foregroundStyle(change.op == "delete" ? palette.red : change.op == "create" ? palette.green : palette.accent)
                                     .accessibilityHidden(true)
-                                Text(change.path)
-                                    .font(.caption.monospaced())
+                                Text(verbatim: change.path)
+                                    .font(OMPFont.mono)
                                     .lineLimit(2)
                                     .truncationMode(.middle)
                             }
@@ -921,18 +1093,20 @@ public struct GitDiffView: View {
                 }
                 if changed.count > 500 {
                     Text("…and \(changed.count - 500) more file(s), applied with the rest.")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
                         .listRowBackground(palette.card)
                 }
             } header: {
-                Text("Files to Apply (\(changed.count))")
+                OMPSectionHeader(String(localized: "Files to apply", bundle: .main), count: changed.count)
             } footer: {
                 Text("Ticked files are written to the folder; a deleted one is removed from it. The folder’s files are backed up first, so the apply can be undone.")
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
             }
         }
 
-        Section("Finish Copy") {
+        Section {
             Button {
                 Task { await runCopyAction("apply", picked: picked, total: changed.count) }
             } label: {
@@ -944,7 +1118,7 @@ public struct GitDiffView: View {
             Button {
                 pendingApplyDelete = true
             } label: {
-                Label(applying > 0 ? "Apply and Delete Copy" : "Delete Copy", systemImage: "checkmark.circle")
+                Label(applying > 0 ? "Apply and delete copy" : "Delete copy", systemImage: "checkmark.circle")
             }
             .disabled(blocked)
             .listRowBackground(palette.card)
@@ -952,7 +1126,7 @@ public struct GitDiffView: View {
             Button {
                 Task { await runCopyAction("refresh") }
             } label: {
-                Label("Refresh from Folder", systemImage: "arrow.clockwise")
+                Label("Refresh from folder", systemImage: "arrow.clockwise")
             }
             .disabled(blocked)
             .listRowBackground(palette.card)
@@ -961,7 +1135,7 @@ public struct GitDiffView: View {
                 Button {
                     Task { await runCopyAction("undo-apply") }
                 } label: {
-                    Label("Undo Last Apply", systemImage: "arrow.uturn.backward")
+                    Label("Undo last apply", systemImage: "arrow.uturn.backward")
                 }
                 .disabled(session.isWorking || !store.canPerformMutatingActions)
                 .listRowBackground(palette.card)
@@ -970,10 +1144,25 @@ public struct GitDiffView: View {
             Button(role: .destructive) {
                 pendingDeleteWorktree = true
             } label: {
-                Label("Delete Copy", systemImage: "trash")
+                Label("Delete copy", systemImage: "trash")
             }
             .disabled(session.isWorking || !store.canPerformMutatingActions)
             .listRowBackground(palette.card)
+        } header: {
+            OMPSectionHeader(String(localized: "Finish copy", bundle: .main))
+        }
+    }
+
+    /// A settings row whose value is a long path or name: one line, truncated in the middle, full value on long-press.
+    private func truncatedValueRow(_ title: String, value: String) -> some View {
+        LabeledContent {
+            Text(verbatim: value)
+                .font(OMPFont.mono)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .ompFullValue(value, title: title)
+        } label: {
+            Text(verbatim: title)
         }
     }
 
@@ -1011,7 +1200,7 @@ public struct GitDiffView: View {
             switch action {
             case "apply":
                 let failed = r?.failed?.count ?? 0
-                store.showToast(String(localized: "Applied \(r?.applied ?? 0) file(s) to the folder. Undo Last Apply puts them back.", bundle: .main) + (failed > 0 ? " " + String(localized: "\(failed) could not be written.", bundle: .main) : ""), isError: failed > 0)
+                store.showToast(String(localized: "Applied \(r?.applied ?? 0) file(s) to the folder. Undo last apply puts them back.", bundle: .main) + (failed > 0 ? " " + String(localized: "\(failed) could not be written.", bundle: .main) : ""), isError: failed > 0)
             case "undo-apply":
                 store.showToast(String(localized: "Undid the last apply: \(r?.restored ?? 0) file(s) put back", bundle: .main))
             case "refresh":
@@ -1034,32 +1223,40 @@ public struct GitDiffView: View {
             if let wt = worktreeStatus, wt.mode == "copy" {
                 copyContent(wt)
             } else if let wt = worktreeStatus {
-                Section("Worktree Status") {
-                    LabeledContent("Branch", value: wt.branch ?? "-")
-                    LabeledContent("Base Branch", value: wt.base ?? "-")
-                    LabeledContent("Ahead / Behind", value: "+\(wt.ahead ?? 0) / -\(wt.behind ?? 0)")
-                    LabeledContent("Dirty Files (Worktree)", value: "\(wt.dirty ?? 0)")
-                    LabeledContent("Dirty Files (Base Root)", value: "\(wt.rootDirty ?? 0)")
+                Section {
+                    truncatedValueRow(String(localized: "Branch", bundle: .main), value: wt.branch ?? "-")
+                    truncatedValueRow(String(localized: "Base branch", bundle: .main), value: wt.base ?? "-")
+                    LabeledContent("Ahead / behind", value: "+\(wt.ahead ?? 0) / -\(wt.behind ?? 0)")
+                    LabeledContent("Dirty files (worktree)", value: "\(wt.dirty ?? 0)")
+                    LabeledContent("Dirty files (base root)", value: "\(wt.rootDirty ?? 0)")
                     if let problem = wt.problem, !problem.isEmpty {
                         Text(problem)
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                } header: {
+                    OMPSectionHeader(String(localized: "Worktree status", bundle: .main))
                 }
                 .listRowBackground(palette.card)
 
                 if let commits = wt.commits, !commits.isEmpty {
-                    Section("Worktree Commits (\(commits.count))") {
+                    Section {
                         ForEach(commits, id: \.self) { line in
-                            Text(line)
-                                .font(.caption.monospaced())
+                            Text(verbatim: line)
+                                .font(OMPFont.mono)
+                                .lineLimit(2)
                                 .listRowBackground(palette.card)
                         }
+                    } header: {
+                        OMPSectionHeader(String(localized: "Worktree commits", bundle: .main), count: commits.count)
                     }
                 }
 
-                Section("Finish Worktree") {
+                Section {
                     Toggle("Auto-commit dirty worktree files before merge/squash", isOn: $commitDirtyChanges)
+                        .font(OMPFont.body)
+                        .tint(palette.accent)
                         .listRowBackground(palette.card)
 
                     Button {
@@ -1073,7 +1270,7 @@ public struct GitDiffView: View {
                     Button {
                         Task { await runWorktreeAction("squash", commit: commitDirtyChanges) }
                     } label: {
-                        Label("Squash Merge into \(wt.base ?? "base")", systemImage: "arrow.triangle.pull")
+                        Label("Squash merge into \(wt.base ?? "base")", systemImage: "arrow.triangle.pull")
                     }
                     .disabled(session.isWorking || !store.canPerformMutatingActions)
                     .listRowBackground(palette.card)
@@ -1089,7 +1286,7 @@ public struct GitDiffView: View {
                     Button {
                         Task { await runWorktreeAction("push") }
                     } label: {
-                        Label("Push Branch to Remote", systemImage: "icloud.and.arrow.up")
+                        Label("Push branch to remote", systemImage: "icloud.and.arrow.up")
                     }
                     .disabled(session.isWorking || !store.canPerformMutatingActions)
                     .listRowBackground(palette.card)
@@ -1097,17 +1294,33 @@ public struct GitDiffView: View {
                     Button(role: .destructive) {
                         pendingDeleteWorktree = true
                     } label: {
-                        Label("Delete Worktree & Branch", systemImage: "trash")
+                        Label("Delete worktree and branch", systemImage: "trash")
                     }
                     .disabled(session.isWorking || !store.canPerformMutatingActions)
                     .listRowBackground(palette.card)
+                } header: {
+                    OMPSectionHeader(String(localized: "Finish worktree", bundle: .main))
                 }
             } else if isLoading {
                 SkeletonListPlaceholder(count: 4)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets(top: OMPSpace.md, leading: 0, bottom: OMPSpace.md, trailing: 0))
+            } else {
+                OMPEmptyStateView(
+                    systemImage: "arrow.triangle.branch",
+                    title: String(localized: "No worktree status", bundle: .main),
+                    message: String(localized: "The isolated folder's status appears here once it loads.", bundle: .main),
+                    actionTitle: String(localized: "Refresh", bundle: .main)
+                ) {
+                    Task { await loadWorktreeStatus() }
+                }
+                .listRowBackground(Color.clear)
             }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
+        .background(palette.background)
+        .environment(\.defaultMinListRowHeight, 44)
         .refreshable {
             await loadWorktreeStatus()
         }
@@ -1271,6 +1484,15 @@ public struct GitDiffView: View {
         }
     }
 
+    private func opLabel(_ op: String?) -> String {
+        switch op {
+        case "create": return String(localized: "Added", bundle: .main)
+        case "delete": return String(localized: "Deleted", bundle: .main)
+        case "rename": return String(localized: "Renamed", bundle: .main)
+        default: return String(localized: "Modified", bundle: .main)
+        }
+    }
+
     private func diffRowTextColor(_ kind: DiffRowKind) -> Color {
         switch kind {
         case .add: return palette.diffAddText
@@ -1358,31 +1580,31 @@ private struct DiffNoteEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: OMPSpace.md) {
                 Text(draft.side == .old ? "\(displayPath):\(draft.line) (removed line)" : "\(displayPath):\(draft.line)")
-                    .font(.caption.monospaced())
+                    .font(OMPFont.mono)
                     .foregroundStyle(palette.muted)
                     .lineLimit(2)
-                    .truncationMode(.head)
+                    .truncationMode(.middle)
 
                 if let quote = draft.quote {
-                    Text(quote.isEmpty ? " " : quote)
-                        .font(.caption2.monospaced())
+                    Text(verbatim: quote.isEmpty ? " " : quote)
+                        .font(OMPFont.monoMicro)
                         .foregroundStyle(draft.side == .old ? palette.diffDeleteText : palette.foreground)
                         .lineLimit(3)
-                        .padding(8)
+                        .padding(OMPSpace.sm)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: 8))
+                        .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
                 }
 
                 TextEditor(text: $text)
                     .focused($isFocused)
-                    .font(.body)
+                    .font(OMPFont.body)
                     .scrollContentBackground(.hidden)
-                    .padding(6)
+                    .padding(OMPSpace.xs)
                     .frame(minHeight: 140)
-                    .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border, lineWidth: 1))
+                    .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
                     .accessibilityLabel("Comment on line \(draft.line)")
 
                 if !draft.isNew {
@@ -1390,15 +1612,17 @@ private struct DiffNoteEditorSheet: View {
                         onDelete()
                         dismiss()
                     } label: {
-                        Label("Delete Comment", systemImage: "trash")
-                            .font(.subheadline.weight(.semibold))
+                        Label("Delete comment", systemImage: "trash")
+                            .font(OMPFont.body.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                 }
             }
-            .padding()
+            .padding(OMPSpace.lg)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(palette.background)
-            .navigationTitle(draft.isNew ? "Add Comment" : "Edit Comment")
+            .navigationTitle(draft.isNew ? "Add comment" : "Edit comment")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct McpServersAdminView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var response: McpResponse?
@@ -43,25 +44,34 @@ public struct McpServersAdminView: View {
         List {
             if let errorMessage {
                 Section {
-                    Text(errorMessage).font(.caption).foregroundStyle(palette.red)
+                    AdminErrorRow(message: errorMessage) {
+                        Task { await loadMcp() }
+                    }
+                    .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
             }
 
             if let warnings = response?.warnings, !warnings.isEmpty {
-                Section("Discovery Warnings") {
+                Section {
                     ForEach(warnings, id: \.self) { w in
                         Text(w)
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("Discovery warnings", count: warnings.count)
                 }
             }
 
             if let resp = response, !resp.projectConfig, resp.servers.contains(where: { $0.project != nil }) {
                 Section {
                     Label("mcp.enableProjectConfig is off, so project-level servers below are not loaded.", systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density, background: palette.amberSoft)
                 }
             }
 
@@ -73,36 +83,38 @@ public struct McpServersAdminView: View {
                 Section {
                     OMPEmptyStateView(
                         systemImage: "cable.connector",
-                        title: String(localized: "No MCP Servers Found", bundle: .main),
+                        title: String(localized: "No MCP servers found", bundle: .main),
                         message: String(localized: "Configure MCP servers in ~/.omp/agent/mcp.json or a project's .mcp.json to manage them here.", bundle: .main)
                     )
                     .listRowBackground(Color.clear)
                 }
             } else {
                 if !userServers.isEmpty {
-                    Section("User MCP Servers (\(userServers.count))") {
+                    Section {
                         ForEach(userServers) { srv in
                             mcpRow(srv)
-                                .listRowBackground(palette.card)
+                                .ompFormRow(palette, density: density)
                         }
+                    } header: {
+                        AdminSectionHeader("User servers", count: userServers.count)
                     }
                 }
 
                 ForEach(projectServersGrouped, id: \.projectName) { grp in
-                    Section("Project: \(grp.projectName)") {
+                    Section {
                         ForEach(grp.servers) { srv in
                             mcpRow(srv)
-                                .listRowBackground(palette.card)
+                                .ompFormRow(palette, density: density)
                         }
+                    } header: {
+                        AdminSectionHeader("Project \(grp.projectName)", count: grp.servers.count)
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .searchable(text: $searchText, prompt: "Filter MCP servers…")
-        .navigationTitle("MCP Servers")
+        .ompAdminForm(palette)
+        .searchable(text: $searchText, prompt: Text("Filter MCP servers"))
+        .navigationTitle("MCP servers")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -124,39 +136,45 @@ public struct McpServersAdminView: View {
 
     @ViewBuilder
     private func mcpRow(_ srv: McpServerItem) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+            HStack(spacing: OMPSpace.sm) {
+                VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                    HStack(spacing: OMPSpace.sm) {
                         Text(srv.name)
-                            .font(.subheadline.weight(.semibold))
+                            .font(OMPFont.rowTitle)
                             .foregroundStyle(palette.foreground)
-                        Text(srv.state)
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(stateColor(srv.state).opacity(0.15), in: Capsule())
-                            .foregroundStyle(stateColor(srv.state))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        OMPTag(srv.state.capitalized, tint: stateColor(srv.state))
                     }
-                    Text("\(srv.source.providerName) · \(srv.transport.uppercased())")
-                        .font(.caption2)
-                        .foregroundStyle(palette.muted)
+                    HStack(spacing: OMPSpace.sm) {
+                        Text(srv.source.providerName)
+                            .lineLimit(1)
+                        Text(srv.transport.uppercased())
+                    }
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
                 }
+                .accessibilityElement(children: .combine)
 
-                Spacer()
+                Spacer(minLength: OMPSpace.xs)
 
                 if srv.state == "shadowed" {
                     Text("Overridden")
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
                 } else if togglingId == srv.id {
                     ProgressView().controlSize(.small)
+                        .frame(minWidth: 44, minHeight: 44)
                 } else {
-                    Toggle("", isOn: Binding(
+                    Toggle(isOn: Binding(
                         get: { srv.enabled },
                         set: { next in Task { await toggleServer(srv, enabled: next) } }
-                    ))
+                    )) {
+                        Text(srv.name)
+                    }
                     .labelsHidden()
+                    .tint(palette.accent)
                     .disabled(!store.canPerformMutatingActions || togglingId != nil)
                 }
             }
@@ -164,42 +182,50 @@ public struct McpServersAdminView: View {
             if let cmd = srv.command {
                 let line = ([cmd] + (srv.args ?? [])).joined(separator: " ")
                 Text(line)
-                    .font(.caption2.monospaced())
+                    .font(OMPFont.monoMicro)
                     .foregroundStyle(palette.accent)
                     .lineLimit(2)
+                    .truncationMode(.middle)
+                    .ompFullValue(line, title: srv.name)
             } else if let url = srv.url {
                 Text(url)
-                    .font(.caption2.monospaced())
+                    .font(OMPFont.monoMicro)
                     .foregroundStyle(palette.accent)
                     .lineLimit(2)
+                    .truncationMode(.middle)
+                    .ompFullValue(url, title: srv.name)
             }
 
             if let env = srv.env, !env.isEmpty {
                 Text("Redacted env keys: \(env.joined(separator: ", "))")
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let headers = srv.headers, !headers.isEmpty {
                 Text("Redacted headers: \(headers.joined(separator: ", "))")
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let reason = srv.reason, !reason.isEmpty {
                 Text(reason)
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.amber)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let path = srv.source.path, !path.isEmpty {
                 Text(path)
-                    .font(.caption2.monospaced())
+                    .font(OMPFont.monoMicro)
                     .foregroundStyle(palette.muted)
                     .lineLimit(1)
+                    .truncationMode(.middle)
+                    .ompFullValue(path, title: String(localized: "Config file", bundle: .main))
             }
         }
-        .padding(.vertical, 4)
     }
 
     private func stateColor(_ state: String) -> Color {

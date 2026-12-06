@@ -27,110 +27,151 @@ public struct HostDirectoryPickerSheet: View {
             List {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .font(.caption)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
 
                 if let listing {
                     Section {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(listing.path)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(palette.foreground)
-                                    .lineLimit(3)
+                        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                            Text(listing.path)
+                                .font(OMPFont.mono)
+                                .foregroundStyle(palette.foreground)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                                .ompFullValue(listing.path, title: String(localized: "Current folder", bundle: .main))
+                            HStack(spacing: OMPSpace.sm) {
                                 if listing.isGit == true {
                                     Label("Git repository", systemImage: "arrow.triangle.branch")
-                                        .font(.caption2.weight(.semibold))
+                                        .font(OMPFont.micro.weight(.semibold))
                                         .foregroundStyle(palette.green)
+                                        .lineLimit(1)
                                 }
+                                Spacer(minLength: OMPSpace.sm)
+                                Button {
+                                    onSelect(listing.path)
+                                    dismiss()
+                                } label: {
+                                    Text("Use Folder")
+                                        .font(OMPFont.rowTitle)
+                                        .foregroundStyle(palette.accentForeground)
+                                        .frame(minHeight: 30)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(palette.accent)
                             }
-                            Spacer()
-                            Button("Use Folder") {
-                                onSelect(listing.path)
-                                dismiss()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(palette.accent)
                         }
-                        .padding(.vertical, 4)
+                        .padding(.vertical, OMPSpace.xs)
 
                         if let parent = listing.parent {
                             Button {
                                 Task { await load(path: parent) }
                             } label: {
                                 Label("Parent Folder", systemImage: "arrow.up.left.square")
+                                    .font(OMPFont.body)
                                     .foregroundStyle(palette.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                         }
                     } header: {
-                        Text("Current Folder")
+                        ComposerSheetHeader("Current folder")
                     }
+                    .listRowBackground(palette.card)
 
                     if let recent = listing.recent, !recent.isEmpty {
-                        Section("Recent Workspaces") {
+                        Section {
                             ForEach(recent) { item in
                                 Button {
                                     onSelect(item.path)
                                     dismiss()
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
+                                    VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                                         Text(item.name)
-                                            .font(.subheadline.weight(.medium))
+                                            .font(OMPFont.rowTitle)
                                             .foregroundStyle(palette.foreground)
+                                            .lineLimit(1)
                                         Text(item.path)
-                                            .font(.caption2.monospaced())
+                                            .font(OMPFont.monoMicro)
                                             .foregroundStyle(palette.muted)
                                             .lineLimit(1)
+                                            .truncationMode(.middle)
                                     }
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                                 }
                             }
+                        } header: {
+                            ComposerSheetHeader("Recent workspaces")
                         }
+                        .listRowBackground(palette.card)
                     }
 
                     if let roots = listing.roots, !roots.isEmpty {
-                        Section("Quick Locations") {
+                        Section {
                             ForEach(roots) { root in
                                 Button {
                                     Task { await load(path: root.path) }
                                 } label: {
                                     Label(root.name, systemImage: "folder.badge.gearshape")
+                                        .font(OMPFont.body)
                                         .foregroundStyle(palette.foreground)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                        .contentShape(Rectangle())
                                 }
                             }
+                        } header: {
+                            ComposerSheetHeader("Quick locations")
                         }
+                        .listRowBackground(palette.card)
                     }
 
-                    Section("Subfolders (\(listing.dirs.count))") {
+                    Section {
                         if listing.dirs.isEmpty {
                             Text("No subfolders")
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
                         } else {
                             ForEach(listing.dirs) { dir in
                                 Button {
                                     Task { await load(path: dir.path) }
                                 } label: {
-                                    HStack {
+                                    HStack(spacing: OMPSpace.sm) {
                                         Label(dir.name, systemImage: "folder")
+                                            .font(OMPFont.body)
                                             .foregroundStyle(palette.foreground)
-                                        Spacer()
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: OMPSpace.sm)
                                         Image(systemName: "chevron.right")
-                                            .font(.caption)
+                                            .font(OMPFont.meta)
                                             .foregroundStyle(palette.muted)
+                                            .accessibilityHidden(true)
                                     }
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                             }
                         }
+                    } header: {
+                        ComposerSheetHeader("Subfolders", count: listing.dirs.count)
                     }
+                    .listRowBackground(palette.card)
                 } else if isLoading {
                     Section {
                         SkeletonListPlaceholder(count: 4)
                     }
+                    .listRowBackground(palette.card)
                 }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(palette.background)
             .navigationTitle("Choose Host Folder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -174,6 +215,7 @@ public struct HostDirectoryPickerSheet: View {
 public struct PromptEnhanceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AppStore
 
     public let originalText: String
@@ -219,11 +261,9 @@ public struct PromptEnhanceSheet: View {
     public var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Enhancement Mode")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.muted)
+                VStack(alignment: .leading, spacing: OMPSpace.md) {
+                    VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                        cardLabel("Enhancement mode")
 
                         Picker("Mode", selection: $selectedMode) {
                             ForEach(EnhanceMode.allCases) { mode in
@@ -237,97 +277,110 @@ public struct PromptEnhanceSheet: View {
                         }
 
                         Text(selectedMode.subtitle)
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .ompCard(palette)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .ompCard(palette, padding: OMPSpace.md, radius: OMPRadius.lg)
 
                     if let errorMessage {
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(alignment: .top, spacing: OMPSpace.sm) {
                             Image(systemName: "exclamationmark.triangle.fill")
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.red)
+                                .accessibilityHidden(true)
                             Text(errorMessage)
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.red)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .ompCard(palette)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .ompCard(palette, padding: OMPSpace.md, radius: OMPRadius.lg)
                     }
 
                     if isRunning {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack(spacing: 10) {
-                                ProgressView()
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(statusText)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(palette.foreground)
-                                    if let enhanceModelName {
-                                        Text("Using \(enhanceModelName)")
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(palette.muted)
-                                    }
+                        HStack(spacing: OMPSpace.sm) {
+                            ProgressView()
+                            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                                Text(statusText)
+                                    .font(OMPFont.rowTitle)
+                                    .foregroundStyle(palette.foreground)
+                                    .lineLimit(2)
+                                if let enhanceModelName {
+                                    Text("Using \(enhanceModelName)")
+                                        .font(OMPFont.monoMicro)
+                                        .foregroundStyle(palette.muted)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
-                                Spacer()
-                                Button("Stop", role: .destructive) {
-                                    Task { await stopJob() }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
                             }
+                            Spacer(minLength: OMPSpace.sm)
+                            Button(role: .destructive) {
+                                Task { await stopJob() }
+                            } label: {
+                                Text("Stop")
+                                    .font(OMPFont.rowTitle)
+                                    .frame(minHeight: 30)
+                            }
+                            .buttonStyle(.bordered)
                         }
-                        .ompCard(palette)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .ompCard(palette, padding: OMPSpace.md, radius: OMPRadius.lg)
                     }
 
                     if let enhancedText {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Label("Enhanced Specification", systemImage: "sparkles")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.accent)
-                                Spacer()
-                                Toggle("Show Original", isOn: $showComparison)
-                                    .labelsHidden()
-                                    .tint(palette.accent)
-                                Text("Compare")
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.muted)
-                            }
-
-                            if showComparison {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("BEFORE")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(palette.muted)
-                                    draftSummary(font: .caption)
-                                        .foregroundStyle(palette.muted)
-                                        .padding(8)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: OMPSpace.sm) {
+                                    enhancedTitle
+                                    Spacer(minLength: OMPSpace.sm)
+                                    compareToggle
+                                }
+                                VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                                    enhancedTitle
+                                    compareToggle
                                 }
                             }
 
-                            VStack(alignment: .leading, spacing: 4) {
+                            if showComparison {
+                                VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                                    Text("Before")
+                                        .font(OMPFont.micro.weight(.semibold))
+                                        .foregroundStyle(palette.muted)
+                                    draftSummary(font: OMPFont.meta)
+                                        .foregroundStyle(palette.muted)
+                                        .padding(OMPSpace.sm)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                                }
+                                .transition(.opacity)
+                            }
+
+                            VStack(alignment: .leading, spacing: OMPSpace.xs) {
                                 if showComparison {
-                                    Text("AFTER")
-                                        .font(.caption2.weight(.bold))
+                                    Text("After")
+                                        .font(OMPFont.micro.weight(.semibold))
                                         .foregroundStyle(palette.green)
                                 }
                                 MarkdownView(text: enhancedText)
                             }
                         }
-                        .ompCard(palette)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .animation(OMPMotion.standard(reduceMotion), value: showComparison)
+                        .ompCard(palette, padding: OMPSpace.md, radius: OMPRadius.lg)
                     } else if !isRunning {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Original Draft")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.muted)
-                            draftSummary(font: .subheadline)
+                        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                            cardLabel("Original draft")
+                            draftSummary(font: OMPFont.body)
                                 .foregroundStyle(palette.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .ompCard(palette)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .ompCard(palette, padding: OMPSpace.md, radius: OMPRadius.lg)
                     }
                 }
-                .padding()
+                .padding(OMPSpace.lg)
             }
             .background(palette.background)
             .navigationTitle("Enhance Prompt")
@@ -357,34 +410,87 @@ public struct PromptEnhanceSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if enhancedText != nil {
-                    HStack(spacing: 12) {
-                        Button("Re-run (\(selectedMode.title))") {
-                            Task { await runEnhance() }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: OMPSpace.md) {
+                            rerunButton
+                            replaceButton
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(isRunning)
-
-                        Button {
-                            if let enhancedText {
-                                onApply(enhancedText)
-                                store.notificationManager.triggerHaptic(.success)
-                                dismiss()
-                            }
-                        } label: {
-                            Label("Replace Draft", systemImage: "checkmark.circle.fill")
-                                .frame(maxWidth: .infinity)
+                        VStack(spacing: OMPSpace.sm) {
+                            replaceButton
+                            rerunButton
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
                     }
-                    .padding()
-                    .background(.ultraThinMaterial)
+                    .padding(.horizontal, OMPSpace.lg)
+                    .padding(.vertical, OMPSpace.sm)
+                    .background(palette.background)
+                    .overlay(alignment: .top) {
+                        Divider().overlay(palette.border)
+                    }
                 }
             }
             .onDisappear {
                 pollTask?.cancel()
             }
         }
+    }
+
+    private func cardLabel(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .font(OMPFont.sectionLabel)
+            .foregroundStyle(palette.muted)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var enhancedTitle: some View {
+        Label("Enhanced Specification", systemImage: "sparkles")
+            .font(OMPFont.rowTitle)
+            .foregroundStyle(palette.accent)
+            .lineLimit(1)
+    }
+
+    private var compareToggle: some View {
+        HStack(spacing: OMPSpace.xs) {
+            Toggle("Show Original", isOn: $showComparison)
+                .labelsHidden()
+                .tint(palette.accent)
+            Text("Compare")
+                .font(OMPFont.micro)
+                .foregroundStyle(palette.muted)
+                .accessibilityHidden(true)
+        }
+        .fixedSize()
+    }
+
+    private var rerunButton: some View {
+        Button {
+            Task { await runEnhance() }
+        } label: {
+            Text("Re-run (\(selectedMode.title))")
+                .font(OMPFont.rowTitle)
+                .lineLimit(1)
+                .frame(minHeight: 30)
+        }
+        .buttonStyle(.bordered)
+        .disabled(isRunning)
+    }
+
+    private var replaceButton: some View {
+        Button {
+            if let enhancedText {
+                onApply(enhancedText)
+                store.notificationManager.triggerHaptic(.success)
+                dismiss()
+            }
+        } label: {
+            Label("Replace Draft", systemImage: "checkmark.circle.fill")
+                .font(OMPFont.rowTitle)
+                .foregroundStyle(palette.accentForeground)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 30)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(palette.accent)
     }
 
     private var hasDraftText: Bool {
@@ -467,5 +573,33 @@ public struct PromptEnhanceSheet: View {
         pollTask?.cancel()
         _ = try? await client.stopEnhance(id: jobId)
         isRunning = false
+    }
+}
+
+/// Sentence-case list section header with an optional count (never all caps).
+private struct ComposerSheetHeader: View {
+    @Environment(\.ompPalette) private var palette
+    let title: LocalizedStringKey
+    var count: Int?
+
+    init(_ title: LocalizedStringKey, count: Int? = nil) {
+        self.title = title
+        self.count = count
+    }
+
+    var body: some View {
+        HStack(spacing: OMPSpace.sm) {
+            Text(title)
+                .font(OMPFont.sectionLabel)
+                .foregroundStyle(palette.muted)
+            if let count {
+                Text(verbatim: "\(count)")
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted.opacity(0.8))
+            }
+        }
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }

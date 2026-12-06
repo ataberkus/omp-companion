@@ -2,16 +2,21 @@ import SwiftUI
 
 public struct DashboardView: View {
     @Environment(\.ompPalette) var palette
+    @Environment(\.ompDensity) var density
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: AppStore
 
     @AppStorage("omp-group-by") var groupByRaw: String = SidebarGroupBy.project.rawValue
     @AppStorage("omp-focus") var focusedWorkspaceNorm: String = ""
     /// Global engine filter, like the web sidebar's: "all", "omp" or "claude".
     @AppStorage("omp-engine-filter") var engineFilter: String = "all"
+    /// The status filter, remembered across launches like the web's `omp-filter`.
+    @AppStorage("omp-filter") var filterRaw: String = DashboardSessionFilter.all.rawValue
+    /// The row at the top of the list when it was last left, restored on the next launch.
+    @AppStorage("omp.dashboard.scrollAnchor") private var savedScrollAnchor: String = ""
 
-    @State var filter: DashboardSessionFilter = .all
     @State var searchText: String = ""
     @State var renamingSession: SessionSummary?
     @State var renameDraft: String = ""
@@ -23,77 +28,89 @@ public struct DashboardView: View {
     @State var isDropTargetBottom = false
     @State var derivedCache = DashboardDerivedCache()
     @State var rowLimits: [String: Int] = [:]
+    @State var scrollMemory = DashboardScrollMemory()
+    @State private var didRestoreScroll = false
 
     public init(store: AppStore) {
         self.store = store
     }
 
+    var filter: DashboardSessionFilter {
+        get { DashboardSessionFilter(rawValue: filterRaw) ?? .all }
+        nonmutating set { filterRaw = newValue.rawValue }
+    }
+
+    private var isCompactWidth: Bool { horizontalSizeClass != .regular }
+
     public var body: some View {
-        List {
-            hostHeaderSection
-
-            if case .offline(let cachedAt, let msg, let kind) = store.connectionStatus {
-                Section {
-                    DiagnosticErrorBanner(
-                        title: kind.title,
-                        message: (cachedAt.map { String(localized: "Cached \(CompanionFormatters.relativeDate($0.ISO8601Format())). \(msg)", bundle: .main) } ?? msg) + outboxNote,
-                        kind: kind,
-                        isOfflineCache: true,
-                        onRetry: { Task { await store.forceSync() } },
-                        onEditHost: { editingActiveHost = store.activeHost }
-                    )
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    .listRowBackground(Color.clear)
+        ScrollViewReader { proxy in
+            List {
+                if let banner = fullBanner {
+                    Section {
+                        banner
+                            .listRowInsets(EdgeInsets(top: OMPSpace.sm, leading: OMPSpace.md, bottom: OMPSpace.sm, trailing: OMPSpace.md))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
                 }
-            } else if case .error(let msg, let kind) = store.connectionStatus {
-                Section {
-                    DiagnosticErrorBanner(
-                        title: kind.title,
-                        message: msg + outboxNote,
-                        kind: kind,
-                        isOfflineCache: false,
-                        onRetry: { Task { await store.forceSync() } },
-                        onEditHost: { editingActiveHost = store.activeHost }
-                    )
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
-                    .listRowBackground(Color.clear)
+
+                if store.isInitialLoading && store.snapshot.sessions.isEmpty {
+                    Section {
+                        SkeletonListPlaceholder(count: 7)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                    }
+                } else if isFailedWithoutData {
+                    // The error banner above explains why the list is empty.
+                    EmptyView()
+                } else if groupBy == .time {
+                    timeGroupedSections(timeGroups)
+                } else {
+                    projectGroupedSections(groups: orderedProjectGroups, attention: attentionItems)
                 }
             }
-
-            Section {
-                controlsHeaderBlock
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
-            }
-
-            if store.isInitialLoading && store.snapshot.sessions.isEmpty {
-                Section {
-                    SkeletonListPlaceholder(count: 5)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(palette.background)
+            .contentMargins(.bottom, isCompactWidth ? 76 : OMPSpace.lg, for: .scrollContent)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    SyncStatusStrip(store: store)
+                    filterBar
                 }
-            } else if isFailedWithoutData {
-                // The error banner above explains why the list is empty.
-                EmptyView()
-            } else if groupBy == .time {
-                timeGroupedSections(timeGroups)
-            } else {
-                projectGroupedSections(groups: orderedProjectGroups, attention: attentionItems)
+                .background(palette.background)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.border).frame(height: 1)
+                }
             }
-
-            navigationShortcutsSection
+            .overlay(alignment: .bottomTrailing) {
+                if isCompactWidth {
+                    newSessionButton
+                }
+            }
+            .task(id: store.snapshot.sessions.isEmpty) {
+                guard !didRestoreScroll, !store.snapshot.sessions.isEmpty else { return }
+                didRestoreScroll = true
+                let anchor = savedScrollAnchor
+                guard !anchor.isEmpty else { return }
+                // Let the first rows lay out before jumping.
+                try? await Task.sleep(nanoseconds: 150_000_000)
+                proxy.scrollTo(anchor, anchor: .top)
+            }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search sessions… (in:workspace)")
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search sessions… (in:workspace)")
         .refreshable {
             await store.forceSync()
             await store.refreshNativeSessions(force: true)
             await store.probeAllHosts()
         }
-        .navigationTitle("OMP Control")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle("Sessions")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear(perform: saveScrollAnchor)
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { saveScrollAnchor() }
+        }
         .task(id: reconcileTriggerKey) {
             guard draggingGroupNormKey == nil,
                   groupBy == .project,
@@ -126,81 +143,30 @@ public struct DashboardView: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                Button {
-                    store.isHostSwitcherPresented = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(connectionDotColor)
-                            .frame(width: 8, height: 8)
-                        Text(store.activeHost?.name ?? "Hosts")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1)
-                    }
-                }
-                .accessibilityLabel("Switch companion host")
+                hostButton
+            }
+
+            ToolbarItem(placement: .principal) {
+                viewMenu
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     store.isQuickSwitcherPresented = true
                 } label: {
-                    Image(systemName: "magnifyingglass.circle")
+                    Image(systemName: "magnifyingglass")
                 }
-                .accessibilityLabel("Quick Switcher")
+                .accessibilityLabel("Command palette")
 
-                Menu {
+                if !isCompactWidth {
                     Button {
-                        Task { await store.setAllGroupsCollapsed(true, keys: allCollapsibleGroupKeys) }
+                        store.presentQuickStart(projectPath: focusedWorkspaceOriginalPath)
                     } label: {
-                        Label("Collapse All", systemImage: "rectangle.compress.vertical")
+                        Image(systemName: "square.and.pencil")
                     }
                     .disabled(!store.canPerformMutatingActions)
-
-                    Button {
-                        Task { await store.setAllGroupsCollapsed(false, keys: allCollapsibleGroupKeys) }
-                    } label: {
-                        Label("Expand All", systemImage: "rectangle.expand.vertical")
-                    }
-                    .disabled(!store.canPerformMutatingActions)
-
-                    Divider()
-
-                    Picker("Group by", selection: $groupByRaw) {
-                        ForEach(SidebarGroupBy.allCases) { mode in
-                            Text(mode.label).tag(mode.rawValue)
-                        }
-                    }
-
-                    if groupBy == .project {
-                        Button {
-                            let keys = recentGroupOrderKeys
-                            Task { await store.sortGroupsByRecent(keysByRecency: keys, engine: engineFilter) }
-                        } label: {
-                            Label("Order by Last Used", systemImage: "arrow.up.arrow.down")
-                        }
-                        .disabled(!store.canPerformMutatingActions)
-                    }
-
-                    if !focusedWorkspaceNorm.isEmpty {
-                        Button {
-                            focusedWorkspaceNorm = ""
-                        } label: {
-                            Label("Show All Workspaces", systemImage: "line.3.horizontal.decrease.circle")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("New Session")
                 }
-                .accessibilityLabel("Sidebar Layout Options")
-
-                Button {
-                    store.presentQuickStart(projectPath: focusedWorkspaceOriginalPath)
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                }
-                .disabled(!store.canPerformMutatingActions)
-                .accessibilityLabel("New Session")
             }
         }
         .sheet(item: $editingActiveHost) { host in
@@ -227,6 +193,80 @@ public struct DashboardView: View {
         }
     }
 
+    // MARK: - Chrome
+
+    /// The full diagnostic card, only where the one-line status strip is not enough: nothing to show yet, or a host that
+    /// refuses this phone (its Host Settings button fixes the token or password).
+    private var fullBanner: DiagnosticErrorBanner? {
+        let noData = store.snapshot.sessions.isEmpty
+        switch store.connectionStatus {
+        case .offline(let cachedAt, let msg, let kind):
+            guard noData || kind.isAuthFailure else { return nil }
+            return DiagnosticErrorBanner(
+                title: kind.title,
+                message: (cachedAt.map { String(localized: "Cached \(CompanionFormatters.relativeDate($0.ISO8601Format())). \(msg)", bundle: .main) } ?? msg) + outboxNote,
+                kind: kind,
+                isOfflineCache: true,
+                onRetry: { Task { await store.forceSync() } },
+                onEditHost: { editingActiveHost = store.activeHost }
+            )
+        case .error(let msg, let kind):
+            guard noData || kind.isAuthFailure else { return nil }
+            return DiagnosticErrorBanner(
+                title: kind.title,
+                message: msg + outboxNote,
+                kind: kind,
+                isOfflineCache: false,
+                onRetry: { Task { await store.forceSync() } },
+                onEditHost: { editingActiveHost = store.activeHost }
+            )
+        default:
+            return nil
+        }
+    }
+
+    private var hostButton: some View {
+        Button {
+            store.isHostSwitcherPresented = true
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Circle()
+                    .fill(connectionDotColor)
+                    .frame(width: 7, height: 7)
+                Text(store.activeHost?.name ?? String(localized: "Hosts", bundle: .main))
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: isCompactWidth ? 96 : 140, alignment: .leading)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("\(store.activeHost?.name ?? ""), \(store.activeHost.map(hostStatusSubtitle) ?? "")"))
+        .accessibilityHint("Switch companion host")
+    }
+
+    private var newSessionButton: some View {
+        Button {
+            store.presentQuickStart(projectPath: focusedWorkspaceOriginalPath)
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(palette.accentForeground)
+                .frame(width: 52, height: 52)
+                .background(palette.accent, in: Circle())
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, OMPSpace.lg)
+        .padding(.bottom, OMPSpace.lg)
+        .disabled(!store.canPerformMutatingActions)
+        .opacity(store.canPerformMutatingActions ? 1 : 0.45)
+        .accessibilityLabel("New Session")
+        .accessibilityHint(store.canPerformMutatingActions ? "" : String(localized: "Available once the PC is connected", bundle: .main))
+    }
+
     private var connectionDotColor: Color {
         switch store.connectionStatus {
         case .connected: return palette.green
@@ -240,15 +280,15 @@ public struct DashboardView: View {
         switch store.connectionStatus {
         case .connected:
             if case .reachable(let ms) = store.reachabilityByHost[host.id] {
-                return "\(host.hostDisplay) · \(ms) ms"
+                return String(localized: "Connected, \(ms) ms", bundle: .main)
             }
-            return "\(host.hostDisplay) · Connected"
+            return String(localized: "Connected", bundle: .main)
         case .connecting:
-            return "\(host.hostDisplay) · Connecting…"
+            return String(localized: "Connecting…", bundle: .main)
         case .offline:
-            return "\(host.hostDisplay) · Offline Cache"
+            return String(localized: "Offline cache", bundle: .main)
         case .error:
-            return "\(host.hostDisplay) · Error"
+            return String(localized: "Error", bundle: .main)
         case .disconnected:
             return host.hostDisplay
         }
@@ -277,6 +317,15 @@ public struct DashboardView: View {
         guard store.snapshot.sessions.isEmpty else { return false }
         if case .error = store.connectionStatus { return true }
         return false
+    }
+
+    /// Remembers the top row on screen (by display order) for the next launch.
+    private func saveScrollAnchor() {
+        let visible = scrollMemory.visibleRowIDs
+        guard !visible.isEmpty else { return }
+        if let top = displayedRowIDsInOrder.first(where: { visible.contains($0) }) {
+            savedScrollAnchor = top
+        }
     }
 
     var emptyStateTitle: String {

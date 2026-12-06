@@ -8,6 +8,7 @@ import SwiftUI
 struct ActivityGroupView: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     let sessionCwd: String
     let messages: [TranscriptMessage]
@@ -24,7 +25,7 @@ struct ActivityGroupView: View {
         let summary = ActivityGroupSummary(messages: messages, lines: lines, live: live)
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { isOpen.toggle() }
+                withAnimation(OMPMotion.standard(reduceMotion)) { isOpen.toggle() }
             } label: {
                 header(summary)
             }
@@ -47,14 +48,13 @@ struct ActivityGroupView: View {
                         )
                     }
                 }
-                .padding(.leading, 12)
+                .padding(.leading, OMPSpace.md)
                 .overlay(alignment: .leading) {
-                    Rectangle().fill(palette.border).frame(width: 1).padding(.leading, 2)
+                    Rectangle().fill(palette.border).frame(width: 1).padding(.leading, OMPSpace.xs)
                 }
-                .padding(.top, 4)
+                .padding(.top, OMPSpace.xxs)
             }
         }
-        .padding(.vertical, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: live) { wasLive, isLive in
             if wasLive, !isLive, holdOpenWhenSettled { onSettledWhileHeld() }
@@ -62,13 +62,13 @@ struct ActivityGroupView: View {
     }
 
     private func header(_ summary: ActivityGroupSummary) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+            HStack(spacing: OMPSpace.sm) {
                 if live {
                     ProgressView().controlSize(.mini).tint(palette.accent)
                 }
                 Text(summary.phrase)
-                    .font(.footnote)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -77,25 +77,26 @@ struct ActivityGroupView: View {
                 }
                 if summary.failed > 0 {
                     Text("\(summary.failed) failed")
-                        .font(.caption2.weight(.semibold))
+                        .font(OMPFont.micro.weight(.semibold))
                         .foregroundStyle(palette.red)
                         .fixedSize()
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: OMPSpace.xs)
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(palette.muted)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
             }
             if let current = summary.current {
                 Text(current)
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.muted.opacity(0.8))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, density.rowVerticalPadding)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
 
@@ -115,6 +116,7 @@ struct ActivityGroupView: View {
 private struct ActivityStepRow: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     let sessionCwd: String
     let message: TranscriptMessage
@@ -127,31 +129,32 @@ private struct ActivityStepRow: View {
     private var failed: Bool { message.tool?.status == "error" }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { isOpen.toggle() }
+                withAnimation(OMPMotion.standard(reduceMotion)) { isOpen.toggle() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: OMPSpace.sm) {
                     Text(lineText)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if line.bucket == .edit {
                         DiffStatLabel(adds: line.adds, dels: line.dels)
                     }
-                    Spacer(minLength: 4)
+                    Spacer(minLength: OMPSpace.xs)
                     if running && message.tool?.status != "done" && message.tool?.status != "error" {
                         ProgressView().controlSize(.mini).tint(palette.accent)
                     } else if failed {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.caption2)
+                            .font(OMPFont.micro)
                             .foregroundStyle(palette.red)
                     }
                     Image(systemName: "chevron.right")
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                 }
-                .padding(.vertical, 5)
+                .padding(.vertical, density.rowVerticalPadding)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -163,13 +166,13 @@ private struct ActivityStepRow: View {
             if isOpen {
                 if message.role == .thinking {
                     Text(message.text)
-                        .font(.caption.monospaced())
+                        .font(OMPFont.mono)
                         .foregroundStyle(palette.muted)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+                        .padding(density.cardPadding)
+                        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous).stroke(palette.border, lineWidth: 1))
                 } else {
                     ToolExecutionCard(
                         store: store,
@@ -185,23 +188,23 @@ private struct ActivityStepRow: View {
 
     private var lineText: AttributedString {
         var text = AttributedString(line.verb)
-        text.font = Font.footnote
+        text.font = OMPFont.meta
         text.foregroundColor = failed ? palette.red : palette.muted
         if let bold = line.bold {
             var part = AttributedString(" " + bold)
-            part.font = Font.footnote.weight(.semibold)
+            part.font = OMPFont.meta.weight(.semibold)
             part.foregroundColor = palette.foreground
             text += part
         }
         if let detail = line.detail {
             var part = AttributedString(" " + detail)
-            part.font = Font.footnote
+            part.font = OMPFont.meta
             part.foregroundColor = palette.muted
             text += part
         }
         if let code = line.code {
             var part = AttributedString(" " + String(code.prefix(160)))
-            part.font = Font.caption.monospaced()
+            part.font = OMPFont.mono
             part.foregroundColor = palette.cyan
             text += part
         }
@@ -224,7 +227,7 @@ private struct DiffStatLabel: View {
             Text(verbatim: "+\(adds)").foregroundStyle(palette.green)
             Text(verbatim: "−\(dels)").foregroundStyle(palette.red)
         }
-        .font(.caption2.monospacedDigit().weight(.semibold))
+        .font(OMPFont.count)
         .fixedSize()
     }
 }

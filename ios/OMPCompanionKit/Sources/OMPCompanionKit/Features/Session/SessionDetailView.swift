@@ -7,6 +7,9 @@ import UIKit
 public struct SessionDetailView: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Bindable var store: AppStore
     public let session: SessionSummary
 
@@ -32,6 +35,14 @@ public struct SessionDetailView: View {
     @State private var overlapFilesShown = false
     /// The overlap warning the user dismissed (its `overlapKey`); a change in who or which files brings it back.
     @State private var dismissedOverlapKey: String?
+    /// The composer grown into a full-height editor; the transcript stays alive behind it, only folded away.
+    @State private var composerExpanded = false
+    /// The detail column's size, for the side-by-side inspector and the caps that keep the transcript on screen.
+    @State private var contentSize: CGSize = .zero
+
+    /// From this width an inspector opens beside the chat instead of over it.
+    private static let sideBySideMinWidth: CGFloat = 860
+
     public init(store: AppStore, session: SessionSummary) {
         self.store = store
         self.session = session
@@ -76,55 +87,24 @@ public struct SessionDetailView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Inspector Tab Bar
-            inspectorTabStrip
-
-            if store.isOfflineReadOnly {
-                HStack(spacing: 8) {
-                    Image(systemName: "wifi.slash")
-                        .font(.caption)
-                    Text("Offline cache mode — transcript & diffs readable; messages you send wait on this phone until the PC answers.")
-                        .font(.caption2)
-                    if store.outboxCount > 0 {
-                        Text("\(store.outboxCount)")
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(palette.amber.opacity(0.25), in: Capsule())
-                            .accessibilityLabel("\(store.outboxCount) waiting to send")
-                    }
-                    Spacer()
-                    Button("Retry") {
-                        Task { await store.forceSync() }
-                    }
-                    .font(.caption2.weight(.bold))
-                }
-                .foregroundStyle(palette.amber)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(palette.amberSoft)
-            }
-
-            // Tab Content
-            switch store.selectedSessionTab {
-            case .chat:
-                chatTabContent
-            case .changes:
-                GitDiffView(store: store, session: liveSession)
-            case .todos:
-                TodoPlanView(store: store, session: liveSession)
-            case .subagents:
-                SubagentsView(store: store, session: liveSession)
-            case .screen:
-                TerminalScreenView(store: store, session: liveSession)
-            }
+            sessionHeader
+            // Connecting, offline (the offline cache), stale data or messages waiting on this phone, with Retry.
+            SyncStatusStrip(store: store)
+            detailContent
         }
         // Pinned to the top and filling the screen: a tab whose content is shorter than the screen (Changes' empty state)
-        // otherwise centered the whole stack, tab strip included, leaving a gap under the navigation bar.
+        // otherwise centered the whole stack, header included, leaving a gap under the navigation bar.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { size in
+            contentSize = size
+        }
         .background(palette.background)
         .navigationTitle(liveSession.title)
         .navigationBarTitleDisplayMode(.inline)
+        // The session is a full screen of its own on a phone: the tab bar would only take transcript and composer room.
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if liveSession.isWorking {
@@ -158,19 +138,18 @@ public struct SessionDetailView: View {
                 .equatable()
             }
         }
-        // Hidden keyboard shortcuts for iPadOS / external keyboards (Cmd+1..5)
+        // Hidden keyboard shortcuts for iPadOS / external keyboards (Cmd+1..5, Escape). Titled, so the ⌘-hold
+        // discoverability overlay names them.
         .background {
             VStack {
-                ForEach(Array(SessionInspectorTab.allCases.enumerated()), id: \.offset) { idx, tab in
-                    if let keyChar = Character("\(idx + 1)") as Character? {
-                        Button("") {
-                            store.selectInspectorTab(tab)
-                        }
-                        .keyboardShortcut(KeyEquivalent(keyChar), modifiers: .command)
+                ForEach(Array(SessionInspectorTab.allCases.enumerated()), id: \.element.id) { idx, tab in
+                    Button(tab.title) {
+                        store.selectInspectorTab(tab)
                     }
+                    .keyboardShortcut(KeyEquivalent(Character("\(idx + 1)")), modifiers: .command)
                 }
                 if liveSession.isWorking && store.canPerformMutatingActions {
-                    Button("") {
+                    Button("Stop active turn") {
                         Task { await store.abortActiveSession() }
                     }
                     .keyboardShortcut(.escape, modifiers: [])
@@ -235,47 +214,134 @@ public struct SessionDetailView: View {
         }
     }
 
-    // MARK: - Inspector Tabs
+    // MARK: - Header: status and inspector switcher
 
-    private var inspectorTabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(SessionInspectorTab.allCases) { tab in
-                    let isSelected = store.selectedSessionTab == tab
-                    let badge = badgeCount(for: tab)
-                    Button {
-                        store.selectInspectorTab(tab)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: tab.systemImage)
-                                .font(.caption2)
-                            Text(tab.title)
-                                .font(.caption.weight(.semibold))
-                            if badge > 0 {
-                                Text("\(badge)")
-                                    .font(.caption2.monospacedDigit().weight(.bold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(isSelected ? Color.white.opacity(0.22) : palette.accentSoft, in: Capsule())
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(isSelected ? palette.accent : palette.raised, in: Capsule())
-                        .foregroundStyle(isSelected ? .white : palette.foreground)
-                        .overlay(
-                            Capsule().stroke(isSelected ? palette.accent : palette.border, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    private var glance: SessionGlance { SessionGlance.of(liveSession) }
+
+    /// What the session is doing in a few words: its current task while working, otherwise its state.
+    private var statusText: String {
+        let session = liveSession
+        if session.isWorking {
+            if let task = session._task, !task.isEmpty { return task }
+            if let bash = session._bash, !bash.isEmpty { return bash }
+            if session._compacting == true { return String(localized: "Compacting conversation…", bundle: .main) }
+        }
+        return glance.label
+    }
+
+    /// Narrow columns and accessibility text sizes put the switcher under the status instead of beside it.
+    private var stacksHeader: Bool {
+        dynamicTypeSize.isAccessibilitySize || (contentSize.width > 0 && contentSize.width < 360)
+    }
+
+    /// Wide columns (iPad) show each inspector's name next to its icon.
+    private var showsInspectorTitles: Bool {
+        contentSize.width >= 600 && !dynamicTypeSize.isAccessibilitySize
+    }
+
+    /// One compact row under the navigation bar: what the session is doing, and every inspector one tap away.
+    @ViewBuilder
+    private var sessionHeader: some View {
+        Group {
+            if stacksHeader {
+                VStack(alignment: .leading, spacing: 0) {
+                    statusLine
+                        .frame(minHeight: 32)
+                    inspectorSwitcher
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                HStack(spacing: OMPSpace.sm) {
+                    statusLine
+                        .layoutPriority(0)
+                    inspectorSwitcher
+                        .fixedSize()
+                        .layoutPriority(1)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
         }
-        .background(palette.surface)
-        .overlay(alignment: .bottom) { Divider().overlay(palette.border) }
+        .padding(.leading, OMPSpace.md)
+        .padding(.trailing, OMPSpace.xs)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(palette.background)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.border).frame(height: 1)
+        }
+    }
+
+    private var statusLine: some View {
+        HStack(spacing: OMPSpace.sm) {
+            SessionGlanceIndicator(glance)
+            Text(statusText)
+                .font(OMPFont.meta.weight(.medium))
+                .foregroundStyle(glance == .idle || glance == .history ? palette.muted : palette.foreground)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if liveSession.isWorking, let started = SidebarLayoutHelper.parseISODate(liveSession.workStartedAt) {
+                SessionWorkClock(startedAt: started)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var inspectorSwitcher: some View {
+        HStack(spacing: 0) {
+            ForEach(SessionInspectorTab.allCases) { tab in
+                inspectorButton(tab)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Inspectors")
+    }
+
+    private func inspectorButton(_ tab: SessionInspectorTab) -> some View {
+        let isSelected = store.selectedSessionTab == tab
+        let badge = badgeCount(for: tab)
+        let badgeTint = tab == .chat && badge > 0 ? palette.amber : palette.accent
+        return Button {
+            store.selectInspectorTab(tab)
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: tab.systemImage)
+                    .font(OMPFont.body.weight(isSelected ? .semibold : .regular))
+                    .overlay(alignment: .topTrailing) {
+                        if badge > 0 && !showsInspectorTitles {
+                            Text(verbatim: badge > 99 ? "99+" : "\(badge)")
+                                .font(OMPFont.count)
+                                .foregroundStyle(palette.accentForeground)
+                                .padding(.horizontal, 3)
+                                .frame(minWidth: 14)
+                                .background(badgeTint, in: Capsule())
+                                .fixedSize()
+                                .offset(x: 9, y: -7)
+                        }
+                    }
+                if showsInspectorTitles {
+                    Text(tab.title)
+                        .font(OMPFont.meta.weight(.medium))
+                        .lineLimit(1)
+                    if badge > 0 {
+                        OMPCountBadge(badge, tint: badgeTint)
+                    }
+                }
+            }
+            .foregroundStyle(isSelected ? palette.foreground : palette.muted)
+            .padding(.horizontal, OMPSpace.sm)
+            .frame(minWidth: 44, minHeight: 44)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous)
+                        .fill(palette.accentSoft)
+                        .padding(.vertical, 6)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab.title)
+        .accessibilityValue(badge > 0 ? Text("\(badge)") : Text(verbatim: ""))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func badgeCount(for tab: SessionInspectorTab) -> Int {
@@ -293,11 +359,71 @@ public struct SessionDetailView: View {
         }
     }
 
-    // MARK: - Chat Tab
+    // MARK: - Content: chat and inspectors
+
+    /// Chat stays in the hierarchy whichever inspector is open, so switching away and back keeps the transcript's place.
+    /// Wide columns show the open inspector beside the chat; narrower ones lay it over the chat.
+    private var detailContent: some View {
+        let tab = store.selectedSessionTab
+        let wide = contentSize.width >= Self.sideBySideMinWidth
+        let chatCovered = !wide && tab != .chat
+        let sideWidth = min(440, max(360, contentSize.width * 0.4))
+        return HStack(spacing: 0) {
+            chatTabContent
+                .disabled(chatCovered)
+                .opacity(chatCovered ? 0 : 1)
+                .accessibilityHidden(chatCovered)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay {
+                    if chatCovered {
+                        inspectorView(tab)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                            .background(palette.background)
+                    }
+                }
+            if wide && tab != .chat {
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(width: 1)
+                    .accessibilityHidden(true)
+                inspectorView(tab)
+                    .frame(width: sideWidth)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .background(palette.background)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func inspectorView(_ tab: SessionInspectorTab) -> some View {
+        switch tab {
+        case .chat:
+            EmptyView()
+        case .changes:
+            GitDiffView(store: store, session: liveSession)
+        case .todos:
+            TodoPlanView(store: store, session: liveSession)
+        case .subagents:
+            SubagentsView(store: store, session: liveSession)
+        case .screen:
+            TerminalScreenView(store: store, session: liveSession)
+        }
+    }
+
+    /// Prompts waiting for an answer take at most this much of the column, so the transcript and composer stay on screen
+    /// in landscape and with the keyboard up.
+    private var promptStackMaxHeight: CGFloat {
+        let available = contentSize.height > 0 ? contentSize.height : 600
+        let share: CGFloat = composerExpanded || verticalSizeClass == .compact ? 0.3 : 0.45
+        return max(120, min(360, available * share))
+    }
 
     private var chatTabContent: some View {
         VStack(spacing: 0) {
-            sessionStatusBanners
+            if !composerExpanded {
+                sessionStatusBanners
+            }
 
             TranscriptView(
                 store: store,
@@ -315,16 +441,24 @@ public struct SessionDetailView: View {
                     Task { await regenerateLastTranscriptMessage() }
                 }
             )
+            // Folded away, not removed, while the composer is a full-height editor: it keeps its place and following.
+            .frame(maxHeight: composerExpanded ? 0 : .infinity)
+            .clipped()
+            .opacity(composerExpanded ? 0 : 1)
+            .accessibilityHidden(composerExpanded)
 
             if !(liveSession.uiRequests?.isEmpty ?? true) {
                 ScrollView {
                     InteractivePromptStack(store: store, session: liveSession)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, OMPSpace.md)
+                        .padding(.vertical, OMPSpace.sm)
                 }
-                .frame(maxHeight: 360)
-                .background(palette.surface.opacity(0.95))
-                .overlay(alignment: .top) { Divider().overlay(palette.amber.opacity(0.5)) }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: promptStackMaxHeight)
+                .background(palette.surface)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(palette.border).frame(height: 1)
+                }
             }
 
             OutboxQueueBar(store: store, sessionID: liveSession.id) { item in
@@ -337,10 +471,13 @@ public struct SessionDetailView: View {
                 text: $composerText,
                 attachments: $composerAttachments,
                 pdfAttachments: $composerPdfs,
+                isExpanded: $composerExpanded,
                 onOpenModes: { showModesSheet = true },
                 onOpenBtw: { showBtwSheet = true }
             )
+            .frame(maxHeight: composerExpanded ? .infinity : nil, alignment: .bottom)
         }
+        .animation(OMPMotion.standard(reduceMotion), value: composerExpanded)
     }
 
     // MARK: - Session Alerts & Contextual Banners
@@ -395,22 +532,22 @@ public struct SessionDetailView: View {
             let rest = Array(banners.dropFirst())
             let overlaps = banners.lazy.compactMap(\.overlapList).first
             let overlapsVisible = first.overlapList != nil || bannersExpanded
-            VStack(spacing: 6) {
+            VStack(spacing: OMPSpace.xs) {
                 HStack(spacing: 4) {
                     bannerRow(first)
                     if !rest.isEmpty {
                         Button {
-                            withAnimation(.snappy(duration: 0.2)) { bannersExpanded.toggle() }
+                            withAnimation(OMPMotion.standard(reduceMotion)) { bannersExpanded.toggle() }
                         } label: {
                             HStack(spacing: 2) {
                                 Text("+\(rest.count)")
                                 Image(systemName: bannersExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.caption2.weight(.bold))
+                                    .font(OMPFont.micro.weight(.semibold))
                             }
-                            .font(.caption.weight(.bold))
+                            .font(OMPFont.meta.weight(.semibold))
                             .foregroundStyle(palette.foreground)
                             .frame(minWidth: 44, minHeight: 44)
-                            .background(palette.raised, in: RoundedRectangle(cornerRadius: 10))
+                            .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -431,14 +568,14 @@ public struct SessionDetailView: View {
                     overlapFileList(overlaps)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.xs)
             .background(palette.surface)
         }
     }
 
     private func bannerList(_ banners: [SessionBanner]) -> some View {
-        VStack(spacing: 6) {
+        VStack(spacing: OMPSpace.xs) {
             ForEach(banners) { bannerRow($0) }
         }
     }
@@ -456,12 +593,12 @@ public struct SessionDetailView: View {
                     Image(systemName: "doc.text.magnifyingglass")
                         .foregroundStyle(palette.amber)
                     Text(liveSession._planReview?.title ?? "Native Plan Ready for Review")
-                        .font(.caption.weight(.semibold))
+                        .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(palette.foreground)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text("Review")
-                        .font(.caption.weight(.bold))
+                        .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(palette.amber)
                         .padding(.trailing, 8)
                 }
@@ -473,14 +610,14 @@ public struct SessionDetailView: View {
             bannerShell(background: palette.amberSoft) {
                 ProgressView().controlSize(.mini)
                 Text(retryLine(retry))
-                    .font(.caption.weight(.semibold))
+                    .font(OMPFont.meta.weight(.semibold))
                     .foregroundStyle(palette.amber)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 Button("Abort Retry") {
                     Task { await store.abortActiveSession() }
                 }
-                .font(.caption.weight(.bold))
+                .font(OMPFont.meta.weight(.semibold))
                 .foregroundStyle(palette.red)
                 .frame(minHeight: 44)
                 .padding(.trailing, 8)
@@ -491,8 +628,8 @@ public struct SessionDetailView: View {
             bannerShell(background: palette.accentSoft) {
                 Image(systemName: "person.badge.key.fill")
                     .foregroundStyle(palette.accent)
-                Text([prompt.title ?? "Sign In Required", prompt.instructions ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption.weight(.semibold))
+                Text([prompt.title ?? "Sign In Required", prompt.instructions ?? ""].filter { !$0.isEmpty }.joined(separator: ": "))
+                    .font(OMPFont.meta.weight(.semibold))
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -502,6 +639,7 @@ public struct SessionDetailView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(palette.accent)
+                    .foregroundStyle(palette.accentForeground)
                     .controlSize(.small)
                     .frame(minHeight: 44)
                     .fixedSize()
@@ -514,19 +652,19 @@ public struct SessionDetailView: View {
                 Image(systemName: "exclamationmark.2")
                     .foregroundStyle(palette.amber)
                 Text("Also edited by \(overlaps.compactMap(\.title).joined(separator: ", "))")
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if fileCount > 0 {
                     Button {
-                        withAnimation(.snappy(duration: 0.2)) { overlapFilesShown.toggle() }
+                        withAnimation(OMPMotion.standard(reduceMotion)) { overlapFilesShown.toggle() }
                     } label: {
                         HStack(spacing: 2) {
                             Text("\(fileCount) file\(fileCount == 1 ? "" : "s")")
                             Image(systemName: overlapFilesShown ? "chevron.up" : "chevron.down")
                         }
-                        .font(.caption2.weight(.semibold))
+                        .font(OMPFont.micro.weight(.semibold))
                         .foregroundStyle(palette.amber)
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
@@ -540,7 +678,7 @@ public struct SessionDetailView: View {
                     overlapFilesShown = false
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold))
+                        .font(OMPFont.micro.weight(.semibold))
                         .foregroundStyle(palette.muted)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
@@ -552,10 +690,10 @@ public struct SessionDetailView: View {
         case .notice(let notice):
             bannerShell(background: notice.level == "error" ? palette.redSoft : palette.raised) {
                 Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : "info.circle.fill")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(notice.level == "error" ? palette.red : (notice.level == "warning" ? palette.amber : palette.accent))
                 Text(notice.text)
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -564,17 +702,17 @@ public struct SessionDetailView: View {
     }
 
     private func bannerShell<Content: View>(background: Color, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 8) { content() }
+        HStack(spacing: OMPSpace.sm) { content() }
             .padding(.leading, 12)
             .padding(.trailing, 4)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(background, in: RoundedRectangle(cornerRadius: 10))
+            .background(background, in: RoundedRectangle(cornerRadius: OMPRadius.lg))
     }
 
     private func retryLine(_ retry: RetryState) -> String {
         let attempt = "Retrying (attempt \(retry.attempt ?? 1)\(retry.maxAttempts.map { "/\($0)" } ?? ""))"
         guard let err = retry.error, !err.isEmpty else { return attempt }
-        return "\(attempt) · \(err)"
+        return "\(attempt): \(err)"
     }
 
     /// The overlapping sessions' files, opened from the overlap row: a few lines, the rest scroll.
@@ -583,12 +721,12 @@ public struct SessionDetailView: View {
             ForEach(overlaps) { overlap in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(overlap.title ?? "Another session")
-                        .font(.caption2.weight(.semibold))
+                        .font(OMPFont.micro.weight(.semibold))
                         .foregroundStyle(palette.foreground)
                         .lineLimit(1)
                     ForEach(overlap.files ?? [], id: \.self) { file in
                         Text(file)
-                            .font(.caption2.monospaced())
+                            .font(OMPFont.monoMicro)
                             .foregroundStyle(palette.muted)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -596,22 +734,22 @@ public struct SessionDetailView: View {
                     let more = (overlap.count ?? 0) - (overlap.files?.count ?? 0)
                     if more > 0 {
                         Text("and \(more) more")
-                            .font(.caption2)
+                            .font(OMPFont.micro)
                             .foregroundStyle(palette.muted)
                     }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        .padding(.horizontal, OMPSpace.md)
+        .padding(.vertical, OMPSpace.xs)
         return ViewThatFits(in: .vertical) {
             list
             ScrollView { list }
                 .scrollBounceBehavior(.basedOnSize)
         }
         .frame(maxHeight: 120)
-        .background(palette.amberSoft.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.amberSoft.opacity(0.35), in: RoundedRectangle(cornerRadius: OMPRadius.lg))
     }
 
     // MARK: - Transcript Action Callbacks
@@ -873,3 +1011,25 @@ private struct SessionActionsMenuButton: UIViewRepresentable {
     }
 }
 #endif
+
+/// How long the current turn has been running, ticking once a second in the session header.
+private struct SessionWorkClock: View {
+    @Environment(\.ompPalette) private var palette
+    let startedAt: Date
+
+    init(startedAt: Date) {
+        self.startedAt = startedAt
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let ms = max(0, Int(context.date.timeIntervalSince(startedAt))) * 1000
+            Text(verbatim: SidebarLayoutHelper.formatDurationMs(ms))
+                .font(OMPFont.count)
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel(Text("Working for \(SidebarLayoutHelper.formatDurationMs(ms))"))
+        }
+    }
+}

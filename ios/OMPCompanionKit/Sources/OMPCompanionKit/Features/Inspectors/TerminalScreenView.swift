@@ -6,6 +6,8 @@ import UIKit
 
 public struct TerminalScreenView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AppStore
     public let session: SessionSummary
@@ -31,82 +33,107 @@ public struct TerminalScreenView: View {
 
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: OMPSpace.md) {
                 // 1. Live `companion/custom-ui.mjs` Terminal Panels (if active on this session)
-                if !customRequests.isEmpty {
-                    ForEach(customRequests) { req in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Label(req.title ?? "Interactive Terminal Panel", systemImage: "terminal.fill")
-                                    .font(.subheadline.weight(.semibold))
+                ForEach(customRequests) { req in
+                    VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                        HStack(spacing: OMPSpace.sm) {
+                            Label {
+                                Text(req.title ?? String(localized: "Interactive terminal panel", bundle: .main))
+                                    .lineLimit(2)
+                            } icon: {
+                                Image(systemName: "terminal.fill")
                                     .foregroundStyle(palette.amber)
-                                Spacer()
-                                Button("Close Panel", role: .destructive) {
-                                    Task {
-                                        if let client = store.activeClient,
-                                           let updated = try? await client.cancelCustomPanel(sessionId: session.id, requestId: req.id) {
-                                            store.integrateSession(updated)
-                                        }
+                            }
+                            .font(OMPFont.rowTitle)
+                            .foregroundStyle(palette.foreground)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Button {
+                                Task {
+                                    if let client = store.activeClient,
+                                       let updated = try? await client.cancelCustomPanel(sessionId: session.id, requestId: req.id) {
+                                        store.integrateSession(updated)
                                     }
                                 }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.bordered)
-                                .disabled(!store.canPerformMutatingActions)
+                            } label: {
+                                Text("Close panel")
                             }
-
-                            CustomTerminalPanelView(
-                                store: store,
-                                sessionId: session.id,
-                                request: req,
-                                compactEmbedded: false
-                            )
+                            .buttonStyle(InspectorChipStyle(kind: .danger))
+                            .fixedSize()
+                            .disabled(!store.canPerformMutatingActions)
                         }
-                        .ompCard(palette)
+
+                        CustomTerminalPanelView(
+                            store: store,
+                            sessionId: session.id,
+                            request: req,
+                            compactEmbedded: false
+                        )
                     }
+                    .ompCard(palette, padding: density.cardPadding, radius: OMPRadius.lg)
                 }
 
                 // 2. Host Remote Screen Streaming (`companion/screen.mjs` WebSocket)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 8) {
-                        Label("Host Desktop Screen", systemImage: "display")
-                            .font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                    HStack(spacing: OMPSpace.sm) {
+                        Label("Host screen", systemImage: "display")
+                            .font(OMPFont.rowTitle)
                             .foregroundStyle(palette.foreground)
+                            .lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
 
-                        Spacer()
+                        Spacer(minLength: OMPSpace.sm)
 
                         if socket.state.isConnected && socket.fpsEstimate > 0 {
-                            Text(String(format: "%.0f fps", socket.fpsEstimate))
-                                .font(.caption2.monospacedDigit())
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(palette.greenSoft, in: Capsule())
-                                .foregroundStyle(palette.green)
+                            OMPTag(String(format: "%.0f fps", socket.fpsEstimate), tint: palette.green, monospaced: true)
+                                .fixedSize()
                         }
-
-                        Button {
-                            Task { await store.openTerminalOnHost(path: session.cwd) }
-                        } label: {
-                            Label("Open Terminal", systemImage: "terminal")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(!store.canPerformMutatingActions)
                     }
 
                     if let infoError {
-                        Text(infoError)
-                            .font(.caption)
-                            .foregroundStyle(palette.red)
+                        HStack(spacing: OMPSpace.sm) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(palette.red)
+                                .accessibilityHidden(true)
+                            Text(infoError)
+                                .foregroundStyle(palette.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                Task { await loadScreenInfo() }
+                            } label: {
+                                Text("Retry")
+                            }
+                            .buttonStyle(InspectorChipStyle(kind: .neutral))
+                            .fixedSize()
+                        }
+                        .font(OMPFont.meta)
+                        .padding(.horizontal, OMPSpace.sm)
+                        .background(palette.redSoft, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    }
+
+                    if isLoadingInfo && screenInfo == nil && infoError == nil {
+                        HStack(spacing: OMPSpace.sm) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Checking screen sharing…")
+                                .font(OMPFont.meta)
+                                .foregroundStyle(palette.muted)
+                        }
+                        .frame(minHeight: 44)
+                        .accessibilityElement(children: .combine)
                     }
 
                     if let info = screenInfo, !info.supported || !info.enabled {
                         OMPEmptyStateView(
                             systemImage: "display.trianglebadge.exclamationmark",
-                            title: info.supported ? String(localized: "Screen Sharing Disabled", bundle: .main) : String(localized: "Screen Sharing Unavailable", bundle: .main),
+                            title: info.supported ? String(localized: "Screen sharing is off", bundle: .main) : String(localized: "Screen sharing unavailable", bundle: .main),
                             message: info.supported
                                 ? String(localized: "Enable \"Allow screen sharing and control\" from the OMP Control Room tray menu on the host, or start the companion with OMP_WEB_SCREEN=1.", bundle: .main)
                                 : String(localized: "Host remote desktop streaming requires a Windows companion host with screen sharing support.", bundle: .main)
                         )
+                        openTerminalButton
                     } else {
                         screenControlsBar
                         screenCanvasSection
@@ -115,9 +142,9 @@ public struct TerminalScreenView: View {
                         }
                     }
                 }
-                .ompCard(palette)
+                .ompCard(palette, padding: density.cardPadding, radius: OMPRadius.lg)
             }
-            .padding(12)
+            .padding(OMPSpace.md)
         }
         .background(palette.background)
         .task(id: session.id) {
@@ -130,29 +157,36 @@ public struct TerminalScreenView: View {
 
     // MARK: - Screen Controls & Canvas
 
-    @ViewBuilder
+    private var openTerminalButton: some View {
+        Button {
+            Task { await store.openTerminalOnHost(path: session.cwd) }
+        } label: {
+            Label("Open terminal", systemImage: "terminal")
+        }
+        .buttonStyle(InspectorChipStyle(kind: .neutral))
+        .fixedSize()
+        .disabled(!store.canPerformMutatingActions)
+    }
+
     private var screenControlsBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: OMPSpace.sm) {
                 if socket.state.isConnected {
                     Button {
                         socket.disconnect()
                     } label: {
                         Label("Disconnect", systemImage: "xmark.circle.fill")
-                            .font(.caption.weight(.semibold))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.red)
+                    .buttonStyle(InspectorChipStyle(kind: .danger))
                 } else {
                     Button {
                         Task { await connectScreen() }
                     } label: {
-                        Label(socket.state == .connecting ? "Connecting…" : "Connect Live Screen", systemImage: "play.fill")
-                            .font(.caption.weight(.semibold))
+                        Label(socket.state == .connecting ? "Connecting…" : "Connect", systemImage: "play.fill")
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.accent)
+                    .buttonStyle(InspectorChipStyle(kind: .accent))
                     .disabled(!store.canPerformMutatingActions || socket.state == .connecting)
+                    .accessibilityHint("Streams and controls the host display")
                 }
 
                 if !socket.monitors.isEmpty {
@@ -170,13 +204,14 @@ public struct TerminalScreenView: View {
                             }
                         }
                     } label: {
-                        Label(
-                            socket.monitors.first(where: { $0.index == socket.selectedMonitor })?.name ?? "Display",
-                            systemImage: "rectangle.on.rectangle"
-                        )
-                        .font(.caption.weight(.medium))
+                        InspectorChipLabel(kind: .neutral) {
+                            Label(
+                                socket.monitors.first(where: { $0.index == socket.selectedMonitor })?.name ?? String(localized: "Display", bundle: .main),
+                                systemImage: "rectangle.on.rectangle"
+                            )
+                        }
                     }
-                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Display")
                 }
 
                 Menu {
@@ -188,26 +223,41 @@ public struct TerminalScreenView: View {
                         Button("Quality \(q)%") { socket.sendConfig(quality: q) }
                     }
                 } label: {
-                    Label("\(socket.captureWidth)p · \(socket.captureQuality)%", systemImage: "slider.horizontal.3")
-                        .font(.caption.weight(.medium))
+                    InspectorChipLabel(kind: .neutral) {
+                        Label {
+                            HStack(spacing: OMPSpace.xs) {
+                                Text(verbatim: "\(socket.captureWidth)p")
+                                Text(verbatim: "\(socket.captureQuality)%")
+                                    .foregroundStyle(palette.muted)
+                            }
+                        } icon: {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                    }
                 }
-                .buttonStyle(.bordered)
+                .accessibilityLabel("Stream quality")
+                .accessibilityValue(Text(verbatim: "\(socket.captureWidth)p, \(socket.captureQuality)%"))
 
                 if socket.state.isConnected {
-                    Toggle(isOn: $rightClickMode) {
-                        Text("Right-Click Tap")
-                            .font(.caption.weight(.medium))
+                    Button {
+                        rightClickMode.toggle()
+                    } label: {
+                        Label("Right-click", systemImage: "cursorarrow.click.2")
                     }
-                    .toggleStyle(.button)
+                    .buttonStyle(InspectorChipStyle(kind: .neutral, selected: rightClickMode))
+                    .accessibilityAddTraits(rightClickMode ? .isSelected : [])
+                    .accessibilityHint("Taps on the screen send a right click")
 
                     Button {
                         socket.requestRefresh()
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(InspectorChipStyle(kind: .neutral))
                     .accessibilityLabel("Refresh frame")
                 }
+
+                openTerminalButton
             }
         }
     }
@@ -217,12 +267,14 @@ public struct TerminalScreenView: View {
         switch socket.state {
         case .error(let msg):
             Text(msg)
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.red)
+                .fixedSize(horizontal: false, vertical: true)
         case .closed(_, let reason):
             Text("Screen session closed: \(reason)")
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.amber)
+                .fixedSize(horizontal: false, vertical: true)
         default:
             EmptyView()
         }
@@ -241,7 +293,7 @@ public struct TerminalScreenView: View {
                     .gesture(
                         SpatialTapGesture(count: 2)
                             .onEnded { _ in
-                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                withAnimation(OMPMotion.standard(reduceMotion)) {
                                     zoomScale = 1.0
                                     baseZoomScale = 1.0
                                 }
@@ -278,67 +330,82 @@ public struct TerminalScreenView: View {
             }
             .aspectRatio(aspect, contentMode: .fit)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.borderStrong, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
+            .accessibilityElement()
+            .accessibilityLabel("Host screen")
+            .accessibilityHint("Tap to click, drag to move the pointer, pinch to zoom, double tap to reset zoom")
         } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(palette.codeBackground)
-                    .frame(height: 220)
-                VStack(spacing: 8) {
-                    Image(systemName: "desktopcomputer")
-                        .font(.largeTitle)
-                        .foregroundStyle(palette.muted)
-                    Text(socket.state == .connecting ? "Negotiating screen stream…" : "Tap Connect Live Screen to stream and control the host display.")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                }
+            VStack(spacing: OMPSpace.sm) {
+                Image(systemName: "desktopcomputer")
+                    .font(.title2)
+                    .foregroundStyle(palette.muted)
+                    .accessibilityHidden(true)
+                Text(socket.state == .connecting ? "Negotiating screen stream…" : "Tap Connect to stream and control the host display.")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(OMPSpace.lg)
+            .frame(maxWidth: .infinity, minHeight: 180)
+            .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
+            .accessibilityElement(children: .combine)
         }
     }
 
-    @ViewBuilder
+    /// Text field and its buttons side by side, stacked at accessibility text sizes.
+    private var remoteTextLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: OMPSpace.sm))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: OMPSpace.sm))
+    }
+
     private var remoteAccessoryKeyboardBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    hostKeyChip("Esc", code: "Escape")
-                    hostKeyChip("Tab", code: "Tab")
-                    hostKeyChip("Enter", code: "Enter")
-                    hostKeyChip("⌫", code: "Backspace")
-                    hostKeyChip("↑", code: "ArrowUp")
-                    hostKeyChip("↓", code: "ArrowDown")
-                    hostKeyChip("←", code: "ArrowLeft")
-                    hostKeyChip("→", code: "ArrowRight")
-                    Button("Ctrl+C") {
+                HStack(spacing: OMPSpace.xs) {
+                    hostKeyChip("Esc", code: "Escape", label: String(localized: "Escape", bundle: .main))
+                    hostKeyChip("Tab", code: "Tab", label: String(localized: "Tab", bundle: .main))
+                    hostKeyChip("Enter", code: "Enter", label: String(localized: "Enter", bundle: .main))
+                    hostKeyChip("⌫", code: "Backspace", label: String(localized: "Backspace", bundle: .main))
+                    hostKeyChip("↑", code: "ArrowUp", label: String(localized: "Up arrow", bundle: .main))
+                    hostKeyChip("↓", code: "ArrowDown", label: String(localized: "Down arrow", bundle: .main))
+                    hostKeyChip("←", code: "ArrowLeft", label: String(localized: "Left arrow", bundle: .main))
+                    hostKeyChip("→", code: "ArrowRight", label: String(localized: "Right arrow", bundle: .main))
+                    Button {
                         socket.sendKey(code: "ControlLeft", down: true)
                         socket.tapKey(code: "KeyC")
                         socket.sendKey(code: "ControlLeft", down: false)
+                    } label: {
+                        Text(verbatim: "Ctrl+C")
+                            .font(OMPFont.mono.weight(.semibold))
                     }
-                    .font(.caption.monospaced().weight(.semibold))
-                    .foregroundStyle(palette.red)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                    Button("Scroll ↑") { socket.sendWheel(dy: 240) }
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                    Button("Scroll ↓") { socket.sendWheel(dy: -240) }
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
+                    .buttonStyle(InspectorChipStyle(kind: .danger))
+                    .accessibilityLabel("Control C")
+                    Button {
+                        socket.sendWheel(dy: 240)
+                    } label: {
+                        Label("Scroll up", systemImage: "arrow.up.to.line")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(InspectorChipStyle(kind: .neutral))
+                    .accessibilityLabel("Scroll up")
+                    Button {
+                        socket.sendWheel(dy: -240)
+                    } label: {
+                        Label("Scroll down", systemImage: "arrow.down.to.line")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(InspectorChipStyle(kind: .neutral))
+                    .accessibilityLabel("Scroll down")
                 }
             }
 
-            HStack(spacing: 8) {
+            remoteTextLayout {
                 TextField("Send text to host window…", text: $remoteText)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.callout.monospaced())
+                    .font(OMPFont.mono)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.send)
@@ -347,38 +414,49 @@ public struct TerminalScreenView: View {
                         remoteText = ""
                         socket.sendText(out + "\n")
                     }
+                    .padding(.horizontal, OMPSpace.sm)
+                    .frame(minHeight: 36)
+                    .background(palette.background, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
+                    .frame(minHeight: 44)
 
-                Button("Type") {
-                    let out = remoteText
-                    remoteText = ""
-                    socket.sendText(out)
-                }
-                .buttonStyle(.bordered)
-                .disabled(remoteText.isEmpty)
+                HStack(spacing: OMPSpace.sm) {
+                    Button {
+                        let out = remoteText
+                        remoteText = ""
+                        socket.sendText(out)
+                    } label: {
+                        Text("Type")
+                    }
+                    .buttonStyle(InspectorChipStyle(kind: .neutral))
+                    .disabled(remoteText.isEmpty)
+                    .accessibilityHint("Types the text without pressing Enter")
 
-                Button("Send ↵") {
-                    let out = remoteText
-                    remoteText = ""
-                    socket.sendText(out + "\n")
+                    Button {
+                        let out = remoteText
+                        remoteText = ""
+                        socket.sendText(out + "\n")
+                    } label: {
+                        Label("Send", systemImage: "return")
+                    }
+                    .buttonStyle(InspectorChipStyle(kind: .accent))
+                    .accessibilityHint("Types the text and presses Enter")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
+                .fixedSize()
             }
         }
     }
 
-    @ViewBuilder
-    private func hostKeyChip(_ title: String, code: String) -> some View {
-        Button(title) {
+    private func hostKeyChip(_ title: String, code: String, label: String) -> some View {
+        Button {
             socket.tapKey(code: code)
             store.notificationManager.triggerHaptic(.lightTap)
+        } label: {
+            Text(verbatim: title)
+                .font(OMPFont.mono.weight(.semibold))
         }
-        .font(.caption.monospaced().weight(.semibold))
-        .foregroundStyle(palette.foreground)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border, lineWidth: 1))
+        .buttonStyle(InspectorChipStyle(kind: .neutral))
+        .accessibilityLabel(label)
     }
 
     private func loadScreenInfo() async {
@@ -396,5 +474,77 @@ public struct TerminalScreenView: View {
     private func connectScreen() async {
         guard let client = store.activeClient else { return }
         await socket.connect(using: client)
+    }
+}
+
+/// The quiet chip look of the screen controls: a 32 pt visual inside a 44 pt touch target.
+private enum InspectorChipKind {
+    case neutral
+    case accent
+    case danger
+}
+
+private struct InspectorChipLabel<Content: View>: View {
+    @Environment(\.ompPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+    let kind: InspectorChipKind
+    var selected: Bool = false
+    var pressed: Bool = false
+    let content: Content
+
+    init(kind: InspectorChipKind, selected: Bool = false, pressed: Bool = false, @ViewBuilder content: () -> Content) {
+        self.kind = kind
+        self.selected = selected
+        self.pressed = pressed
+        self.content = content()
+    }
+
+    private var foreground: Color {
+        switch kind {
+        case .accent: return palette.accentForeground
+        case .danger: return palette.red
+        case .neutral: return palette.foreground
+        }
+    }
+
+    private var fill: Color {
+        switch kind {
+        case .accent: return palette.accent
+        case .danger: return palette.redSoft
+        case .neutral: return selected ? palette.accentSoft : palette.raised
+        }
+    }
+
+    private var stroke: Color {
+        switch kind {
+        case .accent: return .clear
+        case .danger: return palette.red.opacity(0.3)
+        case .neutral: return selected ? palette.accentLine : palette.border
+        }
+    }
+
+    var body: some View {
+        content
+            .font(OMPFont.meta.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(foreground)
+            .padding(.horizontal, OMPSpace.md)
+            .frame(minHeight: 32)
+            .background(fill, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous).stroke(stroke, lineWidth: 1))
+            .opacity(isEnabled ? (pressed ? 0.7 : 1) : 0.45)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
+private struct InspectorChipStyle: ButtonStyle {
+    let kind: InspectorChipKind
+    var selected: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        InspectorChipLabel(kind: kind, selected: selected, pressed: configuration.isPressed) {
+            configuration.label
+        }
     }
 }

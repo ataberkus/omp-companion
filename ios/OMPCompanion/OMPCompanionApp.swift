@@ -43,7 +43,7 @@ struct OMPCompanionApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
             CommandMenu("Companion") {
-                Button("Quick Switcher") {
+                Button("Command Palette") {
                     store.isQuickSwitcherPresented.toggle()
                 }
                 .keyboardShortcut("k", modifiers: .command)

@@ -1,12 +1,18 @@
 import SwiftUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 public struct NativeHistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
+    @Environment(\.ompPresentation) private var presentation
     @Bindable var store: AppStore
 
     @State private var searchText: String = ""
-    @State private var showArchivedOnly = false
+    @State private var scope: HistoryScope = .history
     @State private var previewingItem: NativeSessionSummary?
     /// Claude Code sessions open in a terminal (GET /api/claude-live), refreshed every 2 s while this list shows.
     @State private var liveSessions: [String: ClaudeLive] = [:]
@@ -21,8 +27,28 @@ public struct NativeHistoryView: View {
         self.store = store
     }
 
+    private enum HistoryScope: String, CaseIterable, Identifiable {
+        case history
+        case archived
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .history: return String(localized: "History", bundle: .main)
+            case .archived: return String(localized: "Archived", bundle: .main)
+            }
+        }
+    }
+
+    private var showArchivedOnly: Bool { scope == .archived }
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     private var filteredSessions: [NativeSessionSummary] {
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let q = trimmedQuery
         let archivedSet = Set(store.snapshot.archived)
         return store.nativeSessions.filter { item in
             let isArch = archivedSet.contains(item.panelKey)
@@ -35,90 +61,134 @@ public struct NativeHistoryView: View {
         }
     }
 
-    private var pinnedHistory: [NativeSessionSummary] {
-        let pinnedSet = Set(store.snapshot.pinned)
-        return filteredSessions.filter { pinnedSet.contains($0.panelKey) }
-    }
-
-    private var regularHistory: [NativeSessionSummary] {
-        let pinnedSet = Set(store.snapshot.pinned)
-        return filteredSessions.filter { !pinnedSet.contains($0.panelKey) }
+    private var archivedCount: Int {
+        let archivedSet = Set(store.snapshot.archived)
+        return store.nativeSessions.reduce(0) { $0 + (archivedSet.contains($1.panelKey) ? 1 : 0) }
     }
 
     public var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Picker("Filter", selection: $showArchivedOnly) {
-                        Text("History").tag(false)
-                        Text("Archived").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                }
+            let sessions = filteredSessions
+            let pinnedSet = Set(store.snapshot.pinned)
+            let pinnedHistory = sessions.filter { pinnedSet.contains($0.panelKey) }
+            let regularHistory = sessions.filter { !pinnedSet.contains($0.panelKey) }
+            let managed = Dictionary(store.snapshot.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
+            List {
                 if store.isLoadingNativeSessions && store.nativeSessions.isEmpty {
-                    Section {
-                        SkeletonListPlaceholder(count: 5)
-                            .listRowBackground(Color.clear)
-                    }
+                    SkeletonListPlaceholder(count: 6)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: OMPSpace.sm, leading: OMPSpace.md, bottom: OMPSpace.sm, trailing: OMPSpace.md))
                 } else if let error = store.nativeSessionsError, store.nativeSessions.isEmpty {
-                    Section {
+                    stateRow(
                         OMPEmptyStateView(
                             systemImage: "exclamationmark.triangle",
-                            title: String(localized: "Could Not Load History", bundle: .main),
+                            title: String(localized: "Could not load history", bundle: .main),
                             message: error,
                             actionTitle: String(localized: "Retry", bundle: .main)
                         ) {
                             Task { await store.refreshNativeSessions(force: true) }
                         }
-                        .listRowBackground(Color.clear)
-                    }
-                } else if filteredSessions.isEmpty {
-                    Section {
+                    )
+                } else if store.nativeSessions.isEmpty && store.isOfflineReadOnly {
+                    stateRow(
                         OMPEmptyStateView(
-                            systemImage: "clock.arrow.circlepath",
-                            title: showArchivedOnly ? String(localized: "No Archived History", bundle: .main) : String(localized: "No OMP Sessions Found", bundle: .main),
-                            message: store.nativeSessionsDir.map { String(localized: "Checked \($0)", bundle: .main) } ?? String(localized: "OMP CLI session transcripts on this host will appear here.", bundle: .main)
+                            systemImage: "wifi.slash",
+                            title: String(localized: "Offline", bundle: .main),
+                            message: String(localized: "Session history loads once the host is reachable again.", bundle: .main)
                         )
-                        .listRowBackground(Color.clear)
+                    )
+                } else if sessions.isEmpty {
+                    if !trimmedQuery.isEmpty {
+                        stateRow(
+                            OMPEmptyStateView(
+                                systemImage: "magnifyingglass",
+                                title: String(localized: "No matches", bundle: .main),
+                                message: String(localized: "No transcript matches “\(searchText)”.", bundle: .main)
+                            )
+                        )
+                    } else {
+                        stateRow(
+                            OMPEmptyStateView(
+                                systemImage: showArchivedOnly ? "archivebox" : "clock.arrow.circlepath",
+                                title: showArchivedOnly ? String(localized: "No archived history", bundle: .main) : String(localized: "No OMP sessions found", bundle: .main),
+                                message: store.nativeSessionsDir.map { String(localized: "Checked \($0)", bundle: .main) } ?? String(localized: "OMP CLI session transcripts on this host will appear here.", bundle: .main)
+                            )
+                        )
                     }
                 } else {
+                    if let error = store.nativeSessionsError {
+                        refreshErrorRow(error)
+                    }
+
                     if !pinnedHistory.isEmpty {
-                        Section("Pinned History") {
+                        Section {
                             ForEach(pinnedHistory) { item in
-                                historyRow(item, pinned: true)
+                                historyRow(item, pinned: true, managed: managed)
                             }
+                        } header: {
+                            OMPSectionHeader(String(localized: "Pinned", bundle: .main), count: pinnedHistory.count)
                         }
                     }
 
-                    Section(pinnedHistory.isEmpty ? "Recent OMP Transcripts (\(regularHistory.count))" : "All Transcripts (\(regularHistory.count))") {
+                    Section {
                         ForEach(regularHistory) { item in
-                            historyRow(item, pinned: false)
+                            historyRow(item, pinned: false, managed: managed)
                         }
+                    } header: {
+                        OMPSectionHeader(
+                            pinnedHistory.isEmpty ? String(localized: "Recent transcripts", bundle: .main) : String(localized: "All transcripts", bundle: .main),
+                            count: regularHistory.count
+                        )
                     }
                 }
             }
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(palette.background)
-            .searchable(text: $searchText, prompt: "Filter by title, workspace, model, or prompt…")
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    SyncStatusStrip(store: store)
+                    OMPSegmentedControl(
+                        HistoryScope.allCases,
+                        selection: $scope,
+                        title: { $0.title },
+                        count: { $0 == .archived ? archivedCount : nil }
+                    )
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.vertical, OMPSpace.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(palette.background)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.border).frame(height: 1 / 3)
+                }
+            }
+            .searchable(text: $searchText, prompt: Text("Filter by title, folder, model or prompt"))
             .refreshable {
                 await store.refreshNativeSessions(force: true)
             }
-            .navigationTitle("OMP Session History")
+            .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                if presentation == .sheet {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         Task { await store.refreshNativeSessions(force: true) }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
+                        if store.isLoadingNativeSessions {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
                     }
-                    .accessibilityLabel("Refresh OMP session history")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Refresh session history")
                 }
             }
             .task {
@@ -132,19 +202,61 @@ public struct NativeHistoryView: View {
                     try? await Task.sleep(for: .seconds(2))
                 }
             }
-            .onChange(of: store.selectedNativeSessionFile) { _, _ in
-                openRequestedPreview()
+            .onChange(of: store.selectedNativeSessionFile) { _, file in
+                // Another screen asked for a transcript while this list is already on screen (the History tab or the
+                // iPad content column): open it, reading the list again first when it does not hold that file yet.
+                guard file != nil else { return }
+                if !openRequestedPreview() {
+                    Task {
+                        await store.refreshNativeSessions(force: true)
+                        openRequestedPreview()
+                    }
+                }
             }
             .sheet(item: $previewingItem, onDismiss: {
                 // Picks up a title, size or pin change made while the preview was open.
                 Task { await store.refreshNativeSessions() }
             }) { item in
                 NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; ompLiveTag = nil; await refreshLive() } }) { resumed in
-                    dismiss()
-                    Task { await store.selectSession(resumed.id, tab: .chat) }
+                    if presentation == .sheet { dismiss() }
+                    // Opening the session switches a phone to the Sessions tab; the iPad shows it in the detail column.
+                    Task { await store.selectSession(resumed.id, tab: .chat, openDetail: true) }
                 }
             }
         }
+    }
+
+    private func stateRow<Content: View>(_ content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity)
+            .padding(.top, OMPSpace.xl)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// The list still shows its last rows; the last refresh failed.
+    private func refreshErrorRow(_ error: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.amber)
+                .accessibilityHidden(true)
+            Text(error)
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.muted)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Retry") {
+                Task { await store.refreshNativeSessions(force: true) }
+            }
+            .font(OMPFont.meta.weight(.semibold))
+            .buttonStyle(.borderless)
+            .tint(palette.accent)
+            .frame(minHeight: 44)
+        }
+        .listRowBackground(palette.amberSoft)
+        .listRowInsets(density.listRowInsets)
+        .listRowSeparator(.hidden)
     }
 
     /// The terminal state of a row: the live poll once it answered, the list row's own until then. Claude Code rows by
@@ -158,6 +270,19 @@ public struct NativeHistoryView: View {
         }
         guard liveReady else { return item.live }
         return item.sessionUUID.flatMap { liveSessions[$0] }
+    }
+
+    /// The row's leading glyph: the open panel session's state, else what a terminal is doing with it, else history.
+    private func glance(for item: NativeSessionSummary, live: ClaudeLive?, managed: [String: SessionSummary]) -> SessionGlance {
+        if let id = item.managedId, let session = managed[id] {
+            return SessionGlance.of(session)
+        }
+        if let live {
+            if live.pendingTool != nil { return .waiting }
+            if live.isBusy { return .running }
+            return .idle
+        }
+        return .history
     }
 
     private func refreshLive() async {
@@ -198,95 +323,130 @@ public struct NativeHistoryView: View {
     }
 
     /// Opens the preview another screen asked for (`selectedNativeSessionFile`), once the list holds that file.
-    private func openRequestedPreview() {
+    /// Returns whether it opened one.
+    @discardableResult
+    private func openRequestedPreview() -> Bool {
         guard let file = store.selectedNativeSessionFile,
-              let match = store.nativeSessions.first(where: { $0.file == file }) else { return }
+              let match = store.nativeSessions.first(where: { $0.file == file }) else { return false }
         store.selectedNativeSessionFile = nil
         previewingItem = match
+        return true
+    }
+
+    private func rowTitle(_ item: NativeSessionSummary) -> String {
+        if let title = item.title, !title.isEmpty { return title }
+        return item.preview ?? URL(fileURLWithPath: item.file).lastPathComponent
     }
 
     @ViewBuilder
-    private func historyRow(_ item: NativeSessionSummary, pinned: Bool) -> some View {
+    private func historyRow(_ item: NativeSessionSummary, pinned: Bool, managed: [String: SessionSummary]) -> some View {
+        let live = liveOf(item)
+        let title = rowTitle(item)
+        let hasTags = live != nil || item.isClaude || item.parent != nil || item.managedId != nil
+
         Button {
             previewingItem = item
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top, spacing: 6) {
-                    if pinned {
-                        Image(systemName: "pin.fill")
-                            .font(.caption2)
-                            .foregroundStyle(palette.accent)
-                            .padding(.top, 3)
-                            .accessibilityLabel("Pinned")
-                    }
-                    Text(item.title?.isEmpty == false ? (item.title ?? "") : (item.preview ?? URL(fileURLWithPath: item.file).lastPathComponent))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(palette.foreground)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Spacer()
-                    Text(CompanionFormatters.relativeDate(item.updatedAt))
-                        .font(.caption2)
-                        .foregroundStyle(palette.muted)
-                }
+            HStack(alignment: .top, spacing: OMPSpace.sm) {
+                SessionGlanceIndicator(glance(for: item, live: live, managed: managed))
+                    .padding(.top, 1)
 
-                if let preview = item.preview, !preview.isEmpty, preview != item.title {
-                    Text(preview)
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                        .lineLimit(2)
-                }
-
-                HStack(spacing: 8) {
-                    if let cwd = item.cwd, !cwd.isEmpty {
-                        Label(URL(fileURLWithPath: cwd).lastPathComponent, systemImage: "folder")
-                            .font(.caption2)
+                VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                    HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
+                        if pinned {
+                            Image(systemName: "pin.fill")
+                                .font(OMPFont.micro)
+                                .foregroundStyle(palette.accent)
+                                .accessibilityLabel("Pinned")
+                        }
+                        Text(title)
+                            .font(OMPFont.rowTitle)
+                            .foregroundStyle(palette.foreground)
+                            .lineLimit(density.rowTitleLineLimit)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(CompanionFormatters.relativeDate(item.updatedAt))
+                            .font(OMPFont.micro)
+                            .monospacedDigit()
                             .foregroundStyle(palette.muted)
                             .lineLimit(1)
+                            .fixedSize()
                     }
-                    if item.isClaude {
-                        Text("Claude Code")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(palette.accentSoft, in: Capsule())
-                            .foregroundStyle(palette.accent)
-                            .lineLimit(1)
+
+                    if density.showsRowPreview, let preview = item.preview, !preview.isEmpty, preview != title {
+                        Text(preview)
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(2)
                     }
-                    if let model = item.model, !model.isEmpty {
-                        Text(model)
-                            .font(.caption2.monospaced())
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.accent)
-                            .lineLimit(1)
+
+                    HStack(spacing: OMPSpace.sm) {
+                        if let cwd = item.cwd, !cwd.isEmpty {
+                            Label {
+                                Text(URL(fileURLWithPath: cwd).lastPathComponent)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            } icon: {
+                                Image(systemName: "folder")
+                            }
+                            .labelStyle(CompactMetaLabelStyle())
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
+                        }
+                        if let model = item.model, !model.isEmpty {
+                            OMPTag(model, monospaced: true)
+                                .layoutPriority(-1)
+                        }
                     }
-                    if item.parent != nil {
-                        Label("Fork", systemImage: "tuningfork")
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.violetSoft, in: Capsule())
-                            .foregroundStyle(palette.violet)
-                    }
-                    if let live = liveOf(item) {
-                        ClaudeLiveBadge(live: live)
-                    }
-                    if item.managedId != nil {
-                        Text("Open")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.greenSoft, in: Capsule())
-                            .foregroundStyle(palette.green)
+
+                    if hasTags {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: OMPSpace.xs) {
+                                if let live { ClaudeLiveBadge(live: live) }
+                                rowTags(item)
+                            }
+                            VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                                if let live { ClaudeLiveBadge(live: live) }
+                                HStack(spacing: OMPSpace.xs) { rowTags(item) }
+                            }
+                        }
                     }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, density.rowVerticalPadding)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
         }
         .buttonStyle(.plain)
-        .listRowBackground(palette.card)
+        .ompListRow(palette, density: density)
+        .accessibilityHint("Opens the transcript preview")
+        .contextMenu {
+            Button {
+                previewingItem = item
+            } label: {
+                Label("Open preview", systemImage: "text.bubble")
+            }
+            Button {
+                Task { await togglePin(item) }
+            } label: {
+                Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin")
+            }
+            Button {
+                Task { await toggleArchive(item, title: title) }
+            } label: {
+                Label(showArchivedOnly ? "Restore" : "Archive", systemImage: showArchivedOnly ? "tray.and.arrow.up" : "archivebox")
+            }
+            if let cwd = item.cwd, !cwd.isEmpty {
+                Button {
+                    copy(cwd)
+                } label: {
+                    Label("Copy folder path", systemImage: "doc.on.doc")
+                }
+            }
+        } preview: {
+            historyContextPreview(item, title: title)
+        }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
                 Task { await togglePin(item) }
@@ -297,7 +457,7 @@ public struct NativeHistoryView: View {
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button {
-                Task { await toggleArchive(item) }
+                Task { await toggleArchive(item, title: title) }
             } label: {
                 Label(showArchivedOnly ? "Restore" : "Archive", systemImage: showArchivedOnly ? "tray.and.arrow.up" : "archivebox")
             }
@@ -305,18 +465,90 @@ public struct NativeHistoryView: View {
         }
     }
 
+    @ViewBuilder
+    private func rowTags(_ item: NativeSessionSummary) -> some View {
+        if item.isClaude {
+            OMPTag(String(localized: "Claude Code", bundle: .main), tint: palette.accent)
+        }
+        if item.parent != nil {
+            OMPTag(String(localized: "Fork", bundle: .main), systemImage: "tuningfork", tint: palette.violet)
+        }
+        if item.managedId != nil {
+            OMPTag(String(localized: "Open", bundle: .main), tint: palette.green)
+        }
+    }
+
+    /// The long-press preview: the full title, folder and model a compact row truncates.
+    private func historyContextPreview(_ item: NativeSessionSummary, title: String) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            Text(title)
+                .font(OMPFont.title)
+                .foregroundStyle(palette.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+            if let cwd = item.cwd, !cwd.isEmpty {
+                Label(cwd, systemImage: "folder")
+                    .font(OMPFont.mono)
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: OMPSpace.sm) {
+                if let model = item.model, !model.isEmpty {
+                    OMPTag(model, monospaced: true)
+                }
+                Text(CompanionFormatters.relativeDate(item.updatedAt))
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+                if let size = item.size {
+                    Text(CompanionFormatters.formatBytes(Int64(size)))
+                        .font(OMPFont.micro)
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            if let preview = item.preview, !preview.isEmpty, preview != title {
+                Text(preview)
+                    .font(OMPFont.body)
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(8)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(OMPSpace.lg)
+        .frame(width: 320, alignment: .leading)
+        .background(palette.surface)
+    }
+
+    private func copy(_ value: String) {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = value
+        store.showToast(String(localized: "Copied path", bundle: .main))
+        #endif
+    }
+
     private func togglePin(_ item: NativeSessionSummary) async {
         await store.setPinned(key: item.panelKey, pinned: !store.snapshot.pinned.contains(item.panelKey))
     }
 
-    private func toggleArchive(_ item: NativeSessionSummary) async {
-        await store.setArchived(key: item.panelKey, archived: !store.snapshot.archived.contains(item.panelKey))
+    private func toggleArchive(_ item: NativeSessionSummary, title: String) async {
+        await store.setArchivedWithUndo(key: item.panelKey, archived: !store.snapshot.archived.contains(item.panelKey), title: title)
+    }
+}
+
+/// An icon and text a little closer together than the system label, for meta lines.
+private struct CompactMetaLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon
+                .imageScale(.small)
+                .accessibilityHidden(true)
+            configuration.title
+        }
     }
 }
 
 private struct NativeSessionPreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     let summary: NativeSessionSummary
@@ -343,49 +575,58 @@ private struct NativeSessionPreviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        headerCard
+            ScrollView {
+                VStack(alignment: .leading, spacing: density.transcriptSpacing) {
+                    headerCard
 
-                        if let errorMessage {
+                    if let errorMessage {
+                        Label {
                             Text(errorMessage)
-                                .font(.caption)
-                                .foregroundStyle(palette.red)
-                                .ompCard(palette)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
                         }
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(density.cardPadding)
+                        .background(palette.redSoft, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    }
 
-                        if isLoading && preview == nil {
-                            SkeletonListPlaceholder(count: 4)
-                        } else if let preview {
-                            if preview.messages.isEmpty {
-                                OMPEmptyStateView(
-                                    systemImage: "text.bubble",
-                                    title: String(localized: "Empty Transcript", bundle: .main),
-                                    message: String(localized: "Resume this session below to send a prompt.", bundle: .main)
-                                )
-                            } else {
-                                LazyVStack(alignment: .leading, spacing: 12) {
-                                    ForEach(preview.messages) { msg in
-                                        previewMessageCard(msg)
-                                    }
+                    if isLoading && preview == nil {
+                        SkeletonListPlaceholder(count: 4)
+                    } else if let preview {
+                        if preview.messages.isEmpty {
+                            OMPEmptyStateView(
+                                systemImage: "text.bubble",
+                                title: String(localized: "Empty transcript", bundle: .main),
+                                message: String(localized: "Resume this session below to send a prompt.", bundle: .main)
+                            )
+                        } else {
+                            LazyVStack(alignment: .leading, spacing: density.transcriptSpacing) {
+                                ForEach(preview.messages) { msg in
+                                    previewMessageCard(msg)
                                 }
                             }
                         }
                     }
-                    .padding()
                 }
-
-                Divider().overlay(palette.border)
-
-                if let live {
-                    liveBar(live)
-                } else {
-                    resumeBar
+                .padding(.horizontal, OMPSpace.md)
+                .padding(.vertical, OMPSpace.md)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(palette.background)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Rectangle().fill(palette.border).frame(height: 1 / 3)
+                    if let live {
+                        liveBar(live)
+                    } else {
+                        resumeBar
+                    }
                 }
             }
-            .background(palette.background)
-            .navigationTitle("Session Preview")
+            .navigationTitle("Session preview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -429,36 +670,60 @@ private struct NativeSessionPreviewSheet: View {
         }
     }
 
+    private var headerTitle: String {
+        preview?.title ?? summary.title ?? (summary.isClaude ? String(localized: "Claude Code session", bundle: .main) : String(localized: "OMP session", bundle: .main))
+    }
+
     private var headerCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(preview?.title ?? summary.title ?? (summary.isClaude ? "Claude Code Session" : "OMP Session"))
-                .font(.headline)
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            Text(headerTitle)
+                .font(OMPFont.title)
                 .foregroundStyle(palette.foreground)
+                .fixedSize(horizontal: false, vertical: true)
             if let cwd = preview?.cwd ?? summary.cwd {
                 Text(cwd)
-                    .font(.caption.monospaced())
+                    .font(OMPFont.mono)
                     .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .ompFullValue(cwd, title: String(localized: "Folder", bundle: .main))
             }
-            HStack(spacing: 10) {
+            HStack(spacing: OMPSpace.sm) {
                 if let model = preview?.model ?? summary.model {
-                    Text(model)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(palette.accent)
+                    OMPTag(model, tint: palette.accent, monospaced: true)
+                        .ompFullValue(model, title: String(localized: "Model", bundle: .main))
+                        .layoutPriority(-1)
                 }
                 if let tokens = preview?.contextTokens {
                     Text("\(CompanionFormatters.formatTokens(tokens)) ctx")
-                        .font(.caption2.monospaced())
+                        .font(OMPFont.monoMicro)
                         .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
                 if let size = summary.size {
                     Text(CompanionFormatters.formatBytes(Int64(size)))
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .ompCard(palette)
+        .ompCard(palette, padding: density.cardPadding, radius: OMPRadius.lg)
+    }
+
+    private func roleLabel(_ role: MessageRole) -> String {
+        switch role {
+        case .user: return String(localized: "User", bundle: .main)
+        case .assistant: return String(localized: "Assistant", bundle: .main)
+        case .system: return String(localized: "System", bundle: .main)
+        case .thinking: return String(localized: "Thinking", bundle: .main)
+        case .tool: return String(localized: "Tool", bundle: .main)
+        case .advisor: return String(localized: "Advisor", bundle: .main)
+        case .advisorUpdate: return String(localized: "Advisor update", bundle: .main)
+        }
     }
 
     @ViewBuilder
@@ -474,83 +739,109 @@ private struct NativeSessionPreviewSheet: View {
         case .thinking:
             ThinkingTraceCard(message: msg)
         default:
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(msg.role.rawValue.uppercased())
-                        .font(.caption2.weight(.bold))
+            VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                HStack(spacing: OMPSpace.sm) {
+                    Text(roleLabel(msg.role))
+                        .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(msg.role == .user ? palette.accent : palette.muted)
-                    Spacer()
+                    Spacer(minLength: 0)
                     if let at = msg.at {
                         Text(CompanionFormatters.relativeDate(at))
-                            .font(.caption2)
+                            .font(OMPFont.micro)
                             .foregroundStyle(palette.muted)
                     }
                 }
+                .accessibilityElement(children: .combine)
                 if msg.role == .assistant || msg.role == .user {
                     MarkdownView(text: msg.text)
                 } else {
                     Text(msg.text)
-                        .font(.callout)
+                        .font(OMPFont.body)
                         .foregroundStyle(palette.foreground)
                         .textSelection(.enabled)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .ompCard(palette)
+            .ompCard(palette, padding: density.cardPadding, radius: OMPRadius.lg)
         }
     }
 
     /// Read-only while a terminal claude has the session: what it does there, and Take over.
     private func liveBar(_ live: ClaudeLive) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
             ClaudeLiveBadge(live: live)
             Text(CliTakeover.lockText(for: live))
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if live.takeoverQueued {
                 Text("Takes over here once its turn ends.")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.accent)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let err = live.takeoverError {
                 Text("Takeover failed: \(err)")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if let takeoverNote {
                 Text(takeoverNote)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                if live.takeoverQueued || live.takeoverError != nil {
-                    Button("Cancel Takeover") { Task { await cancelTakeover() } }
-                        .buttonStyle(.bordered)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) {
+                    cancelTakeoverButton(live)
+                    Spacer(minLength: 0)
+                    takeOverButton(live)
                 }
-                Spacer()
-                Button {
-                    showTakeover = true
-                } label: {
-                    if isTakingOver {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Take Over", systemImage: "arrow.left.arrow.right")
-                    }
+                VStack(alignment: .trailing, spacing: OMPSpace.sm) {
+                    takeOverButton(live)
+                    cancelTakeoverButton(live)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
-                .disabled(isTakingOver || live.takeover == "running" || !store.canPerformMutatingActions)
-                .accessibilityHint(live.hasNoProcess
-                    ? String(localized: "Opens the session here", bundle: .main)
-                    : live.isOmp
-                        ? String(localized: "Closes OMP in the terminal and continues the session here", bundle: .main)
-                        : String(localized: "Closes Claude Code in the terminal and continues the session here", bundle: .main))
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
+        .padding(OMPSpace.md)
         .background(palette.surface)
+    }
+
+    @ViewBuilder
+    private func cancelTakeoverButton(_ live: ClaudeLive) -> some View {
+        if live.takeoverQueued || live.takeoverError != nil {
+            Button("Cancel Takeover") { Task { await cancelTakeover() } }
+                .buttonStyle(.bordered)
+                .tint(palette.muted)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func takeOverButton(_ live: ClaudeLive) -> some View {
+        Button {
+            showTakeover = true
+        } label: {
+            Group {
+                if isTakingOver {
+                    ProgressView().controlSize(.small).tint(palette.accentForeground)
+                } else {
+                    Label("Take Over", systemImage: "arrow.left.arrow.right")
+                }
+            }
+            .foregroundStyle(palette.accentForeground)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(palette.accent)
+        .frame(minHeight: 44)
+        .disabled(isTakingOver || live.takeover == "running" || !store.canPerformMutatingActions)
+        .accessibilityHint(live.hasNoProcess
+            ? String(localized: "Opens the session here", bundle: .main)
+            : live.isOmp
+                ? String(localized: "Closes OMP in the terminal and continues the session here", bundle: .main)
+                : String(localized: "Closes Claude Code in the terminal and continues the session here", bundle: .main))
     }
 
     private func takeover(when: String) async {
@@ -596,113 +887,190 @@ private struct NativeSessionPreviewSheet: View {
         }
     }
 
-    private var resumeBar: some View {
-        VStack(spacing: 10) {
-            if summary.isClaude {
-                // A Claude Code transcript resumes on Claude Code: its own models and effort, no OMP flags or advisor.
-                HStack(spacing: 8) {
-                    Menu {
-                        Picker("Model", selection: $selectedModel) {
-                            Text("Keep Session Model").tag("")
-                            ForEach(ClaudeCode.models) { m in
-                                Text(m.label).tag(m.id)
-                            }
-                        }
-                    } label: {
-                        Label(selectedModel.isEmpty ? "Model" : ClaudeCode.modelLabel(selectedModel), systemImage: "cpu")
-                            .font(.caption)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+    // MARK: Resume bar
 
-                    Menu {
-                        Picker("Effort", selection: $selectedThinking) {
-                            Text("Default").tag("")
-                            ForEach(ClaudeCode.efforts, id: \.self) { level in
-                                Text(level).tag(level)
-                            }
-                        }
-                    } label: {
-                        Label(selectedThinking.isEmpty ? "Effort" : selectedThinking, systemImage: "brain")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Spacer()
-                }
-            } else {
-                HStack(spacing: 8) {
-                    Menu {
-                        Picker("Model Override", selection: $selectedModel) {
-                            Text("Keep Session Model").tag("")
-                            ForEach(store.availableModels) { m in
-                                Text(m.selector).tag(m.selector)
-                            }
-                        }
-                    } label: {
-                        Label(selectedModel.isEmpty ? "Model" : selectedModel, systemImage: "cpu")
-                            .font(.caption)
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Menu {
-                        Picker("Thinking", selection: $selectedThinking) {
-                            Text("Default").tag("")
-                            ForEach(store.thinkingLevels, id: \.self) { level in
-                                Text(level).tag(level)
-                            }
-                        }
-                    } label: {
-                        Label(selectedThinking.isEmpty ? "Effort" : selectedThinking, systemImage: "brain")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button {
-                        showLaunchOptions = true
-                    } label: {
-                        Label("Flags", systemImage: "slider.horizontal.3")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Spacer()
-
-                    Toggle("Advisor", isOn: $advisorEnabled)
-                        .labelsHidden()
-                        .tint(palette.accent)
-                    Text("Advisor")
-                        .font(.caption2)
-                        .foregroundStyle(palette.muted)
+    private var claudeModelMenu: some View {
+        Menu {
+            Picker("Model", selection: $selectedModel) {
+                Text("Keep Session Model").tag("")
+                ForEach(ClaudeCode.models) { m in
+                    Text(m.label).tag(m.id)
                 }
             }
+        } label: {
+            Label(selectedModel.isEmpty ? String(localized: "Model", bundle: .main) : ClaudeCode.modelLabel(selectedModel), systemImage: "cpu")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
 
-            HStack(spacing: 8) {
+    private var claudeEffortMenu: some View {
+        Menu {
+            Picker("Effort", selection: $selectedThinking) {
+                Text("Default").tag("")
+                ForEach(ClaudeCode.efforts, id: \.self) { level in
+                    Text(level).tag(level)
+                }
+            }
+        } label: {
+            Label(selectedThinking.isEmpty ? String(localized: "Effort", bundle: .main) : selectedThinking, systemImage: "brain")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
+    private var ompModelMenu: some View {
+        Menu {
+            Picker("Model Override", selection: $selectedModel) {
+                Text("Keep Session Model").tag("")
+                ForEach(store.availableModels) { m in
+                    Text(m.selector).tag(m.selector)
+                }
+            }
+        } label: {
+            Label(selectedModel.isEmpty ? String(localized: "Model", bundle: .main) : selectedModel, systemImage: "cpu")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
+    private var ompThinkingMenu: some View {
+        Menu {
+            Picker("Thinking", selection: $selectedThinking) {
+                Text("Default").tag("")
+                ForEach(store.thinkingLevels, id: \.self) { level in
+                    Text(level).tag(level)
+                }
+            }
+        } label: {
+            Label(selectedThinking.isEmpty ? String(localized: "Effort", bundle: .main) : selectedThinking, systemImage: "brain")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
+    private var flagsButton: some View {
+        Button {
+            showLaunchOptions = true
+        } label: {
+            Label((launchOptions?.activeCount ?? 0) > 0 ? String(localized: "Flags \(launchOptions?.activeCount ?? 0)", bundle: .main) : String(localized: "Flags", bundle: .main), systemImage: "slider.horizontal.3")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
+    private var advisorToggle: some View {
+        Toggle(isOn: $advisorEnabled) {
+            Text("Advisor")
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.muted)
+        }
+        .toggleStyle(.switch)
+        .tint(palette.accent)
+        .fixedSize()
+        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
+    private var optionsRow: some View {
+        if summary.isClaude {
+            // A Claude Code transcript resumes on Claude Code: its own models and effort, no OMP flags or advisor.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) {
+                    claudeModelMenu
+                    claudeEffortMenu
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    claudeModelMenu
+                    claudeEffortMenu
+                }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) {
+                    ompModelMenu
+                    ompThinkingMenu
+                    flagsButton
+                    Spacer(minLength: 0)
+                    advisorToggle
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: OMPSpace.sm) {
+                            ompModelMenu
+                            ompThinkingMenu
+                            flagsButton
+                        }
+                    }
+                    advisorToggle
+                }
+            }
+        }
+    }
+
+    private var resumeBar: some View {
+        VStack(spacing: OMPSpace.xs) {
+            optionsRow
+
+            HStack(alignment: .bottom, spacing: OMPSpace.sm) {
                 TextField("Optional follow-up prompt on resume…", text: $followUpMessage, axis: .vertical)
+                    .font(OMPFont.body)
                     .lineLimit(1...4)
-                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, OMPSpace.sm)
+                    .padding(.vertical, OMPSpace.sm)
+                    .frame(minHeight: 44)
+                    .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
 
                 Button {
                     Task { await resumeNow() }
                 } label: {
-                    if isResuming {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Resume", systemImage: "play.fill")
+                    Group {
+                        if isResuming {
+                            ProgressView().controlSize(.small).tint(palette.accentForeground)
+                        } else {
+                            Label("Resume", systemImage: "play.fill")
+                                .font(OMPFont.body.weight(.semibold))
+                                .lineLimit(1)
+                        }
                     }
+                    .foregroundStyle(palette.accentForeground)
+                    .padding(.horizontal, OMPSpace.md)
+                    .frame(minHeight: 44)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
+                .buttonStyle(.plain)
+                .fixedSize()
                 .disabled(isResuming || !store.canPerformMutatingActions)
+                .opacity(isResuming || !store.canPerformMutatingActions ? 0.5 : 1)
             }
         }
-        .padding()
+        .padding(.horizontal, OMPSpace.md)
+        .padding(.vertical, OMPSpace.sm)
         .background(palette.surface)
     }
 
@@ -795,21 +1163,22 @@ struct ClaudeLiveBadge: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: OMPSpace.xs) {
             Circle()
                 .fill(live.isBusy ? color : .clear)
                 .overlay(Circle().stroke(color, lineWidth: 1.5))
                 .frame(width: 7, height: 7)
-                .opacity(live.isBusy && pulse ? 0.35 : 1)
+                .opacity(live.isBusy && pulse && !reduceMotion ? 0.35 : 1)
                 .accessibilityHidden(true)
             Text(label)
-                .font(.caption2.weight(.semibold))
+                .font(OMPFont.micro.weight(.semibold))
                 .lineLimit(1)
+                .truncationMode(.tail)
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(color.opacity(0.12), in: Capsule())
+        .padding(.horizontal, 5)
+        .padding(.vertical, 1)
+        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: OMPRadius.xs, style: .continuous))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: "\(live.engineName): \(label)"))
         .onAppear {

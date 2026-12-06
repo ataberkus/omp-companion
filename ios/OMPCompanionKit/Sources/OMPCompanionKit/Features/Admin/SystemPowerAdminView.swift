@@ -8,6 +8,7 @@ import UIKit
 
 public struct SystemPowerAdminView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var updateState: UpdateStateResponse?
@@ -24,107 +25,106 @@ public struct SystemPowerAdminView: View {
 
     public var body: some View {
         List {
-            Section("OMP CLI & SDK Updates") {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Status: \(updateState?.status.capitalized ?? "Unknown")")
-                            .font(.subheadline.weight(.semibold))
-                        if let finished = updateState?.finishedAt {
-                            Text("Last run \(CompanionFormatters.relativeDate(finished))")
-                                .font(.caption2)
-                                .foregroundStyle(palette.muted)
+            Section {
+                if updateState == nil && isLoading {
+                    AdminLoadingRow(title: "Checking update status…")
+                        .ompFormRow(palette, density: density)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: OMPSpace.md) {
+                            updateStatusText
+                            Spacer(minLength: OMPSpace.sm)
+                            updateControl
+                        }
+                        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                            updateStatusText
+                            updateControl
                         }
                     }
-                    Spacer()
-                    if updateState?.status == "running" {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Button("Check & Update") {
-                            Task { await triggerUpdate() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
-                        .disabled(!store.canPerformMutatingActions)
-                    }
+                    .ompFormRow(palette, density: density)
                 }
-                .listRowBackground(palette.card)
 
                 if let err = updateState?.error, !err.isEmpty {
-                    Text(err)
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
-                        .listRowBackground(palette.redSoft)
+                    AdminErrorRow(message: err)
+                        .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
 
                 if let output = updateState?.output, !output.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         Text(SGRParser.stripANSI(output))
-                            .font(.caption2.monospaced())
+                            .font(OMPFont.monoMicro)
                             .foregroundStyle(palette.foreground)
                             .textSelection(.enabled)
                     }
                     .frame(maxHeight: 160)
-                    .listRowBackground(palette.codeBackground)
+                    .ompFormRow(palette, density: density, background: palette.codeBackground)
                 }
+            } header: {
+                AdminSectionHeader("OMP CLI and SDK updates")
             }
 
             if let ts = tailscaleInfo ?? store.lastTailscaleInfo {
-                Section("Tailscale & Host Network Diagnostics") {
+                Section {
                     if let magic = ts.tailscale?.name, !magic.isEmpty {
-                        LabeledContent("MagicDNS", value: magic)
+                        diagnosticRow(title: "MagicDNS", value: magic)
                     }
                     if let port = ts.port {
-                        LabeledContent("Listening Port", value: String(port))
+                        diagnosticRow(title: "Listening port", value: String(port))
                     }
                     ForEach(ts.tailnetUrls, id: \.self) { url in
-                        HStack {
+                        HStack(spacing: OMPSpace.xs) {
                             Text(url)
-                                .font(.caption.monospaced())
-                            Spacer()
+                                .font(OMPFont.mono)
+                                .foregroundStyle(palette.foreground)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .ompFullValue(url, title: String(localized: "Tailnet URL", bundle: .main))
+                            Spacer(minLength: OMPSpace.xs)
                             #if canImport(UIKit)
-                            Button {
+                            OMPIconButton("doc.on.doc", label: String(localized: "Copy URL", bundle: .main), tint: palette.muted) {
                                 UIPasteboard.general.string = url
                                 store.showToast(String(localized: "Copied Tailscale URL", bundle: .main))
-                            } label: {
-                                Image(systemName: "doc.on.doc")
                             }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Copy URL")
                             #endif
                         }
+                        .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("Tailscale and network")
                 }
-                .listRowBackground(palette.card)
             }
 
             Section {
-                Toggle("Shut Down PC When All Work Finishes", isOn: Binding(
+                Toggle(isOn: Binding(
                     get: { store.snapshot.autoShutdown?.on == true },
                     set: { next in Task { await store.setAutoShutdown(on: next) } }
-                ))
+                )) {
+                    AdminRowText(title: "Shut down the PC when all work finishes")
+                }
+                .tint(palette.accent)
                 .disabled(!store.canPerformMutatingActions)
-                .listRowBackground(palette.card)
+                .ompFormRow(palette, density: density)
 
                 if let autoErr = store.snapshot.autoShutdown?.error?.message, !autoErr.isEmpty {
-                    Text(autoErr)
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
-                        .listRowBackground(palette.redSoft)
+                    AdminErrorRow(message: autoErr)
+                        .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
 
                 Button {
                     confirmRestart = true
                 } label: {
-                    Label("Restart Companion Process", systemImage: "arrow.triangle.2.circlepath")
+                    Label("Restart companion process", systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(store.canPerformMutatingActions && store.snapshot.canRestart == true ? palette.foreground : palette.muted)
                 }
                 .disabled(!store.canPerformMutatingActions || store.snapshot.canRestart != true)
-                .listRowBackground(palette.card)
+                .ompFormRow(palette, density: density)
 
                 if store.snapshot.canRestart != true {
                     Text("Restart requires launching the companion via the desktop app or start.bat/start.command wrapper.")
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
-                        .listRowBackground(palette.card)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density)
                 }
 
                 if store.snapshot.canAppUpdate == true {
@@ -135,39 +135,44 @@ public struct SystemPowerAdminView: View {
                             isUpdatingApp = false
                         }
                     } label: {
-                        HStack {
-                            Label("Update Desktop App", systemImage: "arrow.down.app")
-                            Spacer()
+                        HStack(spacing: OMPSpace.sm) {
+                            Label("Update desktop app", systemImage: "arrow.down.app")
+                                .foregroundStyle(palette.foreground)
+                            Spacer(minLength: OMPSpace.sm)
                             if isUpdatingApp {
                                 ProgressView().controlSize(.small)
                             } else if let version = store.snapshot.appVersion, !version.isEmpty {
                                 Text(version)
-                                    .font(.caption.monospacedDigit())
+                                    .font(OMPFont.mono)
                                     .foregroundStyle(palette.muted)
+                                    .lineLimit(1)
                             }
                         }
                     }
                     .disabled(!store.canPerformMutatingActions || isUpdatingApp)
-                    .listRowBackground(palette.card)
+                    .ompFormRow(palette, density: density)
                 }
 
                 Button(role: .destructive) {
                     confirmShutdown = true
                 } label: {
-                    Label("Shut Down Host Computer", systemImage: "power")
+                    Label("Shut down host computer", systemImage: "power")
                 }
                 .disabled(!store.canPerformMutatingActions)
-                .listRowBackground(palette.card)
+                .ompFormRow(palette, density: density)
             } header: {
-                Text("Host Power & Lifecycle")
+                AdminSectionHeader("Host power and lifecycle")
             } footer: {
                 Text("Restarting pauses active sessions first and resumes them automatically when the companion returns. Shutting down pauses and saves all sessions before issuing the host power-off command.")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .navigationTitle("Updates & Host Power")
+        .ompAdminForm(palette)
+        .refreshable {
+            await loadAll()
+        }
+        .navigationTitle("Updates and host power")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await loadAll()
@@ -185,7 +190,7 @@ public struct SystemPowerAdminView: View {
             pollTask?.cancel()
             pollTask = nil
         }
-        .alert("Restart Companion?", isPresented: $confirmRestart) {
+        .alert("Restart companion?", isPresented: $confirmRestart) {
             Button("Restart Companion", role: .destructive) {
                 Task { await store.restartCompanionHost() }
             }
@@ -193,7 +198,7 @@ public struct SystemPowerAdminView: View {
         } message: {
             Text("Active turns will be paused cleanly and automatically resumed once the companion relaunches.")
         }
-        .alert("Shut Down Host Computer?", isPresented: $confirmShutdown) {
+        .alert("Shut down host computer?", isPresented: $confirmShutdown) {
             Button("Shut Down Now", role: .destructive) {
                 Task { await store.shutdownCompanionHost() }
             }
@@ -201,6 +206,63 @@ public struct SystemPowerAdminView: View {
         } message: {
             Text("This will power off the remote companion computer over Tailscale after pausing active sessions.")
         }
+    }
+
+    private var updateStatusText: some View {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+            Text("Status: \(updateState?.status.capitalized ?? String(localized: "Unknown", bundle: .main))")
+                .font(OMPFont.rowTitle)
+                .foregroundStyle(palette.foreground)
+            if let finished = updateState?.finishedAt {
+                Text("Last run \(CompanionFormatters.relativeDate(finished))")
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var updateControl: some View {
+        if updateState?.status == "running" {
+            ProgressView().controlSize(.small)
+                .frame(minWidth: 44, minHeight: 44)
+                .accessibilityLabel("Updating")
+        } else {
+            Button {
+                Task { await triggerUpdate() }
+            } label: {
+                Text("Check and update")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.accentForeground)
+                    .padding(.horizontal, OMPSpace.md)
+                    .frame(minHeight: 32)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(!store.canPerformMutatingActions)
+            .opacity(store.canPerformMutatingActions ? 1 : 0.5)
+        }
+    }
+
+    private func diagnosticRow(title: LocalizedStringKey, value: String) -> some View {
+        HStack(spacing: OMPSpace.sm) {
+            Text(title)
+                .font(OMPFont.body)
+                .foregroundStyle(palette.foreground)
+                .layoutPriority(1)
+            Spacer(minLength: OMPSpace.sm)
+            Text(value)
+                .font(OMPFont.mono)
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .accessibilityElement(children: .combine)
+        .ompFullValue(value)
+        .ompFormRow(palette, density: density)
     }
 
     private func loadAll() async {

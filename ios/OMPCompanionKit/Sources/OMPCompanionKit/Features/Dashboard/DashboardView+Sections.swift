@@ -31,16 +31,19 @@ extension DashboardView {
             Button {
                 rowLimits[key] = limit + step
             } label: {
-                HStack {
+                HStack(spacing: OMPSpace.xs) {
                     Image(systemName: "chevron.down")
-                    Text("Show \(min(step, items.count - limit)) more · \(items.count - limit) hidden")
+                        .accessibilityHidden(true)
+                    Text("Show \(min(step, items.count - limit)) more of \(items.count - limit)")
                 }
-                .font(.caption.weight(.semibold))
+                .font(OMPFont.meta.weight(.semibold))
                 .foregroundStyle(palette.accent)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .listRowBackground(palette.card)
+            .listRowBackground(Color.clear)
+            .listRowInsets(density.listRowInsets)
         }
     }
 
@@ -98,19 +101,22 @@ extension DashboardView {
                 Section {
                     if !isCollapsed {
                         if group.items.isEmpty {
-                            HStack {
+                            HStack(spacing: OMPSpace.sm) {
                                 Text("No active sessions in \(group.label)")
-                                    .font(.caption)
+                                    .font(OMPFont.meta)
                                     .foregroundStyle(palette.muted)
-                                Spacer()
+                                    .lineLimit(2)
+                                Spacer(minLength: OMPSpace.xs)
                                 Button("Start") {
                                     store.presentQuickStart(projectPath: group.key)
                                 }
-                                .font(.caption.weight(.semibold))
+                                .font(OMPFont.meta.weight(.semibold))
                                 .buttonStyle(.borderless)
+                                .frame(minHeight: 44)
                                 .disabled(!store.canPerformMutatingActions)
                             }
-                            .listRowBackground(palette.card)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(density.listRowInsets)
                         } else {
                             cappedRows(group.items, key: "proj:\(group.normKey)", limit: limits["proj:\(group.normKey)"], showFolder: false)
                         }
@@ -122,23 +128,24 @@ extension DashboardView {
 
             if draggingGroupNormKey != nil && canReorderBase && groups.count > 1 {
                 Section {
-                    HStack(spacing: 8) {
+                    HStack(spacing: OMPSpace.sm) {
                         Image(systemName: "arrow.down.to.line")
-                            .font(.caption)
+                            .font(OMPFont.micro)
                         Text("Drop here to move to bottom")
-                            .font(.caption.weight(.semibold))
+                            .font(OMPFont.meta.weight(.semibold))
                     }
                     .foregroundStyle(isDropTargetBottom ? palette.accent : palette.muted)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, OMPSpace.sm)
                     .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
                             .strokeBorder(
                                 isDropTargetBottom ? palette.accent : palette.border,
                                 style: StrokeStyle(lineWidth: isDropTargetBottom ? 2 : 1, dash: [5, 4])
                             )
                     )
                     .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                     .dropDestination(for: String.self) { items, _ in
                         isDropTargetBottom = false
                         let sourceKey = items.first ?? draggingGroupNormKey
@@ -193,240 +200,166 @@ extension DashboardView {
                 }
             }
             .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
-    var controlsHeaderBlock: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button {
-                store.presentQuickStart(projectPath: focusedWorkspaceOriginalPath)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus")
-                        .font(.subheadline.weight(.bold))
-                    Text("New session")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .foregroundStyle(.white)
-            }
-            .buttonStyle(.plain)
-            .disabled(!store.canPerformMutatingActions)
-            .opacity(store.canPerformMutatingActions ? 1 : 0.5)
-            .accessibilityLabel("New session")
+    // MARK: - Filter bar and view menu
 
-            Picker("Engine", selection: $engineFilter) {
-                Text("All engines").tag("all")
-                Text("OMP").tag("omp")
-                Text("Claude Code").tag(ClaudeCode.engine)
-            }
-            .pickerStyle(.segmented)
-            .accessibilityLabel("Engine")
-
-            filterChipStrip
-
-            HStack(spacing: 8) {
-                Text("Group by")
-                    .font(.caption)
-                    .foregroundStyle(palette.muted)
-
-                HStack(spacing: 0) {
-                    ForEach(SidebarGroupBy.allCases) { mode in
-                        let selected = groupBy == mode
-                        Button {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
-                                groupByRaw = mode.rawValue
-                            }
-                            store.notificationManager.triggerHaptic(.selection)
-                        } label: {
-                            Text(mode.label)
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(selected ? palette.accent : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .foregroundStyle(selected ? .white : palette.foreground)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                .padding(2)
-                .background(palette.card, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(palette.border, lineWidth: 1)
-                )
-
-                if groupBy == .project {
-                    Button {
-                        let keys = recentGroupOrderKeys
-                        Task { await store.sortGroupsByRecent(keysByRecency: keys, engine: engineFilter) }
-                    } label: {
-                        Label("Recent", systemImage: "arrow.up.arrow.down")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(palette.foreground)
-                    .disabled(!store.canPerformMutatingActions)
-                    .accessibilityLabel("Order workspaces by last used session")
-                }
-
-                Spacer(minLength: 4)
-            }
+    /// The four-case status filter, one tap away under the title, with the focused workspace beside it when set.
+    var filterBar: some View {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            let counts = filterCounts
+            OMPSegmentedControl(
+                DashboardSessionFilter.allCases,
+                selection: Binding(get: { filter }, set: { filter = $0 }),
+                title: { $0.label },
+                count: { f in
+                    let n = counts[f] ?? 0
+                    return (n > 0 || f == .all) ? n : nil
+                },
+                onSelect: { _ in store.notificationManager.triggerHaptic(.selection) }
+            )
+            .accessibilityLabel("Status filter")
 
             if let focused = focusedWorkspaceDisplay {
-                HStack(spacing: 6) {
-                    Circle()
+                HStack(spacing: OMPSpace.xs) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(Color.fromCSS(focused.color))
                         .frame(width: 8, height: 8)
-                    Text("Focused: \(focused.name)")
-                        .font(.caption.weight(.semibold))
+                        .accessibilityHidden(true)
+                    Text("Focused on \(focused.name)")
+                        .font(OMPFont.meta.weight(.medium))
                         .foregroundStyle(palette.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: OMPSpace.xs)
                     Button {
                         focusedWorkspaceNorm = ""
                         store.notificationManager.triggerHaptic(.selection)
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.subheadline)
+                            .font(OMPFont.body)
                             .foregroundStyle(palette.muted)
+                            .frame(minWidth: 44, minHeight: 32)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Show all workspaces")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(palette.card, in: Capsule())
-                .overlay(Capsule().stroke(palette.borderStrong, lineWidth: 1))
+                .padding(.leading, OMPSpace.sm)
+                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
             }
+        }
+        .padding(.horizontal, OMPSpace.md)
+        .padding(.vertical, OMPSpace.xs)
+    }
+
+    private var engineSummary: String {
+        switch engineFilter {
+        case "omp": return String(localized: "OMP", bundle: .main)
+        case ClaudeCode.engine: return String(localized: "Claude Code", bundle: .main)
+        default: return String(localized: "All engines", bundle: .main)
         }
     }
 
-    private var filterChipStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                let scoped = scopedItems
-                ForEach(DashboardSessionFilter.allCases) { item in
-                    let isSelected = filter == item
-                    let count = applyFilter(item, to: scoped).count
-                    Button {
-                        filter = item
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(item.label)
-                                .font(.caption.weight(.semibold))
-                            if count > 0 || item == .all {
-                                Text("\(count)")
-                                    .font(.caption2.monospacedDigit().weight(.bold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(isSelected ? Color.white.opacity(0.22) : palette.raised, in: Capsule())
-                            }
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(isSelected ? palette.accent : palette.card, in: Capsule())
-                        .foregroundStyle(isSelected ? .white : palette.foreground)
-                        .overlay(
-                            Capsule().stroke(isSelected ? palette.accent : palette.border, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, 2)
-            .padding(.vertical, 2)
+    /// "OMP, by project": the engine, grouping and density in one place, the summary showing what is set.
+    private var viewSummary: String {
+        switch groupBy {
+        case .project: return String(localized: "\(engineSummary), by project", bundle: .main)
+        case .time: return String(localized: "\(engineSummary), by status", bundle: .main)
         }
     }
 
-    var navigationShortcutsSection: some View {
-        Section("Host & Control Room") {
-            Button {
-                store.isActivityPresented = true
-                Task { await store.refreshActivityOnly() }
+    var viewMenu: some View {
+        Menu {
+            Picker(selection: $engineFilter) {
+                Text("All engines").tag("all")
+                Text("OMP").tag("omp")
+                Text("Claude Code").tag(ClaudeCode.engine)
             } label: {
-                HStack {
-                    Label("Activity Feed", systemImage: "bell.badge")
-                        .foregroundStyle(palette.foreground)
-                    Spacer()
-                    let errors = store.activityItems.filter { $0.type == "error" }.count
-                    if errors > 0 {
-                        Text("\(errors) errors")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(palette.redSoft, in: Capsule())
-                            .foregroundStyle(palette.red)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                }
+                Label("Engine", systemImage: "cpu")
             }
-            .listRowBackground(palette.card)
+            .pickerStyle(.menu)
+
+            Picker(selection: Binding(
+                get: { groupByRaw },
+                set: { value in
+                    withAnimation(OMPMotion.standard(reduceMotion)) { groupByRaw = value }
+                }
+            )) {
+                ForEach(SidebarGroupBy.allCases) { mode in
+                    Text(mode.label).tag(mode.rawValue)
+                }
+            } label: {
+                Label("Group by", systemImage: "square.grid.2x2")
+            }
+            .pickerStyle(.menu)
+
+            Picker(selection: Binding(
+                get: { store.density },
+                set: { store.density = $0 }
+            )) {
+                ForEach(OMPDensity.allCases) { d in
+                    Label(d.label, systemImage: d.systemImage).tag(d)
+                }
+            } label: {
+                Label("Density", systemImage: store.density.systemImage)
+            }
+            .pickerStyle(.menu)
+
+            Divider()
+
+            if groupBy == .project {
+                Button {
+                    let keys = recentGroupOrderKeys
+                    Task { await store.sortGroupsByRecent(keysByRecency: keys, engine: engineFilter) }
+                } label: {
+                    Label("Order by Last Used", systemImage: "arrow.up.arrow.down")
+                }
+                .disabled(!store.canPerformMutatingActions)
+            }
 
             Button {
-                store.isHistoryPresented = true
+                Task { await store.setAllGroupsCollapsed(true, keys: allCollapsibleGroupKeys) }
             } label: {
-                HStack {
-                    Label("OMP CLI History", systemImage: "clock.arrow.circlepath")
-                        .foregroundStyle(palette.foreground)
-                    Spacer()
-                    if !store.nativeSessions.isEmpty {
-                        Text("\(store.nativeSessions.count)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.muted)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                }
+                Label("Collapse All", systemImage: "rectangle.compress.vertical")
             }
-            .listRowBackground(palette.card)
+            .disabled(!store.canPerformMutatingActions)
 
             Button {
-                store.isWorkspacesPresented = true
+                Task { await store.setAllGroupsCollapsed(false, keys: allCollapsibleGroupKeys) }
             } label: {
-                HStack {
-                    Label("Workspaces & Files", systemImage: "folder.badge.gearshape")
-                        .foregroundStyle(palette.foreground)
-                    Spacer()
-                    Text("\(store.visibleProjects.count)")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.muted)
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
-                }
+                Label("Expand All", systemImage: "rectangle.expand.vertical")
             }
-            .listRowBackground(palette.card)
+            .disabled(!store.canPerformMutatingActions)
 
-            Button {
-                store.isSettingsPresented = true
-            } label: {
-                HStack {
-                    Label("Settings & Host Admin", systemImage: "gearshape.2")
-                        .foregroundStyle(palette.foreground)
-                    Spacer()
-                    if store.snapshot.autoShutdown?.on == true {
-                        Text("Auto-Shutdown")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(palette.amber)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
+            if !focusedWorkspaceNorm.isEmpty {
+                Button {
+                    focusedWorkspaceNorm = ""
+                } label: {
+                    Label("Show All Workspaces", systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
-            .listRowBackground(palette.card)
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Text(viewSummary)
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(palette.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, OMPSpace.sm)
+            .frame(minHeight: 32)
+            .background(palette.raised, in: Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(Text("View options"))
+        .accessibilityValue(Text("\(viewSummary), \(store.density.label)"))
     }
 }

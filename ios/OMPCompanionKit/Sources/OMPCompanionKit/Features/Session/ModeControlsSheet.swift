@@ -80,57 +80,71 @@ public struct ModeControlsSheet: View {
             Form {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .font(.caption)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
 
                 // Model & Thinking
-                Section("Model & Reasoning") {
+                Section {
                     Button {
                         showModelPicker = true
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: OMPSpace.sm) {
+                            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                                 Text("Model")
-                                    .font(.subheadline)
+                                    .font(OMPFont.body)
                                     .foregroundStyle(palette.foreground)
                                 Text(liveSession.effectiveModelSelector ?? liveSession.model ?? "OMP Default")
-                                    .font(.caption.monospaced())
+                                    .font(OMPFont.mono)
                                     .foregroundStyle(palette.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
                             }
-                            Spacer()
+                            Spacer(minLength: OMPSpace.sm)
                             if let thinking = liveSession.thinkingChoice ?? liveSession.thinking {
                                 Text(thinking)
-                                    .font(.caption2.monospaced().weight(.semibold))
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
+                                    .font(OMPFont.monoMicro.weight(.semibold))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, OMPSpace.sm)
+                                    .padding(.vertical, OMPSpace.xxs)
                                     .background(palette.accentSoft, in: Capsule())
                                     .foregroundStyle(palette.accent)
+                                    .fixedSize()
                             }
                             Image(systemName: "chevron.right")
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
+                                .accessibilityHidden(true)
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .disabled(!store.canPerformMutatingActions || isBusy)
 
-                    HStack {
+                    HStack(spacing: OMPSpace.md) {
                         Button("Cycle Model") {
                             Task { await perform { try await $0.cycleModel(sessionId: liveSession.id) } }
                         }
-                        Spacer()
+                        .frame(minHeight: 44)
+                        Spacer(minLength: OMPSpace.sm)
                         Button("Cycle Thinking") {
                             Task { await perform { try await $0.cycleThinking(sessionId: liveSession.id) } }
                         }
+                        .frame(minHeight: 44)
                     }
                     .buttonStyle(.borderless)
                     .disabled(!store.canPerformMutatingActions || isBusy)
+                } header: {
+                    ModeSheetHeader("Model & reasoning")
                 }
+                .listRowBackground(palette.card)
 
                 // Agent Safety & Modes
-                Section("Agent Modes") {
+                Section {
                     Toggle("Auto-Approve Tools & UI", isOn: Binding(
                         get: { liveSession.autoApprove == true },
                         set: { next in Task { await perform { try await $0.setAutoApprove(sessionId: liveSession.id, enabled: next) } } }
@@ -165,72 +179,84 @@ public struct ModeControlsSheet: View {
                                     systemImage: "doc.text.magnifyingglass"
                                 )
                                 .foregroundStyle(liveSession.hasPlanReviewPending ? palette.amber : palette.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
                         }
                     }
 
                     // Vibe Mode
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Vibe Mode")
-                            Text(liveSession.isVibeActive ? "Active" : "Standard coding mode")
-                                .font(.caption2)
-                                .foregroundStyle(palette.muted)
-                        }
-                        Spacer()
-                        Button(liveSession.isVibeActive ? "Toggle Off" : "Enable /vibe") {
+                    modeRow(
+                        button: liveSession.isVibeActive ? "Toggle Off" : "Enable /vibe",
+                        disabled: !store.canPerformMutatingActions || isBusy,
+                        action: {
                             Task { await perform { try await $0.toggleVibeMode(sessionId: liveSession.id, args: vibeArgs) } }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(!store.canPerformMutatingActions || isBusy)
+                    ) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                            Text("Vibe Mode")
+                                .font(OMPFont.body)
+                                .foregroundStyle(palette.foreground)
+                            Text(liveSession.isVibeActive ? "Active" : "Standard coding mode")
+                                .font(OMPFont.micro)
+                                .foregroundStyle(palette.muted)
+                        }
                     }
 
                     // Pause Gate Mode
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Pause Mode (/pause)")
-                            Text(liveSession.isPauseGateActive ? "Paused via gate" : "Run full-screen pause overlay")
-                                .font(.caption2)
-                                .foregroundStyle(palette.muted)
-                        }
-                        Spacer()
-                        Button(liveSession.isPauseGateActive ? "Resume" : "Pause") {
+                    modeRow(
+                        button: liveSession.isPauseGateActive ? "Resume" : "Pause",
+                        disabled: !store.canPerformMutatingActions || isBusy,
+                        action: {
                             Task { await perform { try await $0.togglePauseMode(sessionId: liveSession.id) } }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(!store.canPerformMutatingActions || isBusy)
+                    ) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                            Text("Pause Mode (/pause)")
+                                .font(OMPFont.body)
+                                .foregroundStyle(palette.foreground)
+                            Text(liveSession.isPauseGateActive ? "Paused via gate" : "Run full-screen pause overlay")
+                                .font(OMPFont.micro)
+                                .foregroundStyle(palette.muted)
+                        }
                     }
+                } header: {
+                    ModeSheetHeader("Agent modes")
                 }
+                .listRowBackground(palette.card)
 
                 // Goal & Loop Orchestration
-                Section("Goal & Loop Control") {
+                Section {
                     if let goal = liveSession.goal {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xs) {
                             Text("Active Goal: \(goal.status ?? "running")")
-                                .font(.caption.weight(.semibold))
+                                .font(OMPFont.meta.weight(.semibold))
                                 .foregroundStyle(palette.green)
                             if let obj = goal.objective, !obj.isEmpty {
                                 Text(obj)
-                                    .font(.caption)
+                                    .font(OMPFont.meta)
                                     .foregroundStyle(palette.foreground)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             if let used = goal.tokensUsed, let budget = goal.tokenBudget, budget > 0 {
                                 ProgressView(value: min(1.0, Double(used) / Double(budget)))
                                     .tint(palette.accent)
                                 Text("\(CompanionFormatters.formatTokens(used)) / \(CompanionFormatters.formatTokens(budget)) tokens")
-                                    .font(.caption2.monospacedDigit())
+                                    .font(OMPFont.micro.monospacedDigit())
                                     .foregroundStyle(palette.muted)
                             }
                         }
+                        .padding(.vertical, OMPSpace.xxs)
                     }
 
-                    HStack {
+                    HStack(spacing: OMPSpace.sm) {
                         TextField("Goal objective or /goal args…", text: $goalInput)
                         Button("Run /goal") {
                             let arg = goalInput
                             goalInput = ""
                             Task { await perform { try await $0.runGoalCommand(sessionId: liveSession.id, args: arg) } }
                         }
+                        .frame(minHeight: 44)
                         .disabled(!store.canPerformMutatingActions || isBusy)
                     }
 
@@ -242,47 +268,58 @@ public struct ModeControlsSheet: View {
                     .disabled(!store.canPerformMutatingActions || isBusy)
 
                     if let loop = liveSession._loop {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                             Text("Loop: \(loop.state.capitalized)")
-                                .font(.caption.weight(.semibold))
+                                .font(OMPFont.meta.weight(.semibold))
                                 .foregroundStyle(palette.cyan)
                             if let desc = loop.description, !desc.isEmpty {
-                                Text(desc).font(.caption).foregroundStyle(palette.muted)
+                                Text(desc)
+                                    .font(OMPFont.meta)
+                                    .foregroundStyle(palette.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        .padding(.vertical, OMPSpace.xxs)
                     }
 
-                    HStack {
+                    HStack(spacing: OMPSpace.sm) {
                         TextField("Loop args (e.g. 5m check status)…", text: $loopInput)
                         Button("Run /loop") {
                             let arg = loopInput
                             loopInput = ""
                             Task { await perform { try await $0.runLoopCommand(sessionId: liveSession.id, args: arg) } }
                         }
+                        .frame(minHeight: 44)
                         .disabled(!store.canPerformMutatingActions || isBusy)
                     }
+                } header: {
+                    ModeSheetHeader("Goal & loop control")
                 }
+                .listRowBackground(palette.card)
 
                 // Advisor
-                Section("Advisor Reviewer") {
+                Section {
                     let adv = liveSession.advisor
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(adv?.enabled == true ? "Advisor Enabled" : "Advisor Disabled")
-                                .font(.subheadline.weight(.medium))
-                            if let model = adv?.model ?? store.advisorConfig?.model {
-                                Text(model)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.muted)
-                            }
-                        }
-                        Spacer()
-                        Button(adv?.enabled == true ? "Turn Off" : "Turn On") {
+                    modeRow(
+                        button: adv?.enabled == true ? "Turn Off" : "Turn On",
+                        disabled: !store.canPerformMutatingActions || isBusy,
+                        action: {
                             let action = adv?.enabled == true ? "off" : "on"
                             Task { await perform { try await $0.setAdvisor(sessionId: liveSession.id, action: action) } }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(!store.canPerformMutatingActions || isBusy)
+                    ) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                            Text(adv?.enabled == true ? "Advisor Enabled" : "Advisor Disabled")
+                                .font(OMPFont.rowTitle)
+                                .foregroundStyle(palette.foreground)
+                            if let model = adv?.model ?? store.advisorConfig?.model {
+                                Text(model)
+                                    .font(OMPFont.monoMicro)
+                                    .foregroundStyle(palette.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
                     }
 
                     Button("Change Advisor Model…") {
@@ -294,10 +331,13 @@ public struct ModeControlsSheet: View {
                         Task { await perform { try await $0.setAdvisor(sessionId: liveSession.id, action: "status") } }
                     }
                     .disabled(!store.canPerformMutatingActions || isBusy)
+                } header: {
+                    ModeSheetHeader("Advisor reviewer")
                 }
+                .listRowBackground(palette.card)
 
                 // Runtime Preferences
-                Section("Session Preferences") {
+                Section {
                     Toggle("Fast Mode", isOn: Binding(
                         get: { isFastOn },
                         set: { val in Task { await perform { try await $0.setPref(sessionId: liveSession.id, key: "fast", value: val) } } }
@@ -351,38 +391,49 @@ public struct ModeControlsSheet: View {
                     Button {
                         showLaunchOptions = true
                     } label: {
-                        HStack {
+                        HStack(spacing: OMPSpace.sm) {
                             Text("Launch Options")
-                            Spacer()
+                            Spacer(minLength: OMPSpace.sm)
                             let cnt = liveSession.launch?.activeCount ?? 0
                             if cnt > 0 {
                                 Text("\(cnt) active")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(OMPFont.count)
                                     .foregroundStyle(palette.accent)
                             }
+                            Image(systemName: "chevron.right")
+                                .font(OMPFont.meta)
+                                .foregroundStyle(palette.muted)
+                                .accessibilityHidden(true)
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                } header: {
+                    ModeSheetHeader("Session preferences")
                 }
+                .listRowBackground(palette.card)
 
                 // Context & History Actions
-                Section("Context, Branch & Rewind") {
-                    HStack {
+                Section {
+                    HStack(spacing: OMPSpace.sm) {
                         TextField("Compact instructions (optional)", text: $compactInstructions)
                         Button("Compact") {
                             let inst = compactInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
                             compactInstructions = ""
                             Task { await perform { try await $0.compactSession(sessionId: liveSession.id, instructions: inst.isEmpty ? nil : inst) } }
                         }
+                        .frame(minHeight: 44)
                         .disabled(!store.canPerformMutatingActions || isBusy || liveSession.isWorking)
                     }
 
-                    HStack {
+                    HStack(spacing: OMPSpace.sm) {
                         TextField("Handoff instructions (optional)", text: $handoffInstructions)
                         Button("Handoff") {
                             let inst = handoffInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
                             handoffInstructions = ""
                             Task { await perform { try await $0.handoffSession(sessionId: liveSession.id, instructions: inst.isEmpty ? nil : inst) } }
                         }
+                        .frame(minHeight: 44)
                         .disabled(!store.canPerformMutatingActions || isBusy || liveSession.isWorking)
                     }
 
@@ -403,13 +454,16 @@ public struct ModeControlsSheet: View {
                         confirmFreshSession = true
                     }
                     .disabled(!store.canPerformMutatingActions || liveSession.isWorking)
+                } header: {
+                    ModeSheetHeader("Context, branch & rewind")
                 }
+                .listRowBackground(palette.card)
 
                 // Host Shell, Stats, Usage & Login
-                Section("Diagnostics, Shell & Auth") {
-                    HStack {
+                Section {
+                    HStack(spacing: OMPSpace.sm) {
                         TextField("Run host bash command in session cwd…", text: $bashCommand)
-                            .font(.callout.monospaced())
+                            .font(OMPFont.body.monospaced())
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         Button("Run") {
@@ -418,6 +472,7 @@ public struct ModeControlsSheet: View {
                             bashCommand = ""
                             Task { await perform { try await $0.runBash(sessionId: liveSession.id, command: cmd) } }
                         }
+                        .frame(minHeight: 44)
                         .disabled(!store.canPerformMutatingActions || isBusy || bashCommand.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
@@ -445,8 +500,13 @@ public struct ModeControlsSheet: View {
                         Label("OAuth Provider Login", systemImage: "person.badge.key")
                     }
                     .disabled(!store.canPerformMutatingActions)
+                } header: {
+                    ModeSheetHeader("Diagnostics, shell & auth")
                 }
+                .listRowBackground(palette.card)
             }
+            .formStyle(.grouped)
+            .font(OMPFont.body)
             .scrollContentBackground(.hidden)
             .background(palette.background)
             .navigationTitle("Session Controls")
@@ -530,6 +590,38 @@ public struct ModeControlsSheet: View {
                 Text("Resets the live conversation into a brand-new transcript file in this workspace.")
             }
         }
+    }
+
+    /// A setting with its state on the left and one action on the right; stacks the action below at large text sizes
+    /// or narrow widths instead of clipping.
+    private func modeRow<Content: View>(
+        button: LocalizedStringKey,
+        disabled: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let label = content()
+        let actionButton = Button(action: action) {
+            Text(button)
+                .font(OMPFont.rowTitle)
+                .lineLimit(1)
+                .frame(minHeight: 30)
+        }
+        .buttonStyle(.bordered)
+        .disabled(disabled)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: OMPSpace.md) {
+                label
+                Spacer(minLength: OMPSpace.sm)
+                actionButton
+            }
+            VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                label
+                actionButton
+            }
+        }
+        .padding(.vertical, OMPSpace.xxs)
     }
 
     private func perform(_ op: (CompanionClient) async throws -> SessionSummary) async {
@@ -626,43 +718,50 @@ public struct ModelPickerSheet: View {
     @ViewBuilder
     private func modelRow(_ model: ModelEntry) -> some View {
         let isFavorite = favoriteSelectors.contains(model.selector)
-        HStack {
+        HStack(spacing: OMPSpace.xs) {
             Button {
                 selectedModel = model.selector
                 onApply(model.selector, selectedThinking)
                 dismiss()
             } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                HStack(spacing: OMPSpace.sm) {
+                    VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                        HStack(spacing: OMPSpace.xs) {
                             Text(model.name)
-                                .font(.subheadline.weight(.medium))
+                                .font(OMPFont.rowTitle)
                                 .foregroundStyle(palette.foreground)
+                                .lineLimit(1)
                             if model.fast == true {
-                                Text("FAST")
-                                    .font(.caption2.weight(.bold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
+                                Text("Fast")
+                                    .font(OMPFont.micro.weight(.semibold))
+                                    .padding(.horizontal, OMPSpace.xs)
+                                    .padding(.vertical, OMPSpace.xxs / 2)
                                     .background(palette.cyan.opacity(0.18), in: Capsule())
                                     .foregroundStyle(palette.cyan)
+                                    .fixedSize()
                             }
                         }
                         Text(model.selector)
-                            .font(.caption2.monospaced())
+                            .font(OMPFont.monoMicro)
                             .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    Spacer()
+                    Spacer(minLength: OMPSpace.xs)
                     if let ctx = model.contextWindow, ctx > 0 {
                         Text("\(CompanionFormatters.formatTokens(ctx)) ctx")
-                            .font(.caption2.monospacedDigit())
+                            .font(OMPFont.micro.monospacedDigit())
                             .foregroundStyle(palette.muted)
+                            .lineLimit(1)
                     }
                     if selectedModel == model.selector {
                         Image(systemName: "checkmark.circle.fill")
+                            .font(OMPFont.body)
                             .foregroundStyle(palette.accent)
                             .accessibilityHidden(true)
                     }
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -672,15 +771,16 @@ public struct ModelPickerSheet: View {
                 toggleFavorite(model.selector)
             } label: {
                 Image(systemName: isFavorite ? "star.fill" : "star")
+                    .font(OMPFont.body)
                     .foregroundStyle(isFavorite ? palette.amber : palette.muted)
-                    .frame(width: 32, height: 32)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(isFavorite ? "Remove \(model.name) from favorites" : "Add \(model.name) to favorites")
             .accessibilityAddTraits(isFavorite ? .isSelected : [])
         }
-        .listRowBackground(palette.card)
+        .listRowBackground(selectedModel == model.selector ? palette.accentSoft : palette.card)
     }
 
     private var thinkingOptions: [String] {
@@ -694,43 +794,53 @@ public struct ModelPickerSheet: View {
     public var body: some View {
         NavigationStack {
             List {
-                Section("Thinking Level") {
+                Section {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: OMPSpace.sm) {
                             thinkingChip("auto", label: "Auto")
                             ForEach(thinkingOptions, id: \.self) { lvl in
                                 thinkingChip(lvl, label: lvl.capitalized)
                             }
                         }
-                        .padding(.vertical, 4)
                     }
                     .listRowBackground(palette.card)
+                } header: {
+                    ModeSheetHeader("Thinking level")
                 }
 
                 if store.availableModels.isEmpty {
                     Section {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: OMPSpace.sm) {
                             Text("Loading available models from host…")
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
                             Button("Refresh Models") {
                                 Task { await store.refreshModels() }
                             }
+                            .font(OMPFont.body)
+                            .frame(minHeight: 44)
                         }
+                        .padding(.vertical, OMPSpace.xs)
                     }
+                    .listRowBackground(palette.card)
                 } else {
                     if searchText.trimmingCharacters(in: .whitespaces).isEmpty, !favoriteModels.isEmpty {
-                        Section("★ FAVORITES") {
+                        Section {
                             ForEach(favoriteModels) { model in
                                 modelRow(model)
                             }
+                        } header: {
+                            ModeSheetHeader("Favorites", systemImage: "star.fill")
                         }
                     }
                     ForEach(groupedProviders, id: \.self) { provider in
-                        Section(provider.uppercased()) {
+                        Section {
                             ForEach(filteredModels.filter { $0.provider == provider }) { model in
                                 modelRow(model)
                             }
+                        } header: {
+                            ModeSheetHeader(verbatim: provider)
                         }
                     }
                 }
@@ -768,14 +878,18 @@ public struct ModelPickerSheet: View {
             store.notificationManager.triggerHaptic(.selection)
         } label: {
             Text(label)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .font(OMPFont.meta.weight(.semibold))
+                .lineLimit(1)
+                .padding(.horizontal, OMPSpace.md)
+                .padding(.vertical, OMPSpace.xs + OMPSpace.xxs)
                 .background(active ? palette.accentSoft : palette.raised, in: Capsule())
-                .foregroundStyle(active ? palette.accent : palette.foreground)
+                .foregroundStyle(active ? palette.foreground : palette.muted)
                 .overlay(Capsule().stroke(active ? palette.accentLine : palette.border, lineWidth: 1))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
@@ -803,51 +917,69 @@ public struct BranchRewindSheet: View {
             List {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .font(.caption)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
 
-                Section("Quick Actions") {
+                Section {
                     Button {
                         Task { await editLast() }
                     } label: {
                         Label("Rewind to Before Last Message (Edit)", systemImage: "pencil.and.outline")
+                            .font(OMPFont.body)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
                     Button {
                         Task { await regenerateLast() }
                     } label: {
                         Label("Regenerate Last Reply", systemImage: "arrow.clockwise")
+                            .font(OMPFont.body)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                } header: {
+                    ModeSheetHeader("Quick actions")
                 }
+                .listRowBackground(palette.card)
 
-                Section("Fork Before Earlier Prompt (\(messages.count))") {
+                Section {
                     if isLoading {
                         SkeletonListPlaceholder(count: 4)
                     } else if messages.isEmpty {
                         Text("No user turns available to branch from yet.")
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         ForEach(messages) { item in
                             Button {
                                 Task { await branchFrom(entryId: item.entryId) }
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: OMPSpace.xs) {
                                     Text(item.text)
-                                        .font(.subheadline)
+                                        .font(OMPFont.body)
                                         .foregroundStyle(palette.foreground)
                                         .lineLimit(3)
                                     Text("Entry \(item.entryId)")
-                                        .font(.caption2.monospaced())
+                                        .font(OMPFont.monoMicro)
                                         .foregroundStyle(palette.muted)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
                                 }
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .listRowBackground(palette.card)
                         }
                     }
+                } header: {
+                    ModeSheetHeader("Fork before earlier prompt", count: messages.count)
                 }
+                .listRowBackground(palette.card)
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
@@ -946,61 +1078,75 @@ public struct TreeViewerSheet: View {
             List {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage).font(.caption).foregroundStyle(palette.red)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
                 if isLoading {
                     SkeletonListPlaceholder(count: 6)
+                        .listRowBackground(palette.card)
                 } else if nodes.isEmpty {
                     OMPEmptyStateView(
                         systemImage: "point.3.connected.trianglepath.dotted",
                         title: String(localized: "No Tree Entries", bundle: .main),
                         message: String(localized: "Conversation tree nodes appear once turns are recorded in this session.", bundle: .main)
                     )
+                    .listRowBackground(Color.clear)
                 } else {
                     ForEach(nodes) { node in
-                        HStack(alignment: .top, spacing: 8) {
-                            let indent = CGFloat(min(6, max(0, node.depth ?? 0))) * 12
+                        HStack(alignment: .top, spacing: OMPSpace.sm) {
+                            let indent = CGFloat(min(6, max(0, node.depth ?? 0))) * OMPSpace.md
                             Spacer().frame(width: indent)
 
                             Circle()
                                 .fill(node.onPath == true ? palette.accent : palette.muted.opacity(0.4))
                                 .frame(width: 8, height: 8)
-                                .padding(.top, 5)
+                                .padding(.top, OMPSpace.xs + 1)
+                                .accessibilityHidden(true)
 
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text((node.kind ?? "entry").uppercased())
-                                        .font(.caption2.monospaced().weight(.bold))
+                            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                                HStack(spacing: OMPSpace.sm) {
+                                    Text(verbatim: node.kind ?? "entry")
+                                        .font(OMPFont.monoMicro.weight(.semibold))
                                         .foregroundStyle(node.onPath == true ? palette.accent : palette.muted)
+                                        .lineLimit(1)
+                                        .fixedSize()
                                     if let label = node.label, !label.isEmpty {
                                         Text(label)
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
+                                            .font(OMPFont.micro.weight(.semibold))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                            .padding(.horizontal, OMPSpace.xs)
+                                            .padding(.vertical, OMPSpace.xxs / 2)
                                             .background(palette.amberSoft, in: Capsule())
                                             .foregroundStyle(palette.amber)
                                     }
                                     if node.id == leafId {
-                                        Text("LEAF")
-                                            .font(.caption2.weight(.bold))
+                                        Text("Leaf")
+                                            .font(OMPFont.micro.weight(.semibold))
                                             .foregroundStyle(palette.green)
+                                            .lineLimit(1)
                                     }
                                     if let forks = node.forks, forks > 1 {
                                         Text("\(forks) branches")
-                                            .font(.caption2)
+                                            .font(OMPFont.micro)
                                             .foregroundStyle(palette.violet)
+                                            .lineLimit(1)
                                     }
                                 }
                                 if let text = node.text, !text.isEmpty {
                                     Text(text)
-                                        .font(.caption)
+                                        .font(OMPFont.meta)
                                         .foregroundStyle(palette.foreground)
                                         .lineLimit(3)
                                 }
                             }
                         }
-                        .listRowBackground(node.onPath == true ? palette.accentSoft.opacity(0.35) : palette.card)
+                        .accessibilityElement(children: .combine)
+                        .listRowBackground(node.onPath == true ? palette.accentSoft : palette.card)
                     }
                 }
             }
@@ -1055,42 +1201,61 @@ public struct SessionStatsSheet: View {
             List {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage).font(.caption).foregroundStyle(palette.red)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
 
                 if isLoading {
                     SkeletonListPlaceholder(count: 5)
+                        .listRowBackground(palette.card)
                 } else {
-                    Section("Metrics") {
+                    Section {
                         ForEach(stats.keys.sorted(), id: \.self) { key in
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                                 Text(key)
-                                    .font(.caption.weight(.semibold))
+                                    .font(OMPFont.meta.weight(.semibold))
                                     .foregroundStyle(palette.muted)
                                 Text(stats[key]?.displayString ?? "")
-                                    .font(.caption.monospaced())
+                                    .font(OMPFont.mono)
                                     .foregroundStyle(palette.foreground)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
                             }
-                            .listRowBackground(palette.card)
+                            .padding(.vertical, OMPSpace.xxs)
+                            .accessibilityElement(children: .combine)
                         }
+                    } header: {
+                        ModeSheetHeader("Metrics")
                     }
+                    .listRowBackground(palette.card)
 
-                    Section("Transcript Export") {
+                    Section {
                         Button {
                             Task { await exportHtml() }
                         } label: {
-                            HStack {
+                            HStack(spacing: OMPSpace.sm) {
                                 Label(isExporting ? "Generating HTML…" : "Export Session HTML", systemImage: "square.and.arrow.up")
-                                Spacer()
+                                    .font(OMPFont.body)
+                                Spacer(minLength: OMPSpace.sm)
                                 if isExporting { ProgressView().controlSize(.small) }
                             }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .disabled(isExporting || !store.canPerformMutatingActions)
 
                         if let exportedHtml {
                             ShareLink(item: exportedHtml, preview: SharePreview(exportName)) {
                                 Label("Share \(exportName)", systemImage: "square.and.arrow.up.fill")
+                                    .font(OMPFont.body)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             #if canImport(UIKit)
                             Button {
@@ -1098,10 +1263,16 @@ public struct SessionStatsSheet: View {
                                 store.showToast(String(localized: "Copied HTML export", bundle: .main))
                             } label: {
                                 Label("Copy Raw HTML", systemImage: "doc.on.doc")
+                                    .font(OMPFont.body)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             #endif
                         }
+                    } header: {
+                        ModeSheetHeader("Transcript export")
                     }
+                    .listRowBackground(palette.card)
                 }
             }
             .listStyle(.insetGrouped)
@@ -1166,81 +1337,104 @@ public struct UsagePopoverSheet: View {
             List {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage).font(.caption).foregroundStyle(palette.red)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
                 if isLoading && usage == nil {
                     SkeletonListPlaceholder(count: 4)
+                        .listRowBackground(palette.card)
                 } else if let usage {
                     Section {
-                        HStack(spacing: 8) {
+                        HStack(spacing: OMPSpace.sm) {
                             let headerModel = [usage.provider, usage.model].filter { !$0.isEmpty }.joined(separator: "/")
-                            Text(headerModel.isEmpty ? "Usage" : "Usage · \(headerModel)")
-                                .font(.subheadline.weight(.semibold))
+                            Text("Usage")
+                                .font(OMPFont.rowTitle)
                                 .foregroundStyle(palette.foreground)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                            Spacer()
+                                .fixedSize()
+                            if !headerModel.isEmpty {
+                                Text(verbatim: headerModel)
+                                    .font(OMPFont.mono)
+                                    .foregroundStyle(palette.muted)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .ompFullValue(headerModel)
+                            }
+                            Spacer(minLength: OMPSpace.sm)
                             if isRefreshing {
                                 ProgressView()
                                     .controlSize(.small)
                             }
                         }
-                        .listRowBackground(palette.card)
+                        .frame(minHeight: 32)
                     }
+                    .listRowBackground(palette.card)
 
                     ForEach(usage.providers) { group in
-                        Section(group.provider) {
+                        Section {
                             if let unavail = group.unavailable, !unavail.isEmpty {
                                 Text(UsageFormatting.unavailableMessage(unavail))
-                                    .font(.caption)
+                                    .font(OMPFont.meta)
                                     .foregroundStyle(palette.muted)
-                                    .listRowBackground(palette.card)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                             ForEach(group.accounts) { account in
-                                VStack(alignment: .leading, spacing: 8) {
+                                VStack(alignment: .leading, spacing: OMPSpace.sm) {
                                     Text(account.name)
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(OMPFont.rowTitle)
                                         .foregroundStyle(palette.foreground)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
 
                                     ForEach(account.notes, id: \.self) { note in
                                         Text(note)
-                                            .font(.caption2)
+                                            .font(OMPFont.micro)
                                             .foregroundStyle(palette.muted)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
 
                                     if let accUnavail = account.unavailable, !accUnavail.isEmpty {
                                         Text(UsageFormatting.unavailableMessage(accUnavail))
-                                            .font(.caption)
+                                            .font(OMPFont.meta)
                                             .foregroundStyle(palette.muted)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     } else {
                                         ForEach(account.limits) { limit in
                                             usageLimitRow(limit)
                                         }
                                     }
                                 }
-                                .padding(.vertical, 4)
-                                .listRowBackground(palette.card)
+                                .padding(.vertical, OMPSpace.xs)
                             }
+                        } header: {
+                            ModeSheetHeader(verbatim: group.provider)
                         }
+                        .listRowBackground(palette.card)
                     }
 
                     Section {
-                        HStack(spacing: 8) {
+                        HStack(spacing: OMPSpace.sm) {
                             if isRefreshing {
                                 ProgressView()
                                     .controlSize(.mini)
                                 Text("Refreshing…")
-                                    .font(.caption2)
+                                    .font(OMPFont.micro)
                                     .foregroundStyle(palette.muted)
                             } else if let updated = UsageFormatting.updatedClockLabel(isoString: usage.updatedAt, fallbackDate: lastFetchedAt) {
-                                Text("\(updated) · every 2 min")
-                                    .font(.caption2.monospacedDigit())
+                                Text(verbatim: updated)
+                                    .font(OMPFont.micro.monospacedDigit())
+                                    .foregroundStyle(palette.muted)
+                                Text("Every 2 min")
+                                    .font(OMPFont.micro)
                                     .foregroundStyle(palette.muted)
                             }
                         }
-                        .listRowBackground(Color.clear)
+                        .accessibilityElement(children: .combine)
                     }
+                    .listRowBackground(Color.clear)
                 }
             }
             .listStyle(.insetGrouped)
@@ -1286,33 +1480,48 @@ public struct UsagePopoverSheet: View {
         let progressValue = pct.map { min(1.0, max(0.0, Double($0) / 100.0)) } ?? 0.0
         let isHot = (pct ?? 0) >= 90
 
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(limit.label)
-                    .font(.caption.weight(.medium))
+        let labelGroup = HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
+            Text(limit.label)
+                .font(OMPFont.meta.weight(.medium))
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+            if let detail = limit.detail, !detail.isEmpty {
+                Text(detail)
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+            }
+        }
+        let valueGroup = HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
+            if let resetText, !resetText.isEmpty {
+                Text(resetText)
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+            }
+            if let pct {
+                Text("\(pct)%")
+                    .font(OMPFont.meta.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(isHot ? palette.red : palette.foreground)
+                    .accessibilityLabel("\(pct) percent used")
+            } else {
+                Text(limit.summary)
+                    .font(OMPFont.count)
                     .foregroundStyle(palette.foreground)
-                if let detail = limit.detail, !detail.isEmpty {
-                    Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+            }
+        }
+
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                    labelGroup
+                    Spacer(minLength: OMPSpace.xs)
+                    valueGroup
                 }
-                Spacer(minLength: 4)
-                HStack(spacing: 4) {
-                    if let resetText, !resetText.isEmpty {
-                        Text(resetText)
-                            .font(.caption2)
-                            .foregroundStyle(palette.muted)
-                    }
-                    if let pct {
-                        Text("\(pct)%")
-                            .font(.caption.monospacedDigit().weight(.bold))
-                            .foregroundStyle(isHot ? palette.red : palette.foreground)
-                            .accessibilityLabel("\(pct) percent used")
-                    } else {
-                        Text(limit.summary)
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .foregroundStyle(palette.foreground)
-                    }
+                VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                    labelGroup
+                    valueGroup
                 }
             }
 
@@ -1324,8 +1533,9 @@ public struct UsagePopoverSheet: View {
             if !limit.notes.isEmpty {
                 ForEach(limit.notes, id: \.self) { note in
                     Text(note)
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1397,17 +1607,24 @@ public struct LoginProvidersSheet: View {
             List {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage).font(.caption).foregroundStyle(palette.red)
+                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
                 if isLoading {
                     SkeletonListPlaceholder(count: 4)
+                        .listRowBackground(palette.card)
                 } else if providers.isEmpty {
                     Text("No OAuth login providers reported by OMP.")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .listRowBackground(palette.card)
                 } else {
-                    Section("Providers") {
+                    Section {
                         ForEach(providers) { p in
                             Button {
                                 Task {
@@ -1422,21 +1639,28 @@ public struct LoginProvidersSheet: View {
                                     }
                                 }
                             } label: {
-                                HStack {
+                                HStack(spacing: OMPSpace.sm) {
                                     Text(p.name)
+                                        .font(OMPFont.body)
                                         .foregroundStyle(palette.foreground)
-                                    Spacer()
+                                        .lineLimit(1)
+                                    Spacer(minLength: OMPSpace.sm)
                                     if p.authenticated {
                                         Label("Logged in", systemImage: "checkmark.circle.fill")
-                                            .font(.caption)
+                                            .font(OMPFont.meta)
                                             .foregroundStyle(palette.green)
+                                            .lineLimit(1)
                                     }
                                 }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .disabled(!p.available)
-                            .listRowBackground(palette.card)
                         }
+                    } header: {
+                        ModeSheetHeader("Providers")
                     }
+                    .listRowBackground(palette.card)
                 }
             }
             .listStyle(.insetGrouped)
@@ -1460,5 +1684,49 @@ public struct LoginProvidersSheet: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Section header
+
+/// Sentence-case list/form section header with an optional icon and count (never all caps).
+private struct ModeSheetHeader: View {
+    @Environment(\.ompPalette) private var palette
+    let title: Text
+    var count: Int?
+    var systemImage: String?
+
+    init(_ title: LocalizedStringKey, count: Int? = nil, systemImage: String? = nil) {
+        self.title = Text(title)
+        self.count = count
+        self.systemImage = systemImage
+    }
+
+    init(verbatim title: String) {
+        self.title = Text(verbatim: title)
+    }
+
+    var body: some View {
+        HStack(spacing: OMPSpace.xs) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(OMPFont.micro)
+                    .accessibilityHidden(true)
+            }
+            title
+                .font(OMPFont.sectionLabel)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if let count {
+                Text(verbatim: "\(count)")
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted.opacity(0.8))
+                    .padding(.leading, OMPSpace.xxs)
+            }
+        }
+        .foregroundStyle(palette.muted)
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }

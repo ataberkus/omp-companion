@@ -2,70 +2,23 @@ import SwiftUI
 
 extension DashboardView {
     @ViewBuilder
-    var hostHeaderSection: some View {
-        if let host = store.activeHost {
-            Section {
-                HStack(spacing: 10) {
-                    Button {
-                        store.isHostSwitcherPresented = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: host.endpointKind.isTailscale ? "network.badge.shield.half.filled" : "desktopcomputer")
-                                .font(.title3)
-                                .foregroundStyle(palette.accent)
-                                .frame(width: 34, height: 34)
-                                .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 8))
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(host.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(palette.foreground)
-                                    Text(host.endpointKind.badge)
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(palette.raised, in: Capsule())
-                                        .foregroundStyle(host.endpointKind.isTailscale ? palette.green : palette.amber)
-                                }
-                                Text(hostStatusSubtitle(host))
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.muted)
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption)
-                                .foregroundStyle(palette.muted)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .minTouchTarget()
-                }
-                .listRowBackground(palette.card)
-            }
-        }
-    }
-
-    @ViewBuilder
     func attentionSectionHeader(count: Int, collapsed: Bool) -> some View {
         Button {
             Task { await store.toggleGroupCollapsed(SidebarLayoutHelper.attentionGroupKey) }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: OMPSpace.sm) {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(palette.cyan)
-                Image(systemName: "bell.badge.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.cyan)
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(palette.muted)
+                    .frame(width: 10)
                 Text("Needs you")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(palette.cyan)
-                Spacer(minLength: 4)
+                    .font(OMPFont.sectionLabel)
+                    .foregroundStyle(palette.foreground)
                 Text("\(count)")
-                    .font(.caption2.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(palette.cyan)
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted)
+                Spacer(minLength: OMPSpace.xs)
+                SessionGlanceSummary(glances: attentionItems.map { rowGlance(for: $0) })
             }
             .contentShape(Rectangle())
             .minTouchTarget(36)
@@ -82,23 +35,24 @@ extension DashboardView {
         Button {
             Task { await store.toggleGroupCollapsed(bucket.title) }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: OMPSpace.sm) {
                 Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    .font(.caption2.weight(.bold))
+                    .font(.system(size: 9, weight: .bold))
                     .foregroundStyle(palette.muted)
+                    .frame(width: 10)
                 if bucket == .pinned {
                     Image(systemName: "pin.fill")
-                        .font(.caption2)
-                        .foregroundStyle(palette.accent)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(palette.muted)
                         .accessibilityHidden(true)
                 }
                 Text(bucket.displayTitle)
-                    .font(.caption.weight(.bold))
+                    .font(OMPFont.sectionLabel)
                     .foregroundStyle(palette.foreground)
-                Spacer(minLength: 4)
                 Text("\(count)")
-                    .font(.caption2.monospacedDigit())
+                    .font(OMPFont.count)
                     .foregroundStyle(palette.muted)
+                Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
             .minTouchTarget(36)
@@ -120,44 +74,40 @@ extension DashboardView {
         let idx = groups.firstIndex(where: { $0.normKey == group.normKey })
         let canReorder = canReorderBase && groups.count > 1
 
-        let headerRow = HStack(spacing: 8) {
+        let headerRow = HStack(spacing: OMPSpace.xs) {
             Button {
                 Task { await store.toggleGroupCollapsed(group.key, legacyProjectID: group.project?.id) }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: OMPSpace.sm) {
                     Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                        .font(.caption2.weight(.bold))
+                        .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(palette.muted)
-                    Circle()
+                        .frame(width: 10)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(Color.fromCSS(group.color))
-                        .frame(width: 9, height: 9)
+                        .frame(width: 8, height: 8)
                     Text(group.label)
-                        .font(.caption.weight(.bold))
+                        .font(OMPFont.sectionLabel)
                         .foregroundStyle(palette.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let branch = branchText {
                         Text(branch)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.accent)
+                            .font(OMPFont.monoMicro)
+                            .foregroundStyle(palette.muted)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    if workingCount > 0 {
-                        groupStatBadge("\(workingCount)", fg: palette.accent, bg: palette.accentSoft)
-                            .layoutPriority(1)
-                    }
-                    if reviewCount > 0 {
-                        groupStatBadge("\(reviewCount)", fg: palette.cyan, bg: palette.cyan.opacity(0.15))
-                            .layoutPriority(1)
-                    }
-                    if unseenCount > 0 {
-                        groupStatBadge("\(unseenCount)", fg: palette.foreground, bg: palette.raised)
-                            .layoutPriority(1)
-                    }
                     Text("\(group.items.count)")
-                        .font(.caption2.monospacedDigit())
+                        .font(OMPFont.count)
                         .foregroundStyle(palette.muted)
+                        .layoutPriority(1)
+                    if unseenCount > 0 {
+                        OMPCountBadge(unseenCount, tint: palette.accent)
+                            .layoutPriority(1)
+                            .accessibilityHidden(true)
+                    }
+                    SessionGlanceSummary(glances: group.items.map { rowGlance(for: $0) })
                         .layoutPriority(1)
                 }
                 .frame(minHeight: 36)
@@ -177,9 +127,9 @@ extension DashboardView {
                     store.notificationManager.triggerHaptic(.selection)
                 } label: {
                     Image(systemName: "scope")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.accent)
-                        .frame(minWidth: 32, minHeight: 36)
+                        .frame(minWidth: 36, minHeight: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -190,10 +140,10 @@ extension DashboardView {
             Button {
                 store.presentQuickStart(projectPath: group.key)
             } label: {
-                Image(systemName: "plus.circle")
-                    .font(.caption)
-                    .foregroundStyle(palette.accent)
-                    .frame(minWidth: 32, minHeight: 36)
+                Image(systemName: "plus")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+                    .frame(minWidth: 36, minHeight: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -210,7 +160,7 @@ extension DashboardView {
                     .padding(.top, -2)
             }
         }
-        .background(isDropTarget ? palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .background(isDropTarget ? palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
         .contextMenu {
             Button {
                 store.presentQuickStart(projectPath: group.key)
@@ -289,6 +239,33 @@ extension DashboardView {
                 Label("Expand All", systemImage: "rectangle.expand.vertical")
             }
             .disabled(!store.canPerformMutatingActions)
+        } preview: {
+            VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                HStack(spacing: OMPSpace.sm) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color.fromCSS(group.color))
+                        .frame(width: 10, height: 10)
+                    Text(group.label)
+                        .font(OMPFont.title)
+                        .foregroundStyle(palette.foreground)
+                }
+                Text(group.project?.path ?? group.key)
+                    .font(OMPFont.mono)
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: OMPSpace.md) {
+                    Text("\(group.items.count) sessions")
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                    if let branch = branchText {
+                        OMPTag(branch, systemImage: "arrow.triangle.branch", monospaced: true)
+                    }
+                    SessionGlanceSummary(glances: group.items.map { rowGlance(for: $0) })
+                }
+            }
+            .padding(OMPSpace.lg)
+            .frame(width: 320, alignment: .leading)
+            .background(palette.card)
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Move to top") {
@@ -353,15 +330,6 @@ extension DashboardView {
         } else {
             headerRow
         }
-    }
-
-    private func groupStatBadge(_ text: String, fg: Color, bg: Color) -> some View {
-        Text(text)
-            .font(.caption2.monospacedDigit().weight(.bold))
-            .foregroundStyle(fg)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(bg, in: Capsule())
     }
 
     private func projectHeaderAccessibilityLabel(group: ProjectGroup, working: Int, review: Int, unseen: Int) -> String {

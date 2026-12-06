@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct ProviderAccountsAdminView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var accountsResponse: AccountsResponse?
@@ -25,9 +26,10 @@ public struct ProviderAccountsAdminView: View {
         List {
             if let errorMessage {
                 Section {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
+                    AdminErrorRow(message: errorMessage) {
+                        Task { await reloadAll() }
+                    }
+                    .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
             }
 
@@ -37,126 +39,49 @@ public struct ProviderAccountsAdminView: View {
                         .listRowBackground(Color.clear)
                 } else if let providers = accountsResponse?.providers, !providers.isEmpty {
                     ForEach(providers) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(group.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.foreground)
-                                Spacer()
-                                if savingProvider == group.id {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Text(group.selected ?? "Auto / Active")
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(palette.accent)
-                                }
-                            }
-
-                            if group.accounts.isEmpty {
-                                Text("No saved OAuth accounts reported.")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.muted)
-                            } else {
-                                ForEach(group.accounts, id: \.self) { account in
-                                    let isChosen = (group.selected ?? store.snapshot.accountChoices?[group.id]) == account
-                                    Button {
-                                        Task { await select(provider: group.id, account: account) }
-                                    } label: {
-                                        HStack {
-                                            Text(account)
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(palette.foreground)
-                                            Spacer()
-                                            if isChosen {
-                                                Image(systemName: "checkmark.circle.fill")
-                                                    .foregroundStyle(palette.green)
-                                                    .accessibilityHidden(true)
-                                            }
-                                        }
-                                        .padding(.vertical, 4)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityAddTraits(isChosen ? .isSelected : [])
-                                    .disabled(!store.canPerformMutatingActions || savingProvider != nil)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                        .listRowBackground(palette.card)
+                        providerRow(group)
+                            .ompFormRow(palette, density: density)
                     }
                 } else {
                     OMPEmptyStateView(
                         systemImage: "person.2.badge.key",
-                        title: String(localized: "No Multi-Account Providers", bundle: .main),
+                        title: String(localized: "No multi-account providers", bundle: .main),
                         message: String(localized: "Authenticated providers with switchable OAuth accounts appear here.", bundle: .main)
                     )
                     .listRowBackground(Color.clear)
                 }
             } header: {
-                Text("Provider OAuth Accounts")
+                AdminSectionHeader("Provider OAuth accounts")
             } footer: {
                 Text("OMP matches your chosen account label the next time a session prompts with that provider.")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
             }
 
-            Section("Active Rate Limits & Quotas") {
+            Section {
                 if isLoadingUsage && usageResponse == nil {
                     SkeletonListPlaceholder(count: 2)
                         .listRowBackground(Color.clear)
                 } else if let usage = usageResponse, !usage.providers.isEmpty {
                     ForEach(usage.providers) { group in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(group.provider)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.foreground)
-                            if let unavailable = group.unavailable {
-                                Text(unavailable)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.muted)
-                            }
-                            ForEach(group.accounts) { acc in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(acc.name)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(palette.accent)
-                                    ForEach(acc.limits) { lim in
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            HStack {
-                                                Text(lim.label)
-                                                    .font(.caption2.weight(.medium))
-                                                Spacer()
-                                                Text(lim.summary)
-                                                    .font(.caption2.monospacedDigit())
-                                                    .foregroundStyle(palette.muted)
-                                            }
-                                            if let frac = lim.fraction {
-                                                ProgressView(value: min(1.0, max(0.0, frac)))
-                                                    .tint(frac > 0.85 ? palette.red : (frac > 0.65 ? palette.amber : palette.green))
-                                            }
-                                            if let reset = lim.resetLabel, !reset.isEmpty {
-                                                Text("Resets \(reset)")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(palette.muted)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                        .listRowBackground(palette.card)
+                        usageRow(group)
+                            .ompFormRow(palette, density: density)
                     }
                 } else {
-                    Text(activeUsageSession == nil ? "Start or open a session to inspect provider rate limits." : "No active quota windows reported.")
-                        .font(.caption)
+                    Text(activeUsageSession == nil
+                         ? String(localized: "Start or open a session to inspect provider rate limits.", bundle: .main)
+                         : String(localized: "No active quota windows reported.", bundle: .main))
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
-                        .listRowBackground(palette.card)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density)
                 }
+            } header: {
+                AdminSectionHeader("Rate limits and quotas")
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .navigationTitle("Accounts & Quotas")
+        .ompAdminForm(palette)
+        .navigationTitle("Accounts and quotas")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -173,6 +98,122 @@ public struct ProviderAccountsAdminView: View {
         }
         .task {
             await reloadAll()
+        }
+    }
+
+    private func providerRow(_ group: ProviderAccountGroup) -> some View {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+            HStack(spacing: OMPSpace.sm) {
+                Text(group.name)
+                    .font(OMPFont.rowTitle)
+                    .foregroundStyle(palette.foreground)
+                    .layoutPriority(1)
+                Spacer(minLength: OMPSpace.sm)
+                if savingProvider == group.id {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text(group.selected ?? String(localized: "Auto / Active", bundle: .main))
+                        .font(OMPFont.mono)
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .accessibilityElement(children: .combine)
+
+            if group.accounts.isEmpty {
+                Text("No saved OAuth accounts reported.")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+            } else {
+                ForEach(group.accounts, id: \.self) { account in
+                    let isChosen = (group.selected ?? store.snapshot.accountChoices?[group.id]) == account
+                    Button {
+                        Task { await select(provider: group.id, account: account) }
+                    } label: {
+                        HStack(spacing: OMPSpace.sm) {
+                            Text(account)
+                                .font(OMPFont.mono)
+                                .foregroundStyle(palette.foreground)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: OMPSpace.xs)
+                            if isChosen {
+                                Image(systemName: "checkmark")
+                                    .font(OMPFont.meta.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, OMPSpace.sm)
+                        .frame(minHeight: 44)
+                        .background(
+                            isChosen ? palette.accentSoft : Color.clear,
+                            in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                    .disabled(!store.canPerformMutatingActions || savingProvider != nil)
+                }
+            }
+        }
+    }
+
+    private func usageRow(_ group: ProviderUsageGroup) -> some View {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xs) {
+            Text(group.provider)
+                .font(OMPFont.rowTitle)
+                .foregroundStyle(palette.foreground)
+            if let unavailable = group.unavailable {
+                Text(unavailable)
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(group.accounts) { acc in
+                VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+                    Text(acc.name)
+                        .font(OMPFont.meta.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    ForEach(acc.limits) { lim in
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: OMPSpace.sm) {
+                                    Text(lim.label)
+                                        .font(OMPFont.micro.weight(.medium))
+                                        .foregroundStyle(palette.foreground)
+                                    Spacer(minLength: OMPSpace.sm)
+                                    Text(lim.summary)
+                                        .font(OMPFont.micro.monospacedDigit())
+                                        .foregroundStyle(palette.muted)
+                                }
+                                VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                                    Text(lim.label)
+                                        .font(OMPFont.micro.weight(.medium))
+                                        .foregroundStyle(palette.foreground)
+                                    Text(lim.summary)
+                                        .font(OMPFont.micro.monospacedDigit())
+                                        .foregroundStyle(palette.muted)
+                                }
+                            }
+                            if let frac = lim.fraction {
+                                ProgressView(value: min(1.0, max(0.0, frac)))
+                                    .tint(frac > 0.85 ? palette.red : (frac > 0.65 ? palette.amber : palette.green))
+                            }
+                            if let reset = lim.resetLabel, !reset.isEmpty {
+                                Text("Resets \(reset)")
+                                    .font(OMPFont.micro)
+                                    .foregroundStyle(palette.muted)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
         }
     }
 

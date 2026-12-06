@@ -8,6 +8,7 @@ import UIKit
 
 public struct CliToolsAdminView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var catalog: [String: CliToolCatalogEntry] = [:]
@@ -55,7 +56,10 @@ public struct CliToolsAdminView: View {
         List {
             if let errorMessage {
                 Section {
-                    Text(errorMessage).font(.caption).foregroundStyle(palette.red)
+                    AdminErrorRow(message: errorMessage) {
+                        Task { await pollCli(initial: true) }
+                    }
+                    .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
             }
 
@@ -64,20 +68,24 @@ public struct CliToolsAdminView: View {
                     SkeletonListPlaceholder(count: 4).listRowBackground(Color.clear)
                 }
             } else if !catalog.isEmpty {
-                Section("Run OMP CLI Tool") {
+                Section {
                     Picker("Tool", selection: $selectedToolId) {
                         ForEach(sortedToolIds, id: \.self) { id in
                             Text(catalog[id]?.title ?? id).tag(id)
                         }
                     }
+                    .foregroundStyle(palette.foreground)
                     .onChange(of: selectedToolId) { _, _ in
                         syncDefaultActionAndFields()
                     }
+                    .ompFormRow(palette, density: density)
 
                     if let desc = currentTool?.description, !desc.isEmpty {
                         Text(desc)
-                            .font(.caption2)
+                            .font(OMPFont.micro)
                             .foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .ompFormRow(palette, density: density)
                     }
 
                     if !sortedActionIds.isEmpty {
@@ -86,112 +94,88 @@ public struct CliToolsAdminView: View {
                                 Text(currentTool?.actions[act]?.label ?? act).tag(act)
                             }
                         }
+                        .foregroundStyle(palette.foreground)
                         .onChange(of: selectedActionId) { _, _ in
                             resetFieldValues()
                         }
+                        .ompFormRow(palette, density: density)
                     }
 
                     if let action = currentAction {
                         Text(action.command)
-                            .font(.caption2.monospaced())
+                            .font(OMPFont.monoMicro)
                             .foregroundStyle(palette.accent)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .ompFullValue(action.command, title: String(localized: "Command", bundle: .main))
+                            .ompFormRow(palette, density: density)
 
                         ForEach(action.fields) { field in
                             fieldEditor(field)
+                                .foregroundStyle(palette.foreground)
+                                .tint(palette.accent)
+                                .ompFormRow(palette, density: density)
                         }
 
                         if action.cwd != nil {
-                            HStack {
+                            HStack(spacing: OMPSpace.xs) {
                                 TextField(action.cwd == "required" ? "Working directory (required)" : "Working directory (optional)", text: $cwdInput)
-                                    .font(.caption.monospaced())
+                                    .font(OMPFont.mono)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
-                                Button {
+                                OMPIconButton("folder", label: String(localized: "Browse folders", bundle: .main), tint: palette.accent) {
                                     showFolderPicker = true
-                                } label: {
-                                    Image(systemName: "folder")
                                 }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Browse folders")
                             }
+                            .ompFormRow(palette, density: density)
                         }
 
                         Button {
                             triggerRun(action)
                         } label: {
                             Label("Run \(action.label)", systemImage: "play.fill")
-                                .fontWeight(.semibold)
+                                .font(OMPFont.rowTitle)
+                                .foregroundStyle(store.canPerformMutatingActions ? palette.accent : palette.muted)
                         }
                         .disabled(!store.canPerformMutatingActions)
+                        .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("Run an OMP CLI tool")
                 }
-                .listRowBackground(palette.card)
+            } else {
+                Section {
+                    OMPEmptyStateView(
+                        systemImage: "wrench.and.screwdriver",
+                        title: String(localized: "No CLI tools yet", bundle: .main),
+                        message: String(localized: "The host has not reported its OMP CLI tools. Pull to refresh.", bundle: .main)
+                    )
+                    .listRowBackground(Color.clear)
+                }
             }
 
-            Section("Recent & Running Jobs (\(orderedJobs.count))") {
+            Section {
                 if orderedJobs.isEmpty {
                     Text("No CLI jobs run in this companion session yet.")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
-                        .listRowBackground(palette.card)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density)
                 } else {
                     ForEach(orderedJobs) { job in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Button {
-                                inspectingJob = job
-                            } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    HStack {
-                                        Circle()
-                                            .fill(jobStatusColor(job.status))
-                                            .frame(width: 8, height: 8)
-                                        Text(job.command ?? "\(job.tool ?? "omp") \(job.action ?? "")")
-                                            .font(.caption.monospaced().weight(.semibold))
-                                            .foregroundStyle(palette.foreground)
-                                            .lineLimit(2)
-                                        Spacer()
-                                        Text(job.status.uppercased())
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(jobStatusColor(job.status))
-                                    }
-
-                                    if let out = job.output, !out.isEmpty {
-                                        Text(SGRParser.stripANSI(out))
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(palette.muted)
-                                            .lineLimit(3)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.borderless)
-
-                            if job.status == "running" {
-                                HStack {
-                                    ProgressView().controlSize(.mini)
-                                    Text("Running…")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.amber)
-                                    Spacer()
-                                    Button("Stop", role: .destructive) {
-                                        Task { await stopJob(job) }
-                                    }
-                                    .font(.caption2.weight(.semibold))
-                                    .buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 3)
-                        .listRowBackground(palette.card)
+                        jobRow(job)
+                            .ompFormRow(palette, density: density)
                     }
                 }
+            } header: {
+                AdminSectionHeader("Recent and running jobs", count: orderedJobs.count)
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .navigationTitle("OMP CLI Tools")
+        .ompAdminForm(palette)
+        .refreshable {
+            await pollCli(initial: true)
+        }
+        .navigationTitle("OMP CLI tools")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await pollCli(initial: true)
@@ -249,11 +233,12 @@ public struct CliToolsAdminView: View {
                 get: { val },
                 set: { intValues[field.name] = $0 }
             ), in: low...high) {
-                HStack {
+                HStack(spacing: OMPSpace.sm) {
                     Text(field.label)
-                    Spacer()
-                    Text("\(val)")
-                        .font(.caption.monospacedDigit())
+                        .font(OMPFont.body)
+                    Spacer(minLength: OMPSpace.xs)
+                    Text(verbatim: "\(val)")
+                        .font(OMPFont.mono)
                         .foregroundStyle(palette.accent)
                 }
             }
@@ -292,7 +277,7 @@ public struct CliToolsAdminView: View {
                 get: { stringValues[field.name] ?? "" },
                 set: { stringValues[field.name] = $0 }
             ))
-            .font(.caption.monospaced())
+            .font(OMPFont.mono)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
         default:
@@ -303,9 +288,73 @@ public struct CliToolsAdminView: View {
                     set: { stringValues[field.name] = $0 }
                 )
             )
-            .font(.callout.monospaced())
+            .font(OMPFont.mono)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+        }
+    }
+
+    /// A job: tap opens its full output; a running one shows Stop.
+    private func jobRow(_ job: CliJob) -> some View {
+        let tint = jobStatusColor(job.status)
+        return VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+            Button {
+                inspectingJob = job
+            } label: {
+                VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                    HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                        Circle()
+                            .fill(tint)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                        Text(job.command ?? "\(job.tool ?? "omp") \(job.action ?? "")")
+                            .font(OMPFont.mono.weight(.semibold))
+                            .foregroundStyle(palette.foreground)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                        Spacer(minLength: OMPSpace.xs)
+                        OMPTag(jobStatusLabel(job.status), tint: tint)
+                    }
+
+                    if let out = job.output, !out.isEmpty {
+                        Text(SGRParser.stripANSI(out))
+                            .font(OMPFont.monoMicro)
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(density == .compact ? 2 : 3)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Shows the full output")
+
+            if job.status == "running" {
+                HStack(spacing: OMPSpace.sm) {
+                    ProgressView().controlSize(.mini)
+                    Text("Running…")
+                        .font(OMPFont.micro)
+                        .foregroundStyle(palette.amber)
+                    Spacer(minLength: OMPSpace.xs)
+                    Button("Stop", role: .destructive) {
+                        Task { await stopJob(job) }
+                    }
+                    .font(OMPFont.meta.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+            }
+        }
+    }
+
+    private func jobStatusLabel(_ status: String) -> String {
+        switch status {
+        case "running": return String(localized: "Running", bundle: .main)
+        case "done": return String(localized: "Done", bundle: .main)
+        case "error": return String(localized: "Error", bundle: .main)
+        default: return status.capitalized
         }
     }
 
@@ -449,19 +498,20 @@ private struct CliJobOutputSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView([.vertical, .horizontal]) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: OMPSpace.sm) {
                     Text(job.command ?? "omp")
-                        .font(.caption.monospaced().weight(.semibold))
+                        .font(OMPFont.mono.weight(.semibold))
                         .foregroundStyle(palette.accent)
-                    Text(SGRParser.stripANSI(job.output ?? "(waiting for output…)"))
-                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                    Text(SGRParser.stripANSI(job.output ?? String(localized: "(waiting for output…)", bundle: .main)))
+                        .font(OMPFont.mono)
                         .foregroundStyle(palette.foreground)
                         .textSelection(.enabled)
                 }
-                .padding()
+                .padding(OMPSpace.lg)
             }
             .background(palette.codeBackground)
-            .navigationTitle("Job Output")
+            .navigationTitle("Job output")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

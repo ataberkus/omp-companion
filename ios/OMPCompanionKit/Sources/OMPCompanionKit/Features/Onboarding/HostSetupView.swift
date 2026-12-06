@@ -7,7 +7,15 @@ import UIKit
 public struct HostSetupView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .title) private var markSize: CGFloat = 52
     @Bindable var store: AppStore
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case name, url, secret
+    }
 
     public let editingHost: HostProfile?
 
@@ -47,62 +55,126 @@ public struct HostSetupView: View {
         HostProfile.classifyURL(urlInput)
     }
 
+    private var canSubmit: Bool {
+        !normalizedPreview.isEmpty && !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The web Connect screen's mark: the brand gradient tile with the shield glyph.
+    private var brandHeader: some View {
+        VStack(spacing: OMPSpace.sm) {
+            RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                .fill(palette.brandGradient)
+                .frame(width: markSize, height: markSize)
+                .overlay(
+                    Image(systemName: "network.badge.shield.half.filled")
+                        .font(.system(size: markSize * 0.46, weight: .semibold))
+                        .foregroundStyle(palette.accentForeground)
+                )
+                .accessibilityHidden(true)
+            Text("OMP Control Room")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(palette.foreground)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            Text("Pair with the companion on your computer: scan its QR code or enter its address.")
+                .font(OMPFont.body)
+                .foregroundStyle(palette.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 360)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, OMPSpace.sm)
+    }
+
+    private func actionRow(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: OMPSpace.md) {
+                Image(systemName: systemImage)
+                    .font(OMPFont.body.weight(.medium))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(OMPFont.body)
+                    .foregroundStyle(palette.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     public var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Button {
-                        showScanner = true
-                    } label: {
-                        Label("Scan Pair QR Code", systemImage: "qrcode.viewfinder")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                if editingHost == nil {
+                    Section {
+                        brandHeader
                     }
-                    .minTouchTarget()
+                    .listRowBackground(Color.clear)
+                }
 
-                    Button {
-                        pastePairingPayload()
-                    } label: {
-                        Label("Paste Connection URL or Pairing Link", systemImage: "doc.on.clipboard")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                Section {
+                    actionRow("Scan Pair QR Code", systemImage: "qrcode.viewfinder") {
+                        showScanner = true
                     }
-                    .minTouchTarget()
+                    actionRow("Paste Connection URL or Pairing Link", systemImage: "doc.on.clipboard") {
+                        pastePairingPayload()
+                    }
                 } header: {
-                    Text("Quick Onboarding")
+                    OMPSectionHeader(String(localized: "Quick pairing", bundle: .main))
                 } footer: {
                     Text("Accepts `omp://connect` links, QR payloads, or companion URLs with `#token=…`.")
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .listRowBackground(palette.card)
 
                 Section {
                     TextField("Host Label (e.g., Windows PC, MacBook Pro)", text: $name)
+                        .font(OMPFont.body)
                         .textContentType(.name)
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .name)
+                        .onSubmit { focusedField = .url }
+                        .frame(minHeight: 44)
 
                     TextField("MagicDNS, Tailnet IP, or https:// URL", text: $urlInput)
+                        .font(OMPFont.mono)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .submitLabel(.next)
+                        .focused($focusedField, equals: .url)
+                        .onSubmit { focusedField = .secret }
+                        .frame(minHeight: 44)
 
                     if !normalizedPreview.isEmpty {
-                        HStack {
+                        HStack(spacing: OMPSpace.sm) {
                             Text(normalizedPreview)
-                                .font(.caption.monospaced())
+                                .font(OMPFont.mono)
                                 .foregroundStyle(palette.muted)
-                            Spacer()
-                            Text(endpointKind.badge)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(
-                                    (endpointKind.isTailscale ? palette.green : palette.amber).opacity(0.16),
-                                    in: Capsule()
-                                )
-                                .foregroundStyle(endpointKind.isTailscale ? palette.green : palette.amber)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .ompFullValue(normalizedPreview, title: String(localized: "Address", bundle: .main))
+                            OMPTag(endpointKind.badge, tint: endpointKind.isTailscale ? palette.green : palette.amber)
+                                .fixedSize()
                         }
                     }
                 } header: {
-                    Text("Tailscale Host")
+                    OMPSectionHeader(String(localized: "Tailscale host", bundle: .main))
                 } footer: {
                     Text("Ensure the Tailscale app is active on this device. Supports `.ts.net` MagicDNS, `100.64.0.0/10` IPv4, `[fd7a:115c:a1e0::...]` IPv6, and `tailscale serve` HTTPS URLs.")
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .listRowBackground(palette.card)
 
                 Section {
                     Picker("Authentication", selection: $authKind) {
@@ -110,8 +182,10 @@ public struct HostSetupView: View {
                             Text(kind.label).tag(kind)
                         }
                     }
+                    .font(OMPFont.body)
+                    .frame(minHeight: 44)
 
-                    HStack {
+                    HStack(spacing: OMPSpace.xs) {
                         Group {
                             if showSecret {
                                 TextField(authKind == .remotePassword ? "Remote Password" : "Bearer Token", text: $secret)
@@ -119,48 +193,66 @@ public struct HostSetupView: View {
                                 SecureField(authKind == .remotePassword ? "Remote Password" : "Bearer Token", text: $secret)
                             }
                         }
+                        .font(OMPFont.body)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-
-                        Button {
-                            showSecret.toggle()
-                        } label: {
-                            Image(systemName: showSecret ? "eye.slash" : "eye")
-                                .foregroundStyle(palette.muted)
+                        .submitLabel(.go)
+                        .focused($focusedField, equals: .secret)
+                        .onSubmit {
+                            if canSubmit && !isTesting { guardCleartext(.test) }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(showSecret ? "Hide secret" : "Reveal secret")
+
+                        OMPIconButton(
+                            showSecret ? "eye.slash" : "eye",
+                            label: showSecret ? String(localized: "Hide secret", bundle: .main) : String(localized: "Reveal secret", bundle: .main),
+                            tint: palette.muted
+                        ) {
+                            showSecret.toggle()
+                        }
                     }
                 } header: {
-                    Text("Credentials (Stored in iOS Keychain)")
+                    OMPSectionHeader(String(localized: "Credentials (stored in the iOS Keychain)", bundle: .main))
                 }
+                .listRowBackground(palette.card)
 
                 Section {
                     Button {
+                        focusedField = nil
                         guardCleartext(.test)
                     } label: {
-                        HStack {
+                        HStack(spacing: OMPSpace.sm) {
                             if isTesting {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Image(systemName: "bolt.horizontal.circle")
+                                    .accessibilityHidden(true)
                             }
                             Text(isTesting ? "Testing Tailscale Reachability…" : "Test Connection")
+                                .font(OMPFont.body.weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
                         }
+                        .foregroundStyle(canSubmit ? palette.accent : palette.muted)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
-                    .disabled(normalizedPreview.isEmpty || secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isTesting)
+                    .buttonStyle(.plain)
+                    .disabled(!canSubmit || isTesting)
 
                     if let testStatus {
                         switch testStatus {
                         case .success(let latencyMs, let hostName, let urls):
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: OMPSpace.xs) {
                                 Label("Connected in \(latencyMs) ms", systemImage: "checkmark.circle.fill")
                                     .foregroundStyle(palette.green)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(OMPFont.body.weight(.semibold))
                                 if let hostName, !hostName.isEmpty {
                                     Text("MagicDNS: \(hostName)")
-                                        .font(.caption.monospaced())
+                                        .font(OMPFont.mono)
                                         .foregroundStyle(palette.muted)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .ompFullValue(hostName, title: "MagicDNS")
                                 }
                                 if !urls.isEmpty {
                                     Menu("Switch to Discovered URL") {
@@ -168,10 +260,13 @@ public struct HostSetupView: View {
                                             Button(u) { urlInput = u }
                                         }
                                     }
-                                    .font(.caption.weight(.medium))
+                                    .font(OMPFont.meta.weight(.medium))
+                                    .tint(palette.accent)
+                                    .frame(minHeight: 44)
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .padding(.vertical, density.formRowVerticalPadding)
+                            .transition(.opacity)
 
                         case .failure(let apiError):
                             DiagnosticErrorBanner(
@@ -179,10 +274,18 @@ public struct HostSetupView: View {
                                 message: apiError.localizedDescription,
                                 kind: apiError.kind
                             )
+                            .listRowInsets(EdgeInsets(top: OMPSpace.sm, leading: OMPSpace.sm, bottom: OMPSpace.sm, trailing: OMPSpace.sm))
+                            .transition(.opacity)
                         }
                     }
                 }
+                .listRowBackground(palette.card)
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background(palette.background)
+            .animation(OMPMotion.standard(reduceMotion), value: isTesting)
             .navigationTitle(editingHost == nil ? "Connect Companion Host" : "Edit Host")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

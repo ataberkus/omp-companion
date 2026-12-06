@@ -9,12 +9,15 @@ import UIKit
 public struct ComposerView: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Bindable var store: AppStore
     public let session: SessionSummary
 
     @Binding public var text: String
     @Binding public var attachments: [PendingImageAttachment]
     @Binding public var pdfAttachments: [PendingPdfAttachment]
+    /// Grown into a full-height editor for a long prompt; the owner folds the transcript away meanwhile.
+    @Binding public var isExpanded: Bool
 
     public var onOpenModes: () -> Void
     public var onOpenBtw: () -> Void
@@ -28,6 +31,8 @@ public struct ComposerView: View {
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var videoUploader = VideoUploader()
     @State private var showUsageSheet = false
+    /// The "open the full editor" hint for a long prompt was closed; it returns once the composer is emptied.
+    @State private var expandHintDismissed = false
 
     // Draft sync tracking
     @State private var lastAppliedDraftAt: Double = 0
@@ -61,6 +66,7 @@ public struct ComposerView: View {
         text: Binding<String>,
         attachments: Binding<[PendingImageAttachment]>,
         pdfAttachments: Binding<[PendingPdfAttachment]>,
+        isExpanded: Binding<Bool> = .constant(false),
         onOpenModes: @escaping () -> Void,
         onOpenBtw: @escaping () -> Void
     ) {
@@ -69,8 +75,71 @@ public struct ComposerView: View {
         self._text = text
         self._attachments = attachments
         self._pdfAttachments = pdfAttachments
+        self._isExpanded = isExpanded
         self.onOpenModes = onOpenModes
         self.onOpenBtw = onOpenBtw
+    }
+
+    /// Landscape on a phone: little height, so the field grows less and secondary rows give way to the keyboard.
+    private var isHeightCompact: Bool { verticalSizeClass == .compact }
+
+    /// While typing in landscape, only the field and its send controls stay, so the transcript keeps some room.
+    private var showsSecondaryRows: Bool {
+        isExpanded || !(isHeightCompact && isInputFocused)
+    }
+
+    /// Lines the draft takes, newlines plus a rough wrap estimate; past `expandHintLines` the full editor is suggested.
+    private var estimatedDraftLines: Int {
+        guard text.count > 120 || text.contains("\n") else { return 1 }
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0) { $0 + max(1, ($1.count + 39) / 40) }
+    }
+
+    private static let expandHintLines = 8
+
+    private var showsExpandHint: Bool {
+        !isExpanded && !expandHintDismissed && estimatedDraftLines > Self.expandHintLines
+    }
+
+    private func setExpanded(_ expanded: Bool) {
+        guard expanded != isExpanded else { return }
+        withAnimation(OMPMotion.standard(reduceMotion)) { isExpanded = expanded }
+        if expanded { isInputFocused = true }
+        store.notificationManager.triggerHaptic(.selection)
+    }
+
+    /// Grows the composer into a full-height editor, or back; the text and attachments stay as they are.
+    private var expandToggle: some View {
+        Button {
+            setExpanded(!isExpanded)
+        } label: {
+            Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(OMPFont.meta.weight(.semibold))
+                .foregroundStyle(isExpanded || showsExpandHint ? palette.accent : palette.muted)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isExpanded ? "Collapse editor" : "Expand editor")
+    }
+
+    /// The round send/steer button: a filled circle in a 44pt hit area.
+    private func sendGlyph(tint: Color, enabled: Bool) -> some View {
+        Image(systemName: "arrow.up")
+            .font(OMPFont.body.weight(.bold))
+            .foregroundStyle(enabled ? palette.accentForeground : palette.muted)
+            .frame(width: 34, height: 34)
+            .background(tint, in: Circle())
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func toolbarGlyph(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .font(OMPFont.body)
+            .foregroundStyle(palette.muted)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     private var commands: [SlashCommandInfo] {
@@ -206,10 +275,16 @@ public struct ComposerView: View {
 
     /// A terminal has this session open (Claude Code or OMP): read-only here, Take over in place of the composer.
     public var body: some View {
-        if let live = session._cliLive {
-            CliLiveComposerLock(store: store, session: session, live: live)
-        } else {
-            composer
+        Group {
+            if let live = session._cliLive {
+                CliLiveComposerLock(store: store, session: session, live: live)
+            } else {
+                composer
+            }
+        }
+        // The lock has no editor to fill the screen with: give the transcript back.
+        .onChange(of: session._cliLive != nil) { _, locked in
+            if locked { isExpanded = false }
         }
     }
 
@@ -228,24 +303,60 @@ public struct ComposerView: View {
             }
 
             if let suffix = predictedSuffix, !suffix.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: OMPSpace.sm) {
                     Text("Suggestion:")
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
                     Button {
                         acceptPrediction(suffix)
                     } label: {
                         Text(suffix)
-                            .font(.caption.monospaced())
+                            .font(OMPFont.mono)
                             .foregroundStyle(palette.accent)
                             .lineLimit(1)
+                            .padding(.horizontal, OMPSpace.sm)
+                            .frame(minHeight: 28)
+                            .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.sm))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    Spacer()
+                    .buttonStyle(.plain)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, OMPSpace.md)
                 .background(palette.surface)
+            }
+
+            if showsExpandHint {
+                HStack(spacing: OMPSpace.sm) {
+                    Image(systemName: "text.alignleft")
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                        .accessibilityHidden(true)
+                    Text("Long prompt? Write it in the full editor.")
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        setExpanded(true)
+                    } label: {
+                        Text("Expand")
+                            .font(OMPFont.meta.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens a full-height editor for this message")
+                    OMPIconButton("xmark", label: String(localized: "Dismiss the full editor suggestion", bundle: .main), tint: palette.muted) {
+                        expandHintDismissed = true
+                    }
+                }
+                .padding(.leading, OMPSpace.md)
+                .background(palette.surface)
+                .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
+                .transition(.opacity)
             }
 
             // Attachments strip
@@ -257,259 +368,222 @@ public struct ComposerView: View {
             }
 
             // Main composer card
-            VStack(spacing: 8) {
+            VStack(spacing: OMPSpace.xs) {
                 // Top chip row: Model, Modes, Context
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        if session.isClaude {
-                            claudeChips
-                        } else {
+                if showsSecondaryRows {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: OMPSpace.xs) {
+                            if session.isClaude {
+                                claudeChips
+                            } else {
+                                Button {
+                                    showModelPicker = true
+                                } label: {
+                                    HStack(spacing: OMPSpace.xs) {
+                                        Image(systemName: "cpu")
+                                        Text(shortModelLabel)
+                                            .lineLimit(1)
+                                        if let th = session.thinkingChoice ?? session.thinking, !th.isEmpty {
+                                            Text(verbatim: th)
+                                                .foregroundStyle(palette.muted)
+                                        }
+                                    }
+                                    .modifier(ComposerChip())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(!store.canPerformMutatingActions)
+
+                                Button(action: onOpenModes) {
+                                    HStack(spacing: OMPSpace.xs) {
+                                        Image(systemName: "slider.horizontal.3")
+                                        Text("Modes")
+                                        if session.autoApprove == true {
+                                            Text("Auto")
+                                                .foregroundStyle(palette.green)
+                                        }
+                                        if session.planMode?.enabled == true {
+                                            Text("Plan")
+                                                .foregroundStyle(palette.violet)
+                                        }
+                                        if session.isVibeActive {
+                                            Text("Vibe")
+                                                .foregroundStyle(palette.cyan)
+                                        }
+                                    }
+                                    .modifier(ComposerChip())
+                                }
+                                .buttonStyle(.plain)
+
+                                Button(action: onOpenBtw) {
+                                    HStack(spacing: OMPSpace.xs) {
+                                        Image(systemName: "bubble.left.and.text.bubble.right")
+                                        Text("/btw")
+                                        if let cnt = session._btw?.count, cnt > 0 {
+                                            Text("\(cnt)")
+                                                .foregroundStyle(palette.accent)
+                                        }
+                                    }
+                                    .modifier(ComposerChip())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
                             Button {
-                                showModelPicker = true
+                                Task { await sendOrQueue(Self.commitRelatedPrompt) }
                             } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "cpu")
-                                    Text(shortModelLabel)
-                                        .lineLimit(1)
-                                    if let th = session.thinkingChoice ?? session.thinking, !th.isEmpty {
-                                        Text("· \(th)")
-                                            .foregroundStyle(palette.muted)
-                                    }
+                                HStack(spacing: OMPSpace.xs) {
+                                    Image(systemName: "checkmark.seal")
+                                    Text("Commit")
                                 }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(palette.raised, in: Capsule())
-                                .foregroundStyle(palette.foreground)
-                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!store.canPerformMutatingActions)
-
-                            Button(action: onOpenModes) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "slider.horizontal.3")
-                                    Text("Modes")
-                                    if session.autoApprove == true {
-                                        Text("AUTO")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(palette.green)
-                                    }
-                                    if session.planMode?.enabled == true {
-                                        Text("PLAN")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(palette.violet)
-                                    }
-                                    if session.isVibeActive {
-                                        Text("VIBE")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(palette.cyan)
-                                    }
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(palette.raised, in: Capsule())
-                                .foregroundStyle(palette.foreground)
-                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-
-                            Button(action: onOpenBtw) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "bubble.left.and.text.bubble.right")
-                                    Text("/btw")
-                                    if let cnt = session._btw?.count, cnt > 0 {
-                                        Text("\(cnt)")
-                                            .foregroundStyle(palette.accent)
-                                    }
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(palette.raised, in: Capsule())
-                                .foregroundStyle(palette.foreground)
-                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        Button {
-                            Task { await sendOrQueue(Self.commitRelatedPrompt) }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark.seal")
-                                Text("Commit")
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.foreground)
-                            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isSending || !store.canComposePrompts)
-                        .accessibilityLabel("Commit related changes")
-                        .accessibilityHint(quickPromptQueues
-                            ? "Asks OMP to commit only the changes from its work in this session (queued until it finishes)"
-                            : "Asks OMP to commit only the changes from its work in this session")
-
-                        // A folder copy has no branch in the project folder to merge into: its changes are applied from
-                        // Changes › Copy (the web's Finish copy), which this opens.
-                        if session.isolated == true, session.isolation == "copy", session.copying != true, session.copyFailed == nil {
-                            Button {
-                                store.openCopyFinishFor = session.id
-                                Task { await store.selectSession(session.id, tab: .changes) }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "square.and.arrow.down.on.square")
-                                    Text("Apply to folder")
-                                        .lineLimit(1)
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                                .background(palette.raised, in: Capsule())
-                                .foregroundStyle(palette.foreground)
-                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Apply to folder")
-                            .accessibilityHint("Reviews the changes in this folder copy and applies them to \(session.copyOf ?? "the project folder")")
-                        }
-
-                        if session.copying == true {
-                            Button {
-                                Task {
-                                    do {
-                                        try await store.activeClient?.cancelCopy(sessionId: session.id)
-                                        await store.forceSync()
-                                    } catch {
-                                        store.showToast(error.localizedDescription, isError: true)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    ProgressView().controlSize(.mini)
-                                    Text("Copying the folder · Cancel")
-                                        .lineLimit(1)
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                                .background(palette.amberSoft, in: Capsule())
-                                .foregroundStyle(palette.amber)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Copying the folder. Cancel")
-                            .accessibilityHint("Stops the copy and removes this session; the project folder is not touched")
-                        }
-
-                        if let branch = pushableBranch {
-                            let base = pushBase
-                            Button {
-                                Task { await sendOrQueue(Self.mergeIntoBasePrompt(branch: branch, base: base)) }
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "arrow.triangle.merge")
-                                    Text("Merge into \(base)")
-                                        .lineLimit(1)
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(palette.raised, in: Capsule())
-                                .foregroundStyle(palette.foreground)
-                                .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+                                .modifier(ComposerChip())
                             }
                             .buttonStyle(.plain)
                             .disabled(isSending || !store.canComposePrompts)
-                            .accessibilityLabel("Merge into \(base)")
+                            .accessibilityLabel("Commit related changes")
                             .accessibilityHint(quickPromptQueues
-                                ? "Asks OMP to commit this worktree's changes on \(branch) and merge it into \(base), resolving any conflicts, leaving \(base) ready to push without pushing it (queued until it finishes)"
-                                : "Asks OMP to commit this worktree's changes on \(branch) and merge it into \(base), resolving any conflicts, leaving \(base) ready to push without pushing it")
-                        }
+                                ? "Asks OMP to commit only the changes from its work in this session (queued until it finishes)"
+                                : "Asks OMP to commit only the changes from its work in this session")
 
-                        Button {
-                            showUsageSheet = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "gauge.with.needle")
-                                Text("Usage")
+                            // A folder copy has no branch in the project folder to merge into: its changes are applied from
+                            // Changes › Copy (the web's Finish copy), which this opens.
+                            if session.isolated == true, session.isolation == "copy", session.copying != true, session.copyFailed == nil {
+                                Button {
+                                    store.openCopyFinishFor = session.id
+                                    Task { await store.selectSession(session.id, tab: .changes) }
+                                } label: {
+                                    HStack(spacing: OMPSpace.xs) {
+                                        Image(systemName: "square.and.arrow.down.on.square")
+                                        Text("Apply to folder")
+                                            .lineLimit(1)
+                                    }
+                                    .modifier(ComposerChip())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Apply to folder")
+                                .accessibilityHint("Reviews the changes in this folder copy and applies them to \(session.copyOf ?? "the project folder")")
                             }
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.foreground)
-                            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Provider usage and quota for the selected model")
 
-                        if let pct = session.contextPercent {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chart.pie")
-                                Text("\(Int(pct.rounded()))% ctx")
+                            if session.copying == true {
+                                Button {
+                                    Task {
+                                        do {
+                                            try await store.activeClient?.cancelCopy(sessionId: session.id)
+                                            await store.forceSync()
+                                        } catch {
+                                            store.showToast(error.localizedDescription, isError: true)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: OMPSpace.xs) {
+                                        ProgressView().controlSize(.mini)
+                                        Text("Copying the folder")
+                                            .lineLimit(1)
+                                        Text("Cancel")
+                                            .fontWeight(.semibold)
+                                    }
+                                    .modifier(ComposerChip(foreground: palette.amber, background: palette.amberSoft))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Copying the folder. Cancel")
+                                .accessibilityHint("Stops the copy and removes this session; the project folder is not touched")
                             }
-                            .font(.caption2.monospacedDigit())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(pct >= 85 ? palette.redSoft : palette.raised, in: Capsule())
-                            .foregroundStyle(pct >= 85 ? palette.red : palette.muted)
+
+                            if let branch = pushableBranch {
+                                let base = pushBase
+                                Button {
+                                    Task { await sendOrQueue(Self.mergeIntoBasePrompt(branch: branch, base: base)) }
+                                } label: {
+                                    HStack(spacing: OMPSpace.xs) {
+                                        Image(systemName: "arrow.triangle.merge")
+                                        Text("Merge into \(base)")
+                                            .lineLimit(1)
+                                    }
+                                    .modifier(ComposerChip())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isSending || !store.canComposePrompts)
+                                .accessibilityLabel("Merge into \(base)")
+                                .accessibilityHint(quickPromptQueues
+                                    ? "Asks OMP to commit this worktree's changes on \(branch) and merge it into \(base), resolving any conflicts, leaving \(base) ready to push without pushing it (queued until it finishes)"
+                                    : "Asks OMP to commit this worktree's changes on \(branch) and merge it into \(base), resolving any conflicts, leaving \(base) ready to push without pushing it")
+                            }
+
+                            Button {
+                                showUsageSheet = true
+                            } label: {
+                                HStack(spacing: OMPSpace.xs) {
+                                    Image(systemName: "gauge.with.needle")
+                                    Text("Usage")
+                                }
+                                .modifier(ComposerChip())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Provider usage and quota for the selected model")
+
+                            if let pct = session.contextPercent {
+                                HStack(spacing: OMPSpace.xs) {
+                                    Image(systemName: "chart.pie")
+                                    Text("\(Int(pct.rounded()))% ctx")
+                                        .monospacedDigit()
+                                }
+                                .modifier(ComposerChip(
+                                    foreground: pct >= 85 ? palette.red : palette.muted,
+                                    background: pct >= 85 ? palette.redSoft : Color.clear
+                                ))
+                            }
                         }
-                    }
-                    .padding(.horizontal, 12)
-                }
-                .task(id: needsWorktreeBaseLookup ? session.id : nil) {
-                    guard needsWorktreeBaseLookup, hiddenWorktreeBase[session.id] == nil,
-                          let client = store.activeClient else { return }
-                    hiddenWorktreeBase[session.id] = ""
-                    if let status = try? await client.fetchWorktreeStatus(sessionId: session.id) {
-                        hiddenWorktreeBase[session.id] = status.base ?? ""
+                        .padding(.horizontal, OMPSpace.md)
                     }
                 }
 
                 // Text editor + action strip
-                HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: OMPSpace.sm) {
                     PasteAwareTextField(
                         placeholder: placeholder,
                         text: $text,
                         isFocused: $isInputFocused,
-                        maxLines: 6,
+                        maxLines: isHeightCompact ? 3 : 6,
+                        fillsHeight: isExpanded,
                         onPasteAttachment: attachClipboardContent
                     )
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .background(palette.raised, in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(isInputFocused ? palette.accentLine : palette.border, lineWidth: 1))
+                    .frame(maxHeight: isExpanded ? .infinity : nil)
+                    .padding(.leading, OMPSpace.md)
+                    .padding(.trailing, OMPSpace.md + 26)
+                    .padding(.vertical, OMPSpace.sm)
+                    .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                            .stroke(isInputFocused ? palette.accentLine : palette.border, lineWidth: 1)
+                    )
+                    .overlay(alignment: isExpanded ? .topTrailing : .bottomTrailing) {
+                        expandToggle
+                    }
                     .disabled(!store.canComposePrompts)
                     .onChange(of: text) { _, next in
                         if next != lastSyncedText {
                             hasLocalUnpushedEdits = true
                             scheduleDraftSave()
                         }
+                        if next.isEmpty { expandHintDismissed = false }
                         handleMentionSearch(next)
                         scheduleWordPrediction(next)
                     }
 
                     // Primary send/steer/stop controls
                     if session.isWorking {
-                        HStack(spacing: 6) {
+                        HStack(spacing: OMPSpace.xs) {
                             Button {
                                 Task { await store.abortActiveSession() }
                             } label: {
                                 Image(systemName: "stop.fill")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 36, height: 36)
+                                    .font(OMPFont.body.weight(.bold))
+                                    .foregroundStyle(palette.background)
+                                    .frame(width: 34, height: 34)
                                     .background(palette.red, in: Circle())
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
                             .disabled(!store.canPerformMutatingActions)
                             .accessibilityLabel("Stop active turn")
 
@@ -530,9 +604,7 @@ public struct ComposerView: View {
                                     Label("Stop & Send Immediately", systemImage: "bolt.circle")
                                 }
                             } label: {
-                                Image(systemName: "arrow.up.circle.fill")
-                                    .font(.system(size: 32))
-                                    .foregroundStyle(canSend ? palette.amber : palette.muted.opacity(0.4))
+                                sendGlyph(tint: canSend ? palette.amber : palette.raised, enabled: canSend)
                             } primaryAction: {
                                 Task { await dispatch(type: "steer") }
                             }
@@ -545,97 +617,114 @@ public struct ComposerView: View {
                         } label: {
                             if isSending {
                                 ProgressView()
-                                    .frame(width: 36, height: 36)
+                                    .frame(width: 44, height: 44)
                             } else {
-                                Image(systemName: "arrow.up.circle.fill")
-                                    .font(.system(size: 34))
-                                    .foregroundStyle(canSend ? palette.accent : palette.muted.opacity(0.4))
+                                sendGlyph(tint: canSend ? palette.accent : palette.raised, enabled: canSend)
                             }
                         }
+                        .buttonStyle(.plain)
                         .disabled(!canSend)
-                        .keyboardShortcut(.return, modifiers: .command)
                         .accessibilityLabel("Send prompt")
                     }
                 }
-                .padding(.horizontal, 12)
+                .frame(maxHeight: isExpanded ? .infinity : nil, alignment: .bottom)
+                .padding(.horizontal, OMPSpace.md)
 
                 // Attachment & utility toolbar
-                HStack(spacing: 14) {
-                    PhotosPicker(selection: $photoItems, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
-                        Image(systemName: "photo.on.rectangle")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.muted)
-                    }
-                    .disabled(!store.canComposePrompts)
-                    .onChange(of: photoItems) { _, items in
-                        Task { await loadPickedPhotos(items) }
-                    }
-                    .accessibilityLabel("Attach photos or videos")
-
-                    Button {
-                        showCamera = true
-                    } label: {
-                        Image(systemName: "camera")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.muted)
-                    }
-                    .disabled(!store.canComposePrompts)
-                    .accessibilityLabel("Take photo")
-
-                    Button {
-                        showFileImporter = true
-                    } label: {
-                        Image(systemName: "paperclip")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.muted)
-                    }
-                    .disabled(!store.canComposePrompts)
-                    .accessibilityLabel("Attach image or PDF file")
-
-                    Button {
-                        pasteClipboardAttachment()
-                    } label: {
-                        Image(systemName: "doc.on.clipboard")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.muted)
-                    }
-                    .disabled(!store.canComposePrompts)
-                    .accessibilityLabel("Paste image or PDF from clipboard")
-
-                    // A draft of only images enhances too (as on the web); PDFs alone do not, enhance takes images.
-                    if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty {
-                        Button {
-                            showEnhanceSheet = true
-                        } label: {
-                            Label("Enhance", systemImage: "sparkles")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.accent)
+                if showsSecondaryRows {
+                    HStack(spacing: 0) {
+                        PhotosPicker(selection: $photoItems, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
+                            toolbarGlyph("photo.on.rectangle")
                         }
-                        .disabled(!store.canPerformMutatingActions)
-                    }
+                        .disabled(!store.canComposePrompts)
+                        .onChange(of: photoItems) { _, items in
+                            Task { await loadPickedPhotos(items) }
+                        }
+                        .accessibilityLabel("Attach photos or videos")
 
-                    Spacer()
+                        Button {
+                            showCamera = true
+                        } label: {
+                            toolbarGlyph("camera")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!store.canComposePrompts)
+                        .accessibilityLabel("Take photo")
 
-                    if estimatedPromptTokens > 0 {
-                        Text("~\(CompanionFormatters.formatTokens(estimatedPromptTokens)) tok")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(palette.muted)
+                        Button {
+                            showFileImporter = true
+                        } label: {
+                            toolbarGlyph("paperclip")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!store.canComposePrompts)
+                        .accessibilityLabel("Attach image or PDF file")
+
+                        Button {
+                            pasteClipboardAttachment()
+                        } label: {
+                            toolbarGlyph("doc.on.clipboard")
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!store.canComposePrompts)
+                        .accessibilityLabel("Paste image or PDF from clipboard")
+
+                        // A draft of only images enhances too (as on the web); PDFs alone do not, enhance takes images.
+                        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty {
+                            Button {
+                                showEnhanceSheet = true
+                            } label: {
+                                Label("Enhance", systemImage: "sparkles")
+                                    .font(OMPFont.meta.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                    .padding(.horizontal, OMPSpace.sm)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(!store.canPerformMutatingActions)
+                        }
+
+                        Spacer(minLength: OMPSpace.sm)
+
+                        if estimatedPromptTokens > 0 {
+                            Text("~\(CompanionFormatters.formatTokens(estimatedPromptTokens)) tok")
+                                .font(OMPFont.count)
+                                .foregroundStyle(palette.muted)
+                                .lineLimit(1)
+                        }
                     }
+                    .padding(.horizontal, OMPSpace.sm)
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 8)
             }
-            .padding(.top, 8)
+            .padding(.top, OMPSpace.sm)
+            .padding(.bottom, showsSecondaryRows ? 0 : OMPSpace.sm)
+            .frame(maxHeight: isExpanded ? .infinity : nil, alignment: .bottom)
             .background(palette.surface)
             .overlay(alignment: .top) {
-                Divider().overlay(palette.border)
+                Rectangle().fill(palette.border).frame(height: 1)
+            }
+            .task(id: needsWorktreeBaseLookup ? session.id : nil) {
+                guard needsWorktreeBaseLookup, hiddenWorktreeBase[session.id] == nil,
+                      let client = store.activeClient else { return }
+                hiddenWorktreeBase[session.id] = ""
+                if let status = try? await client.fetchWorktreeStatus(sessionId: session.id) {
+                    hiddenWorktreeBase[session.id] = status.base ?? ""
+                }
             }
             .background {
-                Button("") {
-                    Task { await dispatch(type: session.isWorking ? "steer" : "prompt") }
+                // Cmd+Return sends (or steers while working); Escape leaves the full editor.
+                VStack {
+                    Button("Send prompt") {
+                        Task { await dispatch(type: session.isWorking ? "steer" : "prompt") }
+                    }
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canSend)
+                    if isExpanded && !session.isWorking {
+                        Button("Collapse editor") { setExpanded(false) }
+                            .keyboardShortcut(.escape, modifiers: [])
+                    }
                 }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canSend)
                 .frame(width: 0, height: 0)
                 .opacity(0)
                 .accessibilityHidden(true)
@@ -778,21 +867,16 @@ public struct ComposerView: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: OMPSpace.xs) {
                 Image(systemName: "cpu")
                 Text(verbatim: ClaudeCode.modelLabel(model))
                     .lineLimit(1)
                 if let shownEffort {
-                    Text(verbatim: "· \(shownEffort)")
+                    Text(verbatim: shownEffort)
                         .foregroundStyle(palette.muted)
                 }
             }
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(palette.raised, in: Capsule())
-            .foregroundStyle(palette.foreground)
-            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+            .modifier(ComposerChip())
         }
         .disabled(!store.canPerformMutatingActions)
         .accessibilityLabel("Claude model and effort")
@@ -806,17 +890,16 @@ public struct ComposerView: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: OMPSpace.xs) {
                 Image(systemName: bypass ? "exclamationmark.shield" : "shield")
                 Text(verbatim: ClaudeCode.permissionLabel(mode))
                     .lineLimit(1)
             }
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(bypass ? palette.redSoft : palette.raised, in: Capsule())
-            .foregroundStyle(bypass ? palette.red : palette.foreground)
-            .overlay(Capsule().stroke(bypass ? palette.red : palette.border, lineWidth: 1))
+            .modifier(ComposerChip(
+                foreground: bypass ? palette.red : palette.foreground,
+                background: bypass ? palette.redSoft : palette.raised,
+                stroke: bypass ? palette.red : palette.border
+            ))
         }
         .disabled(!store.canPerformMutatingActions)
         .accessibilityLabel("Permission mode: \(ClaudeCode.permissionLabel(mode))")
@@ -825,21 +908,15 @@ public struct ComposerView: View {
             let next = session.autoApprove != true
             Task { await runClaudeCommand { try await $0.setAutoApprove(sessionId: session.id, enabled: next) } }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: OMPSpace.xs) {
                 Image(systemName: "checkmark.circle")
                 Text("Auto-approve")
                 if session.autoApprove == true {
-                    Text("ON")
-                        .font(.caption2.weight(.bold))
+                    Text("On")
                         .foregroundStyle(palette.green)
                 }
             }
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(palette.raised, in: Capsule())
-            .foregroundStyle(palette.foreground)
-            .overlay(Capsule().stroke(palette.border, lineWidth: 1))
+            .modifier(ComposerChip())
         }
         .buttonStyle(.plain)
         .disabled(!store.canPerformMutatingActions)
@@ -870,91 +947,76 @@ public struct ComposerView: View {
 
     @ViewBuilder
     private func queuedMessagesBar(_ items: [QueuedMessage]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: OMPSpace.sm) {
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+                    withAnimation(OMPMotion.standard(reduceMotion)) {
                         isQueueExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: OMPSpace.sm) {
                         Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.amber)
                         Text(items.count == 1 ? "1 message queued" : "\(items.count) messages queued")
-                            .font(.caption.weight(.semibold))
+                            .font(OMPFont.meta.weight(.semibold))
                             .foregroundStyle(palette.foreground)
+                            .fixedSize()
                         if !isQueueExpanded, let first = items.first {
-                            Text("· \(queuedPreview(first))")
-                                .font(.caption)
+                            Text(queuedPreview(first))
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
                                 .lineLimit(1)
                         }
                     }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(isQueueExpanded ? "Expanded" : "Collapsed")
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 if items.count > 1 {
-                    Button {
-                        withAnimation(reduceMotion ? nil : .default) { isQueueExpanded.toggle() }
-                    } label: {
-                        Image(systemName: isQueueExpanded ? "chevron.down" : "chevron.up")
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
+                    OMPIconButton(
+                        isQueueExpanded ? "chevron.down" : "chevron.up",
+                        label: isQueueExpanded
+                            ? String(localized: "Collapse queued messages", bundle: .main)
+                            : String(localized: "Expand queued messages", bundle: .main),
+                        tint: palette.muted
+                    ) {
+                        withAnimation(OMPMotion.standard(reduceMotion)) { isQueueExpanded.toggle() }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isQueueExpanded ? "Collapse queued messages" : "Expand queued messages")
                 }
             }
 
             let visibleItems = isQueueExpanded ? items : Array(items.prefix(1))
             ForEach(visibleItems) { q in
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     Text(queuedPreview(q))
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.foreground)
                         .lineLimit(isQueueExpanded ? 4 : 1)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Button {
+                    OMPIconButton("arrow.up.circle", label: String(localized: "Send queued message now", bundle: .main), tint: palette.accent) {
                         Task { await sendQueuedNow(q) }
-                    } label: {
-                        Image(systemName: "arrow.up.circle")
-                            .font(.subheadline)
-                            .foregroundStyle(palette.accent)
                     }
-                    .accessibilityLabel("Send queued message now")
-
-                    Button {
+                    OMPIconButton("pencil", label: String(localized: "Edit queued message", bundle: .main), tint: palette.muted) {
                         queuedEditText = q.text
                         editingQueuedItem = q
-                    } label: {
-                        Image(systemName: "pencil")
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
                     }
-                    .accessibilityLabel("Edit queued message")
-
-                    Button {
+                    OMPIconButton("trash", label: String(localized: "Remove queued message", bundle: .main), tint: palette.red) {
                         Task { await cancelQueued(q) }
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(.caption)
-                            .foregroundStyle(palette.red)
                     }
-                    .accessibilityLabel("Remove queued message")
                 }
-                .buttonStyle(.borderless)
                 .disabled(!store.canPerformMutatingActions)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.leading, OMPSpace.md)
+        .padding(.trailing, OMPSpace.xs)
         .background(palette.amberSoft.opacity(0.45))
-        .overlay(alignment: .top) { Divider().overlay(palette.border) }
+        .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
     }
 
     // MARK: - Autocomplete Popovers
@@ -971,78 +1033,79 @@ public struct ComposerView: View {
                         hasLocalUnpushedEdits = true
                         store.notificationManager.triggerHaptic(.selection)
                     } label: {
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(alignment: .top, spacing: OMPSpace.sm) {
                             Text(fullName)
-                                .font(.caption.monospaced().weight(.bold))
+                                .font(OMPFont.mono.weight(.semibold))
                                 .foregroundStyle(palette.accent)
                             if let desc = sub?.description ?? cmd.description, !desc.isEmpty {
                                 Text(desc)
-                                    .font(.caption)
+                                    .font(OMPFont.meta)
                                     .foregroundStyle(palette.muted)
                                     .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                             }
-                            Spacer()
+                            Spacer(minLength: 0)
                             if let hint = cmd.hint, !hint.isEmpty, sub == nil {
                                 Text(hint)
-                                    .font(.caption2.monospaced())
+                                    .font(OMPFont.monoMicro)
                                     .foregroundStyle(palette.muted)
                             }
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
+                        .padding(.horizontal, OMPSpace.md)
+                        .padding(.vertical, OMPSpace.sm)
+                        .frame(minHeight: 44)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, OMPSpace.xs)
         }
         .frame(maxHeight: 190)
         .background(palette.card)
-        .overlay(alignment: .top) { Divider().overlay(palette.borderStrong) }
+        .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
     }
 
     private var fileMentionBar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Label("Workspace Files (@)", systemImage: "doc.text.magnifyingglass")
-                    .font(.caption2.weight(.semibold))
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(palette.accent)
                 Spacer()
                 if isSearchingFiles {
                     ProgressView().controlSize(.mini)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.xs)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     if fileMatches.isEmpty && !isSearchingFiles {
                         Text("No matching files found")
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.muted)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, OMPSpace.md)
+                            .padding(.vertical, OMPSpace.sm)
                     } else {
                         ForEach(fileMatches) { file in
                             Button {
                                 insertFileMention(file.rel)
                             } label: {
-                                HStack {
+                                HStack(spacing: OMPSpace.sm) {
                                     Image(systemName: "doc")
-                                        .font(.caption2)
+                                        .font(OMPFont.micro)
                                         .foregroundStyle(palette.muted)
                                     Text(file.rel)
-                                        .font(.caption.monospaced())
+                                        .font(OMPFont.mono)
                                         .foregroundStyle(palette.foreground)
                                         .lineLimit(1)
                                         .truncationMode(.head)
-                                    Spacer()
+                                    Spacer(minLength: 0)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 7)
+                                .padding(.horizontal, OMPSpace.md)
+                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -1053,94 +1116,98 @@ public struct ComposerView: View {
             .frame(maxHeight: 170)
         }
         .background(palette.card)
-        .overlay(alignment: .top) { Divider().overlay(palette.borderStrong) }
+        .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
     }
 
     // MARK: - Attachments Strip
 
     private var attachmentsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: OMPSpace.md) {
                 ForEach(attachments) { att in
                     ZStack(alignment: .topTrailing) {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                             if let preview = att.previewDataURL {
                                 DataURLImageView(dataURL: preview)
                                     .frame(width: 70, height: 54)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md))
                             } else if let raw = Data(base64Encoded: att.base64Data) {
                                 PlatformRawImageView(data: raw)
                                     .frame(width: 70, height: 54)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md))
                             }
                             Text("~\(att.estimatedTokens) tok")
-                                .font(.caption2.monospacedDigit())
+                                .font(OMPFont.count)
                                 .foregroundStyle(palette.muted)
                         }
-                        .padding(4)
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+                        .padding(OMPSpace.xs)
+                        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg))
+                        .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg).stroke(palette.border, lineWidth: 1))
 
-                        Button {
+                        attachmentRemoveButton(label: "Remove image \(att.name)") {
                             attachments.removeAll { $0.id == att.id }
-                            hasLocalUnpushedEdits = true
-                            scheduleDraftSave()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.white, palette.red)
                         }
-                        .offset(x: 5, y: -5)
-                        .accessibilityLabel("Remove image \(att.name)")
                     }
                 }
                 ForEach(pdfAttachments) { pdf in
                     ZStack(alignment: .topTrailing) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: OMPSpace.sm) {
                             Image(systemName: "doc.richtext.fill")
-                                .font(.title2)
+                                .font(OMPFont.title)
                                 .foregroundStyle(palette.red)
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                                 Text(pdf.name)
-                                    .font(.caption.weight(.semibold))
+                                    .font(OMPFont.meta.weight(.semibold))
                                     .foregroundStyle(palette.foreground)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 Text(pdf.detail)
-                                    .font(.caption2.monospacedDigit())
+                                    .font(OMPFont.count)
                                     .foregroundStyle(palette.muted)
                                     .lineLimit(1)
                                 Text("~\(CompanionFormatters.formatTokens(pdf.estimatedTokens)) tok")
-                                    .font(.caption2.monospacedDigit())
+                                    .font(OMPFont.count)
                                     .foregroundStyle(palette.muted)
                             }
                         }
                         .frame(maxWidth: 190, minHeight: 54, alignment: .leading)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(palette.raised, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+                        .padding(.leading, OMPSpace.sm)
+                        .padding(.trailing, OMPSpace.lg)
+                        .padding(.vertical, OMPSpace.xs)
+                        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg))
+                        .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg).stroke(palette.border, lineWidth: 1))
                         .accessibilityElement(children: .combine)
 
-                        Button {
+                        attachmentRemoveButton(label: "Remove PDF \(pdf.name)") {
                             pdfAttachments.removeAll { $0.id == pdf.id }
-                            hasLocalUnpushedEdits = true
-                            scheduleDraftSave()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.white, palette.red)
                         }
-                        .offset(x: 5, y: -5)
-                        .accessibilityLabel("Remove PDF \(pdf.name)")
                     }
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.md)
         }
         .background(palette.surface)
-        .overlay(alignment: .top) { Divider().overlay(palette.border) }
+        .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
+    }
+
+    /// The small remove badge on an attachment's corner, in a 44pt hit area centered on that corner.
+    private func attachmentRemoveButton(label: LocalizedStringKey, remove: @escaping () -> Void) -> some View {
+        Button {
+            remove()
+            hasLocalUnpushedEdits = true
+            scheduleDraftSave()
+        } label: {
+            Image(systemName: "xmark.circle.fill")
+                .font(OMPFont.body)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(palette.background, palette.red)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .offset(x: 14, y: -14)
+        .accessibilityLabel(Text(label))
     }
 
     // MARK: - Draft Sync, Mentions, Predictions & Dispatch
@@ -1303,12 +1370,14 @@ public struct ComposerView: View {
             store.showToast(pdfAttachments.isEmpty
                 ? String(localized: "Side questions cannot include images. Remove them, or send the message without /btw.", bundle: .main)
                 : String(localized: "Side questions cannot include PDFs. Remove them, or send the message without /btw.", bundle: .main), isError: true)
+            store.notificationManager.triggerHaptic(.error)
             return
         }
 
         let totalWireBytes = totalAttachmentsBytes + bodyText.utf8.count
         guard totalWireBytes < CompanionClient.largeBodyLimit - 65_536 else {
             store.showToast(String(localized: "Payload exceeds 48 MB companion upload limit. Remove an image or PDF.", bundle: .main), isError: true)
+            store.notificationManager.triggerHaptic(.error)
             return
         }
 
@@ -1359,7 +1428,10 @@ public struct ComposerView: View {
             )
             store.integrateSession(updated)
             store.setLocalDraft("", sessionID: session.id)
-            store.notificationManager.triggerHaptic(.lightTap)
+            store.notificationManager.triggerHaptic(.success)
+            if isExpanded {
+                withAnimation(OMPMotion.standard(reduceMotion)) { isExpanded = false }
+            }
         } catch {
             if let apiError = error as? CompanionAPIError, apiError.kind.isConnectivityFailure {
                 // Kept on the phone, not lost: one that certainly never reached the PC goes out on its own once it
@@ -1409,6 +1481,7 @@ public struct ComposerView: View {
             attachments = []
             pdfAttachments = []
             isInputFocused = false
+            isExpanded = false
             // The host draft may still hold this message: it is not pulled back here, and is cleared once the PC answers.
             hasLocalUnpushedEdits = true
             scheduleDraftSave()
@@ -1442,7 +1515,7 @@ public struct ComposerView: View {
         do {
             let updated = try await client.sendSessionPrompt(sessionId: session.id, type: queue ? "follow_up" : "prompt", message: message)
             store.integrateSession(updated)
-            store.notificationManager.triggerHaptic(.lightTap)
+            store.notificationManager.triggerHaptic(.success)
             if queue {
                 store.showToast((updated.queuedMessages?.count ?? 0) > queuedBefore
                     ? String(localized: "Queued. Sends when OMP finishes", bundle: .main)
@@ -1624,5 +1697,35 @@ public struct ComposerView: View {
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }
+    }
+}
+
+/// A quiet composer chip (model, modes, quick prompts): flat raised fill, hairline border, a 44pt-tall hit area.
+private struct ComposerChip: ViewModifier {
+    @Environment(\.ompPalette) private var palette
+    let foreground: Color?
+    let background: Color?
+    let stroke: Color?
+
+    init(foreground: Color? = nil, background: Color? = nil, stroke: Color? = nil) {
+        self.foreground = foreground
+        self.background = background
+        self.stroke = stroke
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .font(OMPFont.micro.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(foreground ?? palette.foreground)
+            .padding(.horizontal, OMPSpace.sm)
+            .frame(minHeight: 28)
+            .background(background ?? palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous)
+                    .stroke(stroke ?? palette.border, lineWidth: 1)
+            )
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
     }
 }
