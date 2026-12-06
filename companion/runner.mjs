@@ -239,7 +239,7 @@ function event(s,f){
    // A terminal prompt_result follows the run's last agent_end, so OMP has stopped retrying by now. Its error is the
    // run's own; one message_end already reported stays as shown (an Antigravity CLI failure OMP ended under another reason).
    if(f.status==='error'){const shown=s.status==='error'&&s.error;s.status='error';s.error=shown||f.error?.message||'OMP reported an error.';if(!shown)failed(s);scheduleResume(s);}
-   else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';activity(s,`Stopped ${s.title}`,'paused');}}
+   else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing)activity(s,`Stopped ${s.title}`,'paused');}}
    else if(f.status==='completed'&&f.sessionSettled===true)settle(s);
    if(f.status==='error'||f.status==='aborted')finishWork(s);
    dropSteers(s);
@@ -384,7 +384,8 @@ async function start(s){
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
     for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';
     // Stopped on purpose (Remove, a restart to apply launch options): working sessions pause, a done or failed one keeps its status and error.
-    if(!ctx.closing&&!ctx.pausing){finishWork(s);const kept=stopping&&['done','error'].includes(s.status);s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping)attention(s,'error',e.message);void persist(s);}}});
+    // A crash the turn already reported (its error card and ping, failed()) is not reported a second time.
+    if(!ctx.closing&&!ctx.pausing){finishWork(s);const kept=stopping&&['done','error'].includes(s.status),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
    // OMP gave it, or one renamed in a terminal, is the session's own (it was sent back as a user rename on every start).

@@ -515,7 +515,7 @@ class ClaudeSession {
   for(const w of this.#exitWaiters.splice(0))w();
   const stopping=this.stopping||this.#killing||!!turn?.aborting||(!turn&&!asking&&code===0&&!err);
   const tail=this.#stderr.trim().split('\n').slice(-6).join('\n');
-  const why=err?.message||claudeError(tail||('Claude Code exited with '+(signal?'signal '+signal:'code '+code)+'.'));
+  const why=err?.message||claudeError(tail||('Claude Code stopped unexpectedly: its process '+(signal?'was ended by '+signal:'exited with code '+code)+' without reporting an error, so it crashed or something outside the companion closed it.'))+(turn&&!stopping?' The conversation so far is saved; press Retry last message to continue it.':'');
   if(turn?.aborting)this.#emit({type:'prompt_result',id:turn.id,status:'aborted',sessionSettled:true});
   try{this.#onExit(new Error(why),stopping);}catch(e){console.error(e);}
  }
@@ -767,8 +767,11 @@ class ClaudeSession {
   }
   try{this.#write({type:'control_response',response:{subtype:'error',request_id:j.request_id,error:'Not supported by OMP Control Room.'}});}catch{}
  }
+ // The companion's own stop (pause, archive, hide, workspace removal, engine or launch change): a running turn ends as
+ // aborted (#exit), never as a failure of Claude Code.
  kill(){
   this.stopping=true;
+  if(this.#turn)this.#turn.aborting=true;
   this.#closeQuestions();
   const p=this.#proc;
   if(!p){this.#subsStop();if(this.alive){this.alive=false;this.#clearTurn();this.#ask=null;try{this.#onExit(new Error('Claude Code stopped.'),true);}catch{}}return Promise.resolve();}

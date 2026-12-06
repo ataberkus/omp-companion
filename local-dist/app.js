@@ -2914,7 +2914,7 @@
         continue;
       }
       if (m.role === 'system') {
-        const err = /error|fail|could not|cannot|not running|timed out|exited/i.test(m.text);
+        const err = /error|fail|could not|cannot|not running|timed out|exited|unexpectedly/i.test(m.text);
         add('msg:' + m.id, `<div class="msg system ${err ? 'err' : ''}"><div class="bubble">${esc(m.text)}</div></div>`);
         continue;
       }
@@ -2934,7 +2934,7 @@
       const editing = user && m.steer === 'pending' && S.editSteer?.id === m.id;
       const steer = user && m.steer === 'pending' ? `<span class="steer-state" title="${opts.speaker === 'Claude Code' ? 'Claude Code reads steers at its next tool call, or when its current turn ends' : 'OMP reads steers at the next tool or turn boundary'}">Steering · waiting for ${opts.speaker === 'Claude Code' ? 'Claude Code' : 'OMP'}</span>${editing ? '' : `${m.hasImage || m.pdfs?.length ? '' : `<button class="steer-btn" data-steeract="edit_steer" data-id="${esc(m.id)}">Edit</button>`}<button class="steer-btn" data-steeract="cancel_steer" data-id="${esc(m.id)}">Cancel</button>`}`
         : user && m.steer === 'received' ? `<span class="steer-state" title="${opts.speaker === 'Claude Code' ? 'Claude Code' : 'OMP'} has taken this steer; it can no longer be edited or cancelled">Steering · delivery started</span>`
-        : user && m.steer === 'dropped' ? `<span class="steer-state dropped" title="${opts.speaker === 'Claude Code' ? 'Claude Code did not take this message; send it again' : 'The turn ended before OMP read this steer'}">Not delivered</span>` : '';
+        : user && m.steer === 'dropped' ? `<span class="steer-state dropped" title="${opts.speaker === 'Claude Code' ? 'Claude Code did not take this message; send it again' : `The turn ended before ${esc(opts.speaker || 'OMP')} read this message; send it again`}">Not delivered</span>${status !== 'history' && !m.hasImage && m.pdfs?.every(p => p.path) !== false ? `<button class="steer-btn" data-steeract="resend" data-id="${esc(m.id)}" title="Send this message again">Resend</button>` : ''}` : '';
       const history = !opts.history || m.steer ? ''
         : i === lastUser ? '<button class="steer-btn" data-msgact="edit" title="Go back to before this message in a new OMP session file and put it in the composer">Edit &amp; resend</button>'
         : i === lastReply ? '<button class="steer-btn" data-msgact="regenerate" title="Go back to before your last message in a new OMP session file and send it again">Regenerate</button>'
@@ -4215,7 +4215,9 @@
       btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send ↵'}</button>`;
       // An automatic resume the companion scheduled (rate limit, lost connection; auto-approve) is shown with its time.
       const resume = s.connectionResume || s.rateLimitResume;
-      if (s.status === 'error') status = `<span class="grow">⚠ ${esc(s.error || 'OMP reported an error.')}${resume ? ` · Resending automatically at ${esc(clock(resume.at))}${s.connectionResume?.attempt ? ` (attempt ${+s.connectionResume.attempt} of 3)` : ''}` : ''}</span><button class="btn sm" data-act="retry">Retry last message</button>`;
+      // The turn's error card is already in the transcript just above: the bar points at it instead of saying it twice.
+      const errText = s.error || 'OMP reported an error.', lastShown = s.messages?.findLast(m => !(m.role === 'user' && m.steer)), carded = lastShown?.role === 'system' && lastShown.text === errText;
+      if (s.status === 'error') status = `<span class="grow">⚠ ${carded ? 'The last turn ended on the error above.' : esc(errText)}${resume ? ` · Resending automatically at ${esc(clock(resume.at))}${s.connectionResume?.attempt ? ` (attempt ${+s.connectionResume.attempt} of 3)` : ''}` : ''}</span><button class="btn sm" data-act="retry">Retry last message</button>`;
       else if (s.status === 'review') status = `<span class="grow">OMP finished. Review the result, reply to keep going, or mark it done.</span>`;
       else if (s.status === 'paused' && !fresh) status = `<span class="grow">Idle. Reply to continue from where it left off.</span>`;
     }
@@ -7753,6 +7755,10 @@
       if (steerAct.dataset.steeract === 'edit_steer') {
         const old = S.store.sessions.find(s => s.id === current().id)?.messages?.find(m => m.id === id)?.text || '';
         S.editSteer = { id, text: old, focus: true }; S.lastSig = ''; update();
+      } else if (steerAct.dataset.steeract === 'resend') {
+        // A message the turn ended before reading (Not delivered): sent as written, a steer while the session runs.
+        const c = current(), m = c.kind === 'session' ? S.store.sessions.find(s => s.id === c.id)?.messages?.find(x => x.id === id) : null;
+        if (m) send(undefined, m.pdfs?.length && m.text === 'PDF attached' ? '' : m.text, m.pdfs?.length ? m.pdfs : undefined);
       } else { steerAct.disabled = true; steerCommand('cancel_steer', id); }
       return;
     }

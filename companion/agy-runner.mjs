@@ -110,6 +110,19 @@ export function agyError(text) {
  return msg.length > 500 ? msg.slice(0, 500) + '…' : msg;
 }
 
+// `agy acp` ended without an error of its own on stderr. The companion's own stops (Stop, pause, archive, a restart for
+// a launch flag) never reach this: they end the turn as aborted or restart between turns. So the process crashed, or
+// something outside the companion ended it (Task Manager, an antivirus, another tool's process-tree kill, the OS).
+export function agyExitMessage(code, signal, { midTurn = false, undelivered = 0 } = {}) {
+ const how = signal ? `was ended by ${signal}` : `exited with code ${code ?? 0}`;
+ let msg = `Antigravity CLI stopped unexpectedly: its process ${how} without reporting an error, so it crashed or something outside the companion closed it.`;
+ msg += midTurn
+  ? ' The conversation so far is saved; press Retry last message to continue it.'
+  : ' The conversation is saved; your next message starts it again.';
+ if (undelivered > 0) msg += ` ${undelivered === 1 ? 'The message you sent during the turn was' : `The ${undelivered} messages you sent during the turn were`} not delivered; resend ${undelivered === 1 ? 'it' : 'them'}.`;
+ return msg;
+}
+
 class AgySession {
  constructor({ cwd, s, first, onEvent, onExit, bin, abortGraceMs, abortKillMs }) {
   this.cwd = cwd;
@@ -167,6 +180,8 @@ class AgySession {
    env: agyEnv(),
   });
   this.proc = proc;
+  this._procYolo = this._permMode === 'bypassPermissions';
+  this._buf = '';
   this._alive = true;
 
   let stderrTail = '';
@@ -202,9 +217,23 @@ class AgySession {
    proc.stdout?.removeAllListeners('data');
    proc.stderr?.removeAllListeners('data');
    if (this.proc === proc) this.proc = null;
+   // Replaced between turns (_respawn): the session goes on in the next process; only this one's requests end. A kill()
+   // that landed meanwhile still closes the session below.
+   if (proc.__replaced && !this.stopping) {
+    for (const { reject, timer } of this._pendingRpc.values()) {
+     clearTimeout(timer);
+     reject(new Error('Antigravity CLI is restarting.'));
+    }
+    this._pendingRpc.clear();
+    return;
+   }
    this._alive = false;
    this._readyFlag = false;
-   const errMsg = err?.message || (stderrTail.trim() ? agyError(stderrTail) : `Antigravity CLI exited (${signal || code || 0}).`);
+   const turn = this._activeTurn;
+   const midTurn = !!turn && !turn.settled && !turn.aborting;
+   const undelivered = midTurn ? this._queue.length : 0;
+   const errMsg = this._startError || err?.message
+    || (stderrTail.trim() ? agyError(stderrTail) + (midTurn ? ' The conversation so far is saved; press Retry last message to continue it.' : '') : agyExitMessage(code, signal, { midTurn, undelivered }));
    for (const { reject, timer } of this._pendingRpc.values()) {
     clearTimeout(timer);
     reject(new Error(errMsg));
@@ -213,7 +242,6 @@ class AgySession {
    const hadUi = this._pendingUi.size > 0;
    this._closePendingUi(false);
    this._queue.length = 0;
-   const turn = this._activeTurn;
    const stopping = this.stopping || this._killing || !!turn?.aborting || (!turn && !hadUi && code === 0 && !err);
    if (turn && !turn.settled) {
     if (turn.aborting) {
@@ -502,7 +530,14 @@ class AgySession {
  }
 
  async prompt(input) {
-  await this.ready;
+  // Waits out a restart in progress, and applies one a permission switch left for the next turn (setPermissionMode).
+  for (;;) {
+   const ready = this.ready;
+   await ready;
+   if (ready !== this.ready) continue;
+   if (this._flagStale && !this._activeTurn && this.alive) { this._respawn(); continue; }
+   break;
+  }
   if (!this.alive) throw error('Antigravity CLI is not running.');
   const item = {
    id: input?.id || randomUUID(),
@@ -647,13 +682,65 @@ class AgySession {
 
   for (const w of this._abortWaiters.splice(0)) w();
 
-  if (turn.replaceWith && this.alive) {
-   this._startTurn(turn.replaceWith);
+  const next = !this.alive ? null : turn.replaceWith || (status === 'completed' && this._queue.length ? this._queue.shift() : null);
+  if (this.alive && this._flagStale) {
+   this._respawn(next);
    return;
   }
-  if (status === 'completed' && this._queue.length && this.alive) {
-   this._startTurn(this._queue.shift());
-  }
+  if (next) this._startTurn(next);
+ }
+
+ // The process's --dangerously-skip-permissions no longer matches the permission mode (switched during a turn).
+ get _flagStale() {
+  return this._procYolo !== undefined && this._procYolo !== (this._permMode === 'bypassPermissions');
+ }
+
+ // Restarts `agy acp` in place for a change only its command line takes (--dangerously-skip-permissions), never under a
+ // running turn: the old process ends with its turn settled, the new one loads the same ACP session (session/load), and
+ // `next` (the queued message or Stop & send prompt waiting behind that turn) starts there. The runner stays alive
+ // throughout, so the panel sees no exit; a kill() meanwhile closes it as a stop.
+ _respawn(next) {
+  const old = this.proc;
+  this._readyFlag = false;
+  this._startError = '';
+  this.ready = (async () => {
+   if (old && !old.__done) {
+    old.__replaced = true;
+    await new Promise(resolve => {
+     if (old.__done) return resolve();
+     old.once('exit', resolve);
+     old.once('error', resolve);
+     try { old.stdin?.end(); } catch {}
+     try { old.kill(); } catch {}
+     const t = setTimeout(() => { if (!old.__done) killProcessTree(old); }, process.platform === 'win32' ? 300 : 1500);
+     t.unref?.();
+     const cap = setTimeout(resolve, 4000);
+     cap.unref?.();
+    });
+   }
+   if (this.stopping || this._closed) throw error('Antigravity CLI stopped.');
+   try {
+    await this._start();
+   } catch (e) {
+    if (this._closed) throw e;
+    // Reported as the session's error: by the new process's exit, or here when none started (agy not found).
+    this._startError = `Antigravity CLI could not restart with the new permission mode: ${agyError(e?.message || e)}`;
+    const proc = this.proc;
+    if (proc && !proc.__done) killProcessTree(proc);
+    else {
+     this._closed = true;
+     this._alive = false;
+     this._readyFlag = false;
+     try { this.onExit?.(new Error(this._startError), false); } catch {}
+    }
+    throw e;
+   }
+  })();
+  this.ready.then(() => {
+   if (!next || !this.alive) return;
+   if (this._activeTurn) this._queue.unshift(next);
+   else this._startTurn(next);
+  }, () => {});
  }
 
  // Stop: cancel queued work and pending permission prompts, send ACP `session/cancel`, then escalate to signal /
@@ -711,8 +798,12 @@ class AgySession {
   });
  }
 
+ // The companion's own stop (pause, archive, hide, workspace removal, engine or launch change): a running turn ends as
+ // aborted, never as a failure of the CLI.
  kill() {
   this.stopping = true;
+  const turn = this._activeTurn;
+  if (turn && !turn.settled) turn.aborting = true;
   this._queue.length = 0;
   this._closePendingUi(false);
   const proc = this.proc;
@@ -753,18 +844,25 @@ class AgySession {
   if (this._readyFlag) await this._applyConfig();
  }
 
+ // `--dangerously-skip-permissions` is a command-line flag: switching into or out of bypass restarts `agy acp` with the
+ // session loaded back. Never under a running turn (it ended that turn as "exited (SIGTERM)"): the restart waits for the
+ // turn to end (_finishTurn), while permission prompts follow the new mode at once (_onPermissionRequest).
  async setPermissionMode(mode) {
   if (!AGY_PERMISSION_MODES.includes(mode)) throw error('Invalid permission mode.');
-  const wasYolo = this._permMode === 'bypassPermissions';
   this._permMode = mode;
   if (this._readyFlag && mode === 'plan') {
    await this._rpc('session/set_mode', { sessionId: this._sessionId, modeId: 'plan' }).catch(() => {});
   }
-  if (wasYolo !== (mode === 'bypassPermissions')) {
-   // `--dangerously-skip-permissions` is a CLI flag, so toggling yolo restarts before the next turn.
-   await this.kill();
-  }
+  if (!this._flagStale) return { mode };
+  if (this._activeTurn || !this._readyFlag) return { mode, deferred: true };
+  this._respawn();
+  await this.ready;
+  return { mode };
  }
+
+ // A companion restart resumes a paused session (runner.mjs resumeAfterRestart): Antigravity CLI has no subagent turns to
+ // restore, so the resume prompt goes on with the conversation.
+ async restore() { return {}; }
 
  setTodos(phases) {
   this._todoReminder = agyTodoReminder(phases);
