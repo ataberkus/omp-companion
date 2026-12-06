@@ -14,30 +14,24 @@ public struct StatusPill: View {
         self.compact = compact
     }
 
-    private var tint: Color {
-        switch status {
-        case .running, .queued: return palette.accent
-        case .review: return palette.green
-        case .paused: return palette.amber
-        case .done: return palette.muted
-        case .error: return palette.red
-        }
+    private var glance: SessionGlance {
+        SessionGlance.of(status: status, needsInput: false, isWorking: status == .running || status == .queued)
     }
 
     public var body: some View {
-        HStack(spacing: 5) {
-            Circle()
-                .fill(tint)
-                .frame(width: 7, height: 7)
+        HStack(spacing: OMPSpace.xs) {
+            SessionGlanceIndicator(glance)
             if !compact {
                 Text(status.label)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(tint)
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(glance.color(palette))
+                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, compact ? 5 : 8)
-        .padding(.vertical, 3)
-        .background(tint.opacity(0.14), in: Capsule())
+        .padding(.horizontal, compact ? 0 : OMPSpace.xs)
+        .padding(.trailing, compact ? 0 : OMPSpace.xs)
+        .background(compact ? Color.clear : glance.color(palette).opacity(0.12), in: Capsule())
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(status.label)")
     }
 }
@@ -72,68 +66,83 @@ public struct DiagnosticErrorBanner: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 8) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
                 Image(systemName: isOfflineCache ? "wifi.slash" : "exclamationmark.triangle.fill")
                     .foregroundStyle(tint)
-                    .font(.subheadline)
-                    .padding(.top, 2)
+                    .font(OMPFont.meta.weight(.semibold))
+                    .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                     Text(title)
-                        .font(.subheadline.weight(.semibold))
+                        .font(OMPFont.body.weight(.semibold))
                         .foregroundStyle(palette.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(message)
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(kind.remediation)
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 10) {
-                if let onRetry {
-                    Button {
-                        onRetry()
-                    } label: {
-                        Label("Retry", systemImage: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(tint.opacity(0.18), in: Capsule())
-                            .foregroundStyle(tint)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let onEditHost, kind.isAuthFailure || kind.isConnectivityFailure {
-                    Button {
-                        onEditHost()
-                    } label: {
-                        Label("Host Settings", systemImage: "slider.horizontal.3")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.foreground)
-                    }
-                    .buttonStyle(.plain)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) { actionButtons }
+                VStack(alignment: .leading, spacing: OMPSpace.xs) { actionButtons }
             }
         }
-        .padding(12)
-        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(OMPSpace.md)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(tint.opacity(0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                .stroke(tint.opacity(0.28), lineWidth: 1)
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        if let onRetry {
+            Button {
+                onRetry()
+            } label: {
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .padding(.horizontal, OMPSpace.md)
+                    .frame(minHeight: 32)
+                    .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .foregroundStyle(tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        if let onEditHost, kind.isAuthFailure || kind.isConnectivityFailure {
+            Button {
+                onEditHost()
+            } label: {
+                Label("Host Settings", systemImage: "slider.horizontal.3")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .padding(.horizontal, OMPSpace.md)
+                    .frame(minHeight: 32)
+                    .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .foregroundStyle(palette.foreground)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 }
 
+/// Loading rows shaped like the real ones (a status glyph, a title and a meta line), as on the web's skeleton list.
 public struct SkeletonListPlaceholder: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public var count: Int = 5
     @State private var shimmer = false
@@ -143,31 +152,39 @@ public struct SkeletonListPlaceholder: View {
     }
 
     public var body: some View {
-        VStack(spacing: 10) {
-            ForEach(0..<count, id: \.self) { _ in
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 5)
+        VStack(spacing: 0) {
+            ForEach(0..<count, id: \.self) { index in
+                HStack(alignment: .top, spacing: OMPSpace.sm) {
+                    Circle()
                         .fill(palette.raised)
-                        .frame(width: 180, height: 14)
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(palette.raised)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 11)
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(palette.raised)
-                        .frame(width: 120, height: 10)
+                        .frame(width: 10, height: 10)
+                        .padding(.top, 3)
+                    VStack(alignment: .leading, spacing: OMPSpace.xs + density.rowLineSpacing) {
+                        RoundedRectangle(cornerRadius: OMPRadius.xs)
+                            .fill(palette.raised)
+                            .frame(height: 12)
+                            .frame(maxWidth: index.isMultiple(of: 2) ? 220 : 170)
+                        RoundedRectangle(cornerRadius: OMPRadius.xs)
+                            .fill(palette.raised)
+                            .frame(height: 9)
+                            .frame(maxWidth: index.isMultiple(of: 3) ? 140 : 190)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .padding(12)
-                .background(palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .opacity(shimmer && !reduceMotion ? 0.45 : 0.85)
+                .padding(.horizontal, OMPSpace.md)
+                .padding(.vertical, OMPSpace.sm + density.rowVerticalPadding)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(palette.border).frame(height: 1).padding(.leading, OMPSpace.md + 18)
+                }
             }
         }
+        .opacity(shimmer && !reduceMotion ? 0.5 : 0.9)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading")
         .onAppear {
             // Reduce Motion: a static placeholder instead of the pulsing shimmer.
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
                 shimmer = true
             }
         }
@@ -176,6 +193,7 @@ public struct SkeletonListPlaceholder: View {
 
 public struct OMPEmptyStateView: View {
     @Environment(\.ompPalette) private var palette
+    @ScaledMetric(relativeTo: .title2) private var iconSize: CGFloat = 26
     public let systemImage: String
     public let title: String
     public let message: String
@@ -197,29 +215,42 @@ public struct OMPEmptyStateView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: OMPSpace.sm) {
             Image(systemName: systemImage)
-                .font(.system(size: 36, weight: .medium))
-                .foregroundStyle(palette.accent)
+                .font(.system(size: iconSize, weight: .regular))
+                .foregroundStyle(palette.muted)
+                .frame(width: iconSize * 1.9, height: iconSize * 1.9)
+                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+                .padding(.bottom, OMPSpace.xs)
                 .accessibilityHidden(true)
             Text(title)
-                .font(.headline)
+                .font(OMPFont.title)
                 .foregroundStyle(palette.foreground)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Text(message)
-                .font(.subheadline)
+                .font(OMPFont.body)
                 .foregroundStyle(palette.muted)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 340)
             if let actionTitle, let action {
-                Button(actionTitle, action: action)
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.accent)
-                    .padding(.top, 4)
+                Button(action: action) {
+                    Text(actionTitle)
+                        .font(OMPFont.body.weight(.semibold))
+                        .padding(.horizontal, OMPSpace.lg)
+                        .frame(minHeight: 44)
+                        .foregroundStyle(palette.accentForeground)
+                        .background(palette.accent, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, OMPSpace.sm)
             }
         }
-        .padding(24)
+        .padding(.vertical, OMPSpace.xl)
+        .padding(.horizontal, OMPSpace.lg)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
     }
 }
 

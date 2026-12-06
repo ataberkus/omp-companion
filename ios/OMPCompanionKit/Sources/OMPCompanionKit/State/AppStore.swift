@@ -32,14 +32,30 @@ public enum ConnectionStatus: Equatable, Sendable {
     }
 }
 
+/// A toast's one action, Undo after a swipe. Equal by id: the closure itself cannot be compared.
+public struct AppToastAction: Equatable, Sendable {
+    public let id = UUID()
+    public let title: String
+    public let run: @MainActor @Sendable () -> Void
+
+    public init(title: String, run: @escaping @MainActor @Sendable () -> Void) {
+        self.title = title
+        self.run = run
+    }
+
+    public static func == (lhs: AppToastAction, rhs: AppToastAction) -> Bool { lhs.id == rhs.id }
+}
+
 public struct AppToast: Identifiable, Equatable, Sendable {
     public let id = UUID()
     public let message: String
     public let isError: Bool
+    public let action: AppToastAction?
 
-    public init(message: String, isError: Bool = false) {
+    public init(message: String, isError: Bool = false, action: AppToastAction? = nil) {
         self.message = message
         self.isError = isError
+        self.action = action
     }
 }
 
@@ -106,10 +122,50 @@ public final class AppStore {
     public private(set) var unseenSessionIDs: Set<String> = []
 
     // MARK: - Navigation & Sheet State
-    public var selectedSessionID: String?
+    public var selectedSessionID: String? {
+        didSet {
+            // Remembered per host for the next launch. A host switch clears the selection; that must not forget it.
+            if let selectedSessionID, let hostID = activeHost?.id {
+                defaults.set(selectedSessionID, forKey: Self.lastSessionDefaultsPrefix + hostID.uuidString)
+            }
+        }
+    }
     public var selectedProjectID: String?
-    public var selectedSessionTab: SessionInspectorTab = .chat
-    public var isDetailActiveOnCompact: Bool = false
+    public var selectedSessionTab: SessionInspectorTab = .chat {
+        didSet { defaults.set(selectedSessionTab.rawValue, forKey: Self.lastInspectorTabDefaultsKey) }
+    }
+    public var isDetailActiveOnCompact: Bool = false {
+        didSet { defaults.set(isDetailActiveOnCompact, forKey: Self.lastDetailOpenDefaultsKey) }
+    }
+    /// The phone tab or iPad sidebar place. The Activity, History, Workspaces and Settings flags below open it.
+    public var section: AppSection {
+        didSet { defaults.set(section.rawValue, forKey: AppSection.defaultsKey) }
+    }
+    /// Compact or comfortable lists, transcript and tool cards; compact unless changed.
+    public var density: OMPDensity {
+        didSet { defaults.set(density.rawValue, forKey: OMPDensity.defaultsKey) }
+    }
+    public var isShortcutsPresented: Bool = false
+    /// Set by the root view: true while the phone tab bar is the navigation (compact width). Opening a session from another
+    /// tab then switches to Sessions; in the iPad split view the detail column shows it without moving the sidebar.
+    public var usesTabNavigation: Bool = false
+    /// Sessions hidden by a swipe whose hide waits out its Undo toast (the server cannot un-hide a session).
+    public private(set) var pendingHideSessionIDs: Set<String> = []
+    @ObservationIgnored private var pendingHideTasks: [String: Task<Void, Never>] = [:]
+    /// Hosts whose remembered session was already restored this launch.
+    @ObservationIgnored private var restoredSessionHosts: Set<UUID> = []
+    /// The inspector tab and phone detail state the last launch left, read once at init.
+    @ObservationIgnored private var launchInspectorTab: SessionInspectorTab?
+    @ObservationIgnored private var launchDetailOpen: Bool
+    /// When the last poll reply arrived (a 304 counts); nil before the first one for this host.
+    public private(set) var lastSyncAt: Date?
+    /// Sessions that need a look (input, review, error) or changed since last seen: the Sessions tab and sidebar badge.
+    public var attentionCount: Int {
+        snapshot.sessions.reduce(0) { n, s in
+            guard s.hidden != true, !pendingHideSessionIDs.contains(s.id) else { return n }
+            return (s.needsAttention || unseenSessionIDs.contains(s.id)) ? n + 1 : n
+        }
+    }
     public var isQuickStartPresented: Bool = false
     public var quickStartInitialPath: String?
     /// A session whose Changes view should open on its Copy section (Finish copy), set by the composer's Apply to folder.
@@ -175,6 +231,9 @@ public final class AppStore {
     static let themeDefaultsKey = "omp.themePreference.v1"
     /// Prefix of a local composer draft's key, followed by `<hostID>.<sessionID>` (`LocalComposerDraft`).
     static let localDraftDefaultsPrefix = "omp.localDraft.v1."
+    static let lastSessionDefaultsPrefix = "omp.last.session."
+    static let lastInspectorTabDefaultsKey = "omp.last.inspectorTab"
+    static let lastDetailOpenDefaultsKey = "omp.last.detailOpen"
 
     public init(
         credentialStore: CredentialStore = KeychainStore(),
@@ -194,6 +253,11 @@ public final class AppStore {
         } else {
             self.themePreference = .dark
         }
+        self.section = defaults.string(forKey: AppSection.defaultsKey).flatMap(AppSection.init(rawValue:)) ?? .sessions
+        self.density = defaults.string(forKey: OMPDensity.defaultsKey).flatMap(OMPDensity.init(rawValue:)) ?? .compact
+        // Read before a host switch resets them: restoreLastSessionIfNeeded reopens the last session as it was left.
+        self.launchInspectorTab = defaults.string(forKey: Self.lastInspectorTabDefaultsKey).flatMap(SessionInspectorTab.init(rawValue:))
+        self.launchDetailOpen = defaults.bool(forKey: Self.lastDetailOpenDefaultsKey)
         loadSavedHosts()
 
         notificationManager.onRouteToSession = { [weak self] hostID, sessionID in
@@ -447,14 +511,134 @@ public final class AppStore {
         isQuickStartPresented = true
     }
 
-    public func showToast(_ message: String, isError: Bool = false) {
+    public func showToast(_ message: String, isError: Bool = false, action: AppToastAction? = nil, duration: TimeInterval = 4) {
         toastDismissTask?.cancel()
-        toast = AppToast(message: message, isError: isError)
+        toast = AppToast(message: message, isError: isError, action: action)
+        let nanos = UInt64(max(1, duration) * 1_000_000_000)
         toastDismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: nanos)
             guard !Task.isCancelled else { return }
             self?.toast = nil
         }
+    }
+
+    /// Runs the open toast's action (Undo) and closes the toast.
+    public func performToastAction() {
+        guard let action = toast?.action else { return }
+        toastDismissTask?.cancel()
+        toast = nil
+        action.run()
+    }
+
+    // MARK: - Swipe actions with Undo
+
+    /// How long a swipe's Undo stays offered; a hide is sent only once it runs out, like the web's.
+    public static let undoWindow: TimeInterval = 6
+
+    /// Hides a session from the panel after the Undo window. The server cannot un-hide a session, so nothing is sent until
+    /// the toast's Undo has run out; meanwhile the row is left out of the list. Working sessions must be stopped first.
+    public func hideSessionWithUndo(_ session: SessionSummary) {
+        guard canPerformMutatingActions, let client = activeClient else { return }
+        guard !session.isWorking else {
+            showToast(String(localized: "Stop the session before hiding it", bundle: .main), isError: true)
+            notificationManager.triggerHaptic(.warning)
+            return
+        }
+        let id = session.id
+        let hostID = activeHost?.id
+        pendingHideTasks.removeValue(forKey: id)?.cancel()
+        pendingHideSessionIDs.insert(id)
+        if selectedSessionID == id {
+            isDetailActiveOnCompact = false
+        }
+        notificationManager.triggerHaptic(.success)
+        pendingHideTasks[id] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.undoWindow * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.pendingHideTasks[id] = nil
+            do {
+                // The client captured at the swipe: a host switch meanwhile still hides it on the host it was on.
+                let updated = try await client.hideSession(sessionId: id)
+                if self.activeHost?.id == hostID {
+                    self.integrateSession(updated)
+                    if self.selectedSessionID == id {
+                        self.selectedSessionID = nil
+                        self.isDetailActiveOnCompact = false
+                    }
+                }
+            } catch {
+                self.showToast(error.localizedDescription, isError: true)
+            }
+            self.pendingHideSessionIDs.remove(id)
+        }
+        showToast(
+            String(localized: "Hidden “\(session.title)”", bundle: .main),
+            action: AppToastAction(title: String(localized: "Undo", bundle: .main)) { [weak self] in
+                self?.undoHide(sessionID: id)
+            },
+            duration: Self.undoWindow
+        )
+    }
+
+    public func undoHide(sessionID: String) {
+        pendingHideTasks.removeValue(forKey: sessionID)?.cancel()
+        pendingHideSessionIDs.remove(sessionID)
+        notificationManager.triggerHaptic(.lightTap)
+    }
+
+    /// Archives or restores any panel key and offers Undo (archiving is reversible on the server, so it is sent at once).
+    public func setArchivedWithUndo(key: String, archived: Bool, title: String) async {
+        guard await setArchived(key: key, archived: archived) else { return }
+        notificationManager.triggerHaptic(.success)
+        let message = archived
+            ? String(localized: "Archived “\(title)”", bundle: .main)
+            : String(localized: "Restored “\(title)”", bundle: .main)
+        showToast(
+            message,
+            action: AppToastAction(title: String(localized: "Undo", bundle: .main)) { [weak self] in
+                guard let self else { return }
+                self.notificationManager.triggerHaptic(.lightTap)
+                Task { await self.setArchived(key: key, archived: !archived) }
+            },
+            duration: Self.undoWindow
+        )
+    }
+
+    public func toggleDensity() {
+        density = density.toggled
+        notificationManager.triggerHaptic(.selection)
+    }
+
+    /// Dark, light, OLED, system, in turn (the palette's Theme action).
+    public func cycleTheme() {
+        let all = ThemePreference.allCases
+        let idx = all.firstIndex(of: themePreference) ?? 0
+        themePreference = all[(idx + 1) % all.count]
+        notificationManager.triggerHaptic(.selection)
+    }
+
+    /// Opens a top-level place: a tab on a phone, the sidebar's content column on iPad.
+    public func open(_ section: AppSection) {
+        self.section = section
+    }
+
+    /// Reopens the session the last launch left open on this host, on the same inspector tab, once per host and launch.
+    /// Returns whether it selected one (the iPad split view then skips its select-the-first-session default).
+    @discardableResult
+    public func restoreLastSessionIfNeeded() async -> Bool {
+        guard let hostID = activeHost?.id,
+              !restoredSessionHosts.contains(hostID),
+              !snapshot.sessions.isEmpty else { return false }
+        restoredSessionHosts.insert(hostID)
+        let tab = launchInspectorTab ?? .chat
+        let open = launchDetailOpen
+        launchInspectorTab = nil
+        launchDetailOpen = false
+        guard selectedSessionID == nil,
+              let id = defaults.string(forKey: Self.lastSessionDefaultsPrefix + hostID.uuidString),
+              snapshot.sessions.contains(where: { $0.id == id && $0.hidden != true }) else { return false }
+        await selectSession(id, tab: tab, openDetail: open)
+        return true
     }
 
     // MARK: - Host Management (Keychain + UserDefaults)
@@ -741,6 +925,8 @@ public final class AppStore {
         selectedNativeSessionFile = nil
         isDetailActiveOnCompact = false
         selectedSessionTab = .chat
+        pendingHideSessionIDs = []
+        lastSyncAt = nil
         snapshot = StoreSnapshot()
         activityItems = []
         nativeSessions = []
@@ -832,6 +1018,7 @@ public final class AppStore {
         }
         if openDetail && sessionID != nil {
             isDetailActiveOnCompact = true
+            if usesTabNavigation { section = .sessions }
         } else if sessionID == nil {
             isDetailActiveOnCompact = false
         }
@@ -885,6 +1072,7 @@ public final class AppStore {
             switch result {
             case .notModified:
                 connectionStatus = .connected
+                lastSyncAt = Date()
                 reachabilityByHost[host.id] = .reachable(latencyMs: host.lastLatencyMs ?? 15)
             case .updated(let poll, let etag):
                 lastEtag = etag
@@ -907,6 +1095,7 @@ public final class AppStore {
                 }
                 reconcileLocalUIOverrides()
                 connectionStatus = .connected
+                lastSyncAt = Date()
                 reachabilityByHost[host.id] = .reachable(latencyMs: host.lastLatencyMs ?? 15)
 
                 if let idx = hosts.firstIndex(where: { $0.id == host.id }) {

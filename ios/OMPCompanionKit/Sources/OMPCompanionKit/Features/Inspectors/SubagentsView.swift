@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct SubagentsView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     public let session: SessionSummary
 
@@ -38,45 +39,50 @@ public struct SubagentsView: View {
     public var body: some View {
         List {
             if let errorMessage {
-                Section {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
-                }
+                errorRow(errorMessage)
+                    .ompListRow(palette, density: density, tint: palette.redSoft)
             }
 
             if isLoading && backgroundData == nil && jobs.isEmpty {
                 SkeletonListPlaceholder(count: 4)
+                    .listRowInsets(EdgeInsets(top: OMPSpace.md, leading: OMPSpace.md, bottom: OMPSpace.md, trailing: OMPSpace.md))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
             } else if jobs.isEmpty {
                 OMPEmptyStateView(
                     systemImage: "cpu",
-                    title: String(localized: "No Subagents or Background Jobs", bundle: .main),
+                    title: String(localized: "No subagents or background jobs", bundle: .main),
                     message: String(localized: "Spawned subagents, background tasks, and async logs for this session appear here.", bundle: .main)
                 )
                 .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
             } else {
                 // Split as on the web: background bash jobs apart from subagents.
                 let agents = jobs.filter { $0.type != "bash" }
                 let tasks = jobs.filter { $0.type == "bash" }
                 if !agents.isEmpty {
-                    Section("Subagents (\(agents.count))") {
+                    Section {
                         ForEach(agents) { job in
                             jobRow(job)
-                                .listRowBackground(palette.card)
+                                .ompListRow(palette, density: density)
                         }
+                    } header: {
+                        jobsHeader(String(localized: "Subagents", bundle: .main), jobs: agents)
                     }
                 }
                 if !tasks.isEmpty {
-                    Section("Background Tasks (\(tasks.count))") {
+                    Section {
                         ForEach(tasks) { job in
                             jobRow(job)
-                                .listRowBackground(palette.card)
+                                .ompListRow(palette, density: density)
                         }
+                    } header: {
+                        jobsHeader(String(localized: "Background tasks", bundle: .main), jobs: tasks)
                     }
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(palette.background)
         .refreshable {
@@ -110,7 +116,7 @@ public struct SubagentsView: View {
         } message: { _ in
             Text("Only this subagent stops; the main turn keeps going and is told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.")
         }
-        .alert("Message / Steer Subagent", isPresented: Binding(
+        .alert("Message subagent", isPresented: Binding(
             get: { steeringJob != nil },
             set: { if !$0 { steeringJob = nil } }
         )) {
@@ -128,113 +134,172 @@ public struct SubagentsView: View {
         }
     }
 
-    @ViewBuilder
+    private func errorRow(_ message: String) -> some View {
+        HStack(alignment: .center, spacing: OMPSpace.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.red)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.foreground)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                Task { await loadBackground(force: true) }
+            } label: {
+                Text("Retry")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func jobsHeader(_ title: String, jobs: [BackgroundJob]) -> some View {
+        HStack(spacing: OMPSpace.sm) {
+            OMPSectionHeader(title, count: jobs.count)
+            SessionGlanceSummary(glances: jobs.map { Self.glance(for: $0.status) })
+        }
+    }
+
     private func jobRow(_ job: BackgroundJob) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor(job.status))
-                    .frame(width: 8, height: 8)
+        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+            HStack(alignment: .top, spacing: OMPSpace.sm) {
+                SessionGlanceIndicator(Self.glance(for: job.status))
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
                 Text(job.title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(OMPFont.rowTitle)
                     .foregroundStyle(palette.foreground)
                     .lineLimit(2)
-                Spacer()
-                Text(job.status.uppercased())
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(statusColor(job.status).opacity(0.16), in: Capsule())
-                    .foregroundStyle(statusColor(job.status))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                OMPTag(statusLabel(job.status), tint: Self.glance(for: job.status).color(palette))
+                    .fixedSize()
             }
+            .accessibilityElement(children: .combine)
 
-            HStack(spacing: 10) {
-                if let agent = job.agent, !agent.isEmpty {
-                    Label(agent, systemImage: "cpu")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(palette.accent)
-                }
-                if let model = job.model, !model.isEmpty {
-                    Text(model)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(palette.muted)
-                        .lineLimit(1)
-                }
-                if let cost = job.cost, cost > 0 {
-                    Text((job.isCostEstimated ? "≈" : "") + CompanionFormatters.formatCost(cost))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.muted)
-                }
-                if let ms = job.durationMs, ms > 0 {
-                    Text("\(ms / 1000)s")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(palette.muted)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) { jobMeta(job) }
+                VStack(alignment: .leading, spacing: density.rowLineSpacing) { jobMeta(job) }
             }
 
             if let summary = job.summary ?? job.output, !summary.isEmpty {
                 Text(summary)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
-                    .lineLimit(3)
+                    .lineLimit(density == .compact ? 2 : 3)
             }
 
-            HStack(spacing: 12) {
-                if job.transcript != nil {
-                    Button {
-                        inspectingJob = job
-                    } label: {
-                        Label("Transcript", systemImage: "text.bubble")
-                            .font(.caption.weight(.semibold))
-                    }
-                }
-                if job.logFile != nil {
-                    Button {
-                        inspectingLogJob = job
-                    } label: {
-                        Label("Log", systemImage: "doc.plaintext")
-                            .font(.caption.weight(.semibold))
-                    }
-                }
-                if job.isSteerable && (job.isRunning || (job.transcript != nil && session.isWorking)) {
-                    Button {
-                        steerMessageInput = ""
-                        steeringJob = job
-                    } label: {
-                        Label(job.isRunning ? "Steer" : "Message", systemImage: "paperplane")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .disabled(!store.canPerformMutatingActions)
-                }
-                if job.isRunning {
-                    Spacer()
-                    Button(role: .destructive) {
-                        if job.isSteerable { Task { await cancelJob(job) } } else { stoppingJob = job }
-                    } label: {
-                        Label(job.isSteerable ? "Cancel" : "Stop subagent", systemImage: "stop.circle")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .disabled(!store.canPerformMutatingActions)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.lg) { jobActions(job) }
+                VStack(alignment: .leading, spacing: 0) { jobActions(job) }
             }
             .buttonStyle(.borderless)
-            .padding(.top, 2)
 
             if !job.isSteerable && job.isRunning {
                 Text(ClaudeSubagentNote.noSteer)
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, density.rowVerticalPadding)
     }
 
-    private func statusColor(_ status: String) -> Color {
+    @ViewBuilder
+    private func jobMeta(_ job: BackgroundJob) -> some View {
+        if let agent = job.agent, !agent.isEmpty {
+            OMPTag(agent, systemImage: "cpu", tint: palette.accent, monospaced: true)
+        }
+        if let model = job.model, !model.isEmpty {
+            Text(model)
+                .font(OMPFont.monoMicro)
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .ompFullValue(model, title: String(localized: "Model", bundle: .main))
+        }
+        if let cost = job.cost, cost > 0 {
+            Text(verbatim: (job.isCostEstimated ? "≈" : "") + CompanionFormatters.formatCost(cost))
+                .font(OMPFont.micro.monospacedDigit())
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
+        if let ms = job.durationMs, ms > 0 {
+            Text("\(ms / 1000)s")
+                .font(OMPFont.micro.monospacedDigit())
+                .foregroundStyle(palette.muted)
+                .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func jobActions(_ job: BackgroundJob) -> some View {
+        if job.transcript != nil {
+            Button {
+                inspectingJob = job
+            } label: {
+                actionLabel("Transcript", systemImage: "text.bubble")
+            }
+        }
+        if job.logFile != nil {
+            Button {
+                inspectingLogJob = job
+            } label: {
+                actionLabel("Log", systemImage: "doc.plaintext")
+            }
+        }
+        if job.isSteerable && (job.isRunning || (job.transcript != nil && session.isWorking)) {
+            Button {
+                steerMessageInput = ""
+                steeringJob = job
+            } label: {
+                actionLabel(job.isRunning ? "Steer" : "Message", systemImage: "paperplane")
+            }
+            .disabled(!store.canPerformMutatingActions)
+        }
+        if job.isRunning {
+            Button(role: .destructive) {
+                if job.isSteerable { Task { await cancelJob(job) } } else { stoppingJob = job }
+            } label: {
+                actionLabel(job.isSteerable ? "Cancel" : "Stop subagent", systemImage: "stop.circle")
+            }
+            .disabled(!store.canPerformMutatingActions)
+        }
+    }
+
+    private func actionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(OMPFont.meta.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    /// A job's status in the dashboard's glance language.
+    static func glance(for status: String) -> SessionGlance {
         switch status.lowercased() {
-        case "running": return palette.amber
-        case "done": return palette.green
-        case "error", "cancelled": return palette.red
-        default: return palette.muted
+        case "running": return .running
+        case "done": return .done
+        case "error", "cancelled": return .error
+        case "queued", "pending", "starting": return .starting
+        default: return .idle
+        }
+    }
+
+    private func statusLabel(_ status: String) -> String {
+        switch status.lowercased() {
+        case "running": return String(localized: "Running", bundle: .main)
+        case "done": return String(localized: "Done", bundle: .main)
+        case "error": return String(localized: "Error", bundle: .main)
+        case "cancelled": return String(localized: "Cancelled", bundle: .main)
+        case "stale": return String(localized: "Stale", bundle: .main)
+        default: return status.capitalized
         }
     }
 
@@ -305,6 +370,7 @@ enum ClaudeSubagentNote {
 private struct SubagentTranscriptSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     let session: SessionSummary
     let job: BackgroundJob
@@ -320,17 +386,32 @@ private struct SubagentTranscriptSheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let errorMessage {
-                    Text(errorMessage).font(.caption).foregroundStyle(palette.red).padding(8)
+                    HStack(spacing: OMPSpace.sm) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(palette.red)
+                            .accessibilityHidden(true)
+                        Text(errorMessage)
+                            .foregroundStyle(palette.foreground)
+                            .lineLimit(3)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .font(OMPFont.meta)
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.vertical, OMPSpace.sm)
+                    .background(palette.redSoft)
+                    .accessibilityElement(children: .combine)
                 }
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    LazyVStack(alignment: .leading, spacing: density.transcriptSpacing) {
                         if isLoading && transcript == nil {
                             SkeletonListPlaceholder(count: 5)
                         } else if let transcript {
                             if transcript.messages.isEmpty {
-                                Text("No messages recorded in this subagent yet.")
-                                    .font(.caption)
-                                    .foregroundStyle(palette.muted)
+                                OMPEmptyStateView(
+                                    systemImage: "text.bubble",
+                                    title: String(localized: "No messages yet", bundle: .main),
+                                    message: String(localized: "No messages recorded in this subagent yet.", bundle: .main)
+                                )
                             } else {
                                 ForEach(transcript.messages) { msg in
                                     // Tool calls and thinking as the main chat shows them.
@@ -342,42 +423,63 @@ private struct SubagentTranscriptSheet: View {
                                     case .thinking:
                                         ThinkingTraceCard(message: msg)
                                     default:
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            Text(msg.role.rawValue.uppercased())
-                                                .font(.caption2.weight(.bold))
+                                        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                                            Text(roleLabel(msg.role))
+                                                .font(OMPFont.micro.weight(.semibold))
                                                 .foregroundStyle(msg.role == .user ? palette.accent : palette.green)
                                             if !msg.text.isEmpty {
                                                 MarkdownView(text: msg.text)
                                             }
                                         }
-                                        .ompCard(palette)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .ompCard(palette, padding: density.cardPadding, radius: OMPRadius.lg)
                                     }
                                 }
                             }
                         }
                     }
-                    .padding()
+                    .padding(OMPSpace.md)
                 }
 
                 if !job.isSteerable || transcript?.steerable == false {
                     Text(ClaudeSubagentNote.noSteer)
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
+                        .padding(OMPSpace.md)
                         .background(palette.surface)
+                        .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
                 } else if store.canPerformMutatingActions && (job.isRunning || session.status != .done) {
-                    HStack(spacing: 8) {
-                        TextField(job.isRunning ? "Steer subagent…" : "Message subagent…", text: $followUpText)
-                            .textFieldStyle(.roundedBorder)
-                        Button("Send") {
+                    let canSend = !followUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    HStack(spacing: OMPSpace.sm) {
+                        TextField(job.isRunning ? "Steer subagent…" : "Message subagent…", text: $followUpText, axis: .vertical)
+                            .font(OMPFont.body)
+                            .lineLimit(1...4)
+                            .padding(.horizontal, OMPSpace.sm)
+                            .padding(.vertical, OMPSpace.sm)
+                            .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
+                        Button {
                             Task { await sendFollowUp() }
+                        } label: {
+                            Text("Send")
+                                .font(OMPFont.meta.weight(.semibold))
+                                .foregroundStyle(canSend ? palette.accentForeground : palette.muted)
+                                .padding(.horizontal, OMPSpace.md)
+                                .frame(minHeight: 32)
+                                .background(canSend ? palette.accent : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(followUpText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .disabled(!canSend)
                     }
-                    .padding()
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.vertical, OMPSpace.xs)
                     .background(palette.surface)
+                    .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
                 }
             }
             .background(palette.background)
@@ -397,6 +499,17 @@ private struct SubagentTranscriptSheet: View {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                 }
             }
+        }
+    }
+
+    private func roleLabel(_ role: MessageRole) -> String {
+        switch role {
+        case .user: return String(localized: "You", bundle: .main)
+        case .assistant: return String(localized: "Subagent", bundle: .main)
+        case .system: return String(localized: "System", bundle: .main)
+        case .advisor, .advisorUpdate: return String(localized: "Advisor", bundle: .main)
+        case .thinking: return String(localized: "Thinking", bundle: .main)
+        case .tool: return String(localized: "Tool", bundle: .main)
         }
     }
 
@@ -447,19 +560,40 @@ private struct BackgroundLogSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView([.vertical, .horizontal]) {
+            Group {
                 if let errorMessage {
-                    Text(errorMessage).font(.caption).foregroundStyle(palette.red).padding()
+                    OMPEmptyStateView(
+                        systemImage: "exclamationmark.triangle",
+                        title: String(localized: "Couldn't load the log", bundle: .main),
+                        message: errorMessage,
+                        actionTitle: String(localized: "Retry", bundle: .main)
+                    ) {
+                        Task { await loadLog() }
+                    }
+                    .frame(maxHeight: .infinity)
                 } else if isLoading && logText.isEmpty {
-                    SkeletonListPlaceholder(count: 6).padding()
+                    ScrollView {
+                        SkeletonListPlaceholder(count: 6)
+                            .padding(OMPSpace.md)
+                    }
+                } else if logText.isEmpty {
+                    OMPEmptyStateView(
+                        systemImage: "doc.plaintext",
+                        title: String(localized: "Log is empty", bundle: .main),
+                        message: String(localized: "Nothing has been written to this log yet.", bundle: .main)
+                    )
+                    .frame(maxHeight: .infinity)
                 } else {
-                    Text(SGRParser.stripANSI(logText))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(palette.foreground)
-                        .textSelection(.enabled)
-                        .padding()
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(SGRParser.stripANSI(logText))
+                            .font(OMPFont.mono)
+                            .foregroundStyle(palette.foreground)
+                            .textSelection(.enabled)
+                            .padding(OMPSpace.md)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.codeBackground)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -472,7 +606,10 @@ private struct BackgroundLogSheet: View {
                         Task { await loadLog() }
                     } label: {
                         Image(systemName: "arrow.clockwise")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .disabled(isLoading)
                     .accessibilityLabel("Refresh log")
                 }
             }
@@ -485,6 +622,7 @@ private struct BackgroundLogSheet: View {
     private func loadLog() async {
         guard let client = store.activeClient else { return }
         isLoading = true
+        errorMessage = nil
         defer { isLoading = false }
         do {
             logText = try await client.fetchLog(file: file).text

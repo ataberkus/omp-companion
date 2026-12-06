@@ -95,38 +95,45 @@ struct VideoUploadStrip: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 10) {
+            HStack(spacing: OMPSpace.md) {
                 ForEach(uploads) { upload in
-                    HStack(spacing: 8) {
+                    HStack(spacing: OMPSpace.sm) {
                         Image(systemName: "video")
                             .foregroundStyle(palette.muted)
-                        VStack(alignment: .leading, spacing: 3) {
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                             Text(upload.name)
-                                .font(.caption.weight(.semibold))
+                                .font(OMPFont.meta.weight(.semibold))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .frame(maxWidth: 160, alignment: .leading)
                             ProgressView(value: upload.fraction)
                                 .frame(width: 120)
                             Text(upload.fraction > 0 ? "Uploading \(Int(upload.fraction * 100))%" : "Preparing…")
-                                .font(.caption2.monospacedDigit())
+                                .font(OMPFont.count)
                                 .foregroundStyle(palette.muted)
                         }
                         Button {
                             onCancel(upload.id)
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.white, palette.red)
+                                .font(OMPFont.body)
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(palette.background, palette.red)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .accessibilityLabel("Cancel uploading \(upload.name)")
                     }
-                    .padding(8)
-                    .background(palette.raised, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+                    .padding(.leading, OMPSpace.sm)
+                    .padding(.vertical, OMPSpace.xs)
+                    .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg).stroke(palette.border, lineWidth: 1))
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.sm)
         }
         .background(palette.surface)
     }

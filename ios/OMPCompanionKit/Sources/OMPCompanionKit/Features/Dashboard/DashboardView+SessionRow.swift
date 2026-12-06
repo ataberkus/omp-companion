@@ -1,135 +1,61 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 extension DashboardView {
     @ViewBuilder
     func sessionRow(_ item: DashboardItem, showFolder: Bool, emphasizeAttention: Bool = false) -> some View {
         let isSelected = horizontalSizeClass == .regular && item.session != nil && store.selectedSessionID == item.session?.id
+        let glance = rowGlance(for: item)
 
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
             Button {
-                if let session = item.session {
-                    Task { await store.selectSession(session.id, tab: .chat, openDetail: true) }
-                } else if let native = item.nativeSummary {
-                    store.selectedNativeSessionFile = native.file
-                    store.isHistoryPresented = true
-                }
+                openRow(item)
             } label: {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(alignment: .top, spacing: 8) {
-                        statusDot(for: item)
-                            .padding(.top, 5)
+                HStack(alignment: .top, spacing: OMPSpace.sm) {
+                    SessionGlanceIndicator(glance)
+                        .padding(.top, 1)
 
-                        Text(item.title)
-                            .font(.subheadline.weight(item.isUnseen ? .bold : .semibold))
-                            .foregroundStyle(palette.foreground)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
+                    VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                        HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
+                            Text(item.title)
+                                .font(OMPFont.rowTitle.weight(item.isUnseen ? .semibold : .medium))
+                                .foregroundStyle(palette.foreground)
+                                .lineLimit(density.rowTitleLineLimit)
+                                .multilineTextAlignment(.leading)
 
-                        Spacer(minLength: 4)
+                            Spacer(minLength: OMPSpace.xs)
 
-                        if item.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(palette.accent)
-                                .accessibilityLabel("Pinned")
+                            if item.isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(palette.muted)
+                                    .accessibilityHidden(true)
+                            }
+
+                            Text(ago(item))
+                                .font(OMPFont.count)
+                                .foregroundStyle(item.isUnseen ? palette.accent : palette.muted)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
 
-                        let compactAgo = SidebarLayoutHelper.formatCompactAgo(item.updatedAt)
-                        Text(compactAgo.isEmpty ? CompanionFormatters.relativeDate(item.updatedAt) : compactAgo)
-                            .font(.caption2.monospacedDigit().weight(item.isUnseen ? .semibold : .regular))
-                            .foregroundStyle(item.isUnseen ? palette.accent : palette.muted)
-                    }
-
-                    if let session = item.session, let reason = attentionReason(for: session), emphasizeAttention {
-                        HStack(spacing: 6) {
-                            Image(systemName: "exclamationmark.bubble.fill")
-                                .font(.caption2)
+                        if emphasizeAttention, let session = item.session, let reason = attentionReason(for: session) {
                             Text(reason)
-                                .font(.caption2.weight(.medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(session.status == .error ? palette.red : palette.amber)
-                    }
-
-                    HStack(spacing: 6) {
-                        if showFolder {
-                            HStack(spacing: 4) {
-                                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .fill(Color.fromCSS(item.color))
-                                    .frame(width: 6, height: 6)
-                                Text(item.folder)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(palette.foreground.opacity(0.85))
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        if let statusLabel = rowStatusLabel(for: item) {
-                            Text(statusLabel)
-                                .font(.caption2.weight(item.needsReview || item.status == .review ? .medium : .regular))
-                                .foregroundStyle(rowStatusColor(for: item))
+                                .font(OMPFont.micro.weight(.medium))
+                                .foregroundStyle(glance.color(palette))
                                 .lineLimit(1)
                         }
 
-                        if let live = item.session?._cliLive ?? item.nativeSummary?.live {
-                            ClaudeLiveBadge(live: live)
-                        }
+                        metaLine(item, showFolder: showFolder)
 
-                        if item.session?.isClaude == true || item.nativeSummary?.isClaude == true {
-                            Text("Claude Code")
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(palette.accentSoft, in: Capsule())
-                                .foregroundStyle(palette.accent)
-                                .lineLimit(1)
-                        }
-
-                        if item.isolated {
-                            if item.session?.isolation == "copy" {
-                                Label(item.session?.copying == true ? "copying…" : "copy", systemImage: "doc.on.doc")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.amber)
-                                    .lineLimit(1)
-                                    .accessibilityLabel(item.session?.copying == true ? Text("Copying the folder") : Text("Folder copy"))
-                            } else {
-                                Label("worktree", systemImage: "arrow.triangle.branch")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(palette.green)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        if item.forkTip != nil {
-                            Text("fork")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(palette.raised, in: Capsule())
+                        if density.showsRowPreview, let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                            Text(preview)
+                                .font(OMPFont.micro)
                                 .foregroundStyle(palette.muted)
-                        }
-
-                        if !item.overlaps.isEmpty {
-                            Label("overlap", systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(palette.amber)
-                                .lineLimit(1)
-                        }
-
-                        if let model = item.modelLabel {
-                            Text(model)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(palette.muted)
-                                .lineLimit(1)
-                        }
-
-                        Spacer(minLength: 4)
-
-                        if let workDuration = item.workDuration {
-                            Text(workDuration)
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(palette.muted)
-                                .lineLimit(1)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
                         }
                     }
                 }
@@ -140,59 +66,51 @@ extension DashboardView {
 
             if let session = item.session, session.resolvedSubagentCount > 0 {
                 subagentInlineBar(for: session)
+                    .padding(.leading, OMPSpace.sm + 16)
             }
         }
-        .padding(.vertical, 4)
-        .overlay(alignment: .leading) {
-            if isSelected {
-                Rectangle()
-                    .fill(palette.accent)
-                    .frame(width: 3)
-                    .padding(.vertical, -4)
-                    .padding(.leading, -12)
-            }
-        }
-        .listRowBackground(
-            isSelected
-                ? palette.raised
-                : (emphasizeAttention ? palette.amberSoft.opacity(0.28) : palette.card)
-        )
+        .padding(.vertical, density.rowVerticalPadding)
+        .id(item.id)
+        .onAppear { scrollMemory.visibleRowIDs.insert(item.id) }
+        .onDisappear { scrollMemory.visibleRowIDs.remove(item.id) }
+        .ompListRow(palette, density: density, selected: isSelected, tint: emphasizeAttention ? palette.amberSoft.opacity(0.18) : nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityLabel(for: item, glance: glance))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityActions { rowAccessibilityActions(item) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
-                Task {
-                    if let session = item.session {
-                        await store.togglePin(for: session)
-                    } else if let native = item.nativeSummary {
-                        await store.setPinned(key: native.panelKey, pinned: !item.isPinned)
-                    }
-                }
+                togglePin(item)
             } label: {
                 Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
             }
-            .tint(palette.accent)
+            .tint(palette.violet)
             .disabled(!store.canPerformMutatingActions)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: !(item.session?.isWorking ?? false)) {
             if let session = item.session {
                 if session.isWorking {
                     Button(role: .destructive) {
-                        Task {
-                            guard let client = store.activeClient else { return }
-                            if let updated = try? await client.abortSession(sessionId: session.id, abortRetry: session._retry != nil) {
-                                store.integrateSession(updated)
-                            }
-                        }
+                        stop(session)
                     } label: {
                         Label("Stop", systemImage: "stop.fill")
                     }
                     .disabled(!store.canPerformMutatingActions)
                 } else {
                     Button {
-                        Task { await store.toggleArchive(for: session) }
+                        archive(item)
                     } label: {
                         Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "tray.and.arrow.up" : "archivebox")
                     }
                     .tint(palette.amber)
+                    .disabled(!store.canPerformMutatingActions)
+
+                    Button {
+                        store.hideSessionWithUndo(session)
+                    } label: {
+                        Label("Hide", systemImage: "eye.slash")
+                    }
+                    .tint(palette.muted)
                     .disabled(!store.canPerformMutatingActions)
                 }
 
@@ -202,11 +120,11 @@ extension DashboardView {
                 } label: {
                     Label("Rename", systemImage: "pencil")
                 }
-                .tint(palette.violet)
+                .tint(palette.cyan)
                 .disabled(!store.canPerformMutatingActions)
-            } else if let native = item.nativeSummary {
+            } else if item.nativeSummary != nil {
                 Button {
-                    Task { await store.setArchived(key: native.panelKey, archived: !item.isArchived) }
+                    archive(item)
                 } label: {
                     Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "tray.and.arrow.up" : "archivebox")
                 }
@@ -215,130 +133,320 @@ extension DashboardView {
             }
         }
         .contextMenu {
-            if let session = item.session {
-                Button {
-                    Task { await store.selectSession(session.id, tab: .chat) }
-                } label: {
-                    Label("Open Chat", systemImage: "bubble.left.and.bubble.right")
+            rowMenu(item)
+        } preview: {
+            rowPreview(item, glance: glance)
+        }
+    }
+
+    // MARK: - Row pieces
+
+    func rowGlance(for item: DashboardItem) -> SessionGlance {
+        if let session = item.session { return SessionGlance.of(session) }
+        return SessionGlance.of(status: item.status, needsInput: false, isWorking: item.isWorking)
+    }
+
+    private func ago(_ item: DashboardItem) -> String {
+        let compact = SidebarLayoutHelper.formatCompactAgo(item.updatedAt)
+        return compact.isEmpty ? CompanionFormatters.relativeDate(item.updatedAt) : compact
+    }
+
+    /// Folder, what it is doing, engine and isolation tags, model and work time, spaced apart rather than dot-joined.
+    @ViewBuilder
+    private func metaLine(_ item: DashboardItem, showFolder: Bool) -> some View {
+        HStack(spacing: OMPSpace.sm) {
+            if showFolder {
+                HStack(spacing: OMPSpace.xs) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(Color.fromCSS(item.color))
+                        .frame(width: 6, height: 6)
+                    Text(item.folder)
+                        .font(OMPFont.micro.weight(.medium))
+                        .foregroundStyle(palette.foreground.opacity(0.8))
+                        .lineLimit(1)
                 }
-                Button {
-                    Task { await store.selectSession(session.id, tab: .changes) }
-                } label: {
-                    Label("Inspect Diffs", systemImage: "doc.text.magnifyingglass")
+                .layoutPriority(1)
+            }
+
+            if let statusLabel = rowStatusLabel(for: item) {
+                Text(statusLabel)
+                    .font(OMPFont.micro)
+                    .foregroundStyle(rowStatusColor(for: item))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+
+            if let live = item.session?._cliLive ?? item.nativeSummary?.live {
+                ClaudeLiveBadge(live: live)
+            }
+
+            if item.isClaude {
+                OMPTag("Claude Code", tint: palette.accent)
+            }
+
+            if item.isolated {
+                if item.session?.isolation == "copy" {
+                    OMPTag(item.session?.copying == true ? String(localized: "copying…", bundle: .main) : String(localized: "copy", bundle: .main), systemImage: "doc.on.doc", tint: palette.amber, monospaced: true)
+                        .accessibilityLabel(item.session?.copying == true ? Text("Copying the folder") : Text("Folder copy"))
+                } else {
+                    OMPTag(String(localized: "worktree", bundle: .main), systemImage: "arrow.triangle.branch", tint: palette.green, monospaced: true)
                 }
-                Button {
-                    Task { await store.selectSession(session.id, tab: .todos) }
-                } label: {
-                    Label("Todos & Plan", systemImage: "checklist")
-                }
-                Button {
-                    Task { await store.selectSession(session.id, tab: .subagents) }
-                } label: {
-                    Label("Subagents", systemImage: "cpu")
-                }
-                Button {
-                    treeViewingSession = session
-                } label: {
-                    Label("Conversation Tree", systemImage: "point.3.connected.trianglepath.dotted")
-                }
-                Divider()
-                Button {
-                    Task { await store.togglePin(for: session) }
-                } label: {
-                    Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
-                }
-                Button {
-                    renameDraft = session.title
-                    renamingSession = session
-                } label: {
-                    Label("Rename", systemImage: "pencil")
-                }
-                if !session.isWorking {
-                    Button {
-                        Task { await store.toggleArchive(for: session) }
-                    } label: {
-                        Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "tray.and.arrow.up" : "archivebox")
-                    }
-                }
-                Button(role: .destructive) {
-                    Task { await store.hideSession(session) }
-                } label: {
-                    Label("Hide from Sidebar", systemImage: "eye.slash")
-                }
-            } else if let native = item.nativeSummary {
-                Button {
-                    store.selectedNativeSessionFile = native.file
-                    store.isHistoryPresented = true
-                } label: {
-                    Label("Preview & Resume", systemImage: "doc.text.magnifyingglass")
-                }
-                Button {
-                    Task { await store.setPinned(key: native.panelKey, pinned: !item.isPinned) }
-                } label: {
-                    Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
-                }
-                Button {
-                    Task { await store.setArchived(key: native.panelKey, archived: !item.isArchived) }
-                } label: {
-                    Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "tray.and.arrow.up" : "archivebox")
-                }
+            }
+
+            if item.forkTip != nil {
+                OMPTag(String(localized: "fork", bundle: .main))
+            }
+
+            if !item.overlaps.isEmpty {
+                OMPTag(String(localized: "overlap", bundle: .main), systemImage: "exclamationmark.triangle.fill", tint: palette.amber)
+            }
+
+            if let model = item.modelLabel {
+                Text(model)
+                    .font(OMPFont.monoMicro)
+                    .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 0)
+
+            if let workDuration = item.workDuration {
+                Text(workDuration)
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
     }
 
+    private func accessibilityLabel(for item: DashboardItem, glance: SessionGlance) -> Text {
+        var parts: [String] = [item.title, glance.label]
+        if item.isPinned { parts.append(String(localized: "Pinned", bundle: .main)) }
+        if item.isUnseen { parts.append(String(localized: "Updated since you last looked", bundle: .main)) }
+        parts.append(item.folder)
+        if let status = rowStatusLabel(for: item), status != glance.label { parts.append(status) }
+        if let model = item.modelLabel { parts.append(model) }
+        parts.append(ago(item))
+        return Text(parts.joined(separator: ", "))
+    }
+
     @ViewBuilder
-    private func statusDot(for item: DashboardItem) -> some View {
-        if let status = item.status {
-            if item.needsReview || status == .review {
-                Circle()
-                    .fill(palette.cyan)
-                    .frame(width: 8, height: 8)
-            } else if status == .running {
-                Circle()
-                    .fill(palette.violet)
-                    .frame(width: 8, height: 8)
-            } else if status == .queued || item.isWorking {
-                Circle()
-                    .stroke(palette.accent, lineWidth: 1.5)
-                    .frame(width: 8, height: 8)
-            } else if status == .error {
-                Circle()
-                    .fill(palette.red)
-                    .frame(width: 8, height: 8)
-            } else if status == .done {
-                Circle()
-                    .fill(palette.green)
-                    .frame(width: 8, height: 8)
+    private func rowAccessibilityActions(_ item: DashboardItem) -> some View {
+        Button(item.isPinned ? String(localized: "Unpin", bundle: .main) : String(localized: "Pin", bundle: .main)) { togglePin(item) }
+        if let session = item.session {
+            if session.isWorking {
+                Button(String(localized: "Stop", bundle: .main)) { stop(session) }
             } else {
-                Circle()
-                    .fill(palette.muted)
-                    .frame(width: 8, height: 8)
+                Button(item.isArchived ? String(localized: "Restore", bundle: .main) : String(localized: "Archive", bundle: .main)) { archive(item) }
+                Button(String(localized: "Hide", bundle: .main)) { store.hideSessionWithUndo(session) }
             }
-        } else {
-            Circle()
-                .stroke(palette.muted.opacity(0.65), lineWidth: 1.4)
-                .frame(width: 8, height: 8)
+            Button(String(localized: "Rename", bundle: .main)) {
+                renameDraft = session.title
+                renamingSession = session
+            }
+        } else if item.nativeSummary != nil {
+            Button(item.isArchived ? String(localized: "Restore", bundle: .main) : String(localized: "Archive", bundle: .main)) { archive(item) }
+        }
+    }
+
+    @ViewBuilder
+    private func rowMenu(_ item: DashboardItem) -> some View {
+        if let session = item.session {
+            Button {
+                Task { await store.selectSession(session.id, tab: .chat) }
+            } label: {
+                Label("Open Chat", systemImage: "bubble.left.and.bubble.right")
+            }
+            Button {
+                Task { await store.selectSession(session.id, tab: .changes) }
+            } label: {
+                Label("Inspect Diffs", systemImage: "doc.text.magnifyingglass")
+            }
+            Button {
+                Task { await store.selectSession(session.id, tab: .todos) }
+            } label: {
+                Label("Todos & Plan", systemImage: "checklist")
+            }
+            Button {
+                Task { await store.selectSession(session.id, tab: .subagents) }
+            } label: {
+                Label("Subagents", systemImage: "cpu")
+            }
+            Button {
+                treeViewingSession = session
+            } label: {
+                Label("Conversation Tree", systemImage: "point.3.connected.trianglepath.dotted")
+            }
+            Divider()
+            if session.isWorking {
+                Button(role: .destructive) {
+                    stop(session)
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .disabled(!store.canPerformMutatingActions)
+            }
+            Button {
+                togglePin(item)
+            } label: {
+                Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
+            }
+            .disabled(!store.canPerformMutatingActions)
+            Button {
+                renameDraft = session.title
+                renamingSession = session
+            } label: {
+                Label("Rename", systemImage: "pencil")
+            }
+            .disabled(!store.canPerformMutatingActions)
+            if !session.isWorking {
+                Button {
+                    archive(item)
+                } label: {
+                    Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "tray.and.arrow.up" : "archivebox")
+                }
+                .disabled(!store.canPerformMutatingActions)
+                Button(role: .destructive) {
+                    store.hideSessionWithUndo(session)
+                } label: {
+                    Label("Hide from Sidebar", systemImage: "eye.slash")
+                }
+                .disabled(!store.canPerformMutatingActions)
+            }
+        } else if let native = item.nativeSummary {
+            Button {
+                store.selectedNativeSessionFile = native.file
+                store.open(.history)
+            } label: {
+                Label("Preview & Resume", systemImage: "doc.text.magnifyingglass")
+            }
+            Button {
+                togglePin(item)
+            } label: {
+                Label(item.isPinned ? "Unpin" : "Pin", systemImage: item.isPinned ? "pin.slash" : "pin")
+            }
+            .disabled(!store.canPerformMutatingActions)
+            Button {
+                archive(item)
+            } label: {
+                Label(item.isArchived ? "Restore" : "Archive", systemImage: item.isArchived ? "tray.and.arrow.up" : "archivebox")
+            }
+            .disabled(!store.canPerformMutatingActions)
+        }
+        Divider()
+        Button {
+            #if canImport(UIKit)
+            UIPasteboard.general.string = item.cwd
+            #endif
+        } label: {
+            Label("Copy Path", systemImage: "doc.on.doc")
+        }
+    }
+
+    /// The long-press preview: everything a truncated row leaves out.
+    private func rowPreview(_ item: DashboardItem, glance: SessionGlance) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            HStack(spacing: OMPSpace.sm) {
+                SessionGlanceIndicator(glance)
+                Text(glance.label)
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(glance.color(palette))
+                Spacer(minLength: 0)
+                Text(ago(item))
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted)
+            }
+            Text(item.title)
+                .font(OMPFont.title)
+                .foregroundStyle(palette.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(item.cwd)
+                .font(OMPFont.mono)
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if item.modelLabel != nil || item.branch != nil {
+                HStack(spacing: OMPSpace.sm) {
+                    if let model = item.modelLabel {
+                        OMPTag(model, systemImage: "cpu", monospaced: true)
+                    }
+                    if let branch = item.branch, !branch.isEmpty {
+                        OMPTag(branch, systemImage: "arrow.triangle.branch", monospaced: true)
+                    }
+                }
+            }
+            if let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                Text(preview)
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.foreground.opacity(0.85))
+                    .lineLimit(6)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(OMPSpace.lg)
+        .frame(width: 320, alignment: .leading)
+        .background(palette.card)
+        .environment(\.ompPalette, palette)
+    }
+
+    // MARK: - Row actions
+
+    private func openRow(_ item: DashboardItem) {
+        if let session = item.session {
+            Task { await store.selectSession(session.id, tab: .chat, openDetail: true) }
+        } else if let native = item.nativeSummary {
+            store.selectedNativeSessionFile = native.file
+            store.open(.history)
+        }
+    }
+
+    private func togglePin(_ item: DashboardItem) {
+        store.notificationManager.triggerHaptic(.lightTap)
+        Task {
+            if let session = item.session {
+                await store.togglePin(for: session)
+            } else if let native = item.nativeSummary {
+                await store.setPinned(key: native.panelKey, pinned: !item.isPinned)
+            }
+        }
+    }
+
+    private func archive(_ item: DashboardItem) {
+        let key = item.session?.panelKey ?? item.nativeSummary?.panelKey ?? item.key
+        let title = item.title
+        let archived = !item.isArchived
+        Task { await store.setArchivedWithUndo(key: key, archived: archived, title: title) }
+    }
+
+    private func stop(_ session: SessionSummary) {
+        store.notificationManager.triggerHaptic(.warning)
+        Task {
+            guard let client = store.activeClient else { return }
+            if let updated = try? await client.abortSession(sessionId: session.id, abortRetry: session._retry != nil) {
+                store.integrateSession(updated)
+            }
         }
     }
 
     private func rowStatusLabel(for item: DashboardItem) -> String? {
         guard let status = item.status else { return nil }
         if !(item.session?.uiRequests?.isEmpty ?? true) {
-            return "Waiting for answer"
+            return String(localized: "Waiting for answer", bundle: .main)
         }
         if item.session?.hasPlanReviewPending == true {
-            return "Plan ready for review"
+            return String(localized: "Plan ready for review", bundle: .main)
         }
         if let taskText = item.taskText, !taskText.isEmpty {
             return taskText
         }
         switch status {
-        case .queued: return "Starting"
-        case .running: return "Working"
-        case .review: return "Ready for review"
-        case .paused: return "Idle"
-        case .error: return "Error"
-        case .done: return "Done"
+        case .queued: return String(localized: "Starting", bundle: .main)
+        case .running: return String(localized: "Working", bundle: .main)
+        case .review: return String(localized: "Ready for review", bundle: .main)
+        case .paused: return String(localized: "Idle", bundle: .main)
+        case .error: return String(localized: "Error", bundle: .main)
+        case .done: return String(localized: "Done", bundle: .main)
         }
     }
 
@@ -346,7 +454,7 @@ extension DashboardView {
         guard let status = item.status else { return palette.muted }
         if item.needsReview || status == .review { return palette.cyan }
         if status == .error { return palette.red }
-        if item.isWorking { return palette.accent }
+        if item.isWorking { return palette.violet }
         return palette.muted
     }
 

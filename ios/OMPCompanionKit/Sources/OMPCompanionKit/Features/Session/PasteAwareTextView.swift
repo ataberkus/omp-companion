@@ -34,6 +34,8 @@ struct PasteAwareTextField: View {
     @Binding var text: String
     @Binding var isFocused: Bool
     var maxLines: Int = 6
+    /// Takes all the height it is offered (the composer's full-height editor) instead of growing with its text.
+    var fillsHeight: Bool = false
     let onPasteAttachment: (ClipboardAttachment) -> Void
 
     var body: some View {
@@ -42,6 +44,7 @@ struct PasteAwareTextField: View {
             isFocused: $isFocused,
             placeholder: placeholder,
             maxLines: maxLines,
+            fillsHeight: fillsHeight,
             onPasteAttachment: onPasteAttachment
         )
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -63,6 +66,7 @@ private struct PasteAwareTextViewRepresentable: UIViewRepresentable {
     @Binding var isFocused: Bool
     let placeholder: String
     let maxLines: Int
+    let fillsHeight: Bool
     let onPasteAttachment: (ClipboardAttachment) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -127,6 +131,9 @@ private struct PasteAwareTextViewRepresentable: UIViewRepresentable {
         let fitting = uiView.sizeThatFits(CGSize(width: finiteWidth ?? .greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
         let lineHeight = (uiView.font ?? .preferredFont(forTextStyle: .body)).lineHeight
         let minHeight = ceil(lineHeight)
+        if fillsHeight, let offered = proposal.height, offered.isFinite {
+            return CGSize(width: finiteWidth ?? fitting.width, height: max(offered, minHeight))
+        }
         let maxHeight = ceil(lineHeight * CGFloat(maxLines))
         let height = min(max(ceil(fitting.height), minHeight), maxHeight)
         return CGSize(width: finiteWidth ?? fitting.width, height: height)

@@ -35,7 +35,7 @@ public struct LaunchOptionsSheet: View {
     public var body: some View {
         NavigationStack {
             Form {
-                Section("Approval & Planning Flags") {
+                Section {
                     Picker("Approval mode", selection: Binding(
                         get: { options.approvalMode ?? "" },
                         set: { options.approvalMode = $0.isEmpty ? nil : $0 }
@@ -49,9 +49,12 @@ public struct LaunchOptionsSheet: View {
                     boolToggle("Prewalk codebase", keyPath: \.prewalk)
                     boolToggle("Plan-YOLO at start", keyPath: \.planYolo)
                     boolToggle("Skip auto-titling (--no-title)", keyPath: \.noTitle)
+                } header: {
+                    LaunchSheetHeader("Approval & planning flags")
                 }
+                .listRowBackground(palette.card)
 
-                Section("Capabilities & Extensions") {
+                Section {
                     boolToggle("Disable tools (--no-tools)", keyPath: \.noTools)
                     boolToggle("Disable LSP (--no-lsp)", keyPath: \.noLsp)
                     boolToggle("Disable PTY (--no-pty)", keyPath: \.noPty)
@@ -60,15 +63,20 @@ public struct LaunchOptionsSheet: View {
                     boolToggle("Disable extensions (--no-extensions)", keyPath: \.noExtensions)
 
                     TextField("Allowed tools (comma-separated)", text: $toolsText)
+                        .font(OMPFont.body)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
                     TextField("Skill patterns (comma-separated)", text: $skillsText)
+                        .font(OMPFont.body)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                } header: {
+                    LaunchSheetHeader("Capabilities & extensions")
                 }
+                .listRowBackground(palette.card)
 
-                Section("Role Model Overrides") {
+                Section {
                     modelRolePicker("Smol role (--smol)", value: Binding(
                         get: { options.smol ?? "" },
                         set: { options.smol = $0.isEmpty ? nil : $0 }
@@ -89,49 +97,55 @@ public struct LaunchOptionsSheet: View {
                         get: { options.planYoloInto ?? "" },
                         set: { options.planYoloInto = $0.isEmpty ? nil : $0 }
                     ))
+                } header: {
+                    LaunchSheetHeader("Role model overrides")
                 }
+                .listRowBackground(palette.card)
 
-                Section("Budget, Extra Folders & System Prompt") {
+                Section {
                     TextField("Max turn time (e.g. 600, 10m, 1h)", text: Binding(
                         get: { options.maxTime ?? "" },
                         set: { options.maxTime = $0.isEmpty ? nil : $0 }
                     ))
+                    .font(OMPFont.body)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Extra folders (--add-dir, one per line)")
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
+                    VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                        fieldLabel("Extra folders (--add-dir, one per line)")
                         TextField("/path/to/repo", text: $addDirsText, axis: .vertical)
                             .lineLimit(2...5)
-                            .font(.callout.monospaced())
+                            .font(OMPFont.body.monospaced())
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
+                    .padding(.vertical, OMPSpace.xxs)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Append system prompt")
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
+                    VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                        fieldLabel("Append system prompt")
                         TextField("Extra instructions added to OMP's prompt", text: Binding(
                             get: { options.appendSystemPrompt ?? "" },
                             set: { options.appendSystemPrompt = $0.isEmpty ? nil : $0 }
                         ), axis: .vertical)
                         .lineLimit(2...6)
+                        .font(OMPFont.body)
                     }
+                    .padding(.vertical, OMPSpace.xxs)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Replace system prompt")
-                            .font(.caption)
-                            .foregroundStyle(palette.muted)
+                    VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                        fieldLabel("Replace system prompt")
                         TextField("Leave empty to keep OMP's default prompt", text: Binding(
                             get: { options.systemPrompt ?? "" },
                             set: { options.systemPrompt = $0.isEmpty ? nil : $0 }
                         ), axis: .vertical)
                         .lineLimit(2...6)
+                        .font(OMPFont.body)
                     }
+                    .padding(.vertical, OMPSpace.xxs)
+                } header: {
+                    LaunchSheetHeader("Budget, extra folders & system prompt")
                 }
+                .listRowBackground(palette.card)
 
                 if resolvedOptions().activeCount > 0 {
                     Section {
@@ -143,10 +157,16 @@ public struct LaunchOptionsSheet: View {
                                 if ok { dismiss() }
                             }
                         }
+                        .font(OMPFont.body)
                         .disabled(isSaving)
                     }
+                    .listRowBackground(palette.card)
                 }
             }
+            .formStyle(.grouped)
+            .font(OMPFont.body)
+            .scrollContentBackground(.hidden)
+            .background(palette.background)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -167,6 +187,13 @@ public struct LaunchOptionsSheet: View {
                 }
             }
         }
+    }
+
+    private func fieldLabel(_ key: LocalizedStringKey) -> some View {
+        Text(key)
+            .font(OMPFont.meta)
+            .foregroundStyle(palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func boolToggle(_ label: String, keyPath: WritableKeyPath<SessionLaunchOptions, Bool?>) -> some View {
@@ -213,5 +240,23 @@ public struct LaunchOptionsSheet: View {
         copy.addDirs = dirs.isEmpty ? nil : dirs
 
         return copy
+    }
+}
+
+/// Sentence-case form section header (never all caps).
+private struct LaunchSheetHeader: View {
+    @Environment(\.ompPalette) private var palette
+    let title: LocalizedStringKey
+
+    init(_ title: LocalizedStringKey) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(title)
+            .font(OMPFont.sectionLabel)
+            .foregroundStyle(palette.muted)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
     }
 }

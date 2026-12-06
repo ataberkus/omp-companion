@@ -8,6 +8,7 @@ import UIKit
 
 public struct OmpSettingsAdminView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var response: SettingsResponse?
@@ -51,55 +52,62 @@ public struct OmpSettingsAdminView: View {
     }
 
     public var body: some View {
+        let settings = filteredSettings
         List {
             if let errorMessage {
                 Section {
-                    Text(errorMessage)
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
+                    AdminErrorRow(message: errorMessage) {
+                        Task { await loadSettings() }
+                    }
+                    .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
             }
 
             if let file = response?.file, !file.isEmpty {
                 Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Config File")
-                                .font(.caption2.weight(.semibold))
+                    HStack(spacing: OMPSpace.sm) {
+                        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                            Text("Config file")
+                                .font(OMPFont.micro.weight(.semibold))
                                 .foregroundStyle(palette.muted)
                             Text(file)
-                                .font(.caption.monospaced())
+                                .font(OMPFont.mono)
                                 .foregroundStyle(palette.foreground)
-                                .lineLimit(2)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
-                        Spacer()
-                        Button {
+                        .accessibilityElement(children: .combine)
+                        .ompFullValue(file, title: String(localized: "Config file", bundle: .main))
+                        Spacer(minLength: OMPSpace.xs)
+                        OMPIconButton("doc.on.doc", label: String(localized: "Copy config path", bundle: .main), tint: palette.muted) {
                             #if canImport(UIKit)
                             UIPasteboard.general.string = file
                             store.showToast(String(localized: "Copied config path", bundle: .main))
                             #endif
-                        } label: {
-                            Image(systemName: "doc.on.doc")
                         }
-                        .accessibilityLabel("Copy config path")
                     }
+                    .ompFormRow(palette, density: density)
                 }
-                .listRowBackground(palette.card)
             }
 
             Section {
-                Toggle("Modified Settings Only", isOn: $showModifiedOnly)
-                    .listRowBackground(palette.card)
+                Toggle("Modified only", isOn: $showModifiedOnly)
+                    .tint(palette.accent)
+                    .foregroundStyle(palette.foreground)
+                    .ompFormRow(palette, density: density)
 
                 if !groups.isEmpty {
                     Picker("Group", selection: $selectedGroup) {
-                        Text("All Groups").tag("all")
+                        Text("All groups").tag("all")
                         ForEach(groups, id: \.self) { grp in
                             Text(grp.capitalized).tag(grp)
                         }
                     }
-                    .listRowBackground(palette.card)
+                    .foregroundStyle(palette.foreground)
+                    .ompFormRow(palette, density: density)
                 }
+            } header: {
+                AdminSectionHeader("Filter")
             }
 
             if isLoading && response == nil {
@@ -107,29 +115,29 @@ public struct OmpSettingsAdminView: View {
                     SkeletonListPlaceholder(count: 6)
                         .listRowBackground(Color.clear)
                 }
-            } else if filteredSettings.isEmpty {
+            } else if settings.isEmpty {
                 Section {
                     OMPEmptyStateView(
                         systemImage: "slider.horizontal.3",
-                        title: String(localized: "No Settings Match", bundle: .main),
+                        title: String(localized: "No settings match", bundle: .main),
                         message: showModifiedOnly ? String(localized: "No settings have been modified from their defaults.", bundle: .main) : String(localized: "Try clearing the search query or group filter.", bundle: .main)
                     )
                     .listRowBackground(Color.clear)
                 }
             } else {
-                Section("Settings (\(filteredSettings.count))") {
-                    ForEach(filteredSettings) { item in
+                Section {
+                    ForEach(settings) { item in
                         settingRow(item)
-                            .listRowBackground(palette.card)
+                            .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("Settings", count: settings.count)
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .searchable(text: $searchText, prompt: "Search OMP settings…")
-        .navigationTitle("OMP Settings")
+        .ompAdminForm(palette)
+        .searchable(text: $searchText, prompt: Text("Search OMP settings"))
+        .navigationTitle("OMP settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -162,81 +170,91 @@ public struct OmpSettingsAdminView: View {
     @ViewBuilder
     private func settingRow(_ item: SettingItem) -> some View {
         if item.type == "boolean" && !item.sensitive {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: OMPSpace.xs) {
                 Toggle(isOn: Binding(
                     get: { item.value?.boolValue ?? false },
                     set: { next in Task { _ = await updateSetting(key: item.key, value: next) } }
                 )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                        HStack(spacing: OMPSpace.sm) {
                             Text(item.key)
-                                .font(.caption.monospaced().weight(.semibold))
+                                .font(OMPFont.mono.weight(.semibold))
                                 .foregroundStyle(palette.foreground)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
                             if item.modified {
-                                badge("modified", tint: palette.amber, soft: palette.amberSoft)
+                                OMPTag(String(localized: "Modified", bundle: .main), tint: palette.amber)
                             }
                         }
                         if !item.description.isEmpty {
                             Text(item.description)
-                                .font(.caption2)
+                                .font(OMPFont.micro)
                                 .foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
+                .tint(palette.accent)
                 .disabled(!store.canPerformMutatingActions || savingKey == item.key)
 
                 if item.modified {
                     Button("Reset to default (\(item.default?.displayString ?? "unset"))") {
                         Task { _ = await resetSetting(key: item.key) }
                     }
-                    .font(.caption2)
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(palette.accent)
                     .buttonStyle(.borderless)
+                    .frame(minHeight: 44, alignment: .leading)
                     .disabled(!store.canPerformMutatingActions || savingKey == item.key)
                 }
             }
-            .padding(.vertical, 2)
         } else {
             Button {
                 editingSetting = item
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                    HStack(spacing: OMPSpace.sm) {
                         Text(item.key)
-                            .font(.caption.monospaced().weight(.semibold))
+                            .font(OMPFont.mono.weight(.semibold))
                             .foregroundStyle(palette.foreground)
                             .lineLimit(1)
+                            .truncationMode(.middle)
                         if item.sensitive {
-                            badge("secret", tint: palette.red, soft: palette.redSoft)
+                            OMPTag(String(localized: "Secret", bundle: .main), systemImage: "lock.fill", tint: palette.red)
                         }
                         if item.modified {
-                            badge("changed", tint: palette.amber, soft: palette.amberSoft)
+                            OMPTag(String(localized: "Modified", bundle: .main), tint: palette.amber)
                         }
-                        Spacer()
+                        Spacer(minLength: OMPSpace.xs)
                         if savingKey == item.key {
                             ProgressView().controlSize(.mini)
                         } else {
                             Image(systemName: "chevron.right")
-                                .font(.caption2)
+                                .font(OMPFont.micro.weight(.semibold))
                                 .foregroundStyle(palette.muted)
+                                .accessibilityHidden(true)
                         }
                     }
 
                     Text(displayValueSummary(for: item))
-                        .font(.caption.monospaced())
+                        .font(OMPFont.mono)
                         .foregroundStyle(item.sensitive ? palette.muted : palette.accent)
                         .lineLimit(2)
+                        .truncationMode(.middle)
 
                     if !item.description.isEmpty {
                         Text(item.description)
-                            .font(.caption2)
+                            .font(OMPFont.micro)
                             .foregroundStyle(palette.muted)
-                            .lineLimit(2)
+                            .lineLimit(density == .compact ? 2 : 3)
                     }
                 }
-                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens the editor for this setting")
         }
     }
 
@@ -246,16 +264,6 @@ public struct OmpSettingsAdminView: View {
         }
         guard let val = item.value else { return "(unset)" }
         return val.displayString
-    }
-
-    @ViewBuilder
-    private func badge(_ text: String, tint: Color, soft: Color) -> some View {
-        Text(text)
-            .font(.caption2.weight(.semibold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(soft, in: Capsule())
-            .foregroundStyle(tint)
     }
 
     private func loadSettings() async {
@@ -306,6 +314,7 @@ public struct OmpSettingsAdminView: View {
 private struct SettingValueEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
 
     let item: SettingItem
     let canMutate: Bool
@@ -344,83 +353,112 @@ private struct SettingValueEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Setting") {
+                Section {
                     Text(item.key)
-                        .font(.callout.monospaced().weight(.semibold))
+                        .font(OMPFont.mono.weight(.semibold))
+                        .foregroundStyle(palette.foreground)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density)
                     if !item.description.isEmpty {
                         Text(item.description)
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .ompFormRow(palette, density: density)
                     }
-                    HStack {
-                        Text("Type: \(item.type)")
-                        Spacer()
-                        Text("Group: \(item.group)")
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: OMPSpace.lg) {
+                            Text("Type: \(item.type)")
+                            Text("Group: \(item.group)")
+                            Spacer(minLength: 0)
+                        }
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                            Text("Type: \(item.type)")
+                            Text("Group: \(item.group)")
+                        }
                     }
-                    .font(.caption2)
+                    .font(OMPFont.micro)
                     .foregroundStyle(palette.muted)
+                    .ompFormRow(palette, density: density)
+                } header: {
+                    AdminSectionHeader("Setting")
                 }
 
                 if let validationError {
                     Section {
-                        Text(validationError)
-                            .font(.caption)
-                            .foregroundStyle(palette.red)
+                        AdminErrorRow(message: validationError)
+                            .ompFormRow(palette, density: density, background: palette.redSoft)
                     }
                 }
 
-                Section(item.sensitive ? "New Secret Value (never echoed back)" : "Value") {
-                    if let opts = item.options, !opts.isEmpty, item.type == "enum" || item.type == "string" {
-                        Picker("Option", selection: $selectedOption) {
-                            ForEach(opts, id: \.self) { opt in
-                                Text(opt).tag(opt)
+                Section {
+                    Group {
+                        if let opts = item.options, !opts.isEmpty, item.type == "enum" || item.type == "string" {
+                            Picker("Option", selection: $selectedOption) {
+                                ForEach(opts, id: \.self) { opt in
+                                    Text(opt).tag(opt)
+                                }
                             }
+                        } else if item.type == "array" || item.type == "record" {
+                            TextEditor(text: $draftText)
+                                .font(OMPFont.mono)
+                                .frame(minHeight: 160)
+                                .scrollContentBackground(.hidden)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                        } else if item.sensitive {
+                            HStack(spacing: OMPSpace.sm) {
+                                if revealSecret {
+                                    TextField("Enter new secret value", text: $draftText)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                } else {
+                                    SecureField(item.isSet ? "•••••••• (leave blank to keep)" : "Enter secret value", text: $draftText)
+                                        .textInputAutocapitalization(.never)
+                                        .autocorrectionDisabled()
+                                }
+                                OMPIconButton(
+                                    revealSecret ? "eye.slash" : "eye",
+                                    label: revealSecret ? String(localized: "Hide secret", bundle: .main) : String(localized: "Show secret", bundle: .main),
+                                    tint: palette.muted
+                                ) {
+                                    revealSecret.toggle()
+                                }
+                            }
+                        } else {
+                            TextField("Value", text: $draftText)
+                                .font(OMPFont.mono)
+                                .keyboardType(item.type == "number" ? .decimalPad : .default)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
                         }
-                    } else if item.type == "array" || item.type == "record" {
-                        TextEditor(text: $draftText)
-                            .font(.caption.monospaced())
-                            .frame(minHeight: 160)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                    } else if item.sensitive {
-                        HStack {
-                            if revealSecret {
-                                TextField("Enter new secret value", text: $draftText)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                            } else {
-                                SecureField(item.isSet ? "•••••••• (leave blank to keep)" : "Enter secret value", text: $draftText)
-                                    .textInputAutocapitalization(.never)
-                                    .autocorrectionDisabled()
-                            }
-                            Button {
-                                revealSecret.toggle()
-                            } label: {
-                                Image(systemName: revealSecret ? "eye.slash" : "eye")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel(revealSecret ? "Hide secret" : "Show secret")
-                        }
+                    }
+                    .ompFormRow(palette, density: density)
+                } header: {
+                    if item.sensitive {
+                        AdminSectionHeader("New secret value, never echoed back")
                     } else {
-                        TextField("Value", text: $draftText)
-                            .font(.callout.monospaced())
-                            .keyboardType(item.type == "number" ? .decimalPad : .default)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
+                        AdminSectionHeader("Value")
                     }
                 }
 
                 if !item.sensitive, let def = item.default {
-                    Section("Default") {
+                    Section {
                         Text(def.displayString)
-                            .font(.caption.monospaced())
+                            .font(OMPFont.mono)
                             .foregroundStyle(palette.muted)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .ompFormRow(palette, density: density)
+                    } header: {
+                        AdminSectionHeader("Default")
                     }
                 }
 
                 if item.modified || item.isSet {
                     Section {
-                        Button("Reset to Default", role: .destructive) {
+                        Button("Reset to default", role: .destructive) {
                             Task {
                                 isSaving = true
                                 let ok = await onReset()
@@ -429,10 +467,12 @@ private struct SettingValueEditorSheet: View {
                             }
                         }
                         .disabled(!canMutate || isSaving)
+                        .ompFormRow(palette, density: density)
                     }
                 }
             }
-            .navigationTitle("Edit Setting")
+            .ompAdminForm(palette)
+            .navigationTitle("Edit setting")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

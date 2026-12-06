@@ -10,6 +10,8 @@ final class DashboardDerivedCache {
         let models: [ModelEntry]
         let unseen: Set<String>
         let selected: String?
+        /// Rows swiped away whose hide waits out its Undo toast.
+        let pendingHide: Set<String>
         /// Work durations and relative times move with the clock.
         let tick: Int
     }
@@ -40,6 +42,15 @@ final class DashboardDerivedCache {
     var filtered: [DashboardItem] = []
     var groupsKey: ViewKey?
     var groups: [ProjectGroup] = []
+    /// Status-filter counts shown on the filter control, for the same scope as the list.
+    var countsKey: ViewKey?
+    var counts: [DashboardSessionFilter: Int] = [:]
     var nativeKey: NativeKey?
     var nativeItems: [DashboardItem] = []
+}
+
+/// Rows on screen right now, for remembering the list's scroll position across launches. A plain class held in `@State`:
+/// rows appearing and disappearing while scrolling must not re-render the list.
+final class DashboardScrollMemory {
+    var visibleRowIDs: Set<String> = []
 }

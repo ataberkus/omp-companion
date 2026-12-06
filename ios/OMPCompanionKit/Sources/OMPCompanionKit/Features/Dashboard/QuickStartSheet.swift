@@ -9,6 +9,7 @@ import UIKit
 public struct QuickStartSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var folderPath: String = ""
@@ -105,95 +106,198 @@ public struct QuickStartSheet: View {
         return imgTokens + textTokens
     }
 
+    private enum EngineChoice: String, CaseIterable, Identifiable {
+        case omp
+        case claude
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .omp: return "OMP"
+            case .claude: return String(localized: "Claude Code", bundle: .main)
+            }
+        }
+    }
+
+    private var engineChoice: Binding<EngineChoice> {
+        Binding(
+            get: { engine == ClaudeCode.engine ? .claude : .omp },
+            set: { engine = $0 == .claude ? ClaudeCode.engine : "omp" }
+        )
+    }
+
+    private var promptMinHeight: CGFloat { density == .compact ? 96 : 128 }
+
+    private func projectChip(_ project: WorkspaceProject) -> some View {
+        let isSelected = folderPath == project.path
+        return Button {
+            folderPath = project.path
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Circle()
+                    .fill(Color.fromCSS(project.color))
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text(project.name)
+                    .font(OMPFont.meta.weight(.medium))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, OMPSpace.sm)
+            .padding(.vertical, OMPSpace.xs)
+            .foregroundStyle(isSelected ? palette.foreground : palette.muted)
+            .background(isSelected ? palette.accentSoft : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous)
+                    .stroke(isSelected ? palette.accentLine : Color.clear, lineWidth: 1)
+            )
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint(project.path)
+    }
+
+    /// Photos, camera, files, paste and Enhance under the prompt.
+    private func attachmentBar(iconOnly: Bool) -> some View {
+        HStack(spacing: iconOnly ? OMPSpace.xs : OMPSpace.md) {
+            PhotosPicker(selection: $photoItems, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
+                attachmentLabel("Photos", systemImage: "photo.on.rectangle", iconOnly: iconOnly)
+            }
+
+            Button {
+                showCamera = true
+            } label: {
+                attachmentLabel("Camera", systemImage: "camera", iconOnly: iconOnly)
+            }
+
+            Button {
+                showFileImporter = true
+            } label: {
+                attachmentLabel("Files", systemImage: "doc", iconOnly: iconOnly)
+            }
+
+            #if canImport(UIKit)
+            Button {
+                pasteClipboardImage()
+            } label: {
+                attachmentLabel("Paste", systemImage: "doc.on.clipboard", iconOnly: iconOnly)
+            }
+            #endif
+
+            Spacer(minLength: 0)
+
+            // A prompt of only images enhances too (as on the web).
+            if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty {
+                Button {
+                    showEnhanceSheet = true
+                } label: {
+                    attachmentLabel("Enhance", systemImage: "sparkles", iconOnly: iconOnly)
+                        .fontWeight(.semibold)
+                }
+                .tint(palette.accent)
+            }
+        }
+        .tint(palette.accent)
+    }
+
+    private func attachmentLabel(_ title: LocalizedStringKey, systemImage: String, iconOnly: Bool) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(OMPFont.meta.weight(.medium))
+            .labelStyle(AttachmentLabelStyle(iconOnly: iconOnly))
+            .lineLimit(1)
+            .fixedSize()
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
     public var body: some View {
         NavigationStack {
             Form {
                 if let errorMessage {
                     Section {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(palette.red)
+                        Label {
+                            Text(errorMessage)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                        }
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.red)
                     }
+                    .listRowBackground(palette.redSoft)
                 }
 
-                Section("Workspace Folder") {
+                Section {
                     if !store.visibleProjects.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: OMPSpace.xs) {
                                 ForEach(store.orderedProjects()) { project in
-                                    Button {
-                                        folderPath = project.path
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Circle()
-                                                .fill(Color.fromCSS(project.color))
-                                                .frame(width: 8, height: 8)
-                                            Text(project.name)
-                                                .font(.caption.weight(.medium))
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 6)
-                                        .background(
-                                            folderPath == project.path ? palette.accentSoft : palette.raised,
-                                            in: Capsule()
-                                        )
-                                        .foregroundStyle(folderPath == project.path ? palette.accent : palette.foreground)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityAddTraits(folderPath == project.path ? .isSelected : [])
+                                    projectChip(project)
                                 }
                             }
-                            .padding(.vertical, 2)
                         }
+                        .listRowInsets(EdgeInsets(top: 0, leading: OMPSpace.sm, bottom: 0, trailing: OMPSpace.sm))
                     }
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: OMPSpace.sm) {
                         TextField("/path/to/workspace", text: $folderPath)
-                            .font(.callout.monospaced())
+                            .font(OMPFont.mono)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
+                            .frame(minHeight: 44)
 
-                        Button {
+                        OMPIconButton("folder.badge.plus", label: String(localized: "Browse host folders", bundle: .main), tint: palette.accent) {
                             showFolderPicker = true
-                        } label: {
-                            Image(systemName: "folder.badge.plus")
                         }
-                        .accessibilityLabel("Browse host folders")
                     }
 
                     // Sent for both engines (quick-start's isolate): the companion's worktree is the only one a session
                     // gets, since a Claude Code session never makes its own (claude-runner.mjs CLAUDE_BLOCKED_TOOLS).
                     Toggle(isOn: $isolate) {
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                             Text(copyMode ? "Isolate in a Folder Copy" : "Isolate in Git Worktree")
+                                .font(OMPFont.body)
                             isolateHint
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
                             if let bigCopyText {
                                 Text(bigCopyText)
-                                    .font(.caption.weight(.semibold))
+                                    .font(OMPFont.meta.weight(.semibold))
                                     .foregroundStyle(palette.amber)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
+                    .tint(palette.accent)
+                    .padding(.vertical, density.formRowVerticalPadding)
                     .task(id: "\(folderPath)|\(isolate)") { await loadIsolation() }
+                } header: {
+                    OMPSectionHeader(String(localized: "Workspace folder", bundle: .main))
                 }
+                .listRowBackground(palette.card)
 
-                Section("Session & Model") {
+                Section {
                     TextField("Session Title (optional — auto-generated from prompt)", text: $title)
+                        .font(OMPFont.body)
+                        .frame(minHeight: 44)
 
                     // The engine: OMP, or Claude Code (the Claude Code CLI on the PC), as on the web's New session.
-                    Picker("Engine", selection: $engine) {
-                        Text("OMP").tag("omp")
-                        Text("Claude Code").tag(ClaudeCode.engine)
-                    }
-                    .pickerStyle(.segmented)
+                    OMPSegmentedControl(EngineChoice.allCases, selection: engineChoice, title: { $0.title })
+                        .listRowInsets(EdgeInsets(top: OMPSpace.xs, leading: OMPSpace.md, bottom: OMPSpace.xs, trailing: OMPSpace.md))
 
                     if isClaude {
                         if store.claudeStatus?.found == false {
-                            Text("The Claude Code CLI was not found on the PC. Install it there, then try again.")
-                                .font(.caption)
-                                .foregroundStyle(palette.amber)
+                            Label {
+                                Text("The Claude Code CLI was not found on the PC. Install it there, then try again.")
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                            }
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.amber)
                         }
 
                         Picker("Model", selection: $claudeModel) {
@@ -204,6 +308,7 @@ public struct QuickStartSheet: View {
                                 Text(verbatim: ClaudeCode.modelLabel(claudeModel)).tag(claudeModel)
                             }
                         }
+                        .font(OMPFont.body)
 
                         Picker("Effort", selection: $claudeEffort) {
                             if let def = ClaudeCode.effort(store.claudeStatus?.prefs?.effort) {
@@ -215,8 +320,11 @@ public struct QuickStartSheet: View {
                                 Text(level).tag(level)
                             }
                         }
+                        .font(OMPFont.body)
 
                         Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
+                            .font(OMPFont.body)
+                            .tint(palette.accent)
                     } else {
                         Picker("Model", selection: $selectedModel) {
                             Text("OMP Default").tag("")
@@ -224,6 +332,7 @@ public struct QuickStartSheet: View {
                                 Text("\(model.name) (\(model.provider))").tag(model.selector)
                             }
                         }
+                        .font(OMPFont.body)
 
                         Picker("Reasoning Effort", selection: $selectedThinking) {
                             Text("Auto").tag("")
@@ -231,65 +340,92 @@ public struct QuickStartSheet: View {
                                 Text(level).tag(level)
                             }
                         }
+                        .font(OMPFont.body)
 
                         Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
+                            .font(OMPFont.body)
+                            .tint(palette.accent)
                         Toggle("Fast Mode", isOn: $fastMode)
+                            .font(OMPFont.body)
+                            .tint(palette.accent)
                         Toggle("Enable Advisor", isOn: $advisorEnabled)
+                            .font(OMPFont.body)
+                            .tint(palette.accent)
 
                         Button {
                             showLaunchOptions = true
                         } label: {
-                            HStack {
+                            HStack(spacing: OMPSpace.sm) {
                                 Label("Launch Options", systemImage: "slider.horizontal.3")
-                                Spacer()
+                                    .font(OMPFont.body)
+                                    .foregroundStyle(palette.foreground)
+                                Spacer(minLength: OMPSpace.sm)
                                 let count = launchOptions?.activeCount ?? 0
                                 Text(count > 0 ? "\(count) active" : "Default")
-                                    .font(.caption)
+                                    .font(OMPFont.meta)
                                     .foregroundStyle(count > 0 ? palette.accent : palette.muted)
+                                Image(systemName: "chevron.right")
+                                    .font(OMPFont.micro.weight(.semibold))
+                                    .foregroundStyle(palette.muted)
+                                    .accessibilityHidden(true)
                             }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
+                } header: {
+                    OMPSectionHeader(String(localized: "Session & model", bundle: .main))
                 }
+                .listRowBackground(palette.card)
 
                 Section {
                     ZStack(alignment: .topLeading) {
                         if prompt.isEmpty {
                             (isClaude ? Text("Describe the task, bug, or feature for Claude Code…") : Text("Describe the task, bug, or feature for OMP…"))
-                                .font(.body)
-                                .foregroundStyle(palette.muted.opacity(0.6))
+                                .font(OMPFont.body)
+                                .foregroundStyle(palette.muted.opacity(0.7))
                                 .padding(.top, 8)
-                                .padding(.leading, 4)
+                                .padding(.leading, 5)
+                                .accessibilityHidden(true)
                         }
                         TextEditor(text: $prompt)
-                            .frame(minHeight: 120, maxHeight: 240)
+                            .font(OMPFont.body)
+                            .frame(minHeight: promptMinHeight, maxHeight: 240)
                             .scrollContentBackground(.hidden)
+                            .accessibilityLabel("Initial prompt")
                     }
 
                     if !attachments.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
+                            HStack(spacing: OMPSpace.sm) {
                                 ForEach(attachments) { att in
                                     ZStack(alignment: .topTrailing) {
                                         if let preview = att.previewDataURL {
                                             DataURLImageView(dataURL: preview)
-                                                .frame(width: 68, height: 68)
-                                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                                .frame(width: 64, height: 64)
+                                                .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
                                         } else {
-                                            RoundedRectangle(cornerRadius: 8)
+                                            RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous)
                                                 .fill(palette.raised)
-                                                .frame(width: 68, height: 68)
-                                                .overlay(Image(systemName: "photo"))
+                                                .frame(width: 64, height: 64)
+                                                .overlay(Image(systemName: "photo").foregroundStyle(palette.muted))
                                         }
                                         Button {
                                             attachments.removeAll { $0.id == att.id }
                                         } label: {
                                             Image(systemName: "xmark.circle.fill")
-                                                .foregroundStyle(.white, palette.red)
+                                                .font(.body)
+                                                .foregroundStyle(palette.foreground, palette.raised)
+                                                .frame(width: 44, height: 44, alignment: .topTrailing)
+                                                .contentShape(Rectangle())
                                         }
-                                        .offset(x: 5, y: -5)
+                                        .buttonStyle(.plain)
+                                        .offset(x: 6, y: -6)
                                         .accessibilityLabel("Remove attachment")
                                     }
-                                    .padding(.top, 6)
+                                    .padding(.top, OMPSpace.sm)
+                                    .padding(.trailing, OMPSpace.xs)
                                 }
                             }
                         }
@@ -298,63 +434,37 @@ public struct QuickStartSheet: View {
                         VideoUploadStrip(uploads: videoUploader.uploads) { videoUploader.cancel($0) }
                     }
 
-                    HStack(spacing: 14) {
-                        PhotosPicker(selection: $photoItems, maxSelectionCount: 6, matching: .any(of: [.images, .videos])) {
-                            Label("Photos", systemImage: "photo.on.rectangle")
-                                .font(.caption.weight(.medium))
-                        }
-                        .onChange(of: photoItems) { _, items in
-                            Task { await loadPhotos(items) }
-                        }
-
-                        Button {
-                            showCamera = true
-                        } label: {
-                            Label("Camera", systemImage: "camera")
-                                .font(.caption.weight(.medium))
-                        }
-
-                        Button {
-                            showFileImporter = true
-                        } label: {
-                            Label("Files", systemImage: "doc")
-                                .font(.caption.weight(.medium))
-                        }
-
-                        #if canImport(UIKit)
-                        Button {
-                            pasteClipboardImage()
-                        } label: {
-                            Label("Paste", systemImage: "doc.on.clipboard")
-                                .font(.caption.weight(.medium))
-                        }
-                        #endif
-
-                        Spacer()
-
-                        // A prompt of only images enhances too (as on the web).
-                        if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty {
-                            Button {
-                                showEnhanceSheet = true
-                            } label: {
-                                Label("Enhance", systemImage: "sparkles")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .tint(palette.accent)
-                        }
+                    // Titles when they fit, icons alone (still labelled for VoiceOver) at narrow widths or large text.
+                    ViewThatFits(in: .horizontal) {
+                        attachmentBar(iconOnly: false)
+                        attachmentBar(iconOnly: true)
                     }
                     .buttonStyle(.borderless)
                 } header: {
-                    HStack {
-                        Text("Initial Prompt")
-                        Spacer()
+                    HStack(spacing: OMPSpace.sm) {
+                        OMPSectionHeader(String(localized: "Initial prompt", bundle: .main))
                         if estimatedTotalTokens > 0 {
                             Text("~\(CompanionFormatters.formatTokens(estimatedTotalTokens)) tokens")
-                                .font(.caption2.monospaced())
+                                .font(OMPFont.monoMicro)
                                 .foregroundStyle(palette.muted)
+                                .textCase(nil)
+                                .lineLimit(1)
+                                .fixedSize()
                         }
                     }
                 }
+                .listRowBackground(palette.card)
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background(palette.background)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SyncStatusStrip(store: store)
+            }
+            .onChange(of: photoItems) { _, items in
+                guard !items.isEmpty else { return }
+                Task { await loadPhotos(items) }
             }
             .navigationTitle("New Session")
             .navigationBarTitleDisplayMode(.inline)
@@ -571,6 +681,22 @@ public struct QuickStartSheet: View {
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)
+        }
+    }
+}
+
+/// Title and icon, or the icon alone (the title stays the VoiceOver label) when the bar is too narrow.
+private struct AttachmentLabelStyle: LabelStyle {
+    let iconOnly: Bool
+
+    @ViewBuilder
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly {
+            Label(configuration)
+                .labelStyle(.iconOnly)
+        } else {
+            Label(configuration)
+                .labelStyle(.titleAndIcon)
         }
     }
 }

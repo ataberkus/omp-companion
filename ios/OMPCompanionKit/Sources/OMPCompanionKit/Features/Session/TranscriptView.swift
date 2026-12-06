@@ -10,6 +10,8 @@ import UIKit
 public struct TranscriptView: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ompDensity) private var density
+    @Environment(\.scenePhase) private var scenePhase
     @Bindable var store: AppStore
     public let session: SessionSummary
     public var onResendDroppedSteer: ((TranscriptMessage) -> Void)?
@@ -34,8 +36,21 @@ public struct TranscriptView: View {
     /// The last scroll offset seen, kept out of view state so scrolling does not re-render the transcript every frame.
     @State private var scrollTracker = TranscriptScrollTracker()
     private static let scrollSpace = "transcript-scroll"
+    /// The entries' own coordinate space: their frames in it change only when the layout does, never while scrolling.
+    private static let contentSpace = "transcript-content"
+    /// Vertical padding around the entries; scroll offsets include it, entry frames do not.
+    private static let contentPadding: CGFloat = OMPSpace.md
     /// Within this many points of the end counts as reading the latest output.
     private static let pinSlack: CGFloat = 32
+    /// The saved reading place meaning "follow the latest output".
+    private static let bottomAnchor = "bottom"
+    /// The furthest back (in messages from the end) a saved reading place is restored.
+    private static let maxRestoredEntries = 240
+
+    /// Where a session's reading place is kept across launches: the top visible entry's ID, or `bottomAnchor`.
+    static func scrollDefaultsKey(_ sessionID: String) -> String {
+        "omp.scroll.\(sessionID)"
+    }
 
     public init(
         store: AppStore,
@@ -77,14 +92,14 @@ public struct TranscriptView: View {
                 ScrollView {
                     // Eager VStack over the newest messages, not a LazyVStack over all of them: the lazy stack guessed the
                     // heights of unrendered rows, so the bottom anchor opened the chat over blank space until a later layout.
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: density.transcriptSpacing) {
                         if messages.isEmpty {
                             OMPEmptyStateView(
                                 systemImage: "text.bubble",
                                 title: session.draft == true ? String(localized: "Draft Session Ready", bundle: .main) : String(localized: "No Messages Yet", bundle: .main),
                                 message: String(localized: "Type a prompt below, attach screenshots, or pick a /slash command to start.", bundle: .main)
                             )
-                            .padding(.top, 36)
+                            .padding(.top, OMPSpace.xxl)
                         } else {
                             let hidden = max(0, messages.count - tailLimit)
                             if hidden > 0 {
@@ -92,21 +107,31 @@ public struct TranscriptView: View {
                                     isPinnedToBottom = false
                                     tailLimit += Self.tailPageSize
                                 } label: {
-                                    Label("Show \(min(hidden, Self.tailPageSize)) earlier messages · \(hidden) hidden", systemImage: "arrow.up.circle")
-                                        .font(.footnote.weight(.semibold))
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 8)
+                                    HStack(spacing: OMPSpace.sm) {
+                                        Image(systemName: "arrow.up.circle")
+                                            .accessibilityHidden(true)
+                                        Text("Show \(min(hidden, Self.tailPageSize)) earlier messages")
+                                            .font(OMPFont.meta.weight(.semibold))
+                                        Text("\(hidden) hidden")
+                                            .font(OMPFont.meta)
+                                            .foregroundStyle(palette.muted)
+                                    }
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(palette.accent)
+                                .accessibilityElement(children: .combine)
                             }
                             ForEach(TranscriptPart.parts(of: messages.suffix(tailLimit))) { part in
                                 switch part {
                                 case .message(let msg):
                                     messageRow(msg)
+                                        .modifier(TranscriptRowProbe(id: msg.id, tracker: scrollTracker, space: Self.contentSpace))
                                         .id(msg.id)
                                 case .activity(let group):
                                     activityGroup(group)
+                                        .modifier(TranscriptRowProbe(id: part.id, tracker: scrollTracker, space: Self.contentSpace))
                                         .id(part.id)
                                 }
                             }
@@ -120,8 +145,9 @@ public struct TranscriptView: View {
                             .frame(height: 2)
                             .id("transcript-bottom")
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .coordinateSpace(.named(Self.contentSpace))
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.vertical, Self.contentPadding)
                     .modifier(LegacyTranscriptScrollProbe(tracker: scrollTracker, space: Self.scrollSpace, onScroll: trackScroll))
                 }
                 .coordinateSpace(.named(Self.scrollSpace))
@@ -136,13 +162,17 @@ public struct TranscriptView: View {
                 // Scrolling or tapping the transcript puts the keyboard away.
                 .scrollDismissesKeyboard(.interactively)
                 .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
-                .onChange(of: session.id) { _, _ in
+                .onChange(of: session.id) { oldID, _ in
+                    saveScrollAnchor(for: oldID)
                     scrollTracker.lastOffset = nil
+                    scrollTracker.rowFrames = [:]
+                    scrollTracker.restoringID = nil
                     activityOpen = [:]
                     isPinnedToBottom = true
                     unreadCount = 0
                     lastObservedCount = messages.count
                     tailLimit = Self.tailPageSize
+                    restoreScrollAnchor(proxy: proxy)
                 }
                 .onChange(of: streamTailSignature) { _, _ in
                     if messages.count > lastObservedCount && !isPinnedToBottom {
@@ -150,13 +180,20 @@ public struct TranscriptView: View {
                     }
                     lastObservedCount = messages.count
                     if isPinnedToBottom {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                        withAnimation(OMPMotion.standard(reduceMotion)) {
                             proxy.scrollTo("transcript-bottom", anchor: .bottom)
                         }
                     }
                 }
                 .onAppear {
                     lastObservedCount = messages.count
+                    restoreScrollAnchor(proxy: proxy)
+                }
+                .onDisappear {
+                    saveScrollAnchor(for: session.id)
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase != .active { saveScrollAnchor(for: session.id) }
                 }
 
                 if !isPinnedToBottom && !messages.isEmpty {
@@ -164,6 +201,7 @@ public struct TranscriptView: View {
                         isPinnedToBottom = true
                         unreadCount = 0
                         tailLimit = Self.tailPageSize
+                        scrollTracker.restoringID = nil
                         // No animation and repeated once rows settle: an animated scrollTo over a long distance stopped short
                         // (rows above it re-measured mid-flight), so the button only worked near the bottom.
                         proxy.scrollTo("transcript-bottom", anchor: .bottom)
@@ -175,20 +213,25 @@ public struct TranscriptView: View {
                         }
                         store.notificationManager.triggerHaptic(.lightTap)
                     } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.down.circle.fill")
+                        HStack(spacing: OMPSpace.xs) {
+                            Image(systemName: "arrow.down")
+                                .font(OMPFont.meta.weight(.semibold))
+                                .accessibilityHidden(true)
                             Text(unreadCount > 0 ? "Jump to latest (\(unreadCount) new)" : "Jump to latest")
-                                .font(.caption.weight(.semibold))
+                                .font(OMPFont.meta.weight(.semibold))
+                                .lineLimit(1)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, OMPSpace.md)
+                        .padding(.vertical, OMPSpace.sm)
                         .background(palette.accent, in: Capsule())
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                        .foregroundStyle(palette.accentForeground)
+                        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                        .frame(minHeight: 44)
+                        .contentShape(Capsule())
                     }
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 12)
-                    .minTouchTarget()
+                    .buttonStyle(.plain)
+                    .padding(.trailing, OMPSpace.md)
+                    .padding(.bottom, OMPSpace.sm)
                     .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale.combined(with: .opacity))
                     .accessibilityLabel("Jump to latest transcript messages")
                 }
@@ -221,11 +264,61 @@ public struct TranscriptView: View {
     private func trackScroll(offset: CGFloat, distanceFromBottom: CGFloat) {
         let previous = scrollTracker.lastOffset
         scrollTracker.lastOffset = offset
+        // Reopening at a saved place: the scroll view opens at the end and is then moved there, which is not the reader.
+        guard scrollTracker.restoringID == nil else { return }
         if distanceFromBottom <= Self.pinSlack {
             if !isPinnedToBottom { isPinnedToBottom = true }
             if unreadCount != 0 { unreadCount = 0 }
         } else if isPinnedToBottom, let previous, offset < previous - 1 {
             isPinnedToBottom = false
+        }
+    }
+
+    /// Keeps the reading place for the next launch: following the end, or the entry at the top of the screen. Runs on
+    /// leaving the transcript or the app only, never per scroll frame.
+    private func saveScrollAnchor(for sessionID: String) {
+        let key = Self.scrollDefaultsKey(sessionID)
+        if isPinnedToBottom {
+            UserDefaults.standard.set(Self.bottomAnchor, forKey: key)
+            return
+        }
+        guard let offset = scrollTracker.lastOffset, !scrollTracker.rowFrames.isEmpty else { return }
+        let visibleTop = offset - Self.contentPadding + 1
+        let top = scrollTracker.rowFrames
+            .filter { $0.value.maxY > visibleTop }
+            .min { $0.value.minY < $1.value.minY }
+        if let id = top?.key {
+            UserDefaults.standard.set(id, forKey: key)
+        }
+    }
+
+    /// Reopens a session where it was read: the saved entry at the top (showing enough earlier messages to include it),
+    /// or the end as before when the reader was following it.
+    private func restoreScrollAnchor(proxy: ScrollViewProxy) {
+        guard let saved = UserDefaults.standard.string(forKey: Self.scrollDefaultsKey(session.id)),
+              saved != Self.bottomAnchor, !messages.isEmpty else { return }
+        let activityPrefix = "activity-"
+        let messageID = saved.hasPrefix(activityPrefix) ? String(saved.dropFirst(activityPrefix.count)) : saved
+        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        let needed = messages.count - index
+        // Rendering hundreds of entries eagerly to reach a place far back would make the transcript heavy: past this,
+        // the session opens at the end as before.
+        guard needed <= Self.maxRestoredEntries else { return }
+        if needed > tailLimit {
+            // A little more than needed, so a run of tool calls the entry starts is not cut into a different group.
+            tailLimit = min(needed + Self.tailPageSize / 2, messages.count)
+        }
+        isPinnedToBottom = false
+        scrollTracker.restoringID = saved
+        // Repeated while the rows above settle, like Jump to latest; the reader's own scroll takes over afterwards.
+        for delay in [0.05, 0.2, 0.45] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard scrollTracker.restoringID == saved else { return }
+                proxy.scrollTo(saved, anchor: .top)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            if scrollTracker.restoringID == saved { scrollTracker.restoringID = nil }
         }
     }
 
@@ -237,24 +330,24 @@ public struct TranscriptView: View {
 
     @ViewBuilder
     private var liveActivityFooter: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: OMPSpace.sm) {
             ProgressView()
                 .controlSize(.small)
                 .tint(palette.accent)
             Text(session._task ?? session._bash ?? (session._compacting == true ? "Compacting conversation…" : workingLabel))
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.muted)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let tps = session.tps, tps > 0 {
-                Spacer()
                 Text(String(format: "%.0f tok/s", tps))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(palette.accent)
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+        .padding(.horizontal, density.cardPadding)
+        .padding(.vertical, OMPSpace.sm)
+        .accessibilityElement(children: .combine)
     }
 
     /// Names the engine running the turn, like the web client's `speaker` (Claude Code or OMP).
@@ -319,18 +412,20 @@ public struct TranscriptView: View {
         // The companion's "PDF attached" stands in for a message of PDFs alone: the chips (or the label) show it instead.
         let own = msg.textAndPdfs
         let pdfOnly = own.text == "PDF attached"
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            HStack(spacing: OMPSpace.sm) {
                 Label("You", systemImage: "person.fill")
-                    .font(.caption2.weight(.bold))
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(palette.accent)
 
                 if let from = msg.from, !from.isEmpty {
                     Text(from)
-                        .font(.caption2.monospaced())
-                        .padding(.horizontal, 5)
+                        .font(OMPFont.monoMicro)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, OMPSpace.xs)
                         .padding(.vertical, 1)
-                        .background(palette.raised, in: Capsule())
+                        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.xs))
                         .foregroundStyle(palette.muted)
                 }
 
@@ -338,18 +433,19 @@ public struct TranscriptView: View {
                     steerBadge(steer)
                 }
 
-                Spacer()
+                Spacer(minLength: OMPSpace.xs)
 
                 if let at = msg.at {
                     Text(CompanionFormatters.relativeDate(at))
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
+                        .lineLimit(1)
                 }
             }
 
             if let previews = msg.imagePreview, !previews.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: OMPSpace.sm) {
                         ForEach(Array(previews.enumerated()), id: \.offset) { idx, src in
                             Button {
                                 if let data = ImageAttachmentProcessor.decodeDataURL(src) {
@@ -358,8 +454,8 @@ public struct TranscriptView: View {
                             } label: {
                                 DataURLImageView(dataURL: src)
                                     .frame(width: 96, height: 96)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderStrong, lineWidth: 1))
+                                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md))
+                                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(palette.border, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("View attachment \(idx + 1)")
@@ -368,7 +464,7 @@ public struct TranscriptView: View {
                 }
             } else if msg.hasImage == true {
                 Label("Image attached", systemImage: "photo")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
             }
 
@@ -376,7 +472,7 @@ public struct TranscriptView: View {
                 pdfChips(own.pdfs)
             } else if pdfOnly {
                 Label("PDF attached", systemImage: "doc.richtext")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
             }
 
@@ -386,51 +482,62 @@ public struct TranscriptView: View {
 
             // Steer actions (`pending` edit/cancel, `dropped` one-tap Resend)
             if msg.steer == .pending {
-                HStack(spacing: 10) {
+                HStack(spacing: OMPSpace.lg) {
                     // Steers with images are not edited here, and the host refuses edit_steer for ones with PDFs.
                     if msg.hasImage != true && own.pdfs.isEmpty {
                         Button("Edit Steer") {
                             steerEditDraft = msg.text
                             editingSteerMessage = msg
                         }
-                        .font(.caption.weight(.semibold))
+                        .font(OMPFont.meta.weight(.semibold))
+                        .tint(palette.accent)
+                        .frame(minHeight: 44)
                     }
                     Button("Cancel Steer", role: .destructive) {
                         Task { await cancelPendingSteer(id: msg.id) }
                     }
-                    .font(.caption.weight(.semibold))
+                    .font(OMPFont.meta.weight(.semibold))
+                    .frame(minHeight: 44)
                 }
                 .buttonStyle(.borderless)
                 .disabled(!store.canPerformMutatingActions)
             } else if msg.steer == .dropped {
-                HStack(spacing: 8) {
+                HStack(spacing: OMPSpace.sm) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.red)
+                        .accessibilityHidden(true)
                     Text("Steer dropped before delivery")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.red)
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: OMPSpace.xs)
                     Button {
                         onResendDroppedSteer?(msg)
                     } label: {
-                        Label("Resend", systemImage: "arrow.uturn.right.circle.fill")
-                            .font(.caption.weight(.semibold))
+                        Label("Resend", systemImage: "arrow.uturn.right")
+                            .font(OMPFont.meta.weight(.semibold))
+                            .foregroundStyle(palette.accentForeground)
+                            .padding(.horizontal, OMPSpace.md)
+                            .frame(minHeight: 32)
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: OMPRadius.md))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.amber)
+                    .buttonStyle(.plain)
                     .disabled(!store.canPerformMutatingActions)
                 }
-                .padding(.top, 2)
             }
         }
-        .padding(12)
+        .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.accentSoft.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(msg.steer == .dropped ? palette.red.opacity(0.6) : palette.accentLine, lineWidth: 1)
-        )
+        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+        .overlay {
+            if msg.steer == .dropped {
+                RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                    .stroke(palette.red.opacity(0.6), lineWidth: 1)
+            }
+        }
         .contextMenu {
             #if canImport(UIKit)
             Button {
@@ -546,10 +653,10 @@ public struct TranscriptView: View {
             }
         }()
         Text(label)
-            .font(.caption2.weight(.bold))
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(bg, in: Capsule())
+            .font(OMPFont.micro.weight(.semibold))
+            .padding(.horizontal, OMPSpace.xs)
+            .padding(.vertical, 1)
+            .background(bg, in: RoundedRectangle(cornerRadius: OMPRadius.xs))
             .foregroundStyle(fg)
     }
 
@@ -557,28 +664,32 @@ public struct TranscriptView: View {
 
     @ViewBuilder
     private func assistantCard(_ msg: TranscriptMessage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            HStack(spacing: OMPSpace.sm) {
                 Label(msg.model ?? "OMP", systemImage: "sparkles")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(palette.green)
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.muted)
                     .lineLimit(1)
+                    .truncationMode(.middle)
 
                 if let from = msg.from, !from.isEmpty {
                     Text(from)
-                        .font(.caption2.monospaced())
-                        .padding(.horizontal, 6)
+                        .font(OMPFont.monoMicro)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, OMPSpace.xs)
                         .padding(.vertical, 1)
-                        .background(palette.raised, in: Capsule())
+                        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.xs))
                         .foregroundStyle(palette.muted)
                 }
 
-                Spacer()
+                Spacer(minLength: OMPSpace.xs)
 
                 if let at = msg.at {
                     Text(CompanionFormatters.relativeDate(at))
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
+                        .lineLimit(1)
                 }
             }
 
@@ -586,10 +697,11 @@ public struct TranscriptView: View {
                 MarkdownView(text: msg.text)
             }
         }
-        .padding(12)
+        // Replies read as the page itself, flat like the web thread; only tool calls and the composer are cards.
+        .padding(.vertical, density.cardPadding / 2)
+        .padding(.horizontal, OMPSpace.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(palette.border, lineWidth: 1))
+        .contentShape(Rectangle())
         .contextMenu {
             #if canImport(UIKit)
             Button {
@@ -618,15 +730,15 @@ public struct TranscriptView: View {
 
     @ViewBuilder
     private func advisorCard(_ msg: TranscriptMessage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            HStack(spacing: OMPSpace.sm) {
                 Label(msg.adv ?? "Advisor", systemImage: "eye.trianglebadge.exclamationmark")
-                    .font(.caption2.weight(.bold))
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(palette.violet)
                 Spacer()
                 if let at = msg.at {
                     Text(CompanionFormatters.relativeDate(at))
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
                 }
             }
@@ -636,48 +748,49 @@ public struct TranscriptView: View {
             }
 
             if let notes = msg.notes, !notes.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: OMPSpace.xs) {
                     ForEach(notes) { note in
-                        HStack(alignment: .top, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
                             let sevColor = note.severity == "blocker" ? palette.red : (note.severity == "concern" ? palette.amber : palette.accent)
-                            Text(note.severity.uppercased())
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(sevColor.opacity(0.16), in: Capsule())
+                            Text(verbatim: note.severity.prefix(1).uppercased() + note.severity.dropFirst())
+                                .font(OMPFont.micro.weight(.semibold))
+                                .padding(.horizontal, OMPSpace.xs)
+                                .padding(.vertical, 1)
+                                .background(sevColor.opacity(0.16), in: RoundedRectangle(cornerRadius: OMPRadius.xs))
                                 .foregroundStyle(sevColor)
                             Text(note.note)
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
         }
-        .padding(12)
+        .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.violetSoft.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(palette.violet.opacity(0.45), lineWidth: 1))
+        .background(palette.violetSoft.opacity(0.6), in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
     }
 
     // MARK: - System Notice Card
 
     @ViewBuilder
     private func systemCard(_ msg: TranscriptMessage) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
             Image(systemName: "info.circle")
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.muted)
-                .padding(.top, 2)
+                .accessibilityHidden(true)
             Text(msg.text)
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.muted)
                 .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, OMPSpace.xs)
+        .padding(.vertical, OMPSpace.xxs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func cancelPendingSteer(id: String) async {
@@ -708,29 +821,32 @@ public struct TranscriptView: View {
 struct ThinkingTraceCard: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ompDensity) private var density
     let message: TranscriptMessage
     @State private var isExpanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                withAnimation(OMPMotion.standard(reduceMotion)) {
                     isExpanded.toggle()
                 }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.bold))
+                HStack(spacing: OMPSpace.sm) {
+                    Image(systemName: "chevron.right")
+                        .font(OMPFont.micro.weight(.semibold))
                         .foregroundStyle(palette.muted)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .accessibilityHidden(true)
-                    Label("Reasoning Trace", systemImage: "brain.head.profile")
-                        .font(.caption.weight(.semibold))
+                    Label("Reasoning", systemImage: "brain.head.profile")
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
-                    Spacer()
+                    Spacer(minLength: OMPSpace.xs)
                     Text("\(message.text.count) chars")
-                        .font(.caption2.monospacedDigit())
+                        .font(OMPFont.count)
                         .foregroundStyle(palette.muted)
                 }
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -738,16 +854,16 @@ struct ThinkingTraceCard: View {
 
             if isExpanded {
                 Text(message.text)
-                    .font(.caption.monospaced())
+                    .font(OMPFont.mono)
                     .foregroundStyle(palette.muted)
                     .textSelection(.enabled)
-                    .padding(.top, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(density.cardPadding)
+                    .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
             }
         }
-        .padding(10)
+        .padding(.horizontal, OMPSpace.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
     }
 }
 
@@ -1048,6 +1164,30 @@ private enum TranscriptPart: Identifiable {
 private final class TranscriptScrollTracker {
     var lastOffset: CGFloat?
     var viewportHeight: CGFloat = 0
+    /// Each rendered entry's vertical extent in the entries' own space, to find the one at the top when saving.
+    var rowFrames: [String: (minY: CGFloat, maxY: CGFloat)] = [:]
+    /// The saved entry being scrolled back to on open; scroll changes meanwhile are not the reader's.
+    var restoringID: String?
+}
+
+/// Records an entry's extent in the content's coordinate space. That space moves with the content, so this fires on
+/// layout changes only (a streamed reply growing), not on every scroll frame.
+private struct TranscriptRowProbe: ViewModifier {
+    let id: String
+    let tracker: TranscriptScrollTracker
+    let space: String
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(space))
+            } action: { frame in
+                tracker.rowFrames[id] = (frame.minY, frame.maxY)
+            }
+            .onDisappear {
+                tracker.rowFrames[id] = nil
+            }
+    }
 }
 
 private struct TranscriptScrollSample: Equatable {

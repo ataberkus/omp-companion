@@ -7,6 +7,8 @@ import UIKit
 public struct WorkspacesView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
+    @Environment(\.ompPresentation) private var presentation
     @Environment(\.editMode) private var editMode
     @Bindable var store: AppStore
 
@@ -40,60 +42,117 @@ public struct WorkspacesView: View {
             && displayedProjects.count > 1
     }
 
+    /// Leaves a sheet presentation; embedded (a phone tab or the iPad content column) there is nothing to close.
+    private func closeIfSheet() {
+        if presentation == .sheet { dismiss() }
+    }
+
     public var body: some View {
         NavigationStack {
+            let projects = displayedProjects
+            let sessionCounts = store.visibleSessions.reduce(into: [String: Int]()) { counts, session in
+                if let projectId = session.projectId { counts[projectId, default: 0] += 1 }
+            }
+
             List {
-                if displayedProjects.isEmpty {
-                    Section {
-                        OMPEmptyStateView(
-                            systemImage: "folder.badge.plus",
-                            title: String(localized: "No Workspaces Registered", bundle: .main),
-                            message: String(localized: "Add any folder on your companion computer to track git branches, browse files, and launch sessions.", bundle: .main),
-                            actionTitle: String(localized: "Add Workspace Folder", bundle: .main)
-                        ) {
-                            showAddFolderPicker = true
+                if projects.isEmpty {
+                    if store.isInitialLoading {
+                        SkeletonListPlaceholder(count: 4)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: OMPSpace.sm, leading: OMPSpace.md, bottom: OMPSpace.sm, trailing: OMPSpace.md))
+                    } else if store.isOfflineReadOnly {
+                        emptyRow(
+                            OMPEmptyStateView(
+                                systemImage: "wifi.slash",
+                                title: String(localized: "Offline", bundle: .main),
+                                message: String(localized: "Workspaces load once the host is reachable again.", bundle: .main)
+                            )
+                        )
+                    } else {
+                        emptyRow(
+                            OMPEmptyStateView(
+                                systemImage: "folder.badge.plus",
+                                title: String(localized: "No workspaces yet", bundle: .main),
+                                message: String(localized: "Add any folder on your companion computer to track git branches, browse files, and launch sessions.", bundle: .main),
+                                actionTitle: String(localized: "Add Workspace Folder", bundle: .main)
+                            ) {
+                                showAddFolderPicker = true
+                            }
+                        )
+                        if !store.hiddenProjects.isEmpty {
+                            Button {
+                                showHiddenProjects = true
+                            } label: {
+                                Text("Show hidden workspaces (\(store.hiddenProjects.count))")
+                                    .font(OMPFont.body.weight(.medium))
+                                    .foregroundStyle(palette.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
-                        .listRowBackground(Color.clear)
                     }
                 } else {
                     Section {
-                        ForEach(displayedProjects) { project in
-                            projectRow(project)
+                        ForEach(projects) { project in
+                            projectRow(project, sessionCount: sessionCounts[project.id] ?? 0)
                         }
                         .onMove(perform: moveProjects)
-                        .moveDisabled(!store.canPerformMutatingActions || displayedProjects.count < 2)
+                        .moveDisabled(!store.canPerformMutatingActions || projects.count < 2)
                     } header: {
-                        HStack {
-                            Text("Workspaces (\(displayedProjects.count))")
-                            Spacer()
+                        HStack(spacing: OMPSpace.sm) {
+                            OMPSectionHeader(String(localized: "Workspaces", bundle: .main), count: projects.count)
                             if !store.hiddenProjects.isEmpty {
-                                Button(showHiddenProjects ? "Hide Hidden" : "Show Hidden (\(store.hiddenProjects.count))") {
+                                Button(showHiddenProjects ? String(localized: "Hide hidden", bundle: .main) : String(localized: "Show hidden (\(store.hiddenProjects.count))", bundle: .main)) {
                                     showHiddenProjects.toggle()
                                 }
-                                .font(.caption)
+                                .font(OMPFont.meta.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .tint(palette.accent)
+                                .textCase(nil)
+                                .frame(minHeight: 44)
+                                .fixedSize()
                             }
                         }
                     } footer: {
                         Text("Hold and drag a workspace to reorder, or tap Edit. Tap a workspace to browse files or start a new session.")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
+                            .textCase(nil)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, OMPSpace.sm)
                     }
                 }
             }
+            .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(palette.background)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SyncStatusStrip(store: store)
+            }
+            .refreshable {
+                await store.forceSync()
+            }
             .navigationTitle("Workspaces")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
+                if presentation == .sheet {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { dismiss() }
+                    }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     EditButton()
-                        .disabled(!store.canPerformMutatingActions || displayedProjects.count < 2)
+                        .disabled(!store.canPerformMutatingActions || projects.count < 2)
                     Button {
                         showAddFolderPicker = true
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .frame(minWidth: 44, minHeight: 44)
                     .disabled(!store.canPerformMutatingActions)
                     .accessibilityLabel("Add workspace folder")
                 }
@@ -108,7 +167,7 @@ public struct WorkspacesView: View {
             }
             .sheet(item: $browsingProject) { project in
                 WorkspaceFileBrowserSheet(store: store, project: project) {
-                    dismiss()
+                    closeIfSheet()
                 }
             }
             .task(id: "\(draggingProjectNormKey ?? "")|\(dropTargetProjectNormKey ?? "")") {
@@ -127,114 +186,179 @@ public struct WorkspacesView: View {
         }
     }
 
+    private func emptyRow<Content: View>(_ content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity)
+            .padding(.top, OMPSpace.xl)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    /// The row's actions, shared by its ⋯ menu and its long-press menu.
     @ViewBuilder
-    private func projectRow(_ project: WorkspaceProject) -> some View {
-        let count = store.visibleSessions.filter { $0.projectId == project.id }.count
+    private func projectActions(_ project: WorkspaceProject) -> some View {
+        Button {
+            browsingProject = project
+        } label: {
+            Label("Browse Files", systemImage: "doc.text.magnifyingglass")
+        }
+        Button {
+            closeIfSheet()
+            store.presentQuickStart(projectPath: project.path)
+        } label: {
+            Label("New Session Here", systemImage: "plus.bubble")
+        }
+        Button {
+            Task { await store.openInEditor(path: project.path) }
+        } label: {
+            Label("Open in Host Editor", systemImage: "macwindow")
+        }
+        Button {
+            Task { await store.openTerminalOnHost(path: project.path) }
+        } label: {
+            Label("Open Host Terminal", systemImage: "terminal")
+        }
+        Button {
+            #if canImport(UIKit)
+            UIPasteboard.general.string = project.path
+            store.showToast(String(localized: "Copied path", bundle: .main))
+            #endif
+        } label: {
+            Label("Copy Path", systemImage: "doc.on.doc")
+        }
+        Divider()
+        Button {
+            editingProject = project
+        } label: {
+            Label("Rename & Color", systemImage: "pencil")
+        }
+        Button {
+            Task { await refreshBranch(project) }
+        } label: {
+            Label("Refresh Git Branch", systemImage: "arrow.clockwise")
+        }
+        Button {
+            Task { await store.updateProject(project, hidden: !(project.hidden == true)) }
+        } label: {
+            Label(project.hidden == true ? "Show Workspace" : "Hide Workspace", systemImage: project.hidden == true ? "eye" : "eye.slash")
+        }
+    }
+
+    /// The long-press preview: the full name, path and branch a compact row truncates.
+    private func projectPreview(_ project: WorkspaceProject, sessionCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            HStack(spacing: OMPSpace.sm) {
+                Circle()
+                    .fill(Color.fromCSS(project.color))
+                    .frame(width: 10, height: 10)
+                Text(project.name)
+                    .font(OMPFont.title)
+                    .foregroundStyle(palette.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(project.path)
+                .font(OMPFont.mono)
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: OMPSpace.sm) {
+                if let branch = project.branch, !branch.isEmpty, branch != "workspace" {
+                    OMPTag(branch, systemImage: "arrow.triangle.branch", tint: palette.accent, monospaced: true)
+                }
+                Text(sessionCount == 1 ? "1 session" : "\(sessionCount) sessions")
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .padding(OMPSpace.lg)
+        .frame(width: 320, alignment: .leading)
+        .background(palette.surface)
+    }
+
+    @ViewBuilder
+    private func projectRow(_ project: WorkspaceProject, sessionCount count: Int) -> some View {
         let normPath = SidebarLayoutHelper.normalizePathKey(project.path)
         let isDropTarget = dropTargetProjectNormKey == normPath && draggingProjectNormKey != normPath
         let idx = displayedProjects.firstIndex(where: { $0.id == project.id })
 
-        let rowContent = HStack(spacing: 12) {
+        let rowContent = HStack(alignment: .center, spacing: OMPSpace.md) {
             Circle()
                 .fill(Color.fromCSS(project.color))
-                .frame(width: 12, height: 12)
+                .frame(width: 10, height: 10)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                HStack(spacing: OMPSpace.xs) {
                     Text(project.name)
-                        .font(.subheadline.weight(.semibold))
+                        .font(OMPFont.rowTitle)
                         .foregroundStyle(palette.foreground)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if project.hidden == true {
-                        Text("HIDDEN")
-                            .font(.caption2.weight(.bold))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(palette.raised, in: Capsule())
-                            .foregroundStyle(palette.muted)
+                        OMPTag(String(localized: "Hidden", bundle: .main), systemImage: "eye.slash")
                     }
                 }
                 Text(project.path)
-                    .font(.caption2.monospaced())
+                    .font(OMPFont.monoMicro)
                     .foregroundStyle(palette.muted)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                HStack(spacing: 8) {
+                HStack(spacing: OMPSpace.sm) {
                     if let branch = project.branch, !branch.isEmpty, branch != "workspace" {
-                        Label(branch, systemImage: "arrow.triangle.branch")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(palette.accent)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        Label {
+                            Text(branch)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } icon: {
+                            Image(systemName: "arrow.triangle.branch")
+                                .imageScale(.small)
+                        }
+                        .font(OMPFont.monoMicro)
+                        .foregroundStyle(palette.accent)
+                        .layoutPriority(-1)
                     }
                     Text(count == 1 ? "1 session" : "\(count) sessions")
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
-
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Browse files")
 
             Menu {
-                Button {
-                    browsingProject = project
-                } label: {
-                    Label("Browse Files", systemImage: "doc.text.magnifyingglass")
-                }
-                Button {
-                    dismiss()
-                    store.presentQuickStart(projectPath: project.path)
-                } label: {
-                    Label("New Session Here", systemImage: "plus.bubble")
-                }
-                Button {
-                    Task { await store.openInEditor(path: project.path) }
-                } label: {
-                    Label("Open in Host Editor", systemImage: "macwindow")
-                }
-                Button {
-                    Task { await store.openTerminalOnHost(path: project.path) }
-                } label: {
-                    Label("Open Host Terminal", systemImage: "terminal")
-                }
-                Divider()
-                Button {
-                    editingProject = project
-                } label: {
-                    Label("Rename & Color", systemImage: "pencil")
-                }
-                Button {
-                    Task { await refreshBranch(project) }
-                } label: {
-                    Label("Refresh Git Branch", systemImage: "arrow.clockwise")
-                }
-                Button {
-                    Task { await store.updateProject(project, hidden: !(project.hidden == true)) }
-                } label: {
-                    Label(project.hidden == true ? "Show Workspace" : "Hide Workspace", systemImage: project.hidden == true ? "eye" : "eye.slash")
-                }
+                projectActions(project)
             } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.title3)
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.muted)
-                    .minTouchTarget()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Workspace actions")
         }
+        .padding(.vertical, density.rowVerticalPadding)
         .contentShape(Rectangle())
         .onTapGesture {
             guard editMode?.wrappedValue.isEditing != true else { return }
             browsingProject = project
         }
+        .contextMenu {
+            projectActions(project)
+        } preview: {
+            projectPreview(project, sessionCount: count)
+        }
         .overlay(alignment: .top) {
             if isDropTarget {
-                Capsule()
+                Rectangle()
                     .fill(palette.accent)
-                    .frame(height: 3)
+                    .frame(height: 2)
+                    .accessibilityHidden(true)
             }
         }
-        .listRowBackground(isDropTarget ? palette.accentSoft : palette.card)
+        .ompListRow(palette, density: density, selected: isDropTarget)
         .accessibilityAction(named: "Move up") {
             guard store.canPerformMutatingActions, let idx, idx > 0 else { return }
             Task {
@@ -264,18 +388,19 @@ public struct WorkspacesView: View {
         if allowsDirectDrag {
             rowContent
                 .draggable(project.path) {
-                    HStack(spacing: 8) {
+                    HStack(spacing: OMPSpace.sm) {
                         Circle()
                             .fill(Color.fromCSS(project.color))
                             .frame(width: 10, height: 10)
                         Text(project.name)
-                            .font(.subheadline.weight(.semibold))
+                            .font(OMPFont.rowTitle)
                             .foregroundStyle(palette.foreground)
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(palette.raised, in: Capsule())
-                    .overlay(Capsule().stroke(palette.accent, lineWidth: 1))
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.vertical, OMPSpace.sm)
+                    .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.borderStrong, lineWidth: 1))
                     .onAppear {
                         draggingProjectNormKey = normPath
                         store.notificationManager.triggerHaptic(.lightTap)
@@ -343,6 +468,7 @@ public struct WorkspacesView: View {
 private struct ProjectEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     let project: WorkspaceProject
 
@@ -370,44 +496,75 @@ private struct ProjectEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Workspace Name") {
+                Section {
                     TextField("Name", text: $name)
+                        .font(OMPFont.body)
+                        .padding(.vertical, density.formRowVerticalPadding)
+                    Text(project.path)
+                        .font(OMPFont.monoMicro)
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .ompFullValue(project.path, title: String(localized: "Folder", bundle: .main))
+                } header: {
+                    OMPSectionHeader(String(localized: "Workspace name", bundle: .main))
                 }
+                .listRowBackground(palette.card)
 
-                Section("Color") {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 12) {
+                Section {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: OMPSpace.sm)], spacing: OMPSpace.sm) {
                         ForEach(colorPresets, id: \.self) { preset in
+                            let isSelected = color.lowercased() == preset.lowercased()
                             Button {
                                 color = preset
                             } label: {
                                 Circle()
                                     .fill(Color.fromCSS(preset))
-                                    .frame(width: 34, height: 34)
+                                    .frame(width: 28, height: 28)
                                     .overlay {
-                                        if color.lowercased() == preset.lowercased() {
+                                        if isSelected {
                                             Image(systemName: "checkmark")
                                                 .font(.caption.bold())
                                                 .foregroundStyle(.white)
                                         }
                                     }
+                                    .overlay(
+                                        Circle()
+                                            .stroke(isSelected ? palette.foreground : Color.clear, lineWidth: 2)
+                                            .padding(-4)
+                                    )
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(colorPresetNames[preset] ?? preset)
-                            .accessibilityAddTraits(color.lowercased() == preset.lowercased() ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, OMPSpace.xs)
 
                     TextField("CSS color (#hex or oklch)", text: $color)
-                        .font(.caption.monospaced())
+                        .font(OMPFont.mono)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .padding(.vertical, density.formRowVerticalPadding)
+                } header: {
+                    OMPSectionHeader(String(localized: "Color", bundle: .main))
                 }
+                .listRowBackground(palette.card)
 
                 Section {
                     Toggle("Hide Workspace from Sidebar", isOn: $isHidden)
+                        .font(OMPFont.body)
+                        .tint(palette.accent)
+                        .padding(.vertical, density.formRowVerticalPadding)
                 }
+                .listRowBackground(palette.card)
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background(palette.background)
             .navigationTitle("Edit Workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -433,6 +590,7 @@ private struct ProjectEditSheet: View {
 private struct WorkspaceFileBrowserSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     let project: WorkspaceProject
     let onStartSession: () -> Void
@@ -458,101 +616,151 @@ private struct WorkspaceFileBrowserSheet: View {
         NavigationStack {
             List {
                 if let errorMessage {
-                    Section {
+                    Label {
                         Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(palette.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
                     }
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.red)
+                    .listRowBackground(palette.redSoft)
+                    .listRowInsets(density.listRowInsets)
                 }
 
                 if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Section("Matching Files (\(searchMatches.count))") {
+                    Section {
                         if searchMatches.isEmpty && !isLoading {
                             Text("No files match \"\(searchQuery)\"")
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
+                                .listRowBackground(Color.clear)
+                                .listRowInsets(density.listRowInsets)
                         } else {
                             ForEach(searchMatches) { file in
                                 fileActionRow(name: file.rel, fullPath: file.path)
                             }
                         }
+                    } header: {
+                        OMPSectionHeader(String(localized: "Matching files", bundle: .main), count: searchMatches.count)
                     }
                 } else if let listing {
                     Section {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: OMPSpace.xs) {
                             Text(listing.path)
-                                .font(.caption.monospaced())
+                                .font(OMPFont.mono)
                                 .foregroundStyle(palette.foreground)
-                            HStack(spacing: 12) {
-                                Button("Open in Editor") {
-                                    Task { await store.openInEditor(path: listing.path) }
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .ompFullValue(listing.path, title: String(localized: "Folder", bundle: .main))
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: OMPSpace.lg) {
+                                    folderActions(listing)
                                 }
-                                Button("Open Terminal") {
-                                    Task { await store.openTerminalOnHost(path: listing.path) }
-                                }
-                                Button("New Session") {
-                                    dismiss()
-                                    onStartSession()
-                                    store.presentQuickStart(projectPath: listing.path)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    folderActions(listing)
                                 }
                             }
-                            .font(.caption.weight(.semibold))
+                            .font(OMPFont.meta.weight(.semibold))
                             .buttonStyle(.borderless)
-                            .padding(.top, 4)
+                            .tint(palette.accent)
                         }
+                        .padding(.vertical, density.rowVerticalPadding)
+                        .ompListRow(palette, density: density)
 
                         Button {
                             newFolderName = ""
                             showNewFolder = true
                         } label: {
                             Label(isCreatingFolder ? "Creating…" : "New Folder", systemImage: "folder.badge.plus")
+                                .font(OMPFont.body)
                                 .foregroundStyle(palette.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .disabled(isCreatingFolder || !store.canPerformMutatingActions)
+                        .ompListRow(palette, density: density)
 
                         if let parent = listing.parent, listing.path != project.path {
                             Button {
                                 Task { await loadDir(parent) }
                             } label: {
                                 Label("Up to Parent Folder", systemImage: "arrow.up.left.square")
+                                    .font(OMPFont.body)
                                     .foregroundStyle(palette.accent)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .ompListRow(palette, density: density)
                         }
                     } header: {
-                        Text("Current Folder")
+                        OMPSectionHeader(String(localized: "Current folder", bundle: .main))
                     }
 
                     if !listing.dirs.isEmpty {
-                        Section("Folders (\(listing.dirs.count))") {
+                        Section {
                             ForEach(listing.dirs) { dir in
                                 Button {
                                     Task { await loadDir(dir.path) }
                                 } label: {
-                                    HStack {
-                                        Label(dir.name, systemImage: "folder.fill")
-                                            .foregroundStyle(palette.foreground)
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption)
+                                    HStack(spacing: OMPSpace.sm) {
+                                        Image(systemName: "folder.fill")
                                             .foregroundStyle(palette.muted)
+                                            .accessibilityHidden(true)
+                                        Text(dir.name)
+                                            .font(OMPFont.body)
+                                            .foregroundStyle(palette.foreground)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right")
+                                            .font(OMPFont.micro)
+                                            .foregroundStyle(palette.muted)
+                                            .accessibilityHidden(true)
                                     }
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .ompListRow(palette, density: density)
                             }
+                        } header: {
+                            OMPSectionHeader(String(localized: "Folders", bundle: .main), count: listing.dirs.count)
                         }
                     }
 
                     if let files = listing.files, !files.isEmpty {
-                        Section("Files (\(files.count))") {
+                        Section {
                             ForEach(files) { file in
                                 fileActionRow(name: file.name, fullPath: file.path)
                             }
+                        } header: {
+                            OMPSectionHeader(String(localized: "Files", bundle: .main), count: files.count)
                         }
                     }
-                } else if isLoading {
-                    Section {
-                        SkeletonListPlaceholder(count: 5)
+
+                    if listing.dirs.isEmpty && (listing.files ?? []).isEmpty {
+                        OMPEmptyStateView(
+                            systemImage: "folder",
+                            title: String(localized: "Empty folder", bundle: .main),
+                            message: String(localized: "This folder has no files or subfolders.", bundle: .main)
+                        )
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                     }
+                } else if isLoading {
+                    SkeletonListPlaceholder(count: 5)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(palette.background)
+            .refreshable {
+                await loadDir(currentPath)
             }
             .searchable(text: $searchQuery, prompt: "Search files inside \(project.name)…")
             .onChange(of: searchQuery) { _, next in
@@ -586,13 +794,35 @@ private struct WorkspaceFileBrowserSheet: View {
     }
 
     @ViewBuilder
+    private func folderActions(_ listing: BrowseListing) -> some View {
+        Button("Open in Editor") {
+            Task { await store.openInEditor(path: listing.path) }
+        }
+        .frame(minHeight: 44)
+        Button("Open Terminal") {
+            Task { await store.openTerminalOnHost(path: listing.path) }
+        }
+        .frame(minHeight: 44)
+        Button("New Session") {
+            dismiss()
+            onStartSession()
+            store.presentQuickStart(projectPath: listing.path)
+        }
+        .frame(minHeight: 44)
+    }
+
+    @ViewBuilder
     private func fileActionRow(name: String, fullPath: String) -> some View {
-        HStack {
-            Label(name, systemImage: "doc.text")
-                .font(.caption.monospaced())
+        HStack(spacing: OMPSpace.sm) {
+            Image(systemName: "doc.text")
+                .foregroundStyle(palette.muted)
+                .accessibilityHidden(true)
+            Text(name)
+                .font(OMPFont.mono)
                 .foregroundStyle(palette.foreground)
                 .lineLimit(2)
-            Spacer()
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Menu {
                 Button {
                     Task { await store.openInEditor(path: fullPath, cwd: project.path) }
@@ -608,12 +838,14 @@ private struct WorkspaceFileBrowserSheet: View {
                     Label("Copy Path", systemImage: "doc.on.doc")
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .foregroundStyle(palette.muted)
-                    .minTouchTarget()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("File actions")
         }
+        .ompListRow(palette, density: density)
     }
 
     private func loadDir(_ path: String) async {

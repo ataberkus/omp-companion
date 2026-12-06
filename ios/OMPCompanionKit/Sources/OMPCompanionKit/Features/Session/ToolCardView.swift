@@ -12,6 +12,7 @@ import UIKit
 struct ToolExecutionCard: View {
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     let sessionCwd: String
     let message: TranscriptMessage
@@ -44,9 +45,9 @@ struct ToolExecutionCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
             Button {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                withAnimation(OMPMotion.standard(reduceMotion)) {
                     isExpanded.toggle()
                 }
             } label: {
@@ -62,38 +63,43 @@ struct ToolExecutionCard: View {
                 expandedBody
             }
         }
-        .padding(10)
+        .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
                 .stroke(summary.status == .error ? palette.red.opacity(0.5) : palette.border, lineWidth: 1)
         )
     }
 
+    /// Collapsed compact cards keep their summary to one line; comfortable and opened cards show more.
+    private var collapsedLines: Int { density == .compact ? 1 : 3 }
+
     // MARK: Header
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: OMPSpace.sm) {
             statusIcon
                 .frame(minWidth: 16)
                 .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
                 titleRow
                 primaryView
                 if let intent = summary.intent {
                     Text(intent)
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
-                        .lineLimit(isExpanded ? nil : 2)
+                        .lineLimit(isExpanded ? nil : (density == .compact ? 1 : 2))
                         .multilineTextAlignment(.leading)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                .font(.caption2)
+            Image(systemName: "chevron.right")
+                .font(OMPFont.micro.weight(.semibold))
                 .foregroundStyle(palette.muted)
+                .rotationEffect(.degrees(isExpanded ? 90 : 0))
                 .padding(.top, 2)
+                .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
     }
@@ -101,28 +107,28 @@ struct ToolExecutionCard: View {
     private var titleRow: some View {
         // Wraps instead of overflowing at large Dynamic Type sizes.
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { titleParts }
-            VStack(alignment: .leading, spacing: 2) { titleParts }
+            HStack(spacing: OMPSpace.sm) { titleParts }
+            VStack(alignment: .leading, spacing: OMPSpace.xxs) { titleParts }
         }
     }
 
     @ViewBuilder
     private var titleParts: some View {
         Text(summary.name)
-            .font(.caption.monospaced().weight(.bold))
+            .font(OMPFont.mono.weight(.semibold))
             .foregroundStyle(palette.foreground)
             .lineLimit(1)
         Text(summary.status.label)
-            .font(.caption2.weight(.semibold))
+            .font(OMPFont.micro.weight(.medium))
             .foregroundStyle(statusColor)
         if let duration = summary.durationLabel {
             Text(duration)
-                .font(.caption2.monospacedDigit())
+                .font(OMPFont.count)
                 .foregroundStyle(palette.muted)
         }
         if let code = summary.exitCode {
             Text("exit \(code)")
-                .font(.caption2.monospacedDigit().weight(.semibold))
+                .font(OMPFont.count)
                 .foregroundStyle(code == 0 ? palette.green : palette.red)
         }
     }
@@ -133,26 +139,27 @@ struct ToolExecutionCard: View {
             switch summary.kind {
             case .command:
                 Text(primary)
-                    .font(.caption.monospaced())
+                    .font(OMPFont.mono)
                     .foregroundStyle(palette.cyan)
-                    .lineLimit(isExpanded ? nil : 3)
+                    .lineLimit(isExpanded ? nil : collapsedLines)
+                    .truncationMode(.tail)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: 6))
+                    .padding(.horizontal, OMPSpace.sm)
+                    .padding(.vertical, density == .compact ? OMPSpace.xs : OMPSpace.sm)
+                    .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.sm))
             case .path:
                 Text(isExpanded ? primary : (summary.primaryShort ?? primary))
-                    .font(.caption.monospaced())
+                    .font(OMPFont.mono)
                     .foregroundStyle(palette.accent)
                     .lineLimit(isExpanded ? nil : 1)
                     .truncationMode(.middle)
                     .multilineTextAlignment(.leading)
             case .search, .other:
                 Text(primary)
-                    .font(summary.kind == .search ? Font.caption.monospaced() : Font.caption)
+                    .font(summary.kind == .search ? OMPFont.mono : OMPFont.meta)
                     .foregroundStyle(palette.foreground)
-                    .lineLimit(isExpanded ? nil : 3)
+                    .lineLimit(isExpanded ? nil : collapsedLines)
                     .multilineTextAlignment(.leading)
             }
         }
@@ -163,7 +170,7 @@ struct ToolExecutionCard: View {
     @ViewBuilder
     private var expandedBody: some View {
         if !summary.arguments.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: OMPSpace.xs) {
                 ForEach(summary.arguments) { argument in
                     ToolArgumentRow(argument: argument)
                 }
@@ -171,28 +178,30 @@ struct ToolExecutionCard: View {
         }
 
         if let tasks = tool.tasks, !tasks.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: OMPSpace.xs) {
                 ForEach(Array(tasks.enumerated()), id: \.offset) { _, t in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
                         Image(systemName: "cpu")
-                            .font(.caption2)
+                            .font(OMPFont.micro)
                             .foregroundStyle(palette.accent)
+                            .accessibilityHidden(true)
                         Text(t.name ?? t.id ?? "Subagent task")
-                            .font(.caption2.weight(.semibold))
+                            .font(OMPFont.micro.weight(.semibold))
                             .foregroundStyle(palette.foreground)
                         if let desc = t.description, !desc.isEmpty {
                             Text(desc)
-                                .font(.caption2)
+                                .font(OMPFont.micro)
                                 .foregroundStyle(palette.muted)
                                 .lineLimit(2)
                         }
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
 
         if let files = tool.files, !files.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: OMPSpace.sm) {
                 ForEach(files) { f in
                     ToolInlineDiffBox(store: store, sessionCwd: sessionCwd, fileDiff: f)
                 }
@@ -201,7 +210,7 @@ struct ToolExecutionCard: View {
 
         if let images = tool.images, !images.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: OMPSpace.sm) {
                     ForEach(images) { ref in
                         imageThumb(ref)
                     }
@@ -222,15 +231,15 @@ struct ToolExecutionCard: View {
             } label: {
                 PlatformRawImageView(data: data)
                     .frame(maxWidth: 220, maxHeight: 160)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.borderStrong, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(palette.border, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(tool.name) output image")
         } else {
             ProgressView()
                 .frame(width: 96, height: 72)
-                .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
+                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
                 .task(id: ref.id) {
                     if let data = await store.loadToolImageData(id: ref.id) {
                         loadedImages[ref.id] = data
@@ -242,33 +251,36 @@ struct ToolExecutionCard: View {
     private func resultView(_ result: String) -> some View {
         let clean = SGRParser.stripANSI(result)
         let display = (!showFullResult && clean.count > 2500) ? String(clean.prefix(2500)) + "\n… [truncated]" : clean
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: OMPSpace.xs) {
             ScrollView(.horizontal, showsIndicators: true) {
                 Text(display)
-                    .font(.caption2.monospaced())
+                    .font(OMPFont.monoMicro)
                     .foregroundStyle(palette.foreground)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(8)
-            .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: 8))
+            .padding(OMPSpace.sm)
+            .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.md))
 
-            HStack(spacing: 12) {
+            HStack(spacing: OMPSpace.lg) {
                 if clean.count > 2500 {
-                    Button(showFullResult ? "Show Less" : "Show Full Output (\(clean.count) chars)") {
+                    Button(showFullResult ? "Show less" : "Show full output (\(clean.count) characters)") {
                         showFullResult.toggle()
                     }
-                    .font(.caption2.weight(.semibold))
+                    .font(OMPFont.micro.weight(.semibold))
+                    .frame(minHeight: 44)
                 }
                 #if canImport(UIKit)
-                Button("Copy Output") {
+                Button("Copy output") {
                     UIPasteboard.general.string = clean
                     store.showToast(String(localized: "Copied tool output", bundle: .main))
                 }
-                .font(.caption2.weight(.semibold))
+                .font(OMPFont.micro.weight(.semibold))
+                .frame(minHeight: 44)
                 #endif
             }
             .buttonStyle(.borderless)
+            .tint(palette.accent)
         }
     }
 
@@ -289,12 +301,14 @@ struct ToolExecutionCard: View {
             ProgressView().controlSize(.mini)
         case .error:
             Image(systemName: "xmark.circle.fill")
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.red)
+                .accessibilityHidden(true)
         case .done:
             Image(systemName: "checkmark.circle.fill")
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.green)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -313,28 +327,29 @@ private struct ToolArgumentRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: OMPSpace.xxs) {
             Text(argument.key)
-                .font(.caption2.weight(.semibold))
+                .font(OMPFont.micro.weight(.semibold))
                 .foregroundStyle(palette.muted)
             Text(argument.value)
-                .font(.caption2.monospaced())
+                .font(OMPFont.monoMicro)
                 .foregroundStyle(palette.foreground)
                 .lineLimit(isExpanded ? nil : 3)
                 .multilineTextAlignment(.leading)
                 .textSelection(.enabled)
             if isLong {
-                Button(isExpanded ? "Show Less" : "Show More") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) { isExpanded.toggle() }
+                Button(isExpanded ? "Show less" : "Show more") {
+                    withAnimation(OMPMotion.standard(reduceMotion)) { isExpanded.toggle() }
                 }
-                .font(.caption2.weight(.semibold))
+                .font(OMPFont.micro.weight(.semibold))
                 .foregroundStyle(palette.accent)
                 .buttonStyle(.borderless)
+                .frame(minHeight: 44)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
+        .padding(OMPSpace.sm)
+        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
         .accessibilityElement(children: .combine)
     }
 }
@@ -343,45 +358,41 @@ private struct ToolArgumentRow: View {
 
 struct ToolInlineDiffBox: View {
     @Environment(\.ompPalette) private var palette
+    @ScaledMetric(relativeTo: .caption2) private var lineNumberWidth: CGFloat = 28
     @Bindable var store: AppStore
     let sessionCwd: String
     let fileDiff: ToolFileDiff
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                Text((fileDiff.op ?? "modify").uppercased())
-                    .font(.caption2.weight(.bold))
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            HStack(spacing: OMPSpace.sm) {
+                Text(opLabel)
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(fileDiff.op == "delete" ? palette.red : (fileDiff.op == "create" ? palette.green : palette.accent))
                 Text(fileDiff.path)
-                    .font(.caption2.monospaced())
+                    .font(OMPFont.monoMicro)
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Spacer()
-                Button {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                OMPIconButton("macwindow", label: String(localized: "Open \(fileDiff.path) in the host editor", bundle: .main), tint: palette.accent) {
                     Task { await store.openInEditor(path: fileDiff.path, cwd: sessionCwd) }
-                } label: {
-                    Image(systemName: "macwindow")
-                        .font(.caption2)
-                        .foregroundStyle(palette.accent)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Open \(fileDiff.path) in the host editor")
             }
+            .padding(.trailing, -OMPSpace.sm)
 
             if let diff = fileDiff.diff, !diff.isEmpty {
                 let rows = Array(DiffParser.parse(diff).prefix(60))
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(rows) { row in
-                            HStack(spacing: 6) {
+                            HStack(spacing: OMPSpace.sm) {
                                 Text(row.lineNumber)
-                                    .font(.caption2.monospacedDigit())
+                                    .font(OMPFont.count)
                                     .foregroundStyle(palette.muted)
-                                    .frame(width: 28, alignment: .trailing)
+                                    .frame(width: lineNumberWidth, alignment: .trailing)
                                 Text(row.text.isEmpty ? " " : row.text)
-                                    .font(.caption2.monospaced())
+                                    .font(OMPFont.monoMicro)
                                     .foregroundStyle(rowColor(row.kind))
                                     .fixedSize(horizontal: true, vertical: false)
                             }
@@ -390,12 +401,23 @@ struct ToolInlineDiffBox: View {
                         }
                     }
                 }
-                .padding(6)
-                .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: 6))
+                .padding(OMPSpace.sm)
+                .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.sm))
             }
         }
-        .padding(8)
-        .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, OMPSpace.sm)
+        .padding(.bottom, fileDiff.diff?.isEmpty == false ? OMPSpace.sm : 0)
+        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
+    }
+
+    /// The file operation in sentence case ("Modify", "Create", "Delete").
+    private var opLabel: String {
+        switch fileDiff.op ?? "modify" {
+        case "create": return String(localized: "Create", bundle: .main)
+        case "delete": return String(localized: "Delete", bundle: .main)
+        case "modify": return String(localized: "Modify", bundle: .main)
+        case let other: return other.prefix(1).uppercased() + other.dropFirst()
+        }
     }
 
     private func rowColor(_ kind: DiffRowKind) -> Color {

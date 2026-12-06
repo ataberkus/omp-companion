@@ -19,7 +19,7 @@ public struct InteractivePromptStack: View {
     public var body: some View {
         let requests = session.uiRequests ?? []
         if !requests.isEmpty {
-            VStack(spacing: 10) {
+            VStack(spacing: OMPSpace.sm) {
                 ForEach(requests) { request in
                     InteractivePromptCard(store: store, session: session, request: request)
                 }
@@ -30,6 +30,7 @@ public struct InteractivePromptStack: View {
 
 public struct InteractivePromptCard: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
     public let session: SessionSummary
     public let request: UIRequest
@@ -52,28 +53,29 @@ public struct InteractivePromptCard: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: density.cardPadding) {
+            HStack(alignment: .center, spacing: OMPSpace.sm) {
                 Image(systemName: headerIcon)
-                    .font(.subheadline.weight(.semibold))
+                    .font(OMPFont.body.weight(.semibold))
                     .foregroundStyle(palette.amber)
+                    .accessibilityHidden(true)
 
                 Text(headerTitle)
-                    .font(.subheadline.weight(.semibold))
+                    .font(OMPFont.rowTitle)
                     .foregroundStyle(palette.foreground)
                     .lineLimit(2)
-
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
 
                 Button {
                     Task { await cancelRequest() }
                 } label: {
                     Text(request.method == "custom" ? "Close" : "Cancel")
-                        .font(.caption.weight(.semibold))
+                        .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(palette.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(palette.raised, in: Capsule())
+                        .padding(.horizontal, OMPSpace.sm)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isSubmitting || !store.canPerformMutatingActions)
@@ -81,9 +83,14 @@ public struct InteractivePromptCard: View {
             }
 
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(palette.red)
+                Label {
+                    Text(errorMessage)
+                        .fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.red)
             }
 
             switch request.method {
@@ -106,15 +113,15 @@ public struct InteractivePromptCard: View {
                 )
             default:
                 Text("Unsupported prompt method: \(request.method)")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
             }
         }
-        .padding(12)
-        .background(palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(density.cardPadding)
+        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(palette.amber.opacity(0.45), lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                .stroke(palette.amber.opacity(0.45), lineWidth: 1)
         )
         .onChange(of: request.id) { _, _ in
             textAnswer = request.prefill ?? ""
@@ -122,6 +129,48 @@ public struct InteractivePromptCard: View {
             customByQuestion = [:]
             errorMessage = nil
         }
+    }
+
+    /// The full-width primary action of a prompt (Submit, Yes): accent fill, 44pt tall.
+    private func primaryActionLabel(_ title: LocalizedStringKey, systemImage: String? = nil) -> some View {
+        HStack(spacing: OMPSpace.sm) {
+            if isSubmitting {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(palette.accentForeground)
+            } else if let systemImage {
+                Image(systemName: systemImage)
+            }
+            Text(title)
+        }
+        .font(OMPFont.body.weight(.semibold))
+        .foregroundStyle(palette.accentForeground)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .background(palette.accent, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    /// The secondary action beside a primary one (No): quiet raised fill, 44pt tall.
+    private func secondaryActionLabel(_ title: LocalizedStringKey, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(OMPFont.body.weight(.semibold))
+            .foregroundStyle(palette.foreground)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                    .stroke(palette.border, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+    }
+
+    private func fieldBackground() -> some View {
+        RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+            .fill(palette.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                    .stroke(palette.border, lineWidth: 1)
+            )
     }
 
     private var headerIcon: String {
@@ -149,85 +198,88 @@ public struct InteractivePromptCard: View {
     @ViewBuilder
     private var askFormBody: some View {
         let questions = request.questions ?? []
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: OMPSpace.md) {
             ForEach(questions) { q in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                    HStack(spacing: OMPSpace.sm) {
                         if let header = q.header, !header.isEmpty {
                             Text(header)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(palette.accentSoft, in: Capsule())
+                                .font(OMPFont.micro.weight(.semibold))
                                 .foregroundStyle(palette.accent)
+                                .lineLimit(1)
                         }
                         if q.multi == true {
                             Text("Choose any")
-                                .font(.caption2)
+                                .font(OMPFont.micro)
                                 .foregroundStyle(palette.muted)
                         }
                     }
 
                     Text(q.question)
-                        .font(.subheadline.weight(.medium))
+                        .font(OMPFont.body.weight(.medium))
                         .foregroundStyle(palette.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
 
-                    VStack(spacing: 6) {
+                    VStack(spacing: OMPSpace.xs) {
                         ForEach(Array(q.options.enumerated()), id: \.offset) { idx, opt in
                             let selected = selectedByQuestion[q.id]?.contains(opt.label) ?? false
                             Button {
                                 toggleAskOption(question: q, label: opt.label)
                             } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                                    HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
                                         Image(systemName: q.multi == true
                                               ? (selected ? "checkmark.square.fill" : "square")
                                               : (selected ? "largecircle.fill.circle" : "circle"))
                                         .foregroundStyle(selected ? palette.accent : palette.muted)
+                                        .accessibilityHidden(true)
 
                                         Text(opt.label)
-                                            .font(.subheadline.weight(.medium))
+                                            .font(OMPFont.body.weight(.medium))
                                             .foregroundStyle(palette.foreground)
                                             .multilineTextAlignment(.leading)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
 
                                         if q.recommended == idx {
                                             Text("Recommended")
-                                                .font(.caption2.weight(.semibold))
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(palette.greenSoft, in: Capsule())
+                                                .font(OMPFont.micro.weight(.semibold))
                                                 .foregroundStyle(palette.green)
+                                                .fixedSize()
                                         }
-                                        Spacer()
                                     }
 
                                     if let desc = opt.description, !desc.isEmpty {
                                         Text(desc)
-                                            .font(.caption)
+                                            .font(OMPFont.meta)
                                             .foregroundStyle(palette.muted)
-                                            .padding(.leading, 26)
+                                            .multilineTextAlignment(.leading)
+                                            .padding(.leading, OMPSpace.xl)
                                     }
                                     if let preview = opt.preview, !preview.isEmpty {
                                         ScrollView(.horizontal, showsIndicators: false) {
                                             Text(preview)
-                                                .font(.caption2.monospaced())
+                                                .font(OMPFont.monoMicro)
                                                 .foregroundStyle(palette.foreground)
-                                                .padding(8)
+                                                .padding(OMPSpace.sm)
                                         }
-                                        .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: 6))
-                                        .padding(.leading, 26)
+                                        .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.sm))
+                                        .padding(.leading, OMPSpace.xl)
                                     }
                                 }
-                                .padding(10)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selected ? palette.accentSoft : palette.raised, in: RoundedRectangle(cornerRadius: 10))
+                                .padding(.horizontal, OMPSpace.md)
+                                .padding(.vertical, density.rowVerticalPadding + OMPSpace.xs)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .background(selected ? palette.accentSoft : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
+                                    RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
                                         .stroke(selected ? palette.accentLine : palette.border, lineWidth: 1)
                                 )
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .minTouchTarget()
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityValue(q.recommended == idx ? Text("Recommended") : Text(verbatim: ""))
                         }
                     }
 
@@ -243,29 +295,21 @@ public struct InteractivePromptCard: View {
                             }
                         )
                     )
-                    .textFieldStyle(.roundedBorder)
-                    .font(.subheadline)
+                    .font(OMPFont.body)
+                    .padding(.horizontal, OMPSpace.md)
+                    .frame(minHeight: 44)
+                    .background(fieldBackground())
                     .accessibilityLabel("Other answer for \(q.question)")
                 }
-                .padding(10)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
             }
 
             Button {
                 Task { await submitAsk() }
             } label: {
-                HStack {
-                    if isSubmitting { ProgressView().controlSize(.small) }
-                    Text(questions.count > 1 ? "Submit Answers" : "Submit Answer")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                primaryActionLabel(questions.count > 1 ? "Submit Answers" : "Submit Answer")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
+            .buttonStyle(.plain)
             .disabled(isSubmitting || !store.canPerformMutatingActions || questions.isEmpty)
-            .minTouchTarget()
         }
     }
 
@@ -316,44 +360,51 @@ public struct InteractivePromptCard: View {
     private var selectBody: some View {
         let options = request.options ?? []
         let checkedSet = Set(request.checked ?? [])
-        VStack(spacing: 8) {
+        VStack(spacing: OMPSpace.xs) {
             ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
                 let isChecked = checkedSet.contains(idx)
                 let desc = request.optionDetails?.indices.contains(idx) == true ? request.optionDetails?[idx].description : nil
                 Button {
                     Task { await sendAnswer(["value": option]) }
                 } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack {
+                    VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                        HStack(spacing: OMPSpace.sm) {
                             if isChecked {
                                 Image(systemName: "checkmark.circle.fill")
                                     .foregroundStyle(palette.green)
                                     .accessibilityHidden(true)
                             }
                             Text(option)
-                                .font(.subheadline.weight(.medium))
+                                .font(OMPFont.body.weight(.medium))
                                 .foregroundStyle(palette.foreground)
                                 .multilineTextAlignment(.leading)
-                            Spacer()
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             Image(systemName: "chevron.right")
-                                .font(.caption)
+                                .font(OMPFont.micro.weight(.semibold))
                                 .foregroundStyle(palette.muted)
+                                .accessibilityHidden(true)
                         }
                         if let desc, !desc.isEmpty {
                             Text(desc)
-                                .font(.caption)
+                                .font(OMPFont.meta)
                                 .foregroundStyle(palette.muted)
+                                .multilineTextAlignment(.leading)
                         }
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(isChecked ? palette.greenSoft : palette.raised, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(palette.border, lineWidth: 1))
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.vertical, density.rowVerticalPadding + OMPSpace.xs)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .background(isChecked ? palette.greenSoft : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                            .stroke(palette.border, lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isChecked ? .isSelected : [])
+                .accessibilityHint("Sends this choice")
                 .disabled(isSubmitting || !store.canPerformMutatingActions)
-                .minTouchTarget()
             }
         }
     }
@@ -362,48 +413,51 @@ public struct InteractivePromptCard: View {
 
     @ViewBuilder
     private var confirmBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: density.cardPadding) {
             if let message = request.message, !message.isEmpty {
                 Text(message)
-                    .font(.subheadline)
+                    .font(OMPFont.body)
                     .foregroundStyle(palette.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
-                Button {
-                    Task { await sendAnswer(["confirmed": true]) }
-                } label: {
-                    Label("Yes", systemImage: "checkmark")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
-                .disabled(isSubmitting || !store.canPerformMutatingActions)
-                .minTouchTarget()
-
-                Button {
-                    Task { await sendAnswer(["confirmed": false]) }
-                } label: {
-                    Label("No", systemImage: "xmark")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.bordered)
-                .disabled(isSubmitting || !store.canPerformMutatingActions)
-                .minTouchTarget()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) { confirmButtons }
+                VStack(spacing: OMPSpace.sm) { confirmButtons }
             }
         }
+    }
+
+    @ViewBuilder
+    private var confirmButtons: some View {
+        Button {
+            Task { await sendAnswer(["confirmed": true], successHaptic: .success) }
+        } label: {
+            primaryActionLabel("Yes", systemImage: "checkmark")
+        }
+        .buttonStyle(.plain)
+        .disabled(isSubmitting || !store.canPerformMutatingActions)
+        .accessibilityLabel("Yes, approve")
+
+        Button {
+            Task { await sendAnswer(["confirmed": false], successHaptic: .warning) }
+        } label: {
+            secondaryActionLabel("No", systemImage: "xmark")
+        }
+        .buttonStyle(.plain)
+        .disabled(isSubmitting || !store.canPerformMutatingActions)
+        .accessibilityLabel("No, deny")
     }
 
     // MARK: - Input
 
     @ViewBuilder
     private var inputBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: density.cardPadding) {
             if let message = request.message, !message.isEmpty {
                 Text(message)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Group {
                 if request.secret == true {
@@ -412,7 +466,10 @@ public struct InteractivePromptCard: View {
                     TextField(request.placeholder ?? "Your answer…", text: $textAnswer)
                 }
             }
-            .textFieldStyle(.roundedBorder)
+            .font(OMPFont.body)
+            .padding(.horizontal, OMPSpace.md)
+            .frame(minHeight: 44)
+            .background(fieldBackground())
             .submitLabel(.send)
             .onSubmit {
                 Task { await sendAnswer(["value": textAnswer]) }
@@ -421,14 +478,10 @@ public struct InteractivePromptCard: View {
             Button {
                 Task { await sendAnswer(["value": textAnswer]) }
             } label: {
-                Text("Submit Answer")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                primaryActionLabel("Submit Answer")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
+            .buttonStyle(.plain)
             .disabled(isSubmitting || !store.canPerformMutatingActions)
-            .minTouchTarget()
         }
     }
 
@@ -436,36 +489,34 @@ public struct InteractivePromptCard: View {
 
     @ViewBuilder
     private var editorBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: density.cardPadding) {
             if let message = request.message, !message.isEmpty {
                 Text(message)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             TextEditor(text: $textAnswer)
-                .font(.callout.monospaced())
+                .font(OMPFont.mono)
+                .scrollContentBackground(.hidden)
                 .frame(minHeight: 110, maxHeight: 200)
-                .padding(6)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border, lineWidth: 1))
+                .padding(OMPSpace.xs)
+                .background(fieldBackground())
+                .accessibilityLabel(request.title ?? "Text")
 
             Button {
                 Task { await sendAnswer(["value": textAnswer]) }
             } label: {
-                Text("Submit Text")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                primaryActionLabel("Submit Text")
             }
-            .buttonStyle(.borderedProminent)
-            .tint(palette.accent)
+            .buttonStyle(.plain)
             .disabled(isSubmitting || !store.canPerformMutatingActions)
-            .minTouchTarget()
         }
     }
 
     // MARK: - Transport
 
-    private func sendAnswer(_ fields: [String: Any]) async {
+    private func sendAnswer(_ fields: [String: Any], successHaptic: HapticKind = .success) async {
         guard let client = store.activeClient else { return }
         isSubmitting = true
         errorMessage = nil
@@ -473,7 +524,7 @@ public struct InteractivePromptCard: View {
         do {
             let updated = try await client.answerUIRequest(sessionId: session.id, requestId: request.id, payloadFields: fields)
             store.integrateSession(updated)
-            store.notificationManager.triggerHaptic(.success)
+            store.notificationManager.triggerHaptic(successHaptic)
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)
@@ -641,12 +692,14 @@ public struct CustomTerminalPanelView: View {
     private func terminalKeyChip(_ title: String, a11y: String? = nil, tint: Color? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.caption.monospaced().weight(.semibold))
+                .font(OMPFont.mono.weight(.semibold))
                 .foregroundStyle(tint ?? palette.foreground)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.border, lineWidth: 1))
+                .padding(.horizontal, OMPSpace.md)
+                .frame(minWidth: 44, minHeight: 36)
+                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
+                .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(palette.border, lineWidth: 1))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!store.canPerformMutatingActions)
@@ -660,12 +713,14 @@ public struct CustomTerminalPanelView: View {
             store.notificationManager.triggerHaptic(.selection)
         } label: {
             Text(title)
-                .font(.caption.monospaced().weight(.semibold))
+                .font(OMPFont.mono.weight(.semibold))
                 .foregroundStyle(active.wrappedValue ? palette.accent : palette.foreground)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(active.wrappedValue ? palette.accentSoft : palette.raised, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(active.wrappedValue ? palette.accentLine : palette.border, lineWidth: 1))
+                .padding(.horizontal, OMPSpace.md)
+                .frame(minWidth: 44, minHeight: 36)
+                .background(active.wrappedValue ? palette.accentSoft : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
+                .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(active.wrappedValue ? palette.accentLine : palette.border, lineWidth: 1))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active.wrappedValue ? .isSelected : [])

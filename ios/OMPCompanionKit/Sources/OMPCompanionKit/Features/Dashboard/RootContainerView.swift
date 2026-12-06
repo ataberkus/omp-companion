@@ -1,10 +1,18 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
+/// Phones (compact width, iPad 1/3 split and Slide Over included): a tab bar with Sessions, Activity, History,
+/// Workspaces and Settings, the session opening full screen over Sessions. iPad (regular width): sidebar, list and
+/// detail columns. The old sheet flags for Activity, History, Workspaces and Settings open the matching place.
 public struct RootContainerView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AppStore
+    /// The iPad columns the user left showing: automatic, all, double or detail.
+    @AppStorage("omp.ipad.columns") private var columnsRaw: String = "automatic"
 
     public init(store: AppStore) {
         self.store = store
@@ -14,32 +22,46 @@ public struct RootContainerView: View {
         OMPPalette.resolve(preference: store.themePreference, colorScheme: systemColorScheme)
     }
 
+    private var usesTabs: Bool {
+        horizontalSizeClass != .regular
+    }
+
+    /// Room the toast leaves for the tab bar; the session detail hides the tab bar.
+    private var toastBottomInset: CGFloat {
+        guard usesTabs, !store.hosts.isEmpty else { return OMPSpace.lg }
+        if store.section == .sessions && store.isDetailActiveOnCompact { return OMPSpace.lg }
+        return 56
+    }
+
     public var body: some View {
         Group {
             if store.hosts.isEmpty {
                 onboardingLanding
-            } else if horizontalSizeClass == .regular {
-                splitViewContent
+            } else if usesTabs {
+                tabContent
             } else {
-                compactStackContent
+                splitViewContent
             }
         }
         .environment(\.ompPalette, palette)
+        .environment(\.ompDensity, store.density)
         .tint(palette.accent)
         .privacyShield(lock: store.biometricLock)
         .overlay(alignment: .top) {
             if let banner = store.notificationManager.activeBanner {
                 attentionBannerOverlay(banner)
-                    .padding(.horizontal)
-                    .padding(.top, 8)
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.top, OMPSpace.sm)
+                    .frame(maxWidth: 560)
                     .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
             }
         }
         .overlay(alignment: .bottom) {
             if let toast = store.toast {
                 toastOverlay(toast)
-                    .padding(.horizontal)
-                    .padding(.bottom, 16)
+                    .padding(.horizontal, OMPSpace.md)
+                    .padding(.bottom, toastBottomInset)
+                    .frame(maxWidth: 560)
                     .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -48,55 +70,154 @@ public struct RootContainerView: View {
         .sheet(isPresented: $store.isQuickStartPresented) {
             QuickStartSheet(store: store)
                 .environment(\.ompPalette, palette)
+                .environment(\.ompDensity, store.density)
         }
         .sheet(isPresented: $store.isQuickSwitcherPresented) {
             QuickSwitcherView(store: store)
                 .environment(\.ompPalette, palette)
+                .environment(\.ompDensity, store.density)
         }
         .sheet(isPresented: $store.isHostSwitcherPresented) {
             HostSwitcherSheet(store: store)
                 .environment(\.ompPalette, palette)
+                .environment(\.ompDensity, store.density)
         }
         .sheet(isPresented: $store.isAddHostPresented) {
             HostSetupView(store: store)
                 .environment(\.ompPalette, palette)
+                .environment(\.ompDensity, store.density)
         }
-        .sheet(isPresented: $store.isActivityPresented) {
-            ActivityFeedView(store: store)
+        .sheet(isPresented: $store.isShortcutsPresented) {
+            KeyboardShortcutsView()
                 .environment(\.ompPalette, palette)
+                .environment(\.ompDensity, store.density)
         }
-        .sheet(isPresented: $store.isHistoryPresented) {
-            NativeHistoryView(store: store)
-                .environment(\.ompPalette, palette)
+        // Activity, History, Workspaces and Settings are places now (tabs, the iPad sidebar); anything that still raises
+        // their sheet flag (the palette, notifications, the session menu) opens the place instead.
+        .onChange(of: store.isActivityPresented) { _, on in
+            guard on else { return }
+            store.isActivityPresented = false
+            store.open(.activity)
         }
-        .sheet(isPresented: $store.isWorkspacesPresented) {
-            WorkspacesView(store: store)
-                .environment(\.ompPalette, palette)
+        .onChange(of: store.isHistoryPresented) { _, on in
+            guard on else { return }
+            store.isHistoryPresented = false
+            store.open(.history)
         }
-        .sheet(isPresented: $store.isSettingsPresented) {
-            SettingsAdminView(store: store)
-                .environment(\.ompPalette, palette)
+        .onChange(of: store.isWorkspacesPresented) { _, on in
+            guard on else { return }
+            store.isWorkspacesPresented = false
+            store.open(.workspaces)
         }
-        .background {
-            VStack {
-                Button("") { store.isActivityPresented = true }
-                    .keyboardShortcut("6", modifiers: .command)
-                Button("") { store.isHistoryPresented = true }
-                    .keyboardShortcut("7", modifiers: .command)
-                Button("") { store.isWorkspacesPresented = true }
-                    .keyboardShortcut("8", modifiers: .command)
-                Button("") { store.isSettingsPresented = true }
-                    .keyboardShortcut("9", modifiers: .command)
+        .onChange(of: store.isSettingsPresented) { _, on in
+            guard on else { return }
+            store.isSettingsPresented = false
+            store.open(.settings)
+        }
+        .onChange(of: store.section) { _, section in
+            if section == .activity {
+                Task { await store.refreshActivityOnly() }
             }
-            .frame(width: 0, height: 0)
-            .opacity(0)
-            .accessibilityHidden(true)
+        }
+        .onChange(of: store.toast?.id) { _, _ in
+            announceToast()
+        }
+        .onAppear { store.usesTabNavigation = usesTabs }
+        .onChange(of: usesTabs) { _, tabs in store.usesTabNavigation = tabs }
+        // Phones reopen the last session as it was left; the iPad split view does it in its own select-first task.
+        .task(id: "\(store.activeHost?.id.uuidString ?? "")|\(store.snapshot.sessions.isEmpty)") {
+            guard usesTabs else { return }
+            await store.restoreLastSessionIfNeeded()
+        }
+        .background { shortcutButtons }
+    }
+
+    // MARK: - Phone
+
+    private var tabContent: some View {
+        TabView(selection: $store.section) {
+            sessionsStack
+                .tabItem { Label(AppSection.sessions.title, systemImage: AppSection.sessions.systemImage) }
+                .tag(AppSection.sessions)
+                .badge(store.attentionCount)
+
+            ActivityFeedView(store: store)
+                .environment(\.ompPresentation, .embedded)
+                .tabItem { Label(AppSection.activity.title, systemImage: AppSection.activity.systemImage) }
+                .tag(AppSection.activity)
+                .badge(activityErrorCount)
+
+            NativeHistoryView(store: store)
+                .environment(\.ompPresentation, .embedded)
+                .tabItem { Label(AppSection.history.title, systemImage: AppSection.history.systemImage) }
+                .tag(AppSection.history)
+
+            WorkspacesView(store: store)
+                .environment(\.ompPresentation, .embedded)
+                .tabItem { Label(AppSection.workspaces.title, systemImage: AppSection.workspaces.systemImage) }
+                .tag(AppSection.workspaces)
+
+            SettingsAdminView(store: store)
+                .environment(\.ompPresentation, .embedded)
+                .tabItem { Label(AppSection.settings.title, systemImage: AppSection.settings.systemImage) }
+                .tag(AppSection.settings)
         }
     }
 
-    private var splitViewContent: some View {
-        NavigationSplitView {
+    private var sessionsStack: some View {
+        NavigationStack {
             DashboardView(store: store)
+                .navigationDestination(isPresented: $store.isDetailActiveOnCompact) {
+                    if let session = store.selectedSession {
+                        SessionDetailView(store: store, session: session)
+                    } else {
+                        OMPEmptyStateView(
+                            systemImage: "bubble.left.and.bubble.right",
+                            title: String(localized: "Session Unavailable", bundle: .main),
+                            message: String(localized: "This session was hidden or closed on the companion host.", bundle: .main)
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(palette.background)
+                        .toolbar(.hidden, for: .tabBar)
+                    }
+                }
+        }
+    }
+
+    private var activityErrorCount: Int {
+        store.activityItems.reduce(0) { $0 + ($1.type == "error" ? 1 : 0) }
+    }
+
+    // MARK: - iPad
+
+    private var columnVisibility: Binding<NavigationSplitViewVisibility> {
+        Binding(
+            get: {
+                switch columnsRaw {
+                case "all": return .all
+                case "double": return .doubleColumn
+                case "detail": return .detailOnly
+                default: return .automatic
+                }
+            },
+            set: { value in
+                switch value {
+                case .all: columnsRaw = "all"
+                case .doubleColumn: columnsRaw = "double"
+                case .detailOnly: columnsRaw = "detail"
+                default: columnsRaw = "automatic"
+                }
+            }
+        )
+    }
+
+    private var splitViewContent: some View {
+        NavigationSplitView(columnVisibility: columnVisibility) {
+            AppSidebarView(store: store)
+                .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 320)
+        } content: {
+            sectionContent
+                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 460)
         } detail: {
             if let session = store.selectedSession {
                 SessionDetailView(store: store, session: session)
@@ -113,91 +234,128 @@ public struct RootContainerView: View {
                 .background(palette.background)
             }
         }
+        .navigationSplitViewStyle(.balanced)
         .task(id: store.visibleSessions.first?.id) {
+            if await store.restoreLastSessionIfNeeded() { return }
             if store.selectedSessionID == nil, let first = store.visibleSessions.first {
                 await store.selectSession(first.id, openDetail: false)
             }
         }
     }
 
-    private var compactStackContent: some View {
-        NavigationStack {
+    @ViewBuilder
+    private var sectionContent: some View {
+        switch store.section {
+        case .sessions:
             DashboardView(store: store)
-                .navigationDestination(isPresented: $store.isDetailActiveOnCompact) {
-                    if let session = store.selectedSession {
-                        SessionDetailView(store: store, session: session)
-                    } else {
-                        OMPEmptyStateView(
-                            systemImage: "bubble.left.and.bubble.right",
-                            title: String(localized: "Session Unavailable", bundle: .main),
-                            message: String(localized: "This session was hidden or closed on the companion host.", bundle: .main)
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.background)
-                    }
-                }
+        case .activity:
+            ActivityFeedView(store: store)
+                .environment(\.ompPresentation, .embedded)
+        case .history:
+            NativeHistoryView(store: store)
+                .environment(\.ompPresentation, .embedded)
+        case .workspaces:
+            WorkspacesView(store: store)
+                .environment(\.ompPresentation, .embedded)
+        case .settings:
+            SettingsAdminView(store: store)
+                .environment(\.ompPresentation, .embedded)
         }
     }
+
+    // MARK: - Keyboard
+
+    /// Titled so iPadOS lists them in the hold-⌘ overlay; invisible and hidden from VoiceOver.
+    private var shortcutButtons: some View {
+        VStack {
+            ForEach(AppSection.allCases) { section in
+                Button(section.title) { store.open(section) }
+                    .keyboardShortcut(KeyEquivalent(section.shortcutKey), modifiers: .command)
+            }
+            Button(String(localized: "Keyboard shortcuts", bundle: .main)) { store.isShortcutsPresented = true }
+                .keyboardShortcut("/", modifiers: .command)
+            Button(String(localized: "Switch density", bundle: .main)) { store.toggleDensity() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+        }
+        .frame(width: 0, height: 0)
+        .opacity(0)
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Onboarding
 
     private var onboardingLanding: some View {
         NavigationStack {
             ZStack {
                 palette.background.ignoresSafeArea()
-                VStack(spacing: 24) {
-                    Spacer()
+                RadialGradient(
+                    colors: [palette.accent.opacity(0.16), .clear],
+                    center: .top,
+                    startRadius: 0,
+                    endRadius: 420
+                )
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
 
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(palette.brandGradient.opacity(0.18))
-                            .frame(width: 96, height: 96)
-                        Image(systemName: "network.badge.shield.half.filled")
-                            .font(.system(size: 44, weight: .semibold))
-                            .foregroundStyle(palette.brandGradient)
-                    }
-                    .accessibilityHidden(true)
+                ScrollView {
+                    VStack(spacing: OMPSpace.xl) {
+                        RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                            .fill(palette.brandGradient)
+                            .frame(width: 56, height: 56)
+                            .overlay(
+                                Image(systemName: "terminal")
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundStyle(.white)
+                            )
+                            .accessibilityHidden(true)
 
-                    VStack(spacing: 10) {
-                        Text("OMP Control Room")
-                            .font(.largeTitle.bold())
-                            .foregroundStyle(palette.foreground)
-                        Text("Control your coding agents across Windows, macOS, and Linux directly over your Tailscale VPN.")
-                            .font(.body)
-                            .foregroundStyle(palette.muted)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 360)
-                    }
+                        VStack(spacing: OMPSpace.sm) {
+                            Text("OMP Control Room")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(palette.foreground)
+                                .multilineTextAlignment(.center)
+                            Text("Control your coding agents across Windows, macOS, and Linux directly over your Tailscale VPN.")
+                                .font(OMPFont.body)
+                                .foregroundStyle(palette.muted)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: 360)
+                        }
 
-                    VStack(spacing: 12) {
                         Button {
                             store.isAddHostPresented = true
                         } label: {
-                            Label("Connect Companion Host", systemImage: "plus.circle.fill")
-                                .font(.headline)
+                            Label("Connect Companion Host", systemImage: "plus")
+                                .font(OMPFont.body.weight(.semibold))
                                 .frame(maxWidth: 320)
-                                .padding(.vertical, 6)
+                                .frame(minHeight: 44)
+                                .foregroundStyle(palette.accentForeground)
+                                .background(palette.accent, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(palette.accent)
-                        .minTouchTarget()
-                    }
+                        .buttonStyle(.plain)
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        Label("Make sure Tailscale VPN is active on this device", systemImage: "checkmark.shield")
-                        Label("Supports MagicDNS (.ts.net), 100.64/10, fd7a::/48 & HTTPS", systemImage: "lock.fill")
-                        Label("In OMP Control Room on desktop: Settings -> Pair iOS app", systemImage: "qrcode")
+                        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                            Label("Make sure Tailscale VPN is active on this device", systemImage: "checkmark.shield")
+                            Label("Supports MagicDNS (.ts.net), 100.64/10, fd7a::/48 & HTTPS", systemImage: "lock")
+                            Label("In OMP Control Room on desktop: Settings -> Pair iOS app", systemImage: "qrcode")
+                        }
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(OMPSpace.md)
+                        .frame(maxWidth: 400, alignment: .leading)
+                        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous).stroke(palette.border, lineWidth: 1))
                     }
-                    .font(.caption)
-                    .foregroundStyle(palette.muted)
-                    .padding()
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(palette.border, lineWidth: 1))
-
-                    Spacer()
+                    .padding(.horizontal, OMPSpace.lg)
+                    .padding(.vertical, OMPSpace.xxl)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding()
             }
         }
     }
+
+    // MARK: - Overlays
 
     @ViewBuilder
     private func attentionBannerOverlay(_ banner: AttentionBannerItem) -> some View {
@@ -210,68 +368,108 @@ public struct RootContainerView: View {
                 await store.selectSession(banner.sessionID, tab: .chat, openDetail: true)
             }
         } label: {
-            HStack(spacing: 12) {
-                Image(systemName: banner.kind == "error" ? "exclamationmark.triangle.fill" : "bell.badge.fill")
+            HStack(spacing: OMPSpace.md) {
+                Image(systemName: banner.kind == "error" ? "exclamationmark.circle.fill" : "questionmark.circle.fill")
                     .foregroundStyle(banner.kind == "error" ? palette.red : palette.amber)
-                    .font(.title3)
+                    .font(OMPFont.title)
                     .accessibilityLabel(banner.kind == "error" ? "Error" : "Needs attention")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(banner.hostName) · \(banner.sessionTitle)")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.foreground)
-                        .lineLimit(1)
+                VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                    HStack(spacing: OMPSpace.xs) {
+                        Text(banner.sessionTitle)
+                            .font(OMPFont.meta.weight(.semibold))
+                            .foregroundStyle(palette.foreground)
+                            .lineLimit(1)
+                        Text(banner.hostName)
+                            .font(OMPFont.micro)
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                            .layoutPriority(-1)
+                    }
                     Text(banner.detail)
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
                         .lineLimit(2)
                 }
 
-                Spacer()
+                Spacer(minLength: 0)
 
                 Button {
                     store.notificationManager.dismissBanner()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption.weight(.semibold))
+                        .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(palette.muted)
-                        .padding(6)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss notification")
             }
-            .padding(12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.leading, OMPSpace.md)
+            .padding(.vertical, OMPSpace.xs)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(banner.kind == "error" ? palette.red.opacity(0.4) : palette.amber.opacity(0.4), lineWidth: 1)
+                RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                    .stroke(palette.borderStrong, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+            .shadow(color: .black.opacity(0.22), radius: 12, y: 4)
         }
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private func toastOverlay(_ toast: AppToast) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: OMPSpace.sm) {
             Image(systemName: toast.isError ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
                 .foregroundStyle(toast.isError ? palette.red : palette.green)
-                .accessibilityLabel(toast.isError ? "Error" : "Success")
+                .accessibilityHidden(true)
             Text(toast.message)
-                .font(.caption.weight(.medium))
+                .font(OMPFont.meta.weight(.medium))
                 .foregroundStyle(palette.foreground)
                 .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let action = toast.action {
+                Rectangle()
+                    .fill(palette.borderStrong)
+                    .frame(width: 1, height: 18)
+                    .accessibilityHidden(true)
+                Button {
+                    store.performToastAction()
+                } label: {
+                    Text(action.title)
+                        .font(OMPFont.meta.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, OMPSpace.sm)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().stroke(toast.isError ? palette.red.opacity(0.35) : palette.borderStrong, lineWidth: 1))
-        .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Double tap to dismiss")
+        .padding(.leading, OMPSpace.md)
+        .padding(.trailing, toast.action == nil ? OMPSpace.md : OMPSpace.xs)
+        .frame(minHeight: 44)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                .stroke(toast.isError ? palette.red.opacity(0.35) : palette.borderStrong, lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.2), radius: 10, y: 3)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(toast.isError ? Text("Error: \(toast.message)") : Text(toast.message))
+        .accessibilityAction(named: Text("Dismiss")) { store.toast = nil }
         .onTapGesture {
             store.toast = nil
         }
+    }
+
+    private func announceToast() {
+        #if canImport(UIKit)
+        guard let toast = store.toast else { return }
+        let text = toast.action.map { "\(toast.message). \($0.title)" } ?? toast.message
+        UIAccessibility.post(notification: .announcement, argument: text)
+        #endif
     }
 }

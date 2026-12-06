@@ -67,58 +67,59 @@ struct CliLiveComposerLock: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
             ClaudeLiveBadge(live: live)
             Text(CliTakeover.lockText(for: live))
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if live.conflict == true {
                 Text("Open here and in a terminal: the transcript may fork.")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.red)
             }
             if live.isUncertain, let pid = live.pid {
                 Text("Terminal process matched by start time: PID \(pid)")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.amber)
             }
             if live.takeoverQueued {
                 Text("Takes over here once its turn ends.")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.accent)
             }
             if let err = live.takeoverError {
                 Text("Takeover failed: \(err)")
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.red)
             }
             if let note {
                 Text(note)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.muted)
             }
             if let errorMessage {
                 Text(errorMessage)
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.red)
             }
             // Side by side where they fit; stacked full width on a narrow screen or a large text size.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: OMPSpace.sm) {
                     cancelButton
                     Spacer(minLength: 0)
                     takeButton
                 }
-                VStack(spacing: 8) {
+                VStack(spacing: OMPSpace.sm) {
                     takeButton.frame(maxWidth: .infinity)
                     cancelButton.frame(maxWidth: .infinity)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
+        .padding(OMPSpace.md)
         .background(palette.surface)
+        .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
         .confirmationDialog("Take Over from the Terminal", isPresented: $showTakeover, titleVisibility: .visible) {
             CliTakeover.buttons(for: live) { when in Task { await takeover(when: when) } }
             Button("Cancel", role: .cancel) {}

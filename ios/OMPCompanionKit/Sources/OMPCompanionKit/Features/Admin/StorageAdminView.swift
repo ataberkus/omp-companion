@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct StorageAdminView: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     @Bindable var store: AppStore
 
     @State private var storage: StorageResponse?
@@ -22,25 +23,31 @@ public struct StorageAdminView: View {
         List {
             if let err = errorMessage ?? (storage?.error?.isEmpty == false ? storage?.error : nil) {
                 Section {
-                    Text(err).font(.caption).foregroundStyle(palette.red)
+                    AdminErrorRow(message: err) {
+                        Task { await loadStorage() }
+                    }
+                    .ompFormRow(palette, density: density, background: palette.redSoft)
                 }
             }
 
             if let job = storage?.job {
                 Section {
-                    HStack(spacing: 10) {
+                    HStack(spacing: OMPSpace.md) {
                         ProgressView().controlSize(.small)
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
                             Text("Running \(job.kind ?? "scan")…")
-                                .font(.caption.weight(.semibold))
+                                .font(OMPFont.meta.weight(.semibold))
+                                .foregroundStyle(palette.foreground)
                             if let total = job.total, total > 0, let done = job.done {
                                 Text("\(done) / \(total) items checked")
-                                    .font(.caption2.monospacedDigit())
+                                    .font(OMPFont.micro.monospacedDigit())
                                     .foregroundStyle(palette.muted)
                             }
                         }
+                        Spacer(minLength: 0)
                     }
-                    .listRowBackground(palette.amberSoft)
+                    .accessibilityElement(children: .combine)
+                    .ompFormRow(palette, density: density, background: palette.amberSoft)
                 }
             }
 
@@ -48,14 +55,16 @@ public struct StorageAdminView: View {
                 let outcome = StorageOutcome(kind: storage?.resultsOf, results: results)
                 Section {
                     Text(outcome.summary)
-                        .font(.subheadline.weight(.semibold))
+                        .font(OMPFont.rowTitle)
                         .foregroundStyle(!outcome.failed.isEmpty ? palette.red : outcome.done.isEmpty ? palette.amber : palette.foreground)
-                        .listRowBackground(palette.card)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density)
                     if !outcome.kept.isEmpty {
                         Text("\(outcome.kept.count == 1 ? "This one has" : "These have") work that is not in the project yet. Open the session to merge, apply or commit what you want to keep, then remove it, or remove it anyway.")
-                            .font(.caption)
+                            .font(OMPFont.meta)
                             .foregroundStyle(palette.muted)
-                            .listRowBackground(palette.card)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .ompFormRow(palette, density: density)
                     }
                     ForEach(outcome.kept) { r in
                         itemRow(
@@ -76,7 +85,11 @@ public struct StorageAdminView: View {
                         itemRow(title: r.title ?? r.key ?? "", why: r.error ?? "Failed", bytes: nil, sessionID: nil, whyColor: palette.red, force: nil)
                     }
                 } header: {
-                    Text(storage?.resultsOf == "clean" ? "Last Cleanup" : "Last Removal")
+                    if storage?.resultsOf == "clean" {
+                        AdminSectionHeader("Last cleanup")
+                    } else {
+                        AdminSectionHeader("Last removal")
+                    }
                 }
             }
 
@@ -84,17 +97,33 @@ public struct StorageAdminView: View {
                 Button {
                     Task { await startScan() }
                 } label: {
-                    Label(storage?.job != nil ? "Scanning…" : "Scan Disk Space & Worktrees", systemImage: "internaldrive")
-                        .fontWeight(.semibold)
+                    if storage?.job != nil {
+                        Label("Scanning…", systemImage: "internaldrive")
+                            .font(OMPFont.rowTitle)
+                            .foregroundStyle(palette.muted)
+                    } else {
+                        Label("Scan disk space and worktrees", systemImage: "internaldrive")
+                            .font(OMPFont.rowTitle)
+                            .foregroundStyle(store.canPerformMutatingActions ? palette.accent : palette.muted)
+                    }
                 }
                 .disabled(!store.canPerformMutatingActions || storage?.job != nil)
-                .listRowBackground(palette.card)
+                .ompFormRow(palette, density: density)
 
                 if let scanned = storage?.scannedAt {
                     Text("Last scanned \(CompanionFormatters.relativeDate(scanned))")
-                        .font(.caption2)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
-                        .listRowBackground(palette.card)
+                        .ompFormRow(palette, density: density)
+                } else if isLoading && storage == nil {
+                    AdminLoadingRow(title: "Loading disk usage…")
+                        .ompFormRow(palette, density: density)
+                } else if storage != nil {
+                    Text("Not scanned yet. Scan to see how much space worktrees, folder copies and OMP data use.")
+                        .font(OMPFont.micro)
+                        .foregroundStyle(palette.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .ompFormRow(palette, density: density)
                 }
             }
 
@@ -108,10 +137,11 @@ public struct StorageAdminView: View {
                         Button(role: .destructive) {
                             confirmRemoveArchived = true
                         } label: {
-                            Label("Remove All Archived (\(go.count + unscanned.count), \(formatBytes(go.reduce(0) { $0 + ($1.bytes ?? 0) }))\(unscanned.isEmpty ? "" : " + unmeasured"))", systemImage: "trash")
+                            Label("Remove all archived (\(go.count + unscanned.count), \(formatBytes(go.reduce(0) { $0 + ($1.bytes ?? 0) }))\(unscanned.isEmpty ? "" : " + unmeasured"))", systemImage: "trash")
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .disabled(!store.canPerformMutatingActions || s.job != nil || go.count + unscanned.count == 0)
-                        .listRowBackground(palette.card)
+                        .ompFormRow(palette, density: density)
                         // Kept, with why: the same reasons the companion gives when it skips them. Hidden while the
                         // last removal's kept list (above) shows them.
                         if !s.results.contains(where: { $0.skipped == true }) {
@@ -129,112 +159,50 @@ public struct StorageAdminView: View {
                             }
                         }
                     } header: {
-                        Text("Archived Worktrees")
+                        AdminSectionHeader("Archived worktrees", count: archived.count + unscanned.count)
                     } footer: {
                         Text("Removes only archived worktrees that lose nothing: nothing uncommitted and every commit in the project's branch (a folder copy: every change applied).\(keep.isEmpty ? "" : " \(keep.count) kept, each with why.")\(unscanned.isEmpty ? "" : " \(unscanned.count) archived since the last scan: checked when removing and kept if removing would lose work.")")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
                     }
                 }
             }
 
             if let worktrees = storage?.worktrees, !worktrees.isEmpty {
-                Section("Session Worktrees & Folder Copies (\(worktrees.count))") {
+                Section {
                     ForEach(worktrees) { wt in
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(wt.title ?? wt.branch ?? wt.id)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.foreground)
-                                Spacer()
-                                if let bytes = wt.bytes {
-                                    Text(formatBytes(bytes))
-                                        .font(.caption.monospacedDigit().weight(.semibold))
-                                        .foregroundStyle(palette.accent)
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                if wt.mode == "copy" {
-                                    Text("folder copy")
-                                        .font(.caption2.weight(.semibold))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 1)
-                                        .background(palette.amberSoft, in: Capsule())
-                                        .foregroundStyle(palette.amber)
-                                        .accessibilityLabel(Text("Folder copy of \(wt.copyOf ?? "the project folder")"))
-                                }
-                                if let branch = wt.branch {
-                                    Text(branch)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(palette.muted)
-                                }
-                            }
-                            HStack(spacing: 8) {
-                                if wt.safe == true {
-                                    Text("Safe to remove")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(palette.green)
-                                } else {
-                                    Text(wt.mode == "copy"
-                                         ? "Not applied: \(wt.dirty ?? 0)\((wt.conflicts ?? 0) > 0 ? " · Conflicts: \(wt.conflicts ?? 0)" : "")"
-                                         : "Dirty: \(wt.dirty ?? 0) · Ahead: \(wt.ahead ?? 0)")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.amber)
-                                }
-                                if let linked = wt.linked, linked > 0 {
-                                    Text("(\(formatBytes(linked)) hardlinked)")
-                                        .font(.caption2)
-                                        .foregroundStyle(palette.muted)
-                                }
-                            }
-                            if let problem = wt.problem ?? wt.error {
-                                Text(problem)
-                                    .font(.caption2)
-                                    .foregroundStyle(palette.red)
-                            }
-                            HStack(spacing: 12) {
-                                Button("Clean Ignored") {
-                                    Task { await cleanSession(wt.id) }
-                                }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.bordered)
-                                .disabled(!store.canPerformMutatingActions || wt.busy == true || storage?.job != nil || wt.mode == "copy")
-
-                                Button(wt.mode == "copy" ? "Remove Copy" : "Remove Worktree", role: .destructive) {
-                                    if wt.safe == true {
-                                        Task { await remove(sessions: [wt.id], confirm: false) }
-                                    } else {
-                                        pendingUnsafeRemoval = (wt.id, nil, forceMessage(lost: wt.lost ?? [], copy: wt.mode == "copy", branch: wt.branch, orphan: false, bytes: wt.bytes))
-                                    }
-                                }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.bordered)
-                                .disabled(!store.canPerformMutatingActions || wt.busy == true || storage?.job != nil)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                        .listRowBackground(palette.card)
+                        worktreeRow(wt)
+                            .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("Session worktrees and folder copies", count: worktrees.count)
                 }
             }
 
             if let orphans = storage?.orphans, !orphans.isEmpty {
-                Section("Orphan Worktree Folders (\(orphans.count))") {
+                Section {
                     ForEach(orphans) { orphan in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
+                        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+                            HStack(spacing: OMPSpace.sm) {
                                 Text(orphan.name ?? URL(fileURLWithPath: orphan.dir).lastPathComponent)
-                                    .font(.subheadline.weight(.semibold))
-                                Spacer()
+                                    .font(OMPFont.rowTitle)
+                                    .foregroundStyle(palette.foreground)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: OMPSpace.sm)
                                 if let bytes = orphan.bytes {
                                     Text(formatBytes(bytes))
-                                        .font(.caption.monospacedDigit())
+                                        .font(OMPFont.meta.monospacedDigit())
                                         .foregroundStyle(palette.amber)
                                 }
                             }
                             Text(orphan.dir)
-                                .font(.caption2.monospaced())
+                                .font(OMPFont.monoMicro)
                                 .foregroundStyle(palette.muted)
-                                .lineLimit(2)
-                            Button("Remove Orphan Folder", role: .destructive) {
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .ompFullValue(orphan.dir, title: String(localized: "Folder", bundle: .main))
+                            Button("Remove orphan folder", role: .destructive) {
                                 if (orphan.dirty ?? 0) > 0 {
                                     let n = orphan.dirty ?? 0
                                     pendingUnsafeRemoval = (nil, orphan.dir, forceMessage(lost: ["\(n) uncommitted \(n == 1 ? "change" : "changes")"], copy: false, branch: nil, orphan: true, bytes: orphan.bytes))
@@ -242,53 +210,64 @@ public struct StorageAdminView: View {
                                     Task { await remove(orphans: [orphan.dir], confirm: false) }
                                 }
                             }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
+                            .font(OMPFont.meta.weight(.semibold))
+                            .buttonStyle(.borderless)
+                            .frame(minHeight: 44)
                             .disabled(!store.canPerformMutatingActions || storage?.job != nil)
                         }
-                        .padding(.vertical, 3)
-                        .listRowBackground(palette.card)
+                        .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("Orphan worktree folders", count: orphans.count)
                 }
             }
 
             if let locations = storage?.locations, !locations.isEmpty {
-                Section("OMP & Companion Locations") {
+                Section {
                     ForEach(locations) { loc in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: OMPSpace.sm) {
+                            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
                                 Text(loc.label)
-                                    .font(.subheadline)
+                                    .font(OMPFont.body)
+                                    .foregroundStyle(palette.foreground)
                                 if let path = loc.path {
                                     Text(path)
-                                        .font(.caption2.monospaced())
+                                        .font(OMPFont.monoMicro)
                                         .foregroundStyle(palette.muted)
                                         .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .ompFullValue(path, title: loc.label)
                                 }
                             }
-                            Spacer()
-                            Text(loc.missing == true ? "Empty" : formatBytes(loc.bytes ?? 0))
-                                .font(.caption.monospacedDigit())
+                            Spacer(minLength: OMPSpace.sm)
+                            Text(loc.missing == true ? String(localized: "Empty", bundle: .main) : formatBytes(loc.bytes ?? 0))
+                                .font(OMPFont.meta.monospacedDigit())
                                 .foregroundStyle(palette.muted)
+                                .fixedSize()
                             if loc.clearable == true {
                                 Button("Clear", role: .destructive) {
                                     confirmClearAttachments = true
                                 }
-                                .font(.caption.weight(.semibold))
-                                .buttonStyle(.bordered)
+                                .font(OMPFont.meta.weight(.semibold))
+                                .buttonStyle(.borderless)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                                 .disabled(!store.canPerformMutatingActions || storage?.job != nil || loc.missing == true || (loc.bytes ?? 0) == 0)
                                 .accessibilityLabel("Clear all PDF and video attachments")
                             }
                         }
-                        .listRowBackground(palette.card)
+                        .ompFormRow(palette, density: density)
                     }
+                } header: {
+                    AdminSectionHeader("OMP and companion locations")
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(palette.background)
-        .navigationTitle("Disk Space & Worktrees")
+        .ompAdminForm(palette)
+        .refreshable {
+            await loadStorage()
+        }
+        .navigationTitle("Disk space and worktrees")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await loadStorage()
@@ -307,11 +286,11 @@ public struct StorageAdminView: View {
             pollTask?.cancel()
             pollTask = nil
         }
-        .alert("Remove Anyway?", isPresented: Binding(
+        .alert("Remove anyway?", isPresented: Binding(
             get: { pendingUnsafeRemoval != nil },
             set: { if !$0 { pendingUnsafeRemoval = nil } }
         )) {
-            Button("Remove Anyway", role: .destructive) {
+            Button("Remove anyway", role: .destructive) {
                 if let p = pendingUnsafeRemoval {
                     Task {
                         await remove(
@@ -327,8 +306,8 @@ public struct StorageAdminView: View {
         } message: {
             Text(pendingUnsafeRemoval?.reason ?? "")
         }
-        .alert("Delete Every Stored Attachment?", isPresented: $confirmClearAttachments) {
-            Button("Delete Attachments", role: .destructive) {
+        .alert("Delete every stored attachment?", isPresented: $confirmClearAttachments) {
+            Button("Delete attachments", role: .destructive) {
                 Task { await clearAttachments() }
             }
             Button("Cancel", role: .cancel) {}
@@ -338,7 +317,7 @@ public struct StorageAdminView: View {
                 ? "Deletes every PDF and video sent from the dashboard (\(formatBytes(size))). Messages keep their PDF chips and video lines, but the files can no longer be opened, and OMP can no longer read them when a message is retried. Attachments waiting in a queued message are kept."
                 : "Deletes every PDF and video sent from the dashboard. Messages keep their PDF chips and video lines, but the files can no longer be opened, and OMP can no longer read them when a message is retried. Attachments waiting in a queued message are kept.")
         }
-        .alert("Remove All Archived Worktrees?", isPresented: $confirmRemoveArchived) {
+        .alert("Remove all archived worktrees?", isPresented: $confirmRemoveArchived) {
             Button("Remove", role: .destructive) {
                 Task { await remove(archived: true) }
             }
@@ -430,37 +409,145 @@ public struct StorageAdminView: View {
         return parts.joined(separator: "\n\n")
     }
 
-    /// A kept or failed item: title on its own line, why under it, then Open Session and Remove Anyway.
-    @ViewBuilder
-    private func itemRow(title: String, why: String, bytes: Int64?, sessionID: String?, whyColor: Color, force: (() -> Void)?) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(palette.foreground)
-            Text(why + (bytes.map { " · \(formatBytes($0))" } ?? ""))
-                .font(.caption)
-                .foregroundStyle(whyColor)
-            if sessionID != nil || force != nil {
-                HStack(spacing: 12) {
-                    if let sessionID {
-                        Button("Open Session") {
-                            store.isSettingsPresented = false
-                            Task { await store.selectSession(sessionID, tab: .chat) }
-                        }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
+    /// A session worktree or folder copy: size, branch, what removing it would lose, then Clean and Remove.
+    private func worktreeRow(_ wt: StorageWorktree) -> some View {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+            HStack(spacing: OMPSpace.sm) {
+                Text(wt.title ?? wt.branch ?? wt.id)
+                    .font(OMPFont.rowTitle)
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(density.rowTitleLineLimit)
+                Spacer(minLength: OMPSpace.sm)
+                if let bytes = wt.bytes {
+                    Text(formatBytes(bytes))
+                        .font(OMPFont.meta.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .fixedSize()
+                }
+            }
+            HStack(spacing: OMPSpace.sm) {
+                if wt.mode == "copy" {
+                    OMPTag(String(localized: "Folder copy", bundle: .main), tint: palette.amber)
+                        .accessibilityLabel(Text("Folder copy of \(wt.copyOf ?? "the project folder")"))
+                }
+                if let branch = wt.branch {
+                    Text(branch)
+                        .font(OMPFont.monoMicro)
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .ompFullValue(branch, title: String(localized: "Branch", bundle: .main))
+                }
+            }
+            HStack(spacing: OMPSpace.sm) {
+                if wt.safe == true {
+                    Text("Safe to remove")
+                        .font(OMPFont.micro.weight(.semibold))
+                        .foregroundStyle(palette.green)
+                } else if wt.mode == "copy" {
+                    Text("Not applied: \(wt.dirty ?? 0)")
+                        .foregroundStyle(palette.amber)
+                    if (wt.conflicts ?? 0) > 0 {
+                        Text("Conflicts: \(wt.conflicts ?? 0)")
+                            .foregroundStyle(palette.red)
                     }
-                    if let force {
-                        Button("Remove Anyway…", role: .destructive, action: force)
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .disabled(!store.canPerformMutatingActions || storage?.job != nil)
-                    }
+                } else {
+                    Text("Dirty: \(wt.dirty ?? 0)")
+                        .foregroundStyle(palette.amber)
+                    Text("Ahead: \(wt.ahead ?? 0)")
+                        .foregroundStyle(palette.amber)
+                }
+                if let linked = wt.linked, linked > 0 {
+                    Text("(\(formatBytes(linked)) hardlinked)")
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .font(OMPFont.micro)
+            .accessibilityElement(children: .combine)
+            if let problem = wt.problem ?? wt.error {
+                Text(problem)
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.lg) {
+                    worktreeActions(wt)
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    worktreeActions(wt)
                 }
             }
         }
-        .padding(.vertical, 3)
-        .listRowBackground(palette.card)
+    }
+
+    @ViewBuilder
+    private func worktreeActions(_ wt: StorageWorktree) -> some View {
+        Button("Clean ignored") {
+            Task { await cleanSession(wt.id) }
+        }
+        .font(OMPFont.meta.weight(.semibold))
+        .foregroundStyle(palette.accent)
+        .buttonStyle(.borderless)
+        .frame(minHeight: 44)
+        .disabled(!store.canPerformMutatingActions || wt.busy == true || storage?.job != nil || wt.mode == "copy")
+
+        Button(wt.mode == "copy" ? String(localized: "Remove copy", bundle: .main) : String(localized: "Remove worktree", bundle: .main), role: .destructive) {
+            if wt.safe == true {
+                Task { await remove(sessions: [wt.id], confirm: false) }
+            } else {
+                pendingUnsafeRemoval = (wt.id, nil, forceMessage(lost: wt.lost ?? [], copy: wt.mode == "copy", branch: wt.branch, orphan: false, bytes: wt.bytes))
+            }
+        }
+        .font(OMPFont.meta.weight(.semibold))
+        .buttonStyle(.borderless)
+        .frame(minHeight: 44)
+        .disabled(!store.canPerformMutatingActions || wt.busy == true || storage?.job != nil)
+    }
+
+    /// A kept or failed item: title on its own line, why under it, then Open Session and Remove Anyway.
+    @ViewBuilder
+    private func itemRow(title: String, why: String, bytes: Int64?, sessionID: String?, whyColor: Color, force: (() -> Void)?) -> some View {
+        VStack(alignment: .leading, spacing: density.rowLineSpacing + OMPSpace.xxs) {
+            Text(title)
+                .font(OMPFont.rowTitle)
+                .foregroundStyle(palette.foreground)
+                .lineLimit(density.rowTitleLineLimit)
+            HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                Text(why)
+                    .foregroundStyle(whyColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let bytes {
+                    Text(formatBytes(bytes))
+                        .foregroundStyle(palette.muted)
+                        .fixedSize()
+                }
+            }
+            .font(OMPFont.meta)
+            if sessionID != nil || force != nil {
+                HStack(spacing: OMPSpace.lg) {
+                    if let sessionID {
+                        Button("Open session") {
+                            Task { await store.selectSession(sessionID, tab: .chat, openDetail: true) }
+                        }
+                        .font(OMPFont.meta.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                        .buttonStyle(.borderless)
+                        .frame(minHeight: 44)
+                    }
+                    if let force {
+                        Button("Remove anyway…", role: .destructive, action: force)
+                            .font(OMPFont.meta.weight(.semibold))
+                            .buttonStyle(.borderless)
+                            .frame(minHeight: 44)
+                            .disabled(!store.canPerformMutatingActions || storage?.job != nil)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .ompFormRow(palette, density: density)
     }
 
     private func clearAttachments() async {

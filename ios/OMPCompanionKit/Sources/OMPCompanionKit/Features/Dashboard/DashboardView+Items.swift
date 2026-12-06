@@ -16,6 +16,7 @@ extension DashboardView {
             models: store.availableModels,
             unseen: store.unseenSessionIDs,
             selected: store.selectedSessionID,
+            pendingHide: store.pendingHideSessionIDs,
             tick: Int(Date().timeIntervalSince1970 / 30)
         )
         if derivedCache.itemsKey != key {
@@ -33,7 +34,8 @@ extension DashboardView {
             uniquingKeysWith: { first, _ in first }
         )
         let modelsBySelector = Dictionary(store.availableModels.map { ($0.selector, $0) }, uniquingKeysWith: { first, _ in first })
-        let visiblePanel = store.snapshot.sessions.filter { $0.hidden != true }
+        let pending = store.pendingHideSessionIDs
+        let visiblePanel = store.snapshot.sessions.filter { $0.hidden != true && !pending.contains($0.id) }
         let panelIDs = Set(visiblePanel.map(\.id))
 
         var nativeByManagedID: [String: NativeSessionSummary] = [:]
@@ -265,6 +267,31 @@ extension DashboardView {
 
     var scopedItems: [DashboardItem] {
         applyEngineFilter(applyFocusAndSearch(allUnifiedItems))
+    }
+
+    /// Counts for the status filter control, rebuilt only when the list's inputs change.
+    var filterCounts: [DashboardSessionFilter: Int] {
+        let key = viewCacheKey()
+        if derivedCache.countsKey != key {
+            let scoped = scopedItems
+            var out: [DashboardSessionFilter: Int] = [:]
+            for f in DashboardSessionFilter.allCases {
+                out[f] = applyFilter(f, to: scoped).count
+            }
+            derivedCache.counts = out
+            derivedCache.countsKey = key
+        }
+        return derivedCache.counts
+    }
+
+    /// Row ids in display order, for the scroll-position memory (attention rows first, then the groups).
+    var displayedRowIDsInOrder: [String] {
+        switch groupBy {
+        case .time:
+            return timeGroups.flatMap { $0.items.map(\.id) }
+        case .project:
+            return attentionItems.map(\.id) + orderedProjectGroups.flatMap { $0.items.map(\.id) }
+        }
     }
 
     func applyEngineFilter(_ items: [DashboardItem]) -> [DashboardItem] {

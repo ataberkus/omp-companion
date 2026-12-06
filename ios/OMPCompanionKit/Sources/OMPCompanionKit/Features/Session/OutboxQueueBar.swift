@@ -4,6 +4,7 @@ import SwiftUI
 /// to go out on their own, being sent, or failed and left to the user to send again, edit or delete.
 struct OutboxQueueBar: View {
     @Environment(\.ompPalette) private var palette
+    @Environment(\.ompDensity) private var density
     let store: AppStore
     let sessionID: String
     /// Edit: the item is taken out of the outbox and handed back to the composer.
@@ -17,28 +18,34 @@ struct OutboxQueueBar: View {
 
     var body: some View {
         let items = store.outboxItems(sessionID: sessionID)
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
             if !items.isEmpty {
-                HStack(spacing: 6) {
+                HStack(spacing: OMPSpace.sm) {
                     Image(systemName: "tray.and.arrow.up")
-                        .font(.caption)
+                        .font(OMPFont.meta)
                         .foregroundStyle(palette.amber)
+                        .accessibilityHidden(true)
                     Text(items.count == 1 ? "1 message on this phone" : "\(items.count) messages on this phone")
-                        .font(.caption.weight(.semibold))
+                        .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(palette.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .padding(.top, OMPSpace.xs)
                 .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
                 ForEach(items) { item in
                     row(item)
                 }
             }
         }
-        .padding(.horizontal, items.isEmpty ? 0 : 12)
-        .padding(.vertical, items.isEmpty ? 0 : 8)
+        .padding(.horizontal, items.isEmpty ? 0 : OMPSpace.md)
+        .padding(.vertical, items.isEmpty ? 0 : density.rowVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(items.isEmpty ? Color.clear : palette.amberSoft.opacity(0.45))
+        .background(items.isEmpty ? Color.clear : palette.amberSoft.opacity(0.35))
         .overlay(alignment: .top) {
-            if !items.isEmpty { Divider().overlay(palette.border) }
+            if !items.isEmpty {
+                Rectangle().fill(palette.border).frame(height: 1)
+            }
         }
         .task(id: store.activeHost?.id) {
             await store.loadOutbox()
@@ -48,66 +55,54 @@ struct OutboxQueueBar: View {
     @ViewBuilder
     private func row(_ item: OutboxItem) -> some View {
         let tint = item.state == .failed ? palette.red : palette.amber
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .center, spacing: OMPSpace.sm) {
             Image(systemName: item.state == .failed ? "exclamationmark.circle" : "clock")
-                .font(.caption)
+                .font(OMPFont.meta)
                 .foregroundStyle(tint)
-                .padding(.top, 1)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                 Text(statusLine(item))
-                    .font(.caption2.weight(.semibold))
+                    .font(OMPFont.micro.weight(.semibold))
                     .foregroundStyle(tint)
                     .lineLimit(3)
                 Text(preview(item))
-                    .font(.caption)
+                    .font(OMPFont.meta)
                     .foregroundStyle(palette.foreground)
                     .lineLimit(2)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
-            Spacer(minLength: 4)
 
             if item.state == .sending {
                 ProgressView()
                     .controlSize(.small)
+                    .frame(minWidth: 44, minHeight: 44)
                     .accessibilityLabel("Sending")
             } else {
-                Button {
+                OMPIconButton(
+                    "arrow.up.circle",
+                    label: item.state == .failed
+                        ? String(localized: "Send this message again", bundle: .main)
+                        : String(localized: "Send this message now", bundle: .main),
+                    tint: palette.accent
+                ) {
                     Task { await store.sendOutboxItemNow(item.id) }
-                } label: {
-                    Image(systemName: "arrow.up.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(palette.accent)
                 }
-                .accessibilityLabel(item.state == .failed ? "Send this message again" : "Send this message now")
-
-                Button {
+                OMPIconButton("pencil", label: String(localized: "Edit this message in the composer", bundle: .main), tint: palette.muted) {
                     onEdit(item)
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                        .foregroundStyle(palette.muted)
                 }
-                .accessibilityLabel("Edit this message in the composer")
-
-                Button {
+                OMPIconButton("trash", label: String(localized: "Delete this message", bundle: .main), tint: palette.red) {
                     Task { await store.deleteOutboxItem(item.id) }
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.caption)
-                        .foregroundStyle(palette.red)
                 }
-                .accessibilityLabel("Delete this message")
             }
         }
-        .buttonStyle(.borderless)
     }
 
     private func statusLine(_ item: OutboxItem) -> String {
         switch item.state {
-        case .pending: return "Waiting to send"
-        case .sending: return "Sending…"
-        case .failed: return "Failed: \(item.lastError ?? "not sent")"
+        case .pending: return String(localized: "Waiting to send", bundle: .main)
+        case .sending: return String(localized: "Sending…", bundle: .main)
+        case .failed: return String(localized: "Failed: \(item.lastError ?? String(localized: "not sent", bundle: .main))", bundle: .main)
         }
     }
 
@@ -115,8 +110,8 @@ struct OutboxQueueBar: View {
         var parts: [String] = []
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { parts.append(text) }
-        if !item.images.isEmpty { parts.append(item.images.count == 1 ? "1 image" : "\(item.images.count) images") }
-        if !item.pdfs.isEmpty { parts.append(item.pdfs.count == 1 ? "1 PDF" : "\(item.pdfs.count) PDFs") }
-        return parts.joined(separator: " · ")
+        if !item.images.isEmpty { parts.append(item.images.count == 1 ? String(localized: "1 image", bundle: .main) : String(localized: "\(item.images.count) images", bundle: .main)) }
+        if !item.pdfs.isEmpty { parts.append(item.pdfs.count == 1 ? String(localized: "1 PDF", bundle: .main) : String(localized: "\(item.pdfs.count) PDFs", bundle: .main)) }
+        return parts.joined(separator: ", ")
     }
 }
