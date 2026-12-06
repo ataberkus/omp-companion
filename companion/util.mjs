@@ -18,10 +18,21 @@ export function contentText(content){if(typeof content==='string')return content
 // through a plain ACP client fails, a short one passes, and any other provider answers. Retrying does not clear it.
 const AGY_ERROR=/^⚠ API error \(attempt \d+\): /;
 const AGY_QUOTA_HINT=' Antigravity rejects this client\u2019s system prompt at the account tier: sign in to Google models with an API key, or choose another provider for this session.';
+// Headless `agy -p` ends a run whose tool needed a permission it cannot prompt for with "<agent>: no output produced — a tool
+// required the "command" permission … Add an allow-rule under permissions.allow in settings.json … or re-run with
+// --dangerously-skip-permissions". That is a failed run, never an answer, and its remedies are outside this app (and unsafe),
+// so it reads as the one thing the user can do here.
+export const AGY_DENIED='Antigravity CLI blocked a tool it asked for and gave no answer. Retry, or switch the model or engine.';
+export function antigravityDenial(text){
+ const t=String(text||'');
+ return /\bno output produced\b/i.test(t)&&/permission/i.test(t)||/--dangerously-skip-permissions|permissions\.allow\b/.test(t)?AGY_DENIED:'';
+}
 export function antigravityFailure(m){
  if(m?.provider!=='antigravity-cli'||!Array.isArray(m.content)||m.content.some(b=>!['text','thinking','redactedThinking'].includes(b?.type)))return;
- const lines=contentText(m.content).split('\n').map(l=>l.trim()).filter(Boolean);
- if(!lines.length||!lines.every(l=>AGY_ERROR.test(l)))return;
+ const text=contentText(m.content),lines=text.split('\n').map(l=>l.trim()).filter(Boolean);
+ if(!lines.length)return;
+ if(lines.length<=3&&/^[\w.-]+: no output produced\b/i.test(lines[0])&&antigravityDenial(text))return AGY_DENIED;
+ if(!lines.every(l=>AGY_ERROR.test(l)))return;
  const why=lines.at(-1).slice(2);
  return `Antigravity CLI: ${why}${/RESOURCE_EXHAUSTED/.test(why)?AGY_QUOTA_HINT:''}`;
 }

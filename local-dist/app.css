@@ -571,6 +571,8 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
 .status-line{max-width:860px;margin:0 auto 8px;display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);min-height:22px}
 .status-line.err{color:var(--red)}
 .status-line .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A failure is read whole: it wraps (a narrow phone included) instead of ending in an ellipsis mid-sentence. */
+.status-line .grow.wrap{white-space:normal;overflow-wrap:anywhere}
 
 /* home / new session */
 .home{flex:1;overflow-y:auto;background:none}

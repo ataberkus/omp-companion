@@ -4228,7 +4228,7 @@
       placeholder = 'Type feedback to keep planning without approving…';
     }
     if (enhancing) { const m = splitSel(enhancing.model); status = `<span class="grow">Enhancing (${esc(enhanceModeLabel(enhancing.mode))}) with ${esc(modelName(m.sel) || 'OMP')} · ${esc(enhancing.step || 'starting')}…${s?.draft ? ' · Draft kept if you leave' : ''}</span>`; }
-    else if (s?.draft && S.enhanceFail.get(S.view)) status = `<span class="grow">⚠ Enhance failed: ${esc(S.enhanceFail.get(S.view))} · Draft kept if you leave</span>`;
+    else if (s?.draft && S.enhanceFail.get(S.view)) status = `<span class="grow wrap">⚠ Enhance failed: ${esc(S.enhanceFail.get(S.view))} · Draft kept if you leave</span>`;
     else if (s?.draft) status = `<span class="grow">Draft · discarded if you leave without sending</span>`;
     if (s?._bash) btns = `<button class="btn danger" data-act="abortBash" title="Stop the shell command">■ Stop command</button>` + btns;
     // Extensions can pre-fill the composer (set_editor_text); apply each request once, after any unsent draft. Not before this

@@ -1004,6 +1004,7 @@ public struct CompanionClient: Sendable {
         path: String? = nil,
         model: String? = nil,
         thinking: String? = nil,
+        engine: String? = nil,
         images: [[String: Any]] = []
     ) async throws -> EnhanceStartResponse {
         var body: [String: Any] = ["text": text]
@@ -1012,6 +1013,8 @@ public struct CompanionClient: Sendable {
         if let sessionId { body["session"] = sessionId } else if let path { body["path"] = path }
         if let model { body["model"] = model }
         if let thinking { body["thinking"] = thinking }
+        // A folder without a session: "agy" runs the Antigravity CLI enhancer (model and thinking are agy's then).
+        if sessionId == nil, let engine { body["engine"] = engine }
         if !images.isEmpty { body["images"] = images }
         return try await post("/api/enhance", jsonObject: body)
     }

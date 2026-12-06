@@ -2,16 +2,17 @@
 // session), output cleanup, and the per-companion jobs the dashboard polls.
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { exists, now, error, text, contentText, resolveDir, antigravityFailure } from './util.mjs';
+import { exists, now, error, text, contentText, resolveDir, antigravityFailure, antigravityDenial } from './util.mjs';
 import { IMAGE_EXT, chatImages } from './images.mjs';
 import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompts.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { findAgy, agyEnv } from './agy-cli.mjs';
-import { AGY_EFFORT_MAP } from './agy-runner.mjs';
+import { AGY_EFFORT_MAP, agyToolName, agyError } from './agy-runner.mjs';
 import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
 // One deadline for an enhance run, owned by the server's watchdog (it names the timeout). A slow model at a high
 // reasoning level plus a dozen lookups spends minutes, so OMP's own --max-time sits above the watchdog and only covers a
@@ -62,11 +63,14 @@ export function claudeEnhanceArgs({model,effort,system,guard}){
   '--permission-mode=dontAsk','--strict-mcp-config','--disable-slash-commands','--no-session-persistence',...(model?['--model='+model]:[]),...(effort?['--effort='+effort]:[]),
   '--system-prompt-file='+system,'--settings='+JSON.stringify({hooks:{PreToolUse:[{matcher:'.*',hooks:[{type:'command',command:hookCommand(guard),timeout:15}]}]}})];
 }
-// Antigravity CLI's `-p` / `--print` takes a mandatory prompt value (so `-p --output-format ...` consumes `--output-format`
-// as the prompt). Passing `--input-format stream-json --output-format stream-json ... -p ""` keeps the prompt on stdin as
-// NDJSON (`{"event":"user","message":{"content":...}}`), avoiding Windows 32K command-line limits and quoting hazards.
-export function agyEnhanceArgs({model,effort}){
- return ['--input-format','stream-json','--output-format','stream-json','--mode','plan',...(model?['--model',model]:[]),...(effort?['--effort',effort]:[]),'-p',''];
+// An Antigravity CLI session's enhance runs on `agy acp` (the protocol the session runner speaks), never headless `agy -p`:
+// headless mode cannot ask about a gated tool, so it auto-denies it and ends with no output, and its only remedies (allow-rules
+// in the user's settings.json, --dangerously-skip-permissions) are unsafe here. Over ACP every gated tool arrives as a
+// session/request_permission this client answers itself: read, grep and glob inside the repository within the mode's lookup
+// budget get allow_once, anything else reject_once (never an *_always option, which agy may persist). No fs or terminal
+// capability is offered, and the session stays in agy's default mode (plan mode drafts plan files with write tools).
+export function agyEnhanceArgs(){
+ return ['acp'];
 }
 function killEnhanceChild(child){
  if(!child)return;
@@ -82,13 +86,46 @@ function killEnhanceChild(child){
  try{child.kill();}catch{}
  if(child.pid)setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},2000).unref();
 }
-function agyStepLabel(name,params,cwd){
- const raw=String(name||'').toLowerCase(),p=params&&typeof params==='object'?params:{};
- if(raw==='read_file'||raw==='view_file'||raw==='read')return stepLabel('read',{path:p.Path??p.AbsolutePath??p.file_path??p.path},cwd);
- if(raw==='grep_search'||raw==='grep')return stepLabel('grep',{pattern:p.Query??p.Pattern??p.pattern??''},cwd);
- if(raw==='find_by_name'||raw==='glob'||raw==='list_dir')return stepLabel('glob',{pattern:p.Pattern??p.pattern??p.DirectoryPath??p.SearchDirectory??'files'},cwd);
- return stepLabel(raw,{path:p.Path??p.file_path??p.path,pattern:p.Pattern??p.pattern,query:p.Query??p.query},cwd);
+// Read, grep and glob style lookups (agyToolName folds agy's view_file, grep_search, find_by_name, list_dir and ACP kinds
+// read/search into these); `think` is reasoning, not a tool, and is neither refused nor counted.
+const AGY_LOOKUPS=new Set(['read','grep','glob']);
+const AGY_PATH_KEYS=['AbsolutePath','Path','path','file_path','FilePath','DirectoryPath','SearchDirectory','SearchPath','directory'];
+const ENHANCE_SECRET=/^\.env(?:\.(?!example$|sample$|template$|dist$)[^\\/]*)?$/i;
+const LOOKUPS_SPENT='Enhance guard: the lookup limit is used up; write the prompt with what you found.';
+const OUTSIDE_REPO='Enhance guard: only paths inside this repository can be looked up; keep the reference as the user wrote it.';
+const agyParams=u=>u?.rawInput&&typeof u.rawInput==='object'?u.rawInput:{};
+function agyLookupPaths(u){
+ const p=agyParams(u);
+ return [...AGY_PATH_KEYS.map(k=>p[k]),...(Array.isArray(u?.locations)?u.locations.map(l=>l?.path):[])].filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim());
 }
+// The deepest existing ancestor resolved through symlinks, the rest appended: a path that does not exist yet still resolves.
+function realPath(p){
+ let cur=p;const rest=[];
+ for(;;){try{return path.join(realpathSync.native(cur),...rest);}catch{const up=path.dirname(cur);if(up===cur)return p;rest.unshift(path.basename(cur));cur=up;}}
+}
+const insideDir=(root,p)=>{const rel=path.relative(root,p);return rel===''||rel.split(/[\\/]/)[0]!=='..'&&!path.isAbsolute(rel);};
+// The OMP guard's path rules for an agy lookup; agy passes absolute paths, so those count when they stay in the repository.
+function agyLookupRefusal(u,cwd,root){
+ for(const t of agyLookupPaths(u)){
+  if(/^[a-z][a-z0-9+.-]+:/i.test(t)||t.startsWith('~'))return OUTSIDE_REPO;
+  if(ENHANCE_SECRET.test(path.basename(t)))return 'Enhance guard: .env files are not looked up.';
+  if(!insideDir(root,realPath(path.resolve(cwd,t.replace(/[*?[{].*$/,'')||'.'))))return OUTSIDE_REPO;
+ }
+ return '';
+}
+// The composer's step line for an agy tool call, worded as for OMP and Claude Code lookups.
+function agyStepLabel(u,cwd){
+ const name=agyToolName(u),p=agyParams(u),where=agyLookupPaths(u)[0],title=String(u?.title||'').trim();
+ if(name==='read'&&where)return stepLabel('read',{path:where},cwd);
+ const pattern=name==='grep'?p.Query??p.query??p.Pattern??p.pattern:name==='glob'?p.Pattern??p.pattern??(where&&(path.relative(cwd,path.resolve(cwd,where)).replace(/\\/g,'/')||'.')):null;
+ if(pattern!=null&&String(pattern))return stepLabel(name,{pattern:String(pattern)},cwd);
+ return stepLabel(title||name,{},cwd);
+}
+// Turns that may follow the first when it ends without the prompt (a refused tool, or no text): each tells the model to
+// answer now, without tools.
+const AGY_NUDGES=2;
+const AGY_RETRY=' Retry, or switch the model or engine.';
+const agyEnhanceError=m=>antigravityDenial(m)||agyError(m);
 // The last 6 turns, each run of assistant messages reduced to its last (the reply the user saw). Clips keep both ends: the
 // start holds the ask or context, the end of a reply its options and question; the latest reply gets the most room.
 // Tag lookalikes inside messages are defused so quoted text cannot close <conversation> or open a <draft>.
@@ -222,9 +259,12 @@ export function createEnhance(ctx){
    child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
   return {id,model:job.model,mode};
  }
- // Antigravity CLI session: one-shot `agy --input-format stream-json --output-format stream-json --mode plan ... -p ""`,
- // sending the prompt over stdin as NDJSON so it never hits Windows command-line limits or `-p` flag-consumption errors.
- async function startAgyEnhance({s,cwd,draft,mode,checks,body}){
+ // Antigravity CLI session (or Antigravity picked before one exists): one `agy acp` process, one ACP session, the draft (and
+ // its images) as one prompt. Each tool call is judged once, by toolCallId, on whichever arrives first (the tool_call update
+ // or its permission request): lookups count against the mode's budget as OMP's guard counts them, refused attempts included.
+ // A refused call cancels the turn (a lookup may run without asking, so a refusal cannot wait for one) and a nudge turn asks
+ // for the prompt with what was found; the job is done only on a turn that ends normally with text.
+ async function startAgyEnhance({s,cwd,draft,images,mode,checks,body}){
   const bin=ctx.options.agyBin||findAgy();
   if(!bin)throw error('Antigravity CLI (`agy`) not found. Install it, then press Re-check in Settings.');
   const rawModel=s?(s.agyModel||s.model||'gemini-4-carbon'):(typeof body?.model==='string'&&body.model.trim()?body.model.trim().replace(/^antigravity-cli\//,''):'gemini-4-carbon');
@@ -232,53 +272,99 @@ export function createEnhance(ctx){
   const model=effMatch&&!/^gpt-oss-/i.test(rawModel)?rawModel.slice(0,-effMatch[0].length):rawModel;
   const rawThinking=s?(s.thinkingChoice||s.thinking):(body?.thinking||'');
   const effort=!/^gpt-oss-|^gemini-3\.8-flash$/i.test(model)?(AGY_EFFORT_MAP[rawThinking]||(effMatch?effMatch[1].toLowerCase():'')):'';
+  const sysText=await fs.readFile(enhanceSystemFile(mode,checks),'utf8');
   const id=randomUUID(),dir=path.join(dataDir,'enhance',id);
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   const job={id,sessionId:s?.id||null,status:'running',step:'',model:`Antigravity CLI · ${model}`,mode,text:'',error:'',dir};
-  const sysText=await fs.readFile(enhanceSystemFile(mode,checks),'utf8').catch(()=>'');
-  const args=agyEnhanceArgs({model,effort});
-  const child=spawn(bin.command,[...(bin.prefix||[]),...args],{cwd,env:agyEnv(),stdio:['pipe','pipe','pipe'],windowsHide:true});
+  const child=spawn(bin.command,[...(bin.prefix||[]),...agyEnhanceArgs()],{cwd,env:agyEnv(),stdio:['pipe','pipe','pipe'],windowsHide:true});
   job.child=child;enhanceJobs.set(id,job);
-  let stderr='',answer='',streamed='',failure='';
-  const promptText=(sysText?`<instructions>\n${sysText}\n</instructions>\n\n`:'')+enhanceInput(draft,s?.messages??[]);
+  const limit=ENHANCE_MODES[mode].lookups,root=realPath(cwd),verdicts=new Map(),pending=new Map();
+  let stderr='',sessionId='',nextId=1,lookups=0,nudges=0,turn=null,outcome=null;
+  const send=o=>{if(child.stdin.writable)try{child.stdin.write(JSON.stringify(o)+'\n');}catch{}};
+  const rpc=(method,params)=>new Promise((resolve,reject)=>{const n=nextId++;pending.set(n,{resolve,reject});send({jsonrpc:'2.0',id:n,method,params});});
+  // The run's answer or failure is decided here, then the process tree goes; `close` reports it.
+  const settle=r=>{if(outcome)return;outcome=r;killEnhanceChild(child);};
+  const verdict=u=>{
+   const key=String(u?.toolCallId||'');
+   if(key&&verdicts.has(key))return verdicts.get(key);
+   const name=agyToolName(u);let v;
+   if(name==='think')v={allow:true};
+   else if(turn?.final)v={allow:false,why:'Enhance guard: no more tools now.'};
+   else if(!AGY_LOOKUPS.has(name))v={allow:false,why:`Enhance guard: ${name} is not available here; only read, grep and glob lookups are.`};
+   else if(++lookups>limit)v={allow:false,why:LOOKUPS_SPENT};
+   else{const why=agyLookupRefusal(u,cwd,root);v=why?{allow:false,why}:{allow:true,step:agyStepLabel(u,cwd)};}
+   if(key)verdicts.set(key,v);
+   return v;
+  };
+  const judge=u=>{
+   const v=verdict(u);
+   if(v.allow){if(v.step)job.step=v.step;}
+   else if(turn&&!turn.redirect){turn.redirect=v.why;send({jsonrpc:'2.0',method:'session/cancel',params:{sessionId}});}
+   return v;
+  };
+  const runTurn=(prompt,final)=>{
+   const t=turn={text:'',final,redirect:''};
+   rpc('session/prompt',{sessionId,prompt}).then(r=>turnEnd(t,r?.stopReason),e=>t.redirect?turnEnd(t,'cancelled'):settle({error:agyEnhanceError(e?.message)}));
+  };
+  const turnEnd=(t,stop)=>{
+   if(outcome||turn!==t)return;
+   const out=cleanEnhanced(t.text);
+   if(!t.redirect){
+    if(out&&(!stop||stop==='end_turn'))return settle({text:out});
+    if(stop==='max_tokens'||stop==='max_turn_requests')return settle({error:'Antigravity CLI stopped at its output limit before the prompt was complete.'+AGY_RETRY});
+    if(stop==='refusal')return settle({error:'The Antigravity model declined to rewrite this draft.'+AGY_RETRY});
+   }
+   if(++nudges>AGY_NUDGES)return settle({error:(t.redirect?'Antigravity CLI kept reaching for tools instead of answering.':'Antigravity CLI returned no text.')+AGY_RETRY});
+   runTurn([{type:'text',text:`${t.redirect||'You ended without the rewritten prompt.'}\nDo not call any tools. Reply now with only the rewritten prompt, as your instructions describe, using what you already found.`}],true);
+  };
   child.stdin.on('error',()=>{});
-  child.stdin.end(JSON.stringify({event:'user',message:{content:promptText}})+'\n','utf8');
   child.stderr.on('data',b=>{stderr=(stderr+b).slice(-8000);});
   createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{
-   let f;try{f=JSON.parse(line);}catch{return;}
-   if(f.event==='step_update'&&f.step_update&&typeof f.step_update==='object'){
-    const u=f.step_update;
-    if(u.step_type==='tool'&&u.state==='ACTIVE'){
-     const name=u.tool_name||u.tool_info?.name||'';
-     if(name)job.step=agyStepLabel(name,u.tool_info?.parameters,cwd);
-    }else if(u.step_type==='agent_response'&&typeof u.text_delta==='string'&&u.text_delta){
-     streamed+=u.text_delta;
-    }
-   }else if(f.event==='result'&&f.result&&typeof f.result==='object'){
-    const r=f.result;
-    const errTxt=String(r.error||'').trim();
-    const respTxt=String(r.response||'').trim();
-    const rel=respTxt?antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:respTxt}]}):'';
-    if(r.status==='ERROR'||r.finished_reason==='error'||errTxt||rel)failure=rel||errTxt||respTxt||'Antigravity CLI failed.';
-    else if(respTxt)answer=respTxt;
+   let m;try{m=JSON.parse(line);}catch{return;}
+   if(m.id!==undefined&&!m.method){const p=pending.get(m.id);if(!p)return;pending.delete(m.id);if(m.error)p.reject(new Error(m.error.message||JSON.stringify(m.error)));else p.resolve(m.result);return;}
+   if(m.method==='session/update'){
+    const u=m.params?.update;
+    if(!u||!turn)return;
+    if(u.sessionUpdate==='agent_message_chunk'&&u.content?.type==='text')turn.text+=String(u.content.text||'');
+    // Text before a tool call is narration ("Let me look at …"); the prompt is what the turn says after its last lookup.
+    else if(u.sessionUpdate==='tool_call'){turn.text='';judge(u);}
+    else if(u.sessionUpdate==='tool_call_update'&&u.toolCallId)judge(u);
+    return;
    }
+   if(m.method==='session/request_permission'&&m.id!==undefined){
+    const v=judge(m.params?.toolCall||{}),opts=Array.isArray(m.params?.options)?m.params.options:[];
+    const optionId=opts.find(o=>o?.kind===(v.allow?'allow_once':'reject_once'))?.optionId;
+    send({jsonrpc:'2.0',id:m.id,result:{outcome:optionId?{outcome:'selected',optionId}:{outcome:'cancelled'}}});
+    return;
+   }
+   if(m.id!==undefined&&m.method)send({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:`Unsupported method: ${m.method}`}});
   });
+  (async()=>{
+   await rpc('initialize',{protocolVersion:1,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'omp-control-room-enhance',version:'1.1.0'}});
+   sessionId=(await rpc('session/new',{cwd,mcpServers:[]}))?.sessionId||'';
+   if(!sessionId)throw new Error('Antigravity CLI did not open a session.');
+   // As the session runner applies them: a model or effort agy does not take leaves its own default.
+   if(model)await rpc('session/set_config_option',{sessionId,configId:'model',value:model}).catch(()=>{});
+   if(effort)await rpc('session/set_config_option',{sessionId,configId:'thought_level',value:effort}).catch(()=>{});
+   runTurn([{type:'text',text:`<instructions>\n${sysText}\n</instructions>\n\n${enhanceInput(draft,s?.messages??[])}`},...images.map(img=>({type:'image',data:img.data,mimeType:img.mimeType}))],false);
+  })().catch(e=>settle({error:agyEnhanceError(e?.message)}));
   const timer=setTimeout(()=>{job.timedOut=true;killEnhanceChild(child);},ENHANCE_TIMEOUT_MS);timer.unref();
   let exitFallback=null;
-  job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(exitFallback);
-   const out=cleanEnhanced(answer||streamed);
-   const rel=out?antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:out}]}):'';
+  job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(exitFallback);pending.clear();
+   const rel=outcome?.text?antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:outcome.text}]}):'';
    if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
    else if(job.stopped)job.status='cancelled';
    else if(rel)Object.assign(job,{status:'error',error:rel});
-   else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
-   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Antigravity CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||(code===0?'The enhancer returned no text.':`Antigravity CLI exited (${code}).`)});
+   else if(outcome?.text)Object.assign(job,{status:'done',text:outcome.text});
+   else{const line=stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l));
+    Object.assign(job,{status:'error',error:outcome?.error||(err?.code==='ENOENT'?'Antigravity CLI not found.':err?agyEnhanceError(err.message):'')||(line?agyEnhanceError(line):'')||`Antigravity CLI exited (${code}).`});}
    delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
    resolve();};
    child.on('error',e=>finish(null,e));
-   child.on('exit',code=>{if(!done)exitFallback=setTimeout(()=>{try{child.stdout?.destroy();child.stderr?.destroy();}catch{}void finish(code);},500);exitFallback.unref?.();});
+   // Grandchildren can hold the pipes open after agy exits; its exit decides.
+   child.on('exit',code=>{if(!done){exitFallback=setTimeout(()=>{try{child.stdout?.destroy();child.stderr?.destroy();}catch{}void finish(code);},500);exitFallback.unref?.();}});
    child.on('close',code=>finish(code));});
   return {id,model:job.model,mode};
  }

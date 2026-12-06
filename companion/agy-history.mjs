@@ -134,6 +134,8 @@ export function createAgyHistory(ctx) {
     const cwd = parseWorkspaceUris(r.workspace_uris);
     const updatedAt = isoOrNow(r.last_modified_time);
     const preview = String(r.preview || '').trim();
+    // An Enhance prompt run (enhance.mjs, `agy acp`) is the companion's own one-shot, not a conversation of the user's.
+    if (preview.startsWith('<instructions>')) continue;
     const title = String(r.title || '').trim() || preview.split('\n')[0].slice(0, 120) || 'Antigravity CLI session';
     out.push({
      engine: 'agy',

@@ -223,6 +223,8 @@ public struct PromptEnhanceSheet: View {
     public let path: String?
     public let model: String?
     public let thinking: String?
+    /// The engine for a folder without a session yet ("agy": the Antigravity CLI enhancer); a session brings its own.
+    public let engine: String?
     public let images: [PendingImageAttachment]
     public let onApply: (String) -> Void
 
@@ -243,6 +245,7 @@ public struct PromptEnhanceSheet: View {
         path: String? = nil,
         model: String? = nil,
         thinking: String? = nil,
+        engine: String? = nil,
         images: [PendingImageAttachment] = [],
         onApply: @escaping (String) -> Void
     ) {
@@ -252,6 +255,7 @@ public struct PromptEnhanceSheet: View {
         self.path = path
         self.model = model
         self.thinking = thinking
+        self.engine = engine
         self.images = images
         self.onApply = onApply
         let mode = EnhanceMode(rawValue: store.snapshot.enhanceMode ?? "full") ?? .full
@@ -527,6 +531,7 @@ public struct PromptEnhanceSheet: View {
                 path: path,
                 model: model,
                 thinking: thinking,
+                engine: engine,
                 images: images.map(\.wireImagePart)
             )
             jobId = start.id

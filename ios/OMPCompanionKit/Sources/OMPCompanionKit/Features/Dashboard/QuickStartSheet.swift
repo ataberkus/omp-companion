@@ -631,8 +631,9 @@ public struct QuickStartSheet: View {
                     store: store,
                     originalText: prompt,
                     path: folderPath.isEmpty ? nil : folderPath,
-                    model: isClaude || isAgy || selectedModel.isEmpty ? nil : selectedModel,
-                    thinking: isClaude || isAgy || selectedThinking.isEmpty ? nil : selectedThinking,
+                    model: isAgy ? agyModel : isClaude || selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : isClaude || selectedThinking.isEmpty ? nil : selectedThinking,
+                    engine: isAgy ? AntigravityCLI.engine : nil,
                     images: attachments
                 ) { enhanced in
                     prompt = enhanced
