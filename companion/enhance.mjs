@@ -10,6 +10,8 @@ import { exists, now, error, text, contentText, resolveDir, antigravityFailure }
 import { IMAGE_EXT, chatImages } from './images.mjs';
 import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompts.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
+import { findAgy, agyEnv } from './agy-cli.mjs';
+import { AGY_EFFORT_MAP } from './agy-runner.mjs';
 import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
 // One deadline for an enhance run, owned by the server's watchdog (it names the timeout). A slow model at a high
 // reasoning level plus a dozen lookups spends minutes, so OMP's own --max-time sits above the watchdog and only covers a
@@ -120,6 +122,7 @@ export function createEnhance(ctx){
   const images=chatImages(body);
   if([...enhanceJobs.values()].filter(j=>j.status==='running').length>=3)throw error('Wait for the running enhance to finish.',409);
   if(s?.engine==='claude')return startClaudeEnhance({s,cwd,draft,images,mode,checks});
+  if(s?.engine==='agy'||(!s&&body.engine==='agy'))return startAgyEnhance({s,cwd,draft,images,mode,checks,body});
   const choice=s?null:modelChoice(body);
   let selector=s?(s.modelSelector||(s.provider&&s.model&&s.model!=='OMP default'?`${s.provider}/${s.model}`:'')):choice.selector;
   if(/^anthropic\/(?!claude-)/.test(selector||'')){
@@ -185,6 +188,54 @@ export function createEnhance(ctx){
    else if(job.stopped)job.status='cancelled';
    else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
    else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Claude Code CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Claude Code exited (${code}).`)});
+   delete job.child;job.finishedAt=now();
+   await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
+   setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
+   resolve();};
+   child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
+  return {id,model:job.model,mode};
+ }
+ // Antigravity CLI session: one-shot `agy -p --output-format stream-json --mode plan`, never passing OMP's system prompt.
+ async function startAgyEnhance({s,cwd,draft,mode,checks,body}){
+  const bin=ctx.options.agyBin||findAgy();
+  if(!bin)throw error('Antigravity CLI (`agy`) not found. Install it, then press Re-check in Settings.');
+  const model=s?(s.agyModel||s.model||'gemini-4-carbon'):(typeof body?.model==='string'&&body.model.trim()?body.model.trim().replace(/^antigravity-cli\//,''):'gemini-4-carbon');
+  const effort=AGY_EFFORT_MAP[s?(s.thinkingChoice||s.thinking):(body?.thinking||'')]||'medium';
+  const id=randomUUID(),dir=path.join(dataDir,'enhance',id);
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  const job={id,sessionId:s?.id||null,status:'running',step:'',model:`Antigravity CLI · ${model}`,mode,text:'',error:'',dir};
+  const sysText=await fs.readFile(enhanceSystemFile(mode,checks),'utf8').catch(()=>'');
+  const args=['-p','--output-format','stream-json','--mode','plan','--model',model,'--effort',effort];
+  const child=spawn(bin.command,[...(bin.prefix||[]),...args],{cwd,env:agyEnv(),stdio:['pipe','pipe','pipe'],windowsHide:true});
+  job.child=child;enhanceJobs.set(id,job);
+  let stderr='',answer='',failure='';
+  const promptText=(sysText?`<instructions>\n${sysText}\n</instructions>\n\n`:'')+enhanceInput(draft,s?.messages??[]);
+  child.stdin.on('error',()=>{});child.stdin.end(promptText,'utf8');
+  child.stderr.on('data',b=>{stderr=(stderr+b).slice(-8000);});
+  createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{
+   let f;try{f=JSON.parse(line);}catch{return;}
+   if(f.type==='assistant')for(const b of f.message?.content||[]){
+    if(b?.type==='tool_use'){const i=b.input||{};job.step=stepLabel(String(b.name||'').toLowerCase(),{path:i.file_path??i.path,pattern:i.pattern},cwd);}
+    else if(b?.type==='text'&&b.text){
+     const rel=antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:b.text}]});
+     if(rel)failure=rel;
+    }
+   }else if(f.type==='result'){
+    const txt=String(f.result||f.errors?.join?.('; ')||'').trim();
+    const rel=antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:txt}]});
+    if(f.is_error||rel||(f.subtype&&f.subtype!=='success'))failure=rel||txt||f.subtype||'Antigravity CLI failed.';
+    else answer=txt;
+   }
+  });
+  const timer=setTimeout(()=>{job.timedOut=true;child.kill();},ENHANCE_TIMEOUT_MS);timer.unref();
+  job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);
+   const out=cleanEnhanced(answer);
+   const rel=antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:out}]});
+   if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
+   else if(job.stopped)job.status='cancelled';
+   else if(rel)Object.assign(job,{status:'error',error:rel});
+   else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
+   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Antigravity CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Antigravity CLI exited (${code}).`)});
    delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();

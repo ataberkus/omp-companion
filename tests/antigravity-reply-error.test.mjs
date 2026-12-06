@@ -79,12 +79,14 @@ test('a session that came up on an Antigravity model is relaunched with its prof
   assert.equal(res.status, 200);
   const session = app.store.sessions[0];
   // The suite runs many files at once: wait for the relaunch itself, then for the turn, not for a fixed slice of time.
-  for (let n = 0; n < 600 && host.sessions.length < 2; n++) await new Promise(r => setTimeout(r, 25));
+  const sessionProcs = () => host.sessions.filter(x => x.args.includes('--session-dir'));
+  for (let n = 0; n < 600 && sessionProcs().length < 2; n++) await new Promise(r => setTimeout(r, 25));
   for (let n = 0; n < 600 && session.status === 'running'; n++) await new Promise(r => setTimeout(r, 25));
-  assert.equal(host.sessions.length, 2, 'the first process is replaced');
-  assert.equal(host.sessions[0].alive, false);
-  assert.ok(host.sessions[1].args.some(a => a.startsWith('--system-prompt=You are an autonomous coding agent')));
-  assert.ok(host.sessions[1].args.some(a => a.startsWith('--tools=read,write,edit,bash,grep,glob')));
+  const procs = sessionProcs();
+  assert.equal(procs.length, 2, 'the first process is replaced');
+  assert.equal(procs[0].alive, false);
+  assert.ok(procs[1].args.some(a => a.startsWith('--system-prompt=You are an autonomous coding agent')));
+  assert.ok(procs[1].args.some(a => a.startsWith('--tools=read,write,edit,bash,grep,glob')));
   assert.equal(session.status, 'review');
   assert.equal(session.error, undefined);
 });

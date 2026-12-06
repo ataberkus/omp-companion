@@ -469,6 +469,8 @@ public struct NativeHistoryView: View {
     private func rowTags(_ item: NativeSessionSummary) -> some View {
         if item.isClaude {
             OMPTag(String(localized: "Claude Code", bundle: .main), tint: palette.accent)
+        } else if item.isAgy {
+            OMPTag(String(localized: "Antigravity CLI", bundle: .main), tint: palette.accent)
         }
         if item.parent != nil {
             OMPTag(String(localized: "Fork", bundle: .main), systemImage: "tuningfork", tint: palette.violet)
@@ -852,12 +854,15 @@ private struct NativeSessionPreviewSheet: View {
         do {
             let r = summary.isClaude
                 ? try await client.takeover(file: summary.file, when: when)
+                : summary.isAgy
+                ? try await client.agyTakeover(agySessionId: summary.sessionUUID ?? summary.file, when: when)
                 : try await client.ompTakeover(file: summary.file, when: when, pid: live?.isUncertain == true ? live?.pid : nil)
             if r.pending {
                 takeoverNote = summary.isClaude
                     ? String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
+                    : summary.isAgy
+                    ? String(localized: "Takes over when Antigravity CLI finishes its turn in the terminal.", bundle: .main)
                     : String(localized: "Takes over when OMP finishes its turn in the terminal.", bundle: .main)
-                store.notificationManager.triggerHaptic(.success)
                 onLiveChanged()
             } else if let session = r.session {
                 store.integrateSession(session)
@@ -877,6 +882,8 @@ private struct NativeSessionPreviewSheet: View {
         do {
             if summary.isClaude {
                 try await client.cancelTakeover(file: summary.file)
+            } else if summary.isAgy {
+                try await client.cancelAgyTakeover(agySessionId: summary.sessionUUID ?? summary.file)
             } else {
                 try await client.cancelOmpTakeover(file: summary.file)
             }
@@ -909,6 +916,45 @@ private struct NativeSessionPreviewSheet: View {
         .frame(minHeight: 44)
     }
 
+    private var agyModelMenu: some View {
+        let models = store.agyStatus?.models ?? AntigravityCLI.defaultModels
+        return Menu {
+            Picker("Model", selection: $selectedModel) {
+                Text("Keep Session Model").tag("")
+                ForEach(models) { m in
+                    Text(m.label).tag(m.id)
+                }
+            }
+        } label: {
+            Label(selectedModel.isEmpty ? String(localized: "Model", bundle: .main) : AntigravityCLI.modelLabel(selectedModel, models: models), systemImage: "cpu")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
+    private var agyEffortMenu: some View {
+        Menu {
+            Picker("Effort", selection: $selectedThinking) {
+                Text("Default").tag("")
+                ForEach(AntigravityCLI.efforts, id: \.self) { level in
+                    Text(level).tag(level)
+                }
+            }
+        } label: {
+            Label(selectedThinking.isEmpty ? String(localized: "Effort", bundle: .main) : selectedThinking, systemImage: "brain")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
     private var claudeEffortMenu: some View {
         Menu {
             Picker("Effort", selection: $selectedThinking) {
@@ -1008,6 +1054,18 @@ private struct NativeSessionPreviewSheet: View {
                     claudeEffortMenu
                 }
             }
+        } else if summary.isAgy {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) {
+                    agyModelMenu
+                    agyEffortMenu
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    agyModelMenu
+                    agyEffortMenu
+                }
+            }
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: OMPSpace.sm) {
@@ -1094,6 +1152,8 @@ private struct NativeSessionPreviewSheet: View {
             let fresh: NativeSessionPreview
             if summary.isClaude {
                 fresh = try await client.previewClaudeSession(file: file)
+            } else if summary.isAgy {
+                fresh = try await client.previewAgySession(id: summary.sessionUUID ?? file)
             } else {
                 fresh = try await client.previewOmpSession(file: file)
             }
@@ -1120,6 +1180,13 @@ private struct NativeSessionPreviewSheet: View {
             if summary.isClaude {
                 session = try await client.resumeClaudeSession(
                     file: summary.file,
+                    message: trimmed,
+                    model: selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: selectedThinking.isEmpty ? nil : selectedThinking
+                )
+            } else if summary.isAgy {
+                session = try await client.resumeAgySession(
+                    id: summary.sessionUUID ?? summary.file,
                     message: trimmed,
                     model: selectedModel.isEmpty ? nil : selectedModel,
                     thinking: selectedThinking.isEmpty ? nil : selectedThinking

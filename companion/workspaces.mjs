@@ -32,7 +32,7 @@ export function createWorkspaces(ctx){
   for(const s of store.sessions)if(s.projectId===p.id&&!s.isolated&&s.branch!==branch){
    // A Claude Code session never changes branches (claude-runner.mjs GIT_GUARD_COMMAND): if the folder's branch changed
    // while one runs, say so once in it, in case the guard was got round or the change was made outside the panel.
-   if(s.engine==='claude'&&runners.get(s.id)?.alive&&s.branch&&s._branchWarned!==branch){s._branchWarned=branch;append(s,'system',`The project folder’s branch changed from ${s.branch} to ${branch||'a detached HEAD'} while this Claude Code session was running. Panel sessions don’t create or switch branches; if you didn’t do this, switch back in a terminal with: git switch ${s.branch}`);scheduleSave(s);}
+   if((s.engine==='claude'||s.engine==='agy')&&runners.get(s.id)?.alive&&s.branch&&s._branchWarned!==branch){s._branchWarned=branch;const name=s.engine==='claude'?'Claude Code':'Antigravity CLI';append(s,'system',`The project folder’s branch changed from ${s.branch} to ${branch||'a detached HEAD'} while this ${name} session was running. Panel sessions don’t create or switch branches; if you didn’t do this, switch back in a terminal with: git switch ${s.branch}`);scheduleSave(s);}
    s.branch=branch;changed=true;
   }
   return changed;
@@ -103,7 +103,7 @@ export function createWorkspaces(ctx){
   delete s.copying;delete s._task;
   if(res.ok){
    const {r}=res;s.baseSha=r.baseSha;
-   append(s,'system',`This session works in a copy of ${p.path} (${r.files.toLocaleString('en-US')} ${r.files===1?'file':'files'}, ${fmtBytes(r.bytes)}) at ${s.cwd}, so the folder itself stays as it is. Left out of the copy: ${COPY_EXCLUDES.join(', ')} and whatever .gitignore lists; ${s.engine==='claude'?'Claude Code':'the agent'} can reinstall dependencies there. Changes shows every edit. When done, Finish copy (⋯ menu) applies the changes to the folder, listing any file the folder changed meanwhile, or deletes the copy.`);
+   append(s,'system',`This session works in a copy of ${p.path} (${r.files.toLocaleString('en-US')} ${r.files===1?'file':'files'}, ${fmtBytes(r.bytes)}) at ${s.cwd}, so the folder itself stays as it is. Left out of the copy: ${COPY_EXCLUDES.join(', ')} and whatever .gitignore lists; ${s.engine==='claude'?'Claude Code':s.engine==='agy'?'Antigravity CLI':'the agent'} can reinstall dependencies there. Changes shows every edit. When done, Finish copy (⋯ menu) applies the changes to the folder, listing any file the folder changed meanwhile, and discards the copy. Finish without applying removes the copy without changes.`);
    if(r.skipped.length)append(s,'system',`Skipped ${r.skipped.length} ${r.skipped.length===1?'file':'files'} that could not be read (locked, or no permission): ${shortList(r.skipped)}.`);
    activity(s,`Copied ${p.name} for ${s.title}: ${r.files} files, ${fmtBytes(r.bytes)}`,'update');
    await persist(s);

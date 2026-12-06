@@ -132,7 +132,7 @@ export function claudeRoutes(ctx){
    'POST /api/claude/recheck':async({json})=>{recheck();json({...await claudeStatus(),prefs:prefs(),mcp:sessionMcp()});return;},
    'POST /api/claude/prefs':async({body,json})=>{
     const p={...prefs()};
-    if(body.defaultEngine!==undefined){if(!['omp','claude'].includes(body.defaultEngine))throw error('Default engine must be omp or claude.');p.defaultEngine=body.defaultEngine;}
+   if(body.defaultEngine!==undefined){if(!['omp','claude','agy'].includes(body.defaultEngine))throw error('Default engine must be omp, claude or agy.');p.defaultEngine=body.defaultEngine;}
     if(body.model!==undefined){const m=String(body.model||'').trim().replace(/^anthropic\//,'');if(!CLAUDE_MODEL_RE.test(m))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');p.model=m;}
     if(body.permissionMode!==undefined){if(body.permissionMode!==''&&!CLAUDE_PERMISSION_MODES.includes(body.permissionMode))throw error('Unknown permission mode.');p.permissionMode=body.permissionMode;}
     if(body.effort!==undefined){if(body.effort!==''&&!CLAUDE_EFFORTS.includes(body.effort))throw error('Effort must be low, medium, high, xhigh or max.');p.effort=body.effort;}
@@ -202,10 +202,11 @@ export function claudeRoutes(ctx){
    'POST /api/claude-sessions/import':async({body,json})=>{json({file:await ctx.importClaude(ctx.claudeFileParam(body.file))},201);return;},
    // Continue in OMP: the Claude Code session's transcript is imported into OMP, and the panel session switches to OMP on it.
    'POST /api/sessions/continue-omp':async({body,json})=>{
-    const s=findSession(body.id);if(s.engine!=='claude')throw error('This is already an OMP session.');idle(s);
-    const src=await ctx.claudeFileFor(s.claudeSessionId);if(!src)throw error('This session has no Claude Code transcript yet: send it a message first.');
-    const file=await ctx.importClaude(src);
-    json(await lock(s.id,async()=>{await command(s,{type:'engine',engine:'omp'});s.sessionFile=file;s.native=true;delete s.claudeSessionId;await persist(s);return s;}));return;},
+   const s=findSession(body.id);if(!['claude','agy'].includes(s.engine))throw error('This is already an OMP session.');idle(s);
+   if(s.engine==='agy'){json(await lock(s.id,async()=>{await command(s,{type:'engine',engine:'omp'});delete s.agySessionId;await persist(s);return s;}));return;}
+   const src=await ctx.claudeFileFor(s.claudeSessionId);if(!src)throw error('This session has no Claude Code transcript yet: send it a message first.');
+   const file=await ctx.importClaude(src);
+   json(await lock(s.id,async()=>{await command(s,{type:'engine',engine:'omp'});s.sessionFile=file;s.native=true;delete s.claudeSessionId;await persist(s);return s;}));return;},
    // Continue in Claude Code: an OMP session on an Anthropic model moves to Claude Code, which starts from a summary of it.
    'POST /api/sessions/continue-claude':async({body,json})=>{
     const s=findSession(body.id);if(s.engine==='claude')throw error('This is already a Claude Code session.');idle(s);

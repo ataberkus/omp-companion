@@ -17,12 +17,12 @@ export function historyRoutes(ctx){
   if(body.file!=null)return sessionFileParam(body.file);
   const s=typeof body.sessionId==='string'&&store.sessions.find(s=>s.id===body.sessionId);
   if(!s)throw error('file or sessionId is required.',s===false?400:404);
-  if(s.engine==='claude'||!s.sessionFile)throw error('This session has no OMP session file.');
+ if(s.engine==='claude'||s.engine==='agy'||!s.sessionFile)throw error('This session has no OMP session file.');
   return sessionFileParam(s.sessionFile);
  };
  return {
-   // OMP's session files, then Claude Code's own (engine 'claude'): a Claude folder that cannot be read leaves them out.
-   'GET /api/omp-sessions':async r=>{const [omp,claude]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),sessions:[...omp,...claude]});return;},
+  // OMP's session files, then Claude Code's and Antigravity CLI's own: a folder that cannot be read leaves them out.
+  'GET /api/omp-sessions':async r=>{const [omp,claude,agy]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),sessions:[...omp,...claude,...agy]});return;},
    // ETag: the file's size and time and its terminal state (omp-live.mjs), so a live preview polls it cheaply (an unchanged
    // one is a 304 without a body).
    'GET /api/omp-sessions/preview':async({req,res,url,send})=>{const file=sessionFileParam(url.searchParams.get('file'));

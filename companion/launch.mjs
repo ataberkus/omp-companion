@@ -5,13 +5,13 @@ export const MODEL_RE=/^[\w.~@+-]+\/[\w.~@:+\/-]+$/;
 // accepted: brackets would not survive every shell Claude Code hands it to).
 export const CLAUDE_MODEL_RE=/^[\w.:-]{1,80}$/;
 export const CLAUDE_MODELS=['opus','sonnet','haiku'];
-// Options that only OMP reads: a Claude Code session never stores or passes them.
+// Options that only OMP reads: a Claude Code or Antigravity CLI session never stores or passes them.
 export const OMP_ONLY_LAUNCH=['smol','slow','plan','prewalk','prewalkInto','noLsp','noPty','noSkills','noRules','noExtensions','noTitle','noTools','skills'];
 // Per-session OMP launch flags. Values are passed as `--flag=value`, so a value can never be read as another flag.
 const APPROVAL_MODES=['always-ask','write','yolo'];
 const LAUNCH_BOOLS={prewalk:'--prewalk',planYolo:'--plan-yolo',noTools:'--no-tools',noLsp:'--no-lsp',noPty:'--no-pty',noSkills:'--no-skills',noRules:'--no-rules',noExtensions:'--no-extensions',noTitle:'--no-title'};
 const LAUNCH_MODELS={smol:'--smol',slow:'--slow',plan:'--plan',prewalkInto:'--prewalk-into',planYoloInto:'--plan-yolo-into'};
-// engine 'claude': Claude Code's tool rules (`Bash(git log:*)`) are allowed and OMP-only options are dropped.
+// engine 'claude' | 'agy': tool rules (`Bash(git log:*)`) are allowed and OMP-only options are dropped.
 export async function launchOptions(v,{engine}={}){
  if(v===undefined||v===null)return undefined;
  if(typeof v!=='object'||Array.isArray(v))throw error('Invalid launch options.');
@@ -19,13 +19,13 @@ export async function launchOptions(v,{engine}={}){
  if(v.approvalMode){if(!APPROVAL_MODES.includes(v.approvalMode))throw error('Approval mode must be always-ask, write or yolo.');o.approvalMode=v.approvalMode;}
  for(const k of Object.keys(LAUNCH_BOOLS))if(v[k]===true)o[k]=true;else if(v[k]!==undefined&&v[k]!==false)throw error(`${k} must be true or false.`);
  for(const k of Object.keys(LAUNCH_MODELS))if(v[k]){if(typeof v[k]!=='string'||!MODEL_RE.test(v[k].trim()))throw error(`Invalid ${k} model.`);o[k]=v[k].trim();}
- if(v.tools){const t=list(v.tools,'tool list',engine==='claude'?/^[\w-]+(?:\([^()\r\n]{1,180}\))?$/:/^[\w-]+$/,80);if(t.length)o.tools=t;}
+ if(v.tools){const t=list(v.tools,'tool list',engine==='claude'||engine==='agy'?/^[\w-]+(?:\([^()\r\n]{1,180}\))?$/:/^[\w-]+$/,80);if(t.length)o.tools=t;}
  if(v.skills){const t=list(v.skills,'skill patterns',/^[\w*?.:@\/-]+$/,40);if(t.length)o.skills=t;}
  if(v.maxTime){const t=String(v.maxTime).trim();if(!/^\d{1,6}[smh]?$/.test(t))throw error('Max time looks like 600, 10m or 1h.');o.maxTime=t;}
  if(v.addDirs){const dirs=Array.isArray(v.addDirs)?v.addDirs:String(v.addDirs).split('\n');const out=[];for(const d of dirs.map(x=>String(x).trim()).filter(Boolean).slice(0,10))out.push(await resolveDir(d));if(out.length)o.addDirs=out;}
  for(const k of ['systemPrompt','appendSystemPrompt'])if(typeof v[k]==='string'&&v[k].trim()){if(v[k].length>8000)throw error('System prompts are limited to 8,000 characters here.');o[k]=v[k].trim();}
  else if(v[k]!==undefined&&typeof v[k]!=='string')throw error(`${k} must be text.`);
- if(engine==='claude')for(const k of [...OMP_ONLY_LAUNCH,'planYoloInto'])delete o[k];
+ if(engine==='claude'||engine==='agy')for(const k of [...OMP_ONLY_LAUNCH,'planYoloInto'])delete o[k];
  return Object.keys(o).length?o:undefined;
 }
 // `--plan-yolo` forces plan mode at start, so it only applies to a session's first launch.
@@ -74,6 +74,25 @@ export function claudeSessionArgs(o,first,mode){
  if(o?.systemPrompt)a.push('--system-prompt='+o.systemPrompt);
  if(o?.appendSystemPrompt)a.push('--append-system-prompt='+o.appendSystemPrompt);
  return a;
+}
+// Antigravity CLI (`agy`) models, efforts and permission modes (mirrors Claude Code's launch mapping).
+export const AGY_MODEL_RE=/^[\w.:-]{1,80}$/;
+export const AGY_MODELS=[
+ {id:'gemini-4-carbon',label:'Gemini 4 Carbon',efforts:['low','medium','high']},
+ {id:'gemini-4-hydrogen',label:'Gemini 4 Hydrogen',efforts:['low','medium','high','xhigh']},
+ {id:'gemini-4-neon',label:'Gemini 4 Neon',efforts:['low','medium','high']},
+ {id:'gemini-4-argon',label:'Gemini 4 Argon',efforts:['low','medium','high']},
+ {id:'gemini-3.8-flash',label:'Gemini 3.8 Flash',efforts:['low','medium','high']},
+ {id:'claude-opus-5-5',label:'Claude Opus 5.5',efforts:['low','medium','high']},
+ {id:'claude-sonnet-5-5',label:'Claude Sonnet 5.5',efforts:['low','medium','high']},
+ {id:'gpt-oss-120b-medium',label:'GPT-OSS 120B (Medium)',efforts:[]},
+];
+export const AGY_EFFORTS=['low','medium','high','xhigh'];
+export const AGY_PERMISSION_MODES=CLAUDE_PERMISSION_MODES;
+export function agyPermissionMode(o,first,mode){
+ if(AGY_PERMISSION_MODES.includes(mode))return mode;
+ if(o?.planYolo&&first)return 'plan';
+ return CLAUDE_APPROVAL[o?.approvalMode]||'';
 }
 // "10m" -> 600000 ms (launchOptions' maxTime: seconds without a unit).
 export const maxTimeMs=t=>{const m=/^(\d+)([smh]?)$/.exec(String(t||''));return m?Number(m[1])*({'':1,s:1,m:60,h:3600}[m[2]])*1000:0;};

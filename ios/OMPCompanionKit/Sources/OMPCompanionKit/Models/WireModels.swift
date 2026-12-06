@@ -314,13 +314,14 @@ public struct OrderEdit: Codable, Hashable, Sendable {
     public var n: Int
 }
 
-/// Sidebar layout shared by every device. Each engine filter (`all` / `omp` / `claude`) has its own workspace order, so
+/// Sidebar layout shared by every device. Each engine filter (`all` / `omp` / `claude` / `agy`) has its own workspace order, so
 /// Recent or a dragged header in one leaves the others alone: `groupOrder` is All engines' (and the single order saved
 /// before orders were per engine); an engine's own order shows `groupOrder` until it is first saved.
 public struct SidebarUI: Codable, Hashable, Sendable {
     public var groupOrder: [String]?
     public var groupOrderOmp: [String]?
     public var groupOrderClaude: [String]?
+    public var groupOrderAgy: [String]?
     public var collapsed: [String]?
 
     /// The order the engine filter `engine` shows: its own as saved, else All engines'.
@@ -328,6 +329,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         switch engine {
         case "omp": return groupOrderOmp ?? groupOrder
         case "claude": return groupOrderClaude ?? groupOrder
+        case "agy": return groupOrderAgy ?? groupOrder
         default: return groupOrder
         }
     }
@@ -337,6 +339,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         switch engine {
         case "omp": return groupOrderOmp
         case "claude": return groupOrderClaude
+        case "agy": return groupOrderAgy
         default: return groupOrder
         }
     }
@@ -345,6 +348,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         switch engine {
         case "omp": groupOrderOmp = order
         case "claude": groupOrderClaude = order
+        case "agy": groupOrderAgy = order
         default: groupOrder = order
         }
     }
@@ -354,6 +358,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         switch engine {
         case "omp": return "groupOrderOmp"
         case "claude": return "groupOrderClaude"
+        case "agy": return "groupOrderAgy"
         default: return "groupOrder"
         }
     }
@@ -504,14 +509,18 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var workStartedAt: String?
     public var workFinishedAt: String?
     public var hidden: Bool?
-    /// "claude" for a Claude Code session (the companion's second engine); nil or "omp" for OMP.
+    /// "claude" for a Claude Code session, "agy" for Antigravity CLI; nil or "omp" for OMP.
     public var engine: String?
     public var claudeModel: String?
     public var claudePermission: String?
     public var claudeSessionId: String?
     /// The permission mode the running claude reports (Shift+Tab on the web, the composer's menu here).
     public var _claudeMode: String?
-    /// Open in Claude Code in a terminal as well (read-only here until taken over); conflict: the panel runs it too.
+    public var agyModel: String?
+    public var agyPermission: String?
+    public var agySessionId: String?
+    public var _agyMode: String?
+    /// Open in Claude Code / Antigravity CLI / OMP in a terminal as well (read-only here until taken over); conflict: the panel runs it too.
     public var _cliLive: ClaudeLive?
 
     public var fast: FastModeState?
@@ -641,7 +650,11 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         claudeModel: String? = nil,
         claudePermission: String? = nil,
         claudeSessionId: String? = nil,
-        _claudeMode: String? = nil
+        _claudeMode: String? = nil,
+        agyModel: String? = nil,
+        agyPermission: String? = nil,
+        agySessionId: String? = nil,
+        _agyMode: String? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -727,6 +740,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self.claudePermission = claudePermission
         self.claudeSessionId = claudeSessionId
         self._claudeMode = _claudeMode
+        self.agyModel = agyModel
+        self.agyPermission = agyPermission
+        self.agySessionId = agySessionId
+        self._agyMode = _agyMode
     }
 
     // Lenient: only `id` is required. An unexpected value in any other field reads as its default instead of failing
@@ -777,6 +794,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         claudePermission = c.lenient(String.self, forKey: .claudePermission)
         claudeSessionId = c.lenient(String.self, forKey: .claudeSessionId)
         _claudeMode = c.lenient(String.self, forKey: ._claudeMode)
+        agyModel = c.lenient(String.self, forKey: .agyModel)
+        agyPermission = c.lenient(String.self, forKey: .agyPermission)
+        agySessionId = c.lenient(String.self, forKey: .agySessionId)
+        _agyMode = c.lenient(String.self, forKey: ._agyMode)
         _cliLive = c.lenient(ClaudeLive.self, forKey: ._cliLive)
         fast = c.lenient(FastModeState.self, forKey: .fast)
         autoCompaction = c.lenientFlag(forKey: .autoCompaction)
@@ -864,6 +885,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var draftKey: String { "session:\(id)" }
 
     public var isClaude: Bool { engine == ClaudeCode.engine }
+    public var isAgy: Bool { engine == AntigravityCLI.engine }
 
     /// The session's cost with its subagents' (the web header's total); nil when neither is known.
     public var totalCost: Double? {
@@ -891,6 +913,25 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         }
         if let m = defaultMode, !m.isEmpty { return m }
         return "default"
+    }
+
+    public var agyModelID: String {
+        if let agyModel, !agyModel.isEmpty { return agyModel }
+        if let model, !model.isEmpty { return model }
+        return "gemini-4-carbon"
+    }
+
+    public func agyPermissionMode(defaultMode: String? = nil) -> String {
+        if let m = _agyMode, !m.isEmpty { return m }
+        if let m = agyPermission, !m.isEmpty { return m }
+        switch launch?.approvalMode {
+        case "always-ask"?: return "default"
+        case "write"?: return "acceptEdits"
+        case "yolo"?: return "bypassPermissions"
+        default: break
+        }
+        if let m = defaultMode, !m.isEmpty { return m }
+        return "acceptEdits"
     }
 }
 
@@ -1785,10 +1826,12 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
 
     public var panelKey: String { "f:\(file)" }
     public var isClaude: Bool { engine == ClaudeCode.engine }
+    public var isAgy: Bool { engine == AntigravityCLI.engine }
 }
 
 public struct NativeSessionPreview: Codable, Hashable, Sendable {
     public var file: String
+    public var engine: String?
     public var title: String?
     public var cwd: String?
     public var id: String?
@@ -1803,6 +1846,7 @@ public struct NativeSessionPreview: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         file = c.lenient(String.self, forKey: .file) ?? ""
+        engine = c.lenient(String.self, forKey: .engine)
         title = c.lenient(String.self, forKey: .title)
         cwd = c.lenient(String.self, forKey: .cwd)
         id = c.lenient(String.self, forKey: .id)

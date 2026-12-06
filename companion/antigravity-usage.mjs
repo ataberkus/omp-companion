@@ -1,8 +1,11 @@
 // Antigravity CLI quota: OMP's `omp usage --json` has no provider for antigravity-cli, so the companion asks Cloud Code
-// Assist for the quotas Antigravity shows. The access token comes from OMP itself (`omp token antigravity-cli`), which
-// owns the OAuth refresh, so no client credentials live in this repository. The endpoints and request body are the ones
-// the Antigravity CLI's own language server uses (reverse-engineered from agy.exe: v1internal:retrieveUserQuotaSummary
-// and v1internal:retrieveUserQuota).
+// Assist for the quotas Antigravity shows. The access token comes from OMP itself (`omp token antigravity-cli`), or from
+// agy's own stored token when it is still fresh, so no client credentials live in this repository. The endpoints and
+// request body are the ones the Antigravity CLI's own language server uses (reverse-engineered from agy.exe:
+// v1internal:retrieveUserQuotaSummary and v1internal:retrieveUserQuota).
+import { readFileSync } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 const PROVIDER='antigravity-cli';
 const PROJECT='default-cli-project';
 const ENDPOINTS=['https://daily-cloudcode-pa.googleapis.com','https://daily-cloudcode-pa.sandbox.googleapis.com'];
@@ -95,10 +98,24 @@ export function antigravityCliToken(stdout){
 }
 const omp=async(execOmp,args)=>{const {stdout}=await execOmp(args,{timeout:OMP_MS,maxBuffer:1024*1024,windowsHide:true});return stdout;};
 // OMP 19 lists the provider's OAuth accounts; before that flag one token still covers the single account it returns.
+async function nativeAgyAccounts(){
+ try{
+  const f=path.join(os.homedir(),'.gemini','antigravity-cli','antigravity-oauth-token');
+  const j=JSON.parse(readFileSync(f,'utf8'));
+  const tok=j?.access_token||j?.credentials?.access_token;
+  const exp=Number(j?.expiry_date||j?.expires_at||0);
+  if(typeof tok!=='string'||!tok.trim()||(exp>0&&exp<=Date.now()+60000))return [];
+  let identity=typeof j?.email==='string'?j.email:'';
+  if(!identity&&typeof j?.id_token==='string'){try{const p=JSON.parse(Buffer.from(j.id_token.split('.')[1],'base64url').toString('utf8'));if(typeof p?.email==='string')identity=p.email;}catch{}}
+  return [{index:null,identity,token:tok.trim()}];
+ }catch{return [];}
+}
 async function accountsFor(execOmp){
- if(typeof execOmp!=='function')return [];
- try{const accounts=parseAntigravityAccounts(await omp(execOmp,['token','antigravity-cli','--list']));if(accounts.length)return accounts;}catch{}
- try{return [{index:null,identity:'',token:antigravityCliToken(await omp(execOmp,['token','antigravity-cli']))}];}catch{return [];}
+ if(typeof execOmp==='function'){
+  try{const accounts=parseAntigravityAccounts(await omp(execOmp,['token','antigravity-cli','--list']));if(accounts.length)return accounts;}catch{}
+  try{return [{index:null,identity:'',token:antigravityCliToken(await omp(execOmp,['token','antigravity-cli']))}];}catch{}
+ }
+ return nativeAgyAccounts();
 }
 async function tokenFor(account,execOmp){
  if(account.token)return account.token;

@@ -459,6 +459,26 @@ public struct CompanionClient: Sendable {
         try await get("/api/claude", timeout: 30)
     }
 
+    public func resumeAgySession(
+        id: String,
+        message: String = "",
+        model: String? = nil,
+        thinking: String? = nil
+    ) async throws -> SessionSummary {
+        var body: [String: Any] = ["agySessionId": id]
+        if !message.isEmpty { body["message"] = message }
+        if let model, !model.isEmpty { body["model"] = model }
+        if let thinking, !thinking.isEmpty { body["thinking"] = thinking }
+        return try await post("/api/agy-sessions/resume", jsonObject: body, timeout: 120)
+    }
+
+    public func fetchAgyStatus() async throws -> AgyStatus {
+        try await get("/api/agy", timeout: 30)
+    }
+
+    public func recheckAgy() async throws -> AgyStatus {
+        try await post("/api/agy/recheck", jsonObject: [:], timeout: 30)
+    }
     public func resumeOmpSession(
         file: String,
         message: String = "",
@@ -874,6 +894,21 @@ public struct CompanionClient: Sendable {
         try await get("/api/claude-sessions/preview", query: [URLQueryItem(name: "file", value: file)], timeout: 30)
     }
 
+    public func previewAgySession(id: String) async throws -> NativeSessionPreview {
+        try await get("/api/agy-sessions/preview", query: [URLQueryItem(name: "id", value: id)], timeout: 30)
+    }
+
+    public func agyLive(etag: String? = nil) async throws -> PollResult<ClaudeLiveResponse> {
+        try await getTagged("/api/agy-live", etag: etag, timeout: 15)
+    }
+
+    public func agyTakeover(agySessionId: String, when: String = "now") async throws -> ClaudeTakeoverResult {
+        try await post("/api/agy-sessions/takeover", jsonObject: ["agySessionId": agySessionId, "when": when], timeout: 45)
+    }
+
+    public func cancelAgyTakeover(agySessionId: String) async throws {
+        _ = try await postRaw("/api/agy-sessions/takeover/cancel", jsonObject: ["agySessionId": agySessionId])
+    }
     /// Claude Code sessions open in a terminal on the host, by Claude Code session id (polled every 2 s while shown).
     public func claudeLive(etag: String? = nil) async throws -> PollResult<ClaudeLiveResponse> {
         try await getTagged("/api/claude-live", etag: etag, timeout: 15)

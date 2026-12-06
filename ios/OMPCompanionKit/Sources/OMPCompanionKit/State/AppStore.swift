@@ -107,6 +107,8 @@ public final class AppStore {
     public private(set) var availableModels: [ModelEntry] = []
     /// GET /api/claude: the Claude Code CLI and Settings › Claude Code (nil until read; New session and Claude Code sessions read it).
     public private(set) var claudeStatus: ClaudeStatus?
+    /// GET /api/agy: the Antigravity CLI (`agy`) and Settings › Antigravity CLI.
+    public private(set) var agyStatus: AgyStatus?
     public private(set) var modelRoles: [String: String] = [:]
     public private(set) var defaultThinking: String?
     public private(set) var thinkingLevels: [String] = ["off", "minimal", "low", "medium", "high", "xhigh"]
@@ -415,7 +417,7 @@ public final class AppStore {
     }
 
     private static func orderEngine(_ engine: String) -> String {
-        engine == "omp" || engine == "claude" ? engine : "all"
+        engine == "omp" || engine == "claude" || engine == "agy" ? engine : "all"
     }
 
     public var effectiveCollapsed: [String] {
@@ -939,6 +941,7 @@ public final class AppStore {
         cachedToolImages = [:]
         availableModels = []
         claudeStatus = nil
+        agyStatus = nil
         commandsBySession = [:]
         commandsByPath = [:]
         priorDroppedSteerIds = []
@@ -1292,6 +1295,13 @@ public final class AppStore {
         guard let client = activeClient else { return }
         if let status = try? await client.fetchClaudeStatus() {
             claudeStatus = status
+        }
+    }
+
+    public func refreshAgyStatus() async {
+        guard let client = activeClient else { return }
+        if let status = try? await client.fetchAgyStatus() {
+            agyStatus = status
         }
     }
 
@@ -1863,7 +1873,7 @@ public final class AppStore {
                 }
             }
             // The other filters' orders as the companion saved them (all of them when no order was sent).
-            for other in ["all", "omp", "claude"] where groupOrder == nil || other != engine {
+            for other in ["all", "omp", "claude", "agy"] where groupOrder == nil || other != engine {
                 merged.setOrder(saved.savedOrder(forEngine: other) ?? merged.savedOrder(forEngine: other), forEngine: other)
             }
             if collapsed != nil {

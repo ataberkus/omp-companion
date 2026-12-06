@@ -26,7 +26,9 @@ public struct QuickStartSheet: View {
     @State private var engine: String = "omp"
     @State private var claudeModel: String = "sonnet"
     @State private var claudeEffort: String = ""
-    /// The engine last picked here; until there is one, Settings › Claude Code › Default engine decides.
+    @State private var agyModel: String = "gemini-4-carbon"
+    @State private var agyEffort: String = ""
+    /// The engine last picked here; until there is one, Settings › Default engine decides.
     @AppStorage("omp.newSessionEngine") private var lastEngine: String = ""
 
     @State private var showFolderPicker = false
@@ -51,6 +53,12 @@ public struct QuickStartSheet: View {
     }
 
     private var isClaude: Bool { engine == ClaudeCode.engine }
+    private var isAgy: Bool { engine == AntigravityCLI.engine }
+
+    private var agyAvailableModels: [AntigravityCLI.Choice] {
+        if let m = store.agyStatus?.models, !m.isEmpty { return m }
+        return AntigravityCLI.defaultModels
+    }
 
     private var copyMode: Bool { folderIsolation == "copy" }
 
@@ -60,13 +68,16 @@ public struct QuickStartSheet: View {
         if copyMode {
             return isClaude
                 ? Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards. Claude Code’s own worktrees are turned off")
+                : isAgy
+                ? Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards")
                 : Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards")
         }
         return isClaude
             ? Text("Claude Code also runs only in this worktree; its own worktrees are turned off")
+            : isAgy
+            ? Text("Antigravity CLI runs only in this worktree")
             : Text("Creates an isolated `omp-web/...` branch & working directory")
     }
-
     private var bigCopyText: String? {
         guard isolate, copyMode, let est = copySize, est.big == true else { return nil }
         let size = CompanionFormatters.formatBytes(est.bytes)
@@ -109,6 +120,7 @@ public struct QuickStartSheet: View {
     private enum EngineChoice: String, CaseIterable, Identifiable {
         case omp
         case claude
+        case agy
 
         var id: String { rawValue }
 
@@ -116,14 +128,25 @@ public struct QuickStartSheet: View {
             switch self {
             case .omp: return "OMP"
             case .claude: return String(localized: "Claude Code", bundle: .main)
+            case .agy: return String(localized: "Antigravity", bundle: .main)
             }
         }
     }
 
     private var engineChoice: Binding<EngineChoice> {
         Binding(
-            get: { engine == ClaudeCode.engine ? .claude : .omp },
-            set: { engine = $0 == .claude ? ClaudeCode.engine : "omp" }
+            get: {
+                if engine == ClaudeCode.engine { return .claude }
+                if engine == AntigravityCLI.engine { return .agy }
+                return .omp
+            },
+            set: {
+                switch $0 {
+                case .omp: engine = "omp"
+                case .claude: engine = ClaudeCode.engine
+                case .agy: engine = AntigravityCLI.engine
+                }
+            }
         )
     }
 
@@ -330,6 +353,52 @@ public struct QuickStartSheet: View {
                         Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
                             .font(OMPFont.body)
                             .tint(palette.accent)
+                    } else if isAgy {
+                        if store.agyStatus?.found == false {
+                            Label {
+                                Text("Antigravity CLI (`agy`) was not found on the PC. Install it there, then try again.")
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                            }
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.amber)
+                        } else if store.agyStatus?.login?.loggedIn == false {
+                            Label {
+                                Text("Antigravity CLI is not signed in. Run `agy` once in a terminal to sign in.")
+                                    .fixedSize(horizontal: false, vertical: true)
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                            }
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.amber)
+                        }
+
+                        Picker("Model", selection: $agyModel) {
+                            ForEach(agyAvailableModels) { m in
+                                Text(m.label).tag(m.id)
+                            }
+                            if !agyAvailableModels.contains(where: { $0.id == agyModel }) {
+                                Text(verbatim: AntigravityCLI.modelLabel(agyModel, models: agyAvailableModels)).tag(agyModel)
+                            }
+                        }
+                        .font(OMPFont.body)
+
+                        Picker("Effort", selection: $agyEffort) {
+                            if let def = AntigravityCLI.effort(store.agyStatus?.prefs?.effort) {
+                                Text("Default (\(def))").tag("")
+                            } else {
+                                Text("Default").tag("")
+                            }
+                            ForEach(AntigravityCLI.efforts, id: \.self) { level in
+                                Text(level).tag(level)
+                            }
+                        }
+                        .font(OMPFont.body)
+
+                        Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
+                            .font(OMPFont.body)
+                            .tint(palette.accent)
                     } else {
                         Picker("Model", selection: $selectedModel) {
                             Text("OMP Default").tag("")
@@ -387,7 +456,7 @@ public struct QuickStartSheet: View {
                 Section {
                     ZStack(alignment: .topLeading) {
                         if prompt.isEmpty {
-                            (isClaude ? Text("Describe the task, bug, or feature for Claude Code…") : Text("Describe the task, bug, or feature for OMP…"))
+                            (isClaude ? Text("Describe the task, bug, or feature for Claude Code…") : isAgy ? Text("Describe the task, bug, or feature for Antigravity CLI…") : Text("Describe the task, bug, or feature for OMP…"))
                                 .font(OMPFont.body)
                                 .foregroundStyle(palette.muted.opacity(0.7))
                                 .padding(.top, 8)
@@ -523,13 +592,23 @@ public struct QuickStartSheet: View {
                 } else if let first = store.visibleProjects.first {
                     folderPath = first.path
                 }
-                if lastEngine == "omp" || lastEngine == ClaudeCode.engine { engine = lastEngine }
+                if lastEngine == "omp" || lastEngine == ClaudeCode.engine || lastEngine == AntigravityCLI.engine { engine = lastEngine }
             }
             .task {
-                await store.refreshClaudeStatus()
-                guard let prefs = store.claudeStatus?.prefs else { return }
-                if lastEngine.isEmpty, prefs.defaultEngine == ClaudeCode.engine { engine = ClaudeCode.engine }
-                if let m = prefs.model, !m.isEmpty { claudeModel = m }
+                async let c: Void = store.refreshClaudeStatus()
+                async let a: Void = store.refreshAgyStatus()
+                _ = await (c, a)
+                if let prefs = store.claudeStatus?.prefs {
+                    if lastEngine.isEmpty {
+                        if prefs.defaultEngine == ClaudeCode.engine { engine = ClaudeCode.engine }
+                        else if prefs.defaultEngine == AntigravityCLI.engine { engine = AntigravityCLI.engine }
+                    }
+                    if let m = prefs.model, !m.isEmpty { claudeModel = m }
+                }
+                if let aPrefs = store.agyStatus?.prefs {
+                    if lastEngine.isEmpty, aPrefs.defaultEngine == AntigravityCLI.engine { engine = AntigravityCLI.engine }
+                    if let m = aPrefs.model, !m.isEmpty { agyModel = m }
+                }
             }
             .sheet(isPresented: $showFolderPicker) {
                 HostDirectoryPickerSheet(store: store, initialPath: folderPath) { chosen in
@@ -552,8 +631,8 @@ public struct QuickStartSheet: View {
                     store: store,
                     originalText: prompt,
                     path: folderPath.isEmpty ? nil : folderPath,
-                    model: isClaude || selectedModel.isEmpty ? nil : selectedModel,
-                    thinking: isClaude || selectedThinking.isEmpty ? nil : selectedThinking,
+                    model: isClaude || isAgy || selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: isClaude || isAgy || selectedThinking.isEmpty ? nil : selectedThinking,
                     images: attachments
                 ) { enhanced in
                     prompt = enhanced
@@ -669,14 +748,14 @@ public struct QuickStartSheet: View {
                 images: attachments.map(\.wireImagePart),
                 preview: previews.isEmpty ? nil : previews,
                 isolate: isolate,
-                model: isClaude ? claudeModel : (selectedModel.isEmpty ? nil : selectedModel),
-                thinking: isClaude ? (claudeEffort.isEmpty ? nil : claudeEffort) : (selectedThinking.isEmpty ? nil : selectedThinking),
+                model: isClaude ? claudeModel : isAgy ? agyModel : (selectedModel.isEmpty ? nil : selectedModel),
+                thinking: isClaude ? (claudeEffort.isEmpty ? nil : claudeEffort) : isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : (selectedThinking.isEmpty ? nil : selectedThinking),
                 autoApprove: autoApprove ? true : nil,
-                fast: !isClaude && fastMode ? true : nil,
-                advisor: !isClaude && advisorEnabled ? true : nil,
+                fast: !isClaude && !isAgy && fastMode ? true : nil,
+                advisor: !isClaude && !isAgy && advisorEnabled ? true : nil,
                 draft: asDraft,
-                launch: isClaude ? nil : launchOptions?.toDictionary(),
-                engine: isClaude ? ClaudeCode.engine : nil
+                launch: isClaude || isAgy ? nil : launchOptions?.toDictionary(),
+                engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : nil
             )
             lastEngine = engine
             store.integrateSession(created)

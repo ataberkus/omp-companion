@@ -159,6 +159,7 @@ struct CliLiveComposerLock: View {
     }
 
     private var claudeId: String? { session.isClaude ? session.claudeSessionId : nil }
+    private var agyId: String? { session.isAgy ? session.agySessionId : nil }
 
     private func takeover(when: String) async {
         guard let client = store.activeClient else { return }
@@ -169,14 +170,17 @@ struct CliLiveComposerLock: View {
             let r: ClaudeTakeoverResult
             if let id = claudeId {
                 r = try await client.takeover(claudeSessionId: id, when: when)
+            } else if let id = agyId {
+                r = try await client.agyTakeover(agySessionId: id, when: when)
             } else {
                 r = try await client.ompTakeover(sessionId: session.id, when: when, pid: live.isUncertain ? live.pid : nil)
             }
             if r.pending {
                 note = live.isOmp
                     ? String(localized: "Takes over when OMP finishes its turn in the terminal.", bundle: .main)
+                    : agyId != nil
+                    ? String(localized: "Takes over when Antigravity CLI finishes its turn in the terminal.", bundle: .main)
                     : String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
-                store.notificationManager.triggerHaptic(.success)
             } else if let taken = r.session {
                 note = nil
                 store.integrateSession(taken)
@@ -193,6 +197,8 @@ struct CliLiveComposerLock: View {
         do {
             if let id = claudeId {
                 try await client.cancelTakeover(claudeSessionId: id)
+            } else if let id = agyId {
+                try await client.cancelAgyTakeover(agySessionId: id)
             } else {
                 try await client.cancelOmpTakeover(sessionId: session.id)
             }

@@ -324,7 +324,7 @@
   S.home.model = ''; S.home.thinking = '';
   // Claude Code sessions open in a terminal (pollLive): the last answer, its ETag, the takeovers this page asked to wait for
   // the turn, and the viewed history rows' transcript validators.
-  S.live = { rev: 0, sessions: {}, taken: {} }; S.liveTag = { tag: '' }; S.liveAt = 0; S.liveReady = false; S.ompLive = { rev: 0, sessions: {}, taken: {} }; S.ompLiveTag = { tag: '' }; S.ompLiveReady = false; S.takeoverAsked = new Set(); S.previewTags = new Map(); S.previewLive = new Set(); S.previewAt = 0; S.takingOver = false;
+  S.live = { rev: 0, sessions: {}, taken: {} }; S.liveTag = { tag: '' }; S.liveAt = 0; S.liveReady = false; S.agyLive = { rev: 0, sessions: {}, taken: {} }; S.agyLiveTag = { tag: '' }; S.agyLiveAt = 0; S.agyLiveReady = false; S.ompLive = { rev: 0, sessions: {}, taken: {} }; S.ompLiveTag = { tag: '' }; S.ompLiveReady = false; S.takeoverAsked = new Set(); S.previewTags = new Map(); S.previewLive = new Set(); S.previewAt = 0; S.takingOver = false;
   try { S.expandAll = localStorage.getItem('omp-expand-activity') === '1'; S.diffMode = localStorage.getItem('omp-diff-mode') || ''; S.groupBy = localStorage.getItem('omp-group-by') || 'time'; S.finishedKind = localStorage.getItem('omp-finished-kind') || 'all'; } catch {}
   // Per-device UI memory: the status filter and the side panel's tab (sidebar width, folding, grouping, engine and
   // focus are kept beside their own setters).
@@ -521,14 +521,14 @@
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
       const at = settleAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
-      return { engine: s.engine === 'claude' ? 'claude' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      return { engine: s.engine === 'claude' ? 'claude' : s.engine === 'agy' ? 'agy' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
     for (const n of S.native) {
       if (nativeOf.get(n.managedId) === n) continue;
       const p = projectAt(n.cwd) || wtProject.get(norm(n.cwd));
-      out.push({ engine: n.engine === 'claude' ? 'claude' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, ...cliRow(n, sel), status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
+      out.push({ engine: n.engine === 'claude' ? 'claude' : n.engine === 'agy' ? 'agy' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, ...cliRow(n, sel), status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
     }
     const arch = archivedKeys(), pins = pinnedKeys();
     for (const it of out) { it.archived = arch.has(it.key); it.pinned = pins.has(it.key); }
@@ -548,7 +548,7 @@
     if (h.startsWith('/sub/')) return { kind: 'sub', file: h.slice(5) };
     if (h.startsWith('/changes/')) return { kind: 'changes', parent: h.slice(9) };
     // /settings follows the sidebar's engine filter; /settings/omp and /settings/claude pick one.
-    if (h === '/settings' || h === '/settings/omp' || h === '/settings/claude') return { kind: 'settings', engine: h.slice(10) };
+    if (h === '/settings' || h === '/settings/omp' || h === '/settings/claude' || h === '/settings/agy') return { kind: 'settings', engine: h.slice(10) };
     if (h === '/tools') return { kind: 'tools' };
     if (h === '/spend') return { kind: 'spend' };
     if (h === '/screen') return { kind: 'screen' };
@@ -598,7 +598,7 @@
   // One workspace order per engine filter (All engines / OMP / Claude Code): ⇅ Recent or a dragged header in one tab
   // leaves the others' order alone. All engines keeps `groupOrder`, the order saved before orders were per engine; an
   // engine's own order starts as a copy of it until that engine's is first saved.
-  const ORDER_KEY = { all: 'groupOrder', omp: 'groupOrderOmp', claude: 'groupOrderClaude' };
+  const ORDER_KEY = { all: 'groupOrder', omp: 'groupOrderOmp', claude: 'groupOrderClaude', agy: 'groupOrderAgy' };
   const orderKey = () => ORDER_KEY[S.engineFilter] || 'groupOrder';
   const orderGet = () => { const k = orderKey(); return k === 'groupOrder' || S.uiLocal[k] || Array.isArray(S.store?.ui?.[k]) ? uiGet(k) : uiGet('groupOrder'); };
   // Rank (normalized key -> index) for `keys`; keys not saved yet go on top, in the order given, and are saved. Once OMP's
@@ -729,8 +729,8 @@
       it.isolated ? it.isolation === 'copy' ? `<span class="wt copy" title="${esc('Folder copy at ' + it.wtPath + (it.branch ? ', changes tracked on ' + it.branch : ''))}" aria-label="Folder copy">⧉ copy</span>` : `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
       it.fork ? `<span class="fork" title="${esc(it.fork)}">fork</span>` : '',
       it.overlap?.length ? `<span class="overlap" title="${esc('Edits the same files as ' + it.overlap.join(', '))}">⚠ overlap</span>` : '',
-      it.engine === 'claude' ? '<span class="eng" title="Claude Code session">Claude Code</span>' : '',
-      it.model ? `<span class="mdl">${esc(it.engine === 'claude' ? claudeModelLabel(it.model) : modelLabel(it.model, it.thinking))}</span>` : '',
+      it.engine === 'claude' ? '<span class="eng" title="Claude Code session">Claude Code</span>' : it.engine === 'agy' ? '<span class="eng" title="Antigravity CLI session">Antigravity CLI</span>' : '',
+      it.model ? `<span class="mdl">${esc(it.engine === 'claude' ? claudeModelLabel(it.model) : it.engine === 'agy' ? agyModelLabel(it.model) : modelLabel(it.model, it.thinking))}</span>` : '',
       it.status === 'history' && it.messages ? `<span class="cnt">${esc(plural(it.messages, '1 message', 'messages'))}</span>` : '',
     ].filter(Boolean).join(' · ');
     return [prefix + ':' + it.key, `<div class="item-row">
@@ -748,7 +748,7 @@
     let all = every.filter(it => !pendingHide.has(it.key) && terms.every(w => it.text.includes(w)) && (!scope.length || scope.some(s => it.folder.toLowerCase().includes(s) || norm(it.cwd).includes(norm(s)))) && (!S.focus || norm(it.cwd) === S.focus));
     if (S.filter === 'active') all = all.filter(it => it.needsReview || it.working || ['review', 'error'].includes(it.status));
     if (S.filter === 'panel') all = all.filter(it => it.panel);
-    if (S.engineFilter === 'omp' || S.engineFilter === 'claude') all = all.filter(it => it.engine === S.engineFilter);
+    if (S.engineFilter === 'omp' || S.engineFilter === 'claude' || S.engineFilter === 'agy') all = all.filter(it => it.engine === S.engineFilter);
     // Hidden workspaces are shelved like archived sessions: under Archived, or while they work or wait for an answer.
     const shelved = it => it.archived || it.hiddenWs;
     return S.filter === 'archived' ? all.filter(shelved) : all.filter(it => !shelved(it) || it.needsReview || it.working);
@@ -799,7 +799,7 @@
     const sel = selKey(), collapsed = new Set(uiGet('collapsed'));
     // Rows of "Needs you" repeat a project's rows, so they get their own keys (a:) next to the project's (r:).
     const parts = groups.flatMap(g => { const shut = !q && collapsed.has(g.key); return [['g:' + g.key, groupHead(g, shut)], ...(shut ? [] : g.arr).map(it => rowHtml(it, sel, g.kind === 'attention' ? 'a' : 'r', g.kind !== 'project'))]; });
-    if (!parts.length) parts.push(['empty', `<div class="empty-list">${q ? 'No sessions match your search.' : S.focus ? 'No sessions in this workspace.' : S.filter === 'archived' ? 'No archived sessions.' : S.engineFilter === 'claude' ? 'No Claude Code sessions yet. Pick Claude Code on New session, or run claude in a terminal.' : 'No sessions yet. Start one with “New session”.'}</div>`]);
+    if (!parts.length) parts.push(['empty', `<div class="empty-list">${q ? 'No sessions match your search.' : S.focus ? 'No sessions in this workspace.' : S.filter === 'archived' ? 'No archived sessions.' : S.engineFilter === 'claude' ? 'No Claude Code sessions yet. Pick Claude Code on New session, or run claude in a terminal.' : S.engineFilter === 'agy' ? 'No Antigravity CLI sessions yet. Pick Antigravity CLI on New session, or run agy in a terminal.' : 'No sessions yet. Start one with “New session”.'}</div>`]);
     setKeyed(list, parts); // only rows whose markup changed are rebuilt: hover, focus, scroll and running animations survive polls
     document.querySelectorAll('#filters [data-filter]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.filter === S.filter)); b.classList.toggle('on', b.dataset.filter === S.filter); });
     syncEngineFilter();
@@ -819,9 +819,9 @@
   function syncViewSummary() {
     const btn = $('#viewBtn'), out = $('#viewSummary');
     if (!btn || !out) return;
-    const eng = { omp: 'OMP', claude: 'Claude Code' }[S.engineFilter] || 'All engines';
+    const eng = { omp: 'OMP', claude: 'Claude Code', agy: 'Antigravity CLI' }[S.engineFilter] || 'All engines';
     out.textContent = `${eng}, by ${S.groupBy === 'project' ? 'project' : 'status'}`;
-    btn.classList.toggle('on', S.engineFilter === 'omp' || S.engineFilter === 'claude' || S.groupBy === 'project');
+    btn.classList.toggle('on', S.engineFilter === 'omp' || S.engineFilter === 'claude' || S.engineFilter === 'agy' || S.groupBy === 'project');
     btn.setAttribute('aria-label', 'View options: ' + out.textContent);
   }
   let listStale = false;
@@ -1214,7 +1214,8 @@
   async function loadPreview(file) {
     if (S.previews.has(file) || previewLoading.has(file)) return;
     previewLoading.add(file);
-    try { S.previews.set(file, await api((claudeRow(S.native.find(n => n.file === file)) ? '/claude-sessions/preview?file=' : '/omp-sessions/preview?file=') + encodeURIComponent(file))); }
+    const rn = S.native.find(n => n.file === file);
+    try { S.previews.set(file, await api((claudeRow(rn) ? '/claude-sessions/preview?file=' + encodeURIComponent(file) : agyRow(rn) ? '/agy-sessions/preview?id=' + encodeURIComponent(rn.agySessionId || file) : '/omp-sessions/preview?file=' + encodeURIComponent(file)))); }
     catch (e) { S.previews.set(file, { error: e.message, messages: [] }); }
     finally { previewLoading.delete(file); }
     S.lastSig = ''; update();
@@ -1235,7 +1236,7 @@
       renderTopbarSession(s);
       // Another session's poll may still be in S.store; only the thread waits for this one's messages, the chrome renders now.
       if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = loadingThread('Loading…'); }
-      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task, history: !isClaude(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : {}) }); }
+      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task, history: !isClaude(s) && !isAgy(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : isAgy(s) ? { speaker: 'Antigravity CLI' } : {}) }); }
       renderExtras(s);
       renderBtw(s);
       showNotices(s);
@@ -1252,7 +1253,7 @@
       renderTopbarNative(n, pv, c.file);
       if (!pv) { loadPreview(c.file); $('#thread').innerHTML = '<div class="working"><span class="spinner"></span> Reading session history…</div>'; }
       else if (pv.error) $('#thread').innerHTML = `<div class="msg system err"><div class="bubble">${esc(pv.error)}</div></div>`;
-      else { loadAdvisorTx(c.file); renderThread(withAdvisor(pv.messages, c.file), 'history', c.file, pv.engine === 'claude' ? { speaker: 'Claude Code' } : {}); }
+      else { loadAdvisorTx(c.file); renderThread(withAdvisor(pv.messages, c.file), 'history', c.file, pv.engine === 'claude' ? { speaker: 'Claude Code' } : pv.engine === 'agy' ? { speaker: 'Antigravity CLI' } : {}); }
       renderExtras(null);
       renderBtw(null);
       renderQuestions(null);
@@ -1511,7 +1512,9 @@
   // given up (failed, or New session left for another view meanwhile) leaves it on New session.
   const homeStartBody = l => homeEngine() === 'claude'
     ? { path: l.path, engine: 'claude', isolate: S.home.isolate === true, model: S.home.claudeModel || S.claude?.prefs?.model || 'sonnet', ...(S.home.claudeEffort ? { thinking: S.home.claudeEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
-    : { path: l.path, isolate: S.home.isolate === true, model: S.home.model, thinking: S.home.thinking, fast: !!S.home.fast && fastOk(S.home.model), autoApprove: !!S.home.autoApprove, ...(S.home.advisor === undefined ? {} : { advisor: S.home.advisor }), ...(S.home.launch ? { launch: S.home.launch } : {}) };
+    : homeEngine() === 'agy'
+      ? { path: l.path, engine: 'agy', isolate: S.home.isolate === true, model: S.home.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', ...(S.home.agyEffort ? { thinking: S.home.agyEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
+      : { path: l.path, isolate: S.home.isolate === true, model: S.home.model, thinking: S.home.thinking, fast: !!S.home.fast && fastOk(S.home.model), autoApprove: !!S.home.autoApprove, ...(S.home.advisor === undefined ? {} : { advisor: S.home.advisor }), ...(S.home.launch ? { launch: S.home.launch } : {}) };
   async function enhanceFromHome() {
     const l = S.home.listing, home = S.view;
     if (!l || S.sending.has(home) || enhanceBlocked(S.home.prompt, attached().filter(a => a.image).length)) return;
@@ -1629,17 +1632,40 @@
   // The second engine (companion/claude-runner.mjs): a session with engine 'claude' runs the Claude Code CLI. S.claude is
   // GET /api/claude: { found, path, version, login, reason, prefs: { defaultEngine, model, permissionMode }, mcp }.
   S.claude = null; S.claudeMcp = null;
-  // Sidebar engine filter (All / OMP / Claude Code), kept in this browser.
+  S.agy = null; S.agyMcp = null;
+  // Sidebar engine filter (All / OMP / Claude Code / Antigravity CLI), kept in this browser.
   S.engineFilter = (() => { try { return localStorage.getItem('omp-engine-filter') || 'all'; } catch { return 'all'; } })();
   const syncEngineFilter = () => document.querySelectorAll('[data-engine-filter]').forEach(b => { const on = b.dataset.engineFilter === S.engineFilter; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   const isClaude = s => s?.engine === 'claude';
+  const isAgy = s => s?.engine === 'agy';
   const CLAUDE_MODES = [['default', 'Ask before edits'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan (read-only)'], ['bypassPermissions', 'Bypass permissions']];
   const claudeModeLabel = m => (CLAUDE_MODES.find(x => x[0] === m) || [m, 'Ask before edits'])[1];
   const claudeMode = s => s._claudeMode || s.claudePermission || { 'always-ask': 'default', write: 'acceptEdits', yolo: 'bypassPermissions' }[s.launch?.approvalMode] || S.claude?.prefs?.permissionMode || 'default';
   const CLAUDE_MODEL_RE = /^[\w.:-]{1,80}$/;
   const claudeModelLabel = m => ({ opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' })[m] || String(m || 'Sonnet').replace(/^anthropic\//, '');
   const usd4 = n => '$' + n.toFixed(n > 0 && n < 1 ? 4 : 2);
-  let claudeLoad = null;
+  const AGY_MODES = [['default', 'Ask before edits'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan (read-only)'], ['bypassPermissions', 'Bypass permissions']];
+  const agyModeLabel = m => (AGY_MODES.find(x => x[0] === m) || [m, 'Accept edits'])[1];
+  const agyMode = s => s._agyMode || s.agyPermission || { 'always-ask': 'default', write: 'acceptEdits', yolo: 'bypassPermissions' }[s.launch?.approvalMode] || S.agy?.prefs?.permissionMode || 'acceptEdits';
+  const AGY_MODEL_RE = /^[\w.:-]{1,80}$/;
+  const agyModelLabel = m => {
+    const found = (S.agy?.models || []).find(x => x.id === m);
+    if (found?.label) return found.label;
+    return String(m || 'Gemini 4 Carbon').replace(/^antigravity-cli\//, '');
+  };
+  const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+  const agyEffortOf = t => AGY_EFFORTS.includes(t) ? t : '';
+  const agyEffortShown = t => agyEffortOf(t) || agyEffortOf(S.agy?.prefs?.effort);
+  const agyModelLabelFull = (m, t) => { const e = agyEffortShown(t); return agyModelLabel(m) + (e ? ' · ' + e : ''); };
+  const agyModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Antigravity model and effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(agyModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
+  const agyBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Antigravity CLI" title="Antigravity CLI session">Antigravity CLI</span>';
+  try {
+    S.home.claudeModel ||= localStorage.getItem('omp-claude-model') || '';
+    S.home.claudeEffort ||= localStorage.getItem('omp-claude-effort') || '';
+    S.home.agyModel ||= localStorage.getItem('omp-agy-model') || '';
+    S.home.agyEffort ||= localStorage.getItem('omp-agy-effort') || '';
+  } catch {}
+  let claudeLoad = null, agyLoad = null;
   // force: the companion looks for the CLI again (Re-check), without a restart.
   function loadClaude(force) {
     if (claudeLoad && !force) return claudeLoad;
@@ -1647,19 +1673,34 @@
       .then(d => { const k = current().kind; if (k === 'home') renderHome(); else if (k === 'settings') renderSettings(); return d; });
     return claudeLoad;
   }
-  // New session's engine: the last one picked in this browser, else Settings › Claude Code › Default engine.
-  const homeEngine = () => { let e = S.home.engine; if (!e) try { e = localStorage.getItem('omp-engine') || ''; } catch {} e ||= S.claude?.prefs?.defaultEngine || 'omp'; return e === 'claude' && S.claude && !S.claude.found ? 'omp' : e; };
+  function loadAgy(force) {
+    if (agyLoad && !force) return agyLoad;
+    agyLoad = api(force ? '/agy/recheck' : '/agy', force ? {} : undefined).then(d => { S.agy = d; return d; }, e => { S.agy = { found: false, reason: e.message, prefs: S.agy?.prefs }; agyLoad = null; return S.agy; })
+      .then(d => { const k = current().kind; if (k === 'home') renderHome(); else if (k === 'settings') renderSettings(); return d; });
+    return agyLoad;
+  }
+  // New session's engine: the last one picked in this browser, else Settings › Default engine.
+  const homeEngine = () => {
+    let e = S.home.engine; if (!e) try { e = localStorage.getItem('omp-engine') || ''; } catch {}
+    e ||= S.claude?.prefs?.defaultEngine || 'omp';
+    if (e === 'claude' && S.claude && !S.claude.found) return 'omp';
+    if (e === 'agy' && S.agy && (!S.agy.found || S.agy.login?.loggedIn === false)) return 'omp';
+    return e;
+  };
   function pickEngine(e) {
     if (e === 'claude' && S.claude && !S.claude.found) return;
+    if (e === 'agy' && S.agy && (!S.agy.found || S.agy.login?.loggedIn === false)) return;
     S.home.engine = e; try { localStorage.setItem('omp-engine', e); } catch {}
     renderHome(); $('[data-engine-pick][aria-checked="true"]')?.focus();
   }
   const claudeNotice = c => !c ? '' : !c.found ? `<div class="engine-note" role="status"><span>Claude Code CLI not found. Install it, then press Re-check.</span><button type="button" class="btn sm" data-act="claudeRecheck">Re-check</button></div>`
     : c.login?.loggedIn === false ? `<div class="engine-note" role="status"><span>Claude Code is not logged in. Run <code>claude</code> once in a terminal to log in.</span><button type="button" class="btn sm" data-act="claudeRecheck">Re-check</button></div>` : '';
+  const agyNotice = a => !a ? '' : !a.found ? `<div class="engine-note" role="status"><span>Antigravity CLI (<code>agy</code>) not found. Install it, then press Re-check.</span><button type="button" class="btn sm" data-act="agyRecheck">Re-check</button></div>`
+    : a.login?.loggedIn === false ? `<div class="engine-note" role="status"><span>Antigravity CLI is not signed in. Run <code>agy</code> once in a terminal to sign in.</span><button type="button" class="btn sm" data-act="agyRecheck">Re-check</button></div>` : '';
   function engineHtml() {
-    const e = homeEngine(), off = S.claude && !S.claude.found;
-    const seg = (v, label, dis) => `<button type="button" role="radio" class="seg${e === v ? ' on' : ''}" data-engine-pick="${v}" aria-checked="${e === v}" tabindex="${e === v ? 0 : -1}"${dis ? ' disabled title="Claude Code CLI not found"' : ''}>${label}</button>`;
-    return `<div class="engine-pick"><span class="engine-label" id="engineLabel">Engine</span><div class="segmented" role="radiogroup" aria-labelledby="engineLabel">${seg('omp', 'OMP')}${seg('claude', 'Claude Code', off)}</div></div>${claudeNotice(S.claude)}`;
+    const e = homeEngine(), claudeOff = S.claude && !S.claude.found, agyOff = S.agy && (!S.agy.found || S.agy.login?.loggedIn === false);
+    const seg = (v, label, dis, tip) => `<button type="button" role="radio" class="seg${e === v ? ' on' : ''}" data-engine-pick="${v}" aria-checked="${e === v}" tabindex="${e === v ? 0 : -1}"${dis ? ` disabled title="${esc(tip || label + ' unavailable')}"` : ''}>${label}</button>`;
+    return `<div class="engine-pick"><span class="engine-label" id="engineLabel">Engine</span><div class="segmented" role="radiogroup" aria-labelledby="engineLabel">${seg('omp', 'OMP')}${seg('claude', 'Claude Code', claudeOff, 'Claude Code CLI not found')}${seg('agy', 'Antigravity CLI', agyOff, S.agy && !S.agy.found ? 'Antigravity CLI not found' : 'Antigravity CLI not signed in')}</div></div>${claudeNotice(S.claude)}${agyNotice(S.agy)}`;
   }
   // Claude Code's --effort levels (claude-runner.mjs EFFORT; OMP's minimal is Claude's low). '' is the default: Settings ›
   // Claude Code › Default effort, else Claude Code's own.
@@ -1696,14 +1737,53 @@
       closeModal();
       const eff = f.elements.ce.value;
       if (target.file) { S.nativeChoice.set(target.file, { model: v, ...(eff ? { thinking: eff } : {}) }); update(); return; }
-      if (!s) { S.home.claudeModel = v; S.home.claudeEffort = eff; renderHome(); return; }
+      if (!s) { S.home.claudeModel = v; S.home.claudeEffort = eff; try { localStorage.setItem('omp-claude-model', v); localStorage.setItem('omp-claude-effort', eff); } catch {} renderHome(); return; }
       // Effort goes only when it changed: a new level restarts claude (with --resume) before the next turn.
       const body = { type: 'set_model', model: v, ...(eff !== curEffort ? { thinking: eff || 'default' } : {}) };
       if (await sessionAction(body)) toast('Claude model: ' + claudeModelLabel(v) + (eff ? ' · effort ' + eff : defEffort ? ' · effort ' + defEffort + ' (default)' : ''));
     });
   }
+  function openAgyModel(target) {
+    const s = target.s, cur = s ? (s.agyModel || s.model) : target.file ? (S.nativeChoice.get(target.file)?.model || target.model || 'gemini-4-carbon') : (S.home.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon');
+    const curEffort = agyEffortOf(s ? s.thinkingChoice : target.file ? S.nativeChoice.get(target.file)?.thinking : S.home.agyEffort);
+    const defEffort = agyEffortOf(S.agy?.prefs?.effort);
+    const list = S.agy?.models?.length ? S.agy.models : [
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+      { id: 'gemini-4-argon', label: 'Gemini 4 Argon' },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+      { id: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B (Medium)' },
+    ];
+    const isKnown = list.some(m => m.id === cur);
+    const busy = s && ['running', 'queued'].includes(s.status);
+    modal('Antigravity model and effort', `<form id="agyModelForm" class="claude-model">
+      <div role="radiogroup" aria-label="Antigravity model" class="claude-models">${list.map(m => `<label class="check"><input type="radio" name="am" value="${esc(m.id)}" ${cur === m.id ? 'checked' : ''}> ${esc(m.label || m.id)} <small class="muted">${esc(m.id)}</small></label>`).join('')}
+      <label class="check"><input type="radio" name="am" value="" ${isKnown ? '' : 'checked'}> Another model id</label></div>
+      <input name="custom" aria-label="Model id" placeholder="e.g. gemini-4-carbon" value="${isKnown ? '' : esc(cur)}" spellcheck="false" autocomplete="off" maxlength="80">
+      <div role="radiogroup" aria-label="Effort" class="claude-models claude-effort"><span class="set-name">Effort</span>
+        <label class="check"><input type="radio" name="ae" value="" ${curEffort ? '' : 'checked'}> Default <small class="muted">${defEffort ? esc(defEffort) + ', from Settings' : 'Antigravity’s own'}</small></label>
+        ${AGY_EFFORTS.map(e => `<label class="check"><input type="radio" name="ae" value="${e}" ${curEffort === e ? 'checked' : ''}> ${e}</label>`).join('')}</div>
+      <p class="muted">${busy ? 'Applies from the next turn.' : s ? 'Applies to the next turn.' : 'Used when the session starts.'}</p>
+      <div class="question-actions"><button class="btn sm primary" type="submit">Use this model and effort</button></div></form>`);
+    const f = $('#agyModelForm');
+    f.elements.custom.addEventListener('input', () => { f.querySelector('input[name=am][value=""]').checked = true; });
+    f.addEventListener('submit', async e => {
+      e.preventDefault();
+      const v = f.elements.am.value || f.elements.custom.value.trim();
+      if (!AGY_MODEL_RE.test(v)) { toast('Invalid model id.', 'err'); return; }
+      closeModal();
+      const eff = f.elements.ae.value;
+      if (target.file) { S.nativeChoice.set(target.file, { model: v, ...(eff ? { thinking: eff } : {}) }); update(); return; }
+      if (!s) { S.home.agyModel = v; S.home.agyEffort = eff; try { localStorage.setItem('omp-agy-model', v); localStorage.setItem('omp-agy-effort', eff); } catch {} renderHome(); return; }
+      const body = { type: 'set_model', model: v, ...(eff !== curEffort ? { thinking: eff || 'default' } : {}) };
+      if (await sessionAction(body)) toast('Antigravity model: ' + agyModelLabel(v) + (eff ? ' · effort ' + eff : defEffort ? ' · effort ' + defEffort + ' (default)' : ''));
+    });
+  }
   const cyclePermission = () => sessionAction({ type: 'permission_mode', cycle: true });
-  // A Claude Code session's ⋯ menu: what only OMP has goes; permission modes and the Continue/terminal items come in.
+  // A Claude Code / Antigravity CLI session's ⋯ menu: what only OMP has goes; permission modes and Continue/terminal items come in.
   const CLAUDE_HIDDEN_ACTS = ['tree', 'btwOpen', 'cycleModel', 'cycleThinking', 'editLast', 'regenerate', 'branch', 'handoff', 'switchSession', 'export', 'stats', 'share', 'login', 'accounts'];
   const CLAUDE_HIDDEN_PREFS = ['fast', 'autoCompaction', 'autoRetry', 'steeringMode', 'followUpMode', 'interruptMode', 'slowMode', 'cacheWarming'];
   function claudeMenu(html, s, idle) {
@@ -1713,12 +1793,23 @@
     const items = CLAUDE_MODES.map(([m, label]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}"><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>Permission: ${esc(label)}</button>`).join('')
       + (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (claude --resume)</button>` : '')
       + (live ? takeoverItems(live) : s.claudeSessionId ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
+      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button><button data-act="continueAgy">Continue in Antigravity CLI…</button>' : '') + '<div class="menu-sep"></div>';
+    return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
+  }
+  function agyMenu(html, s, idle) {
+    html = html.replace(/<button[^>]*\bdata-(act|pref)="(\w+)"[^>]*>[\s\S]*?<\/button>/g, (m, k, v) => (k === 'act' ? CLAUDE_HIDDEN_ACTS : CLAUDE_HIDDEN_PREFS).includes(v) ? '' : m)
+      .replace('Start a fresh OMP session (/new)…', 'Start a fresh Antigravity CLI session (/clear)…');
+    const mode = agyMode(s), resume = s.agySessionId ? `cd "${s.cwd}" && agy --resume=${s.agySessionId}` : '', live = cliLiveOfSession(s);
+    const items = AGY_MODES.map(([m, label]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}"><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>Permission: ${esc(label)}</button>`).join('')
+      + (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (agy --resume)</button>` : '')
+      + (live ? takeoverItems(live) : s.agySessionId ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
       + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button>' : '') + '<div class="menu-sep"></div>';
     return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
   }
   // A turn's cost, tokens and time (claude-runner.mjs result frames), under a Claude Code reply.
   const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${t.cost > 0 ? usd4(t.cost) + ' · ' : ''}${fmtTokens(t.tokens || 0)} tokens${t.ms ? ' · ' + (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''}</span>` : '';
   const claudeRow = n => n?.engine === 'claude';
+  const agyRow = n => n?.engine === 'agy';
   // ---------- Sessions open in a terminal: Claude Code (GET /api/claude-live; companion/claude-live.mjs) and OMP (GET
   // /api/omp-live; companion/omp-live.mjs) ----------
   // A session a process outside the panel has open: { engine: 'omp' (absent: Claude Code), status: 'busy' | 'idle', since,
@@ -1727,6 +1818,7 @@
   // Claude Code's by session id, OMP's by session file. Both polled every 2 s (pollLive). A live key names either in the
   // takeovers this page waits for and the "news since you looked" marks: the Claude Code session id, or 'o:' + file.
   const cliLiveOf = id => (id && S.live.sessions?.[id]) || null;
+  const agyLiveOf = id => (id && S.agyLive.sessions?.[id]) || null;
   // OMP's by file: as the companion wrote the path, else the same path in another case (Windows paths are case-blind).
   function ompLiveOf(file) {
     if (!file) return null;
@@ -1735,13 +1827,13 @@
     const k = norm(file); for (const f in m) if (norm(f) === k) return m[f];
     return null;
   }
-  const liveOfRow = n => !n ? null : claudeRow(n) ? cliLiveOf(n.id) : ompLiveOf(n.file);
-  const liveKeyOfRow = n => !n ? '' : claudeRow(n) ? n.id : 'o:' + n.file;
-  const liveName = v => v?.engine === 'omp' ? 'OMP' : 'Claude Code';
-  const liveOfKey = k => k.startsWith('o:') ? ompLiveOf(k.slice(2)) : cliLiveOf(k);
+  const liveOfRow = n => !n ? null : claudeRow(n) ? cliLiveOf(n.id) : agyRow(n) ? agyLiveOf(n.id || n.agySessionId) : ompLiveOf(n.file);
+  const liveKeyOfRow = n => !n ? '' : claudeRow(n) ? n.id : agyRow(n) ? 'a:' + (n.id || n.agySessionId) : 'o:' + n.file;
+  const liveName = v => v?.engine === 'omp' ? 'OMP' : v?.engine === 'agy' ? 'Antigravity CLI' : 'Claude Code';
+  const liveOfKey = k => k.startsWith('o:') ? ompLiveOf(k.slice(2)) : k.startsWith('a:') ? agyLiveOf(k.slice(2)) : cliLiveOf(k);
   const sameLiveKey = (a, b) => a.startsWith('o:') ? norm(a) === norm(b) : a === b;
   // A terminal has a session open: the poll runs every 2 s while the page shows (loop), for its badge and transcript.
-  const liveAny = () => Object.keys(S.live.sessions || {}).length > 0 || Object.keys(S.ompLive.sessions || {}).length > 0;
+  const liveAny = () => Object.keys(S.live.sessions || {}).length > 0 || Object.keys(S.agyLive.sessions || {}).length > 0 || Object.keys(S.ompLive.sessions || {}).length > 0;
   // A panel session's: the live poll leads once it answered, the store's own _cliLive (which also says whether the panel
   // runs it too: conflict) covers the first seconds and the conflict.
   function cliLiveOfSession(s) {
@@ -1751,11 +1843,16 @@
       const v = S.liveReady ? cliLiveOf(s.claudeSessionId) : s._cliLive || null;
       return v ? { ...v, conflict: !!s._cliLive?.conflict } : null;
     }
+    if (isAgy(s)) {
+      if (!s.agySessionId) return null;
+      const v = S.agyLiveReady ? agyLiveOf(s.agySessionId) : s._cliLive || null;
+      return v ? { ...v, engine: 'agy', conflict: !!s._cliLive?.conflict } : null;
+    }
     if (!s.sessionFile) return null;
     const v = S.ompLiveReady ? ompLiveOf(s.sessionFile) : s._cliLive || null;
     return v ? { ...v, engine: 'omp', conflict: !!s._cliLive?.conflict } : null;
   }
-  const liveKeyOfSession = s => !s ? '' : isClaude(s) ? s.claudeSessionId || '' : s.sessionFile ? 'o:' + s.sessionFile : '';
+  const liveKeyOfSession = s => !s ? '' : isClaude(s) ? s.claudeSessionId || '' : isAgy(s) ? (s.agySessionId ? 'a:' + s.agySessionId : '') : s.sessionFile ? 'o:' + s.sessionFile : '';
   // Minutes since, for the row badge: renders come every 2 s while one is live, so seconds would rebuild rows needlessly.
   const liveFor = iso => { const m = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 60000); return isNaN(m) ? '' : m < 1 ? '<1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
   const liveAgo = iso => { const s = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 1000); return isNaN(s) ? '' : s < 60 ? s + ' s ago' : agoText(iso); };
@@ -1776,35 +1873,41 @@
     return { live, working: live?.status === 'busy', cliId: key, unseen: 'f:' + n.file !== sel && attn.cli.get(key) || '', takenOver: !live && !!takenOf(n) };
   }
   // A takeover done in the last two minutes: { id: the panel session, at }.
-  const takenOf = n => !n ? null : claudeRow(n) ? S.live.taken?.[n.id] || null : (() => { const m = S.ompLive.taken || {}, k = norm(n.file); for (const f in m) if (norm(f) === k) return m[f]; return null; })();
+  const takenOf = n => !n ? null : claudeRow(n) ? S.live.taken?.[n.id] || null : agyRow(n) ? S.agyLive.taken?.[n.id || n.agySessionId] || null : (() => { const m = S.ompLive.taken || {}, k = norm(n.file); for (const f in m) if (norm(f) === k) return m[f]; return null; })();
   const takeoverButton = v => `<button class="btn sm primary takeover-btn" data-act="takeover" aria-label="Take over the session from the terminal" title="Close ${liveName(v)} in the terminal and continue here"><span aria-hidden="true">⇄</span> <span class="lbl">${v.takeover === 'idle' ? 'Takes over when done' : 'Take over'}</span></button>`;
   const takeoverItems = v => (v.takeover === 'idle' || v.takeover === 'error' ? '<button data-act="takeoverCancel">Cancel takeover</button>' : v.status === 'busy' && !v.uncertain && !v.noProcess ? '<button data-act="takeoverIdle">Take over when this turn ends</button>' : '') + '<button data-act="takeover">Take over now…</button>';
-  // What Take over acts on: the viewed history row's transcript, or the viewed panel session's Claude Code session or OMP
-  // session file.
+  // What Take over acts on: the viewed history row's transcript, or the viewed panel session's Claude Code, Antigravity CLI, or OMP session.
   function takeoverTarget() {
     const c = current();
     if (c.kind === 'native') {
       const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); if (!n) return null;
-      const claude = claudeRow(n) || n.engine === 'claude';
-      return claude ? { engine: 'claude', file: c.file, id: n.id, key: n.id, live: cliLiveOf(n.id), title: n.title } : { engine: 'omp', file: c.file, key: 'o:' + c.file, live: ompLiveOf(c.file), title: n.title };
+      if (claudeRow(n) || n.engine === 'claude') return { engine: 'claude', file: c.file, id: n.id, key: n.id, live: cliLiveOf(n.id), title: n.title };
+      if (agyRow(n) || n.engine === 'agy') { const id = n.id || n.agySessionId; return { engine: 'agy', file: c.file, id, key: 'a:' + id, live: agyLiveOf(id), title: n.title }; }
+      return { engine: 'omp', file: c.file, key: 'o:' + c.file, live: ompLiveOf(c.file), title: n.title };
     }
     const s = c.kind === 'session' && S.store?.sessions.find(x => x.id === c.id);
     if (!s) return null;
+    if (isAgy(s)) {
+      if (!s.agySessionId) return null;
+      return { engine: 'agy', id: s.agySessionId, key: 'a:' + s.agySessionId, live: cliLiveOfSession(s), title: s.title };
+    }
     if (!isClaude(s)) return s.sessionFile ? { engine: 'omp', sessionId: s.id, key: 'o:' + s.sessionFile, live: cliLiveOfSession(s), title: s.title } : null;
     if (!s.claudeSessionId) return null;
     return { engine: 'claude', file: S.native.find(n => claudeRow(n) && n.id === s.claudeSessionId)?.file || '', id: s.claudeSessionId, key: s.claudeSessionId, live: cliLiveOfSession(s), title: s.title };
   }
-  const takeoverBody = t => t.engine === 'omp' ? (t.file ? { file: t.file } : { sessionId: t.sessionId }) : t.file ? { file: t.file } : { claudeSessionId: t.id };
-  const takeoverApi = t => t.engine === 'omp' ? '/omp-sessions/takeover' : '/claude-sessions/takeover';
+  const takeoverBody = t => t.engine === 'omp' ? (t.file ? { file: t.file } : { sessionId: t.sessionId }) : t.engine === 'agy' ? { agySessionId: t.id } : t.file ? { file: t.file } : { claudeSessionId: t.id };
+  const takeoverApi = t => t.engine === 'omp' ? '/omp-sessions/takeover' : t.engine === 'agy' ? '/agy-sessions/takeover' : '/claude-sessions/takeover';
   function openTakeover() {
     const t = takeoverTarget(); if (!t) return;
     const v = t.live; if (!v) return doTakeover(t, 'now');
-    const name = liveName(v), omp = t.engine === 'omp', busy = v.status === 'busy';
+    const name = liveName(v), omp = t.engine === 'omp', agy = t.engine === 'agy', busy = v.status === 'busy';
     // Smart default: one button while the terminal is idle (or the match needs a confirmed PID), two while it works.
     const two = busy && v.takeover !== 'idle' && !v.uncertain && !v.noProcess;
-    const lead = v.noProcess ? 'The OMP process that wrote this session could not be found (the process list could not be read). The session opens here; nothing is closed, so quit omp in the terminal yourself if it still runs.'
+    const lead = v.noProcess ? `The ${name} process that wrote this session could not be found (the process list could not be read). The session opens here; nothing is closed, so quit ${omp ? 'omp' : agy ? 'agy' : 'claude'} in the terminal yourself if it still runs.`
       : busy ? `${name} is working on this session right now. Taking over now closes it in the terminal at once and cuts off the step it is on; taking over when done waits for its turn to end.`
-      : omp ? 'OMP closes in the terminal and the session continues here, from the same session file.' : 'Claude Code closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.';
+      : omp ? 'OMP closes in the terminal and the session continues here, from the same session file.'
+      : agy ? 'Antigravity CLI closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.'
+      : 'Claude Code closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.';
     const unsure = v.uncertain ? `<p class="cli-unsure"><b>Check the process first:</b> which terminal omp has this session is matched by start time, not certain. Closing PID ${v.pid}${v.cwd ? ' in ' + esc(v.cwd) : ''}.</p>` : '';
     const win = omp && !v.noProcess ? '<p class="muted">On Windows the terminal process is closed outright, without a chance to save; elsewhere it is asked to quit first.</p>' : '';
     const proc = v.noProcess ? 'Terminal process not found' : `Terminal${v.name ? ': ' + esc(v.name) : ''} · PID ${v.pid}${v.startedAt ? ' · started ' + esc(clock(v.startedAt)) : ''}`;
@@ -1831,10 +1934,10 @@
   // The terminal again: the panel stops its turn (if any) and the resume command goes to the clipboard (claude --resume,
   // or omp --resume with the session file).
   async function handBack(s) {
-    const busy = s.status === 'running' || s.status === 'queued', name = isClaude(s) ? 'Claude Code' : 'OMP';
+    const busy = s.status === 'running' || s.status === 'queued', name = isClaude(s) ? 'Claude Code' : isAgy(s) ? 'Antigravity CLI' : 'OMP';
     if (busy && !confirm(`${name} is working here. Stop it and hand the session back to the terminal?`)) return;
     if (busy && !await sessionAction({ type: 'abort' })) return;
-    copy(isClaude(s) ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : `cd "${s.cwd}" && omp --resume "${s.sessionFile}"`, 'Command copied: paste it in a terminal');
+    copy(isClaude(s) ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : isAgy(s) ? `cd "${s.cwd}" && agy --resume=${s.agySessionId}` : `cd "${s.cwd}" && omp --resume "${s.sessionFile}"`, 'Command copied: paste it in a terminal');
   }
   // The read-only bar that stands in for the composer while a terminal has the session. Focused, Enter takes over when
   // done (now while the terminal is idle), Shift+Enter now, Esc leaves it.
@@ -1854,7 +1957,8 @@
   }
   // A live key's title: its history row's, its panel session's, or the terminal session's own name.
   function liveTitle(key, v) {
-    if (key.startsWith('o:')) { const f = norm(key.slice(2)); return S.native.find(n => !claudeRow(n) && norm(n.file) === f)?.title || S.store?.sessions.find(s => s.sessionFile && norm(s.sessionFile) === f)?.title || 'OMP session'; }
+    if (key.startsWith('o:')) { const f = norm(key.slice(2)); return S.native.find(n => !claudeRow(n) && !agyRow(n) && norm(n.file) === f)?.title || S.store?.sessions.find(s => s.sessionFile && norm(s.sessionFile) === f)?.title || 'OMP session'; }
+    if (key.startsWith('a:')) { const id = key.slice(2); return S.native.find(n => agyRow(n) && (n.id === id || n.agySessionId === id))?.title || S.store?.sessions.find(s => s.agySessionId === id)?.title || v?.name || 'Antigravity CLI session'; }
     return S.native.find(n => claudeRow(n) && n.id === key)?.title || S.store?.sessions.find(s => s.claudeSessionId === key)?.title || v?.name || 'Claude Code session';
   }
   // The live key of the view, if it is one.
@@ -1865,7 +1969,8 @@
   }
   // The history row or panel session a live key belongs to, as a hash.
   function liveHash(key) {
-    if (key.startsWith('o:')) { const f = norm(key.slice(2)), row = S.native.find(x => !claudeRow(x) && norm(x.file) === f); return row ? itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file) : ''; }
+    if (key.startsWith('o:')) { const f = norm(key.slice(2)), row = S.native.find(x => !claudeRow(x) && !agyRow(x) && norm(x.file) === f); return row ? itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file) : ''; }
+    if (key.startsWith('a:')) { const id = key.slice(2), row = S.native.find(x => agyRow(x) && (x.id === id || x.agySessionId === id)); return row ? itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file) : ''; }
     const row = S.native.find(x => claudeRow(x) && x.id === key); return row ? itemHash(row.managedId ? 's:' + row.managedId : 'f:' + row.file) : '';
   }
   function liveEnded(key, p, seen) {
@@ -1910,7 +2015,7 @@
       S[stateKey] = next; S[readyKey] = true;
       onLive(prev, next, pfx); return true;
     }, () => false);
-    return Promise.all([one('/claude-live', 'liveTag', 'live', 'liveReady', ''), one('/omp-live', 'ompLiveTag', 'ompLive', 'ompLiveReady', 'o:')]).then(r => r.some(Boolean));
+    return Promise.all([one('/claude-live', 'liveTag', 'live', 'liveReady', ''), one('/agy-live', 'agyLiveTag', 'agyLive', 'agyLiveReady', 'a:'), one('/omp-live', 'ompLiveTag', 'ompLive', 'ompLiveReady', 'o:')]).then(r => r.some(Boolean));
   }
   // The viewed history row while a terminal has it (and once more after): its transcript again, a 304 while the file and
   // its terminal state are unchanged. Resolves whether it changed.
@@ -1919,13 +2024,13 @@
     if (c.kind !== 'native' || !S.previews.has(c.file) || previewLoading.has(c.file) || Date.now() - (S.previewAt || 0) < 1500) return false;
     const pv = S.previews.get(c.file);
     if (pv.error) return false;
-    const claude = pv.engine === 'claude';
-    const live = claude ? !!cliLiveOf(pv.id) : !!ompLiveOf(c.file);
+    const claude = pv.engine === 'claude', agy = pv.engine === 'agy';
+    const live = claude ? !!cliLiveOf(pv.id) : agy ? !!agyLiveOf(pv.id || pv.agySessionId) : !!ompLiveOf(c.file);
     if (!live && !S.previewLive.has(c.file)) return false;
     if (live) S.previewLive.add(c.file); else S.previewLive.delete(c.file);
     S.previewAt = Date.now();
     const tag = S.previewTags.get(c.file) || { tag: pv.tag || '' }; S.previewTags.set(c.file, tag);
-    try { const next = await api((claude ? '/claude-sessions/preview?file=' : '/omp-sessions/preview?file=') + encodeURIComponent(c.file), undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
+    try { const next = await api((claude ? '/claude-sessions/preview?file=' : agy ? '/agy-sessions/preview?id=' : '/omp-sessions/preview?file=') + encodeURIComponent(agy ? (pv.id || pv.agySessionId || c.file) : c.file), undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
     catch { return false; }
   }
   function claudeSection() {
@@ -1943,7 +2048,7 @@
     const rows = [
       row('cli', 'Claude Code CLI', c.found ? `<code class="ellipsis" title="${esc(c.path || '')}">${esc(c.path || '')}</code>${c.version ? ' · ' + esc(c.version) : ''}` : 'Claude Code CLI not found. Install it, then press Re-check.', '<button class="btn sm" data-act="claudeRecheck">Re-check</button>', 'cli version path re-check recheck install binary'),
       row('login', 'Login', login, '', 'login logged account plan subscription method'),
-      row('engine', 'Default engine', 'The engine New session starts with until you pick another there (it remembers your last pick).', `<select data-claudepref="defaultEngine" aria-labelledby="cl-engine-name"><option value="omp" ${p.defaultEngine !== 'claude' ? 'selected' : ''}>OMP</option><option value="claude" ${p.defaultEngine === 'claude' ? 'selected' : ''}>Claude Code</option></select>`, 'engine default omp new session', { changed: p.defaultEngine === 'claude' }),
+      row('engine', 'Default engine', 'The engine New session starts with until you pick another there (it remembers your last pick).', `<select data-claudepref="defaultEngine" aria-labelledby="cl-engine-name"><option value="omp" ${p.defaultEngine === 'omp' || !p.defaultEngine ? 'selected' : ''}>OMP</option><option value="claude" ${p.defaultEngine === 'claude' ? 'selected' : ''}>Claude Code</option><option value="agy" ${p.defaultEngine === 'agy' ? 'selected' : ''}>Antigravity CLI</option></select>`, 'engine default omp claude agy antigravity new session', { changed: p.defaultEngine === 'claude' || p.defaultEngine === 'agy' }),
       row('model', 'Default model', 'opus, sonnet, haiku or a full model id, for new Claude Code sessions.', `<input data-claudepref="model" aria-labelledby="cl-model-name" list="claudeModels" value="${esc(p.model || 'sonnet')}" spellcheck="false" autocomplete="off" maxlength="80"><datalist id="claudeModels"><option value="opus"><option value="sonnet"><option value="haiku"></datalist>`, 'model opus sonnet haiku', { changed: p.model && p.model !== 'sonnet' }),
       row('effort', 'Default effort', 'Claude Code’s --effort for sessions that have not picked one in their model menu. Claude Code’s own default leaves it out. A change applies from each session’s next turn.', `<select data-claudepref="effort" aria-labelledby="cl-effort-name"><option value="" ${claudeEffortOf(p.effort) ? '' : 'selected'}>Claude Code’s default</option>${CLAUDE_EFFORTS.map(e => `<option value="${e}" ${claudeEffortOf(p.effort) === e ? 'selected' : ''}>${e}</option>`).join('')}</select>`, 'effort reasoning thinking ' + CLAUDE_EFFORTS.join(' '), { changed: !!p.effort }),
       row('mode', 'Default permission mode', 'What Claude Code may do without asking. Launch options’ tool approvals win for a session that sets them; Shift+Tab in a session’s composer cycles it.', `<select data-claudepref="permissionMode" aria-labelledby="cl-mode-name"><option value="" ${!p.permissionMode ? 'selected' : ''}>Follow tool approvals (ask before edits)</option>${CLAUDE_MODES.map(([m, l]) => `<option value="${m}" ${p.permissionMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, 'permission mode approvals ' + CLAUDE_MODES.flat().join(' '), { changed: !!p.permissionMode }),
@@ -2051,10 +2156,47 @@
     try { S.claudeMcp = await api('/claude/mcp', undefined, { timeout: 100000 }); } catch (e) { S.claudeMcp = null; toast(e.message, 'err'); }
     if (current().kind === 'settings') renderSettings();
   }
+  function agySection() {
+    const q = settingsQuery(), a = S.agy, p = a?.prefs || {};
+    if (!a) { loadAgy(); return !q.length || matchesQuery('antigravity cli agy third engine', q) ? '<section class="set-group" id="sg-agy"><h2>Antigravity CLI <small>third engine</small></h2><div class="working"><span class="spinner"></span> Looking for the Antigravity CLI…</div></section>' : ''; }
+    const row = (id, name, desc, ctl, keys = '', opts = {}) => rowShown(`agy antigravity ${name} ${opts.text ?? desc} ${keys}`, opts.changed) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="ag-${id}-name">${name}</div><div class="set-desc">${desc}</div></div><div class="set-ctl">${ctl}</div></div>` : '';
+    const login = a.login ? (a.login.loggedIn ? 'Signed in' + (a.login.account ? ' · ' + esc(a.login.account) : '') + (a.login.method ? ' · ' + esc(a.login.method) : '') : 'Not signed in. Run <code>agy</code> once in a terminal to sign in.') : 'Unknown';
+    const mcpList = S.agyMcp?.servers || null, last = a.mcp;
+    const mcp = mcpList ? (mcpList.length ? '<ul class="claude-mcp">' + mcpList.map(m => `<li><span class="dot ${m.ok ? 'done' : 'error'}" aria-hidden="true"></span><b>${esc(m.name)}</b> <span class="muted" title="${esc(m.target || '')}">${esc(m.status || '')}</span></li>`).join('') + '</ul>' : 'No MCP servers are configured for Antigravity CLI.')
+      : Array.isArray(last) && last.length ? '<ul class="claude-mcp">' + last.map(m => `<li><span class="dot ${m.ok ? 'done' : 'error'}" aria-hidden="true"></span><b>${esc(m.name)}</b> <span class="muted" title="${esc(m.target || '')}">${esc(m.status || '')}</span></li>`).join('') + '</ul>'
+      : last?.servers?.length ? `Loaded by <i>${esc(last.title || 'the last Antigravity CLI session')}</i>: ${last.servers.map(m => `<span class="tag">${esc(m.name)}${m.status && m.status !== 'connected' ? ' · ' + esc(m.status) : ''}</span>`).join(' ')}`
+      : 'Which MCP servers an Antigravity CLI session loads (agy mcp list).';
+    const mcpNames = 'Which MCP servers an Antigravity CLI session loads. ' + (mcpList || (Array.isArray(last) ? last : last?.servers) || []).map(m => m.name + ' ' + (m.status || '')).join(' ');
+    const models = a.models || [];
+    const rows = [
+      row('cli', 'Antigravity CLI', a.found ? `<code class="ellipsis" title="${esc(a.path || '')}">${esc(a.path || '')}</code>${a.version ? ' · ' + esc(a.version) : ''}` : 'Antigravity CLI (<code>agy</code>) not found. Install it, then press Re-check.', '<button class="btn sm" data-act="agyRecheck">Re-check</button>', 'cli version path re-check recheck install binary agy', { changed: false }),
+      row('login', 'Sign in', login, '', 'login signed account method', { changed: false }),
+      row('engine', 'Default engine', 'The engine New session starts with until you pick another there (it remembers your last pick).', `<select data-agypref="defaultEngine" aria-labelledby="ag-engine-name"><option value="omp" ${p.defaultEngine === 'omp' || !p.defaultEngine ? 'selected' : ''}>OMP</option><option value="claude" ${p.defaultEngine === 'claude' ? 'selected' : ''}>Claude Code</option><option value="agy" ${p.defaultEngine === 'agy' ? 'selected' : ''}>Antigravity CLI</option></select>`, 'engine default omp claude agy antigravity new session', { changed: p.defaultEngine === 'agy' || p.defaultEngine === 'claude' }),
+      row('model', 'Default model', 'Antigravity model id for new Antigravity CLI sessions.', `<input data-agypref="model" aria-labelledby="ag-model-name" list="agyModels" value="${esc(p.model || 'gemini-4-carbon')}" spellcheck="false" autocomplete="off" maxlength="80"><datalist id="agyModels">${models.map(m => `<option value="${esc(m.id)}">${esc(m.label || m.id)}</option>`).join('')}</datalist>`, 'model gemini claude gpt', { changed: p.model && p.model !== 'gemini-4-carbon' }),
+      row('effort', 'Default effort', 'Reasoning effort for sessions that have not picked one in their model menu.', `<select data-agypref="effort" aria-labelledby="ag-effort-name"><option value="" ${agyEffortOf(p.effort) ? '' : 'selected'}>Antigravity’s default</option>${AGY_EFFORTS.map(e => `<option value="${e}" ${agyEffortOf(p.effort) === e ? 'selected' : ''}>${e}</option>`).join('')}</select>`, 'effort reasoning thinking ' + AGY_EFFORTS.join(' '), { changed: !!p.effort }),
+      row('mode', 'Default permission mode', 'What Antigravity CLI may do without asking. Launch options’ tool approvals win for a session that sets them; Shift+Tab in a session’s composer cycles it.', `<select data-agypref="permissionMode" aria-labelledby="ag-mode-name"><option value="" ${!p.permissionMode ? 'selected' : ''}>Follow tool approvals (accept edits)</option>${AGY_MODES.map(([m, l]) => `<option value="${m}" ${p.permissionMode === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`, 'permission mode approvals ' + AGY_MODES.flat().join(' '), { changed: !!p.permissionMode }),
+      row('mcp', 'MCP servers', mcp, `<button class="btn sm" data-act="agyMcp" ${S.agyMcp?.loading || !a.found ? 'disabled' : ''}>${S.agyMcp?.loading ? 'Checking…' : 'Check servers'}</button>`, 'mcp servers agy mcp list check status', { text: mcpNames }),
+    ].join('');
+    if (!rows) return '';
+    return `<section class="set-group" id="sg-agy"><h2>Antigravity CLI <small>third engine · <code>agy</code> CLI</small></h2>${rows}</section>`;
+  }
+  async function saveAgyPref(key, value) {
+    if (key === 'model' && !AGY_MODEL_RE.test(value)) { toast('Invalid Antigravity model id.', 'err'); renderSettings(); return; }
+    try { const p = await api('/agy/prefs', { [key]: value }); S.agy = { ...S.agy, prefs: p }; if (S.claude?.prefs && key === 'defaultEngine') S.claude.prefs.defaultEngine = p.defaultEngine; toast('Saved Antigravity CLI settings'); }
+    catch (e) { toast(e.message, 'err'); }
+    renderSettings();
+  }
+  async function checkAgyMcp() {
+    S.agyMcp = { ...S.agyMcp, loading: true }; renderSettings();
+    try { S.agyMcp = await api('/agy/mcp', undefined, { timeout: 100000 }); } catch (e) { S.agyMcp = null; toast(e.message, 'err'); }
+    if (current().kind === 'settings') renderSettings();
+  }
   async function continueEngine(s, engine) {
-    const text = engine === 'omp' ? 'Continue this conversation in OMP? Its Claude Code transcript is imported into OMP’s history and the next message runs on OMP.' : 'Continue this conversation in Claude Code? The next message starts a Claude Code session from a summary of this one.';
+    const text = engine === 'omp' ? 'Continue this conversation in OMP? Its transcript is imported into OMP’s history and the next message runs on OMP.'
+      : engine === 'agy' ? 'Continue this conversation in Antigravity CLI? The next message starts an Antigravity CLI session from a summary of this one.'
+      : 'Continue this conversation in Claude Code? The next message starts a Claude Code session from a summary of this one.';
     if (!confirm(text)) return;
-    try { await api(engine === 'omp' ? '/sessions/continue-omp' : '/sessions/continue-claude', { id: s.id }, { timeout: 150000 }); await refresh(); refreshNative(); toast(engine === 'omp' ? 'Continues in OMP' : 'Continues in Claude Code'); }
+    try { await api(engine === 'omp' ? '/sessions/continue-omp' : engine === 'agy' ? '/sessions/continue-agy' : '/sessions/continue-claude', { id: s.id }, { timeout: 150000 }); await refresh(); refreshNative(); toast(engine === 'omp' ? 'Continues in OMP' : engine === 'agy' ? 'Continues in Antigravity CLI' : 'Continues in Claude Code'); }
     catch (e) { toast(e.message, 'err'); }
   }
   function phoneMenuItems(s) {
@@ -2073,19 +2215,19 @@
     return `<span title="${esc(tip)}">$${(own + subs).toFixed(2)}</span>`;
   }
   function renderTopbarSession(s) {
-    const p = projectOf(s), cc = isClaude(s), live = cliLiveOfSession(s);
+    const p = projectOf(s), cc = isClaude(s), ag = isAgy(s), live = cliLiveOfSession(s);
     const extra = [
       `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`,
       live ? liveBadge(live, true) : '',
-      live?.conflict && (s.status === 'running' || s.status === 'queued') ? `<button type="button" class="btn-reset pill error" data-act="abort" title="${cc ? 'Claude Code' : 'OMP'} runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>` : '',
+      live?.conflict && (s.status === 'running' || s.status === 'queued') ? `<button type="button" class="btn-reset pill error" data-act="abort" title="${cc ? 'Claude Code' : ag ? 'Antigravity CLI' : 'OMP'} runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>` : '',
       s.branch && s.branch !== 'workspace' ? `<span${isCopyS(s) ? ` title="${esc('Folder copy of ' + (s.copyOf || p?.path || 'the project folder') + ' at ' + s.cwd)}"` : ''}>⎇ ${esc(s.branch)}${s.isolated ? isCopyS(s) ? ' (copy)' : ' (worktree)' : ''}</span>` : '',
       s.copying ? `<button type="button" class="btn-reset pill" data-act="copyCancel" title="Stop copying the folder and remove this session">Copying the folder · Cancel</button>` : '',
       cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort"><span aria-hidden="true">◆</span> ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
+      : ag ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Antigravity model and effort"><span aria-hidden="true">◆</span> ${esc(agyModelLabelFull(s.agyModel || s.model, s.thinkingChoice))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
       s.tokens ? `<span>${fmtTokens(s.tokens)} tokens${s.cost || s.subagentCost > 0 || s.advisor?.cost > 0 ? ' · ' + sessionCostMeta(s) : ''}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">$${s.advisor.cost.toFixed(2)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
-      cc && s._turnCost > 0 ? `<span title="Cost of the last turn">turn ${usd4(s._turnCost)}</span>` : '',
-      s.status === 'running' && s.tps ? `<span title="Output speed">${s.tps.toFixed(0)} tok/s</span>` : '',
+      (cc || ag) && s._turnCost > 0 ? `<span title="Cost of the last turn">turn ${usd4(s._turnCost)}</span>` : '',
       s.fast?.active ? '<span class="pill" title="Fast mode is active">⚡ Fast</span>' : '',
       s.goal?.objective ? `<span class="goal" title="${esc(`Goal (${s.goal.status}): ${s.goal.objective}`)}">🎯 ${esc(s.goal.objective.slice(0, 60))}</span>` : '',
       offlinePill(), autoShutdownPill(),
@@ -2097,11 +2239,11 @@
     const idle = s.status !== 'running' && s.status !== 'queued';
     const pref = (key, on, label, yes = true, no = false) => `<button data-pref="${key}" data-value="${esc(JSON.stringify(on ? no : yes))}" aria-pressed="${!!on}"><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>${esc(label)}</button>`;
     const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><div class="title-line">${cc ? claudeBadge() : ompBadge()}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${metaHtml(p?.path || s.cwd, extra)}</div>
+      <div class="title-block"><div class="title-line">${cc ? claudeBadge() : ag ? agyBadge() : ompBadge()}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${metaHtml(p?.path || s.cwd, extra)}</div>
       <div class="actions">${btn.join('')}
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
           ${phoneMenuItems(s)}
-          ${cc ? '' : live ? takeoverItems(live) + '<div class="menu-sep"></div>' : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : ''}
+          ${cc || ag ? '' : live ? takeoverItems(live) + '<div class="menu-sep"></div>' : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : ''}
           <button data-act="newHere">New session in this folder</button>
           <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
           <button data-copy-text="${esc(s.cwd)}">Copy working directory</button>
@@ -2143,7 +2285,9 @@
           ${idle ? '<button class="danger" data-act="hide">Remove from panel</button>' : ''}
         </div></div>
       </div>`;
-    setIfChanged($('#topbar'), cc ? claudeMenu(html, s, idle) : idle && s.provider === 'anthropic' && hasPrompt(s) ? html.replace('<div class="menu-sep"></div>', '<button data-act="continueClaude">Continue in Claude Code…</button><div class="menu-sep"></div>') : html);
+    const ompContinue = (idle && s.provider === 'anthropic' && hasPrompt(s) ? '<button data-act="continueClaude">Continue in Claude Code…</button>' : '')
+      + (idle && hasPrompt(s) ? '<button data-act="continueAgy">Continue in Antigravity CLI…</button>' : '');
+    setIfChanged($('#topbar'), cc ? claudeMenu(html, s, idle) : ag ? agyMenu(html, s, idle) : ompContinue ? html.replace('<div class="menu-sep"></div>', ompContinue + '<div class="menu-sep"></div>') : html);
   }
   // A fork's parent (OMP's resume list shows "Forked from"), a link to it when it is in the history list.
   const forkedFrom = n => {
@@ -2167,6 +2311,25 @@
           ${resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (claude --resume)</button>` : ''}
           <button data-copy-text="${esc(cwd)}">Copy working directory</button>
           <button data-copy-text="${esc(file)}">Copy Claude Code transcript path</button>
+        </div></div>
+      </div>`;
+      setIfChanged($('#topbar'), html);
+      return;
+    }
+    if (agyRow(n) || pv?.engine === 'agy') {
+      const title = n?.title || pv?.title || 'Antigravity CLI session', cwd = n?.cwd || pv?.cwd || '', id = n?.id || n?.agySessionId || pv?.id || pv?.agySessionId || '', count = n?.messages ?? pv?.messages?.length;
+      const resume = id ? `cd "${cwd}" && agy --resume=${id}` : '', live = agyLiveOf(id);
+      const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
+      <div class="title-block"><div class="title-line">${agyBadge()}<h1 title="${esc(title)}">${esc(title)}</h1></div>${metaHtml(cwd, `${live ? liveBadge(live, true) + (live.name ? `<span title="The terminal session's name">In terminal: ${esc(live.name)}</span>` : '') : '<span class="pill">Antigravity CLI history</span>'}${n?.model ? `<span>◆ ${esc(agyModelLabel(n.model))}</span>` : ''}${count ? `<span>${esc(plural(count, '1 message', 'messages'))}</span>` : ''}${n ? `<span>last active ${esc(agoText(n.updatedAt))}</span>` : ''}${offlinePill()}${autoShutdownPill()}`)}</div>
+      <div class="actions">${live ? takeoverButton(live) : ''}${changesButton(pv?.messages || [], 'f:' + file)}${sideButton()}<button class="btn sm ghost" data-act="usage" data-engine="agy" data-model="${esc(n?.model || '')}" title="Antigravity CLI quotas" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>
+        <button class="btn sm" data-act="newHere" aria-label="New session here">＋ <span class="lbl">New here</span></button>
+        <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
+          ${live ? takeoverItems(live) + '<div class="menu-sep"></div>' : ''}<button data-act="resumeOnly">${live ? 'Add to panel (read-only while the terminal has it)' : 'Resume with Antigravity CLI (add to panel)'}</button>
+          <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
+          ${cwd ? `<button data-act="terminal" data-path="${esc(cwd)}">Open terminal in this folder</button>` : ''}
+          ${resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (agy --resume)</button>` : ''}
+          ${cwd ? `<button data-copy-text="${esc(cwd)}">Copy working directory</button>` : ''}
+          ${id ? `<button data-copy-text="${esc(id)}">Copy Antigravity session ID</button>` : ''}
         </div></div>
       </div>`;
       setIfChanged($('#topbar'), html);
@@ -3681,7 +3844,7 @@
   const fastChip = (sel, on) => fastOk(sel) ? `<button class="model-chip fast-chip ${on ? 'on' : ''}" data-act="fastToggle" aria-pressed="${!!on}" title="Fast mode: priority service tier"><span aria-hidden="true">⚡</span> <span>Fast ${on ? 'on' : 'off'}</span></button>` : '';
   // Auto-approve answers OMP's tool-approval and computer-control prompts for this session while it is on (server: approvalPrompt).
   // A Claude Code session's permission mode, picked directly in the composer (Shift+Tab in the message box cycles it).
-  const permChip = s => { const m = claudeMode(s); return `<label class="model-chip perm-chip${m === 'bypassPermissions' ? ' bypass' : ''}" title="Permission mode: what Claude Code may do without asking. Shift+Tab in the message box cycles it."><span aria-hidden="true">⛨</span><select data-permselect data-mode="${esc(m)}" aria-label="Permission mode">${CLAUDE_MODES.map(([v, l]) => `<option value="${v}" ${v === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; };
+  const permChip = s => { const ag = isAgy(s), m = ag ? agyMode(s) : claudeMode(s), modes = ag ? AGY_MODES : CLAUDE_MODES; return `<label class="model-chip perm-chip${m === 'bypassPermissions' ? ' bypass' : ''}" title="Permission mode: what ${ag ? 'Antigravity CLI' : 'Claude Code'} may do without asking. Shift+Tab in the message box cycles it."><span aria-hidden="true">⛨</span><select data-permselect data-mode="${esc(m)}" aria-label="Permission mode">${modes.map(([v, l]) => `<option value="${v}" ${v === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; };
   const autoChip = s => `<button class="model-chip auto-chip ${s.autoApprove ? 'on' : ''}" data-act="autoApprove" aria-pressed="${!!s.autoApprove}" title="Auto-approve: answer OMP's tool-approval and computer-control prompts with Approve. Questions and provider safety checks still ask you."><span aria-hidden="true">✓</span> <span>Auto-approve ${s.autoApprove ? 'on' : 'off'}</span></button>`;
   function openThinkMenu(btn) {
     closeThinkMenu();
@@ -3721,7 +3884,7 @@
     // A Claude Code history row has no panel session: the account's last Claude windows (GET /api/usage?engine=claude).
     const c = current(); if (c.kind !== 'session' && c.kind !== 'native') return;
     const sid = c.kind === 'session' ? c.id : 'f:' + c.file;
-    const q = c.kind === 'session' ? 'session=' + encodeURIComponent(c.id) : 'engine=claude' + (btn.dataset.model ? '&model=' + encodeURIComponent(btn.dataset.model) : '');
+    const q = c.kind === 'session' ? 'session=' + encodeURIComponent(c.id) : 'engine=' + encodeURIComponent(btn.dataset.engine || 'claude') + (btn.dataset.model ? '&model=' + encodeURIComponent(btn.dataset.model) : '');
     if (S.usage.sid !== sid) S.usage = { sid, q, data: null, error: '', at: '', busy: false, timer: 0 };
     const el = document.createElement('div');
     el.id = 'usagePanel'; el.className = 'usage-panel'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Plan usage limits');
@@ -3755,9 +3918,13 @@
   function renderUsage() {
     const el = $('#usagePanel'); if (!el) return;
     const { data, error, at, busy } = S.usage;
+    let rowIdx = 0;
+    const warns = [];
     const row = l => {
       const pct = l.fraction === undefined ? undefined : Math.max(0, l.fraction * 100);
-      return `<div class="ul-row" title="${esc(l.summary + (l.notes.length ? '\n' + l.notes.join('\n') : ''))}">
+      const id = 'ul-row-' + (++rowIdx);
+      if (pct !== undefined && pct >= 80) warns.push({ id, label: l.label, pct, resetsAt: l.resetsAt });
+      return `<div class="ul-row" id="${id}" title="${esc(l.summary + (l.notes.length ? '\n' + l.notes.join('\n') : ''))}">
         <div class="ul-line"><span class="ul-name">${esc(l.label)}${l.detail ? ` <small>${esc(l.detail)}</small>` : ''}</span>
         <span class="ul-meta">${l.resetsAt !== undefined ? esc(usageReset(l.resetsAt)) + ' ' : ''}<b>${pct === undefined ? esc(l.summary) : Math.round(pct) + '%'}</b></span></div>
         <div class="ul-bar"><i class="${pct >= 90 ? 'hot' : ''}" style="--w:${Math.min(100, Math.max(0, pct || 0)) / 100}"></i></div></div>`;
@@ -3769,8 +3936,9 @@
     const body = !data ? (error ? '' : '<div class="ul-skel" role="status" aria-label="Checking usage"><i></i><i></i><i></i><span class="sr-only">Checking usage…</span></div>')
       : data.providers.map(p => `<section class="ul-prov"><h3 class="ul-prov-name">${esc(p.provider)}</h3>
         ${p.unavailable ? `<div class="ul-note">Remaining quota unavailable: ${esc(p.unavailable)}.</div>` : ''}${p.accounts.map(acct).join('')}</section>`).join('');
+    const warnHtml = warns.map(w => `<div class="quota-warn" role="status"><span>Quota running low: <b>${esc(w.label)}</b> (${Math.round(w.pct)}% used${w.resetsAt ? ', ' + esc(usageReset(w.resetsAt)) : ''})</span><a href="#${w.id}" onclick="event.preventDefault();document.getElementById('${w.id}')?.scrollIntoView({block:'nearest'})">View row</a></div>`).join('');
     el.innerHTML = `<div class="ul-top"><span>Usage${data ? ` · ${esc(data.provider)}/${esc(data.model)}` : ''}</span>
-      ${S.usage.sid.startsWith('f:') ? '' : '<button class="btn-reset" data-act="usageChat" title="Post a /usage snapshot to the chat">/usage ↗</button>'}</div>${body}
+      ${S.usage.sid.startsWith('f:') ? '' : '<button class="btn-reset" data-act="usageChat" title="Post a /usage snapshot to the chat">/usage ↗</button>'}</div>${warnHtml}${body}
       ${error ? `<div class="ul-err">${esc(error)}</div>` : ''}
       <div class="ul-foot">${busy ? '<span class="spinner"></span> Refreshing…' : at ? 'Updated ' + esc(new Date(at).toLocaleTimeString()) + ' · every 2 min' : ''}</div>`;
   }
@@ -4015,8 +4183,9 @@
     const nAdv = !s && native ? S.nativeAdv.get(current().file) ?? S.advCfg?.enabled : undefined;
     const nAdvChip = !s && native ? `<button class="model-chip adv-chip ${nAdv ? 'on' : ''}" data-act="nativeAdv" title="Advisor for this session once it starts"><span aria-hidden="true">⚑</span> <span>Advisor ${nAdv === undefined ? 'default' : nAdv ? 'on' : 'off'}</span></button>` : '';
     // Claude Code: its own model menu and no OMP chips (fast mode, advisor); auto-approve answers its permission asks.
-    setIfChanged($('#modelSlot'), s ? (isClaude(s) ? claudeModelChip(s.claudeModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
+    setIfChanged($('#modelSlot'), s ? (isClaude(s) ? claudeModelChip(s.claudeModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isAgy(s) ? agyModelChip(s.agyModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
       : claudeRow(native) ? claudeModelChip(choice?.model || native.model, choice?.thinking)
+      : agyRow(native) ? agyModelChip(choice?.model || native.model, choice?.thinking)
       : (choice ? modelChip(choice.model, choice.thinking, 'Saved model') : modelChip(native?.model, native?.thinking, 'Saved model')) + nAdvChip);
     // A failed read is retried on the next render; settings saves and advisor model changes clear S.advCfg so the chips follow the new config.
     if ((s || native) && !S.advCfg && !S.advCfgLoading) { S.advCfgLoading = true; api('/advisor').then(cfg => { S.advCfg = cfg; update(); }, () => { }).finally(() => { S.advCfgLoading = false; }); }
@@ -4024,7 +4193,7 @@
       placeholder = 'Continue this session…';
       hintText = 'Enter to continue · Shift+Enter for a new line';
       btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Starting…' : 'Continue ↵'}</button>`;
-      status = `<span class="grow">From OMP history${native?.cwd ? ' · ' + esc(native.cwd) : ''}. Don't continue it here while it's still open in a terminal.</span>`;
+      status = `<span class="grow">From ${claudeRow(native) ? 'Claude Code' : agyRow(native) ? 'Antigravity CLI' : 'OMP'} history${native?.cwd ? ' · ' + esc(native.cwd) : ''}. Don't continue it here while it's still open in a terminal.</span>`;
     } else if (s.status === 'running' || s.status === 'queued') {
       placeholder = 'Steer OMP while it works…';
       hintText = (command ? 'Enter runs command' + hotkeyHint('follow_up', 'queues for later') : 'Enter steers now' + hotkeyHint('interrupt', 'stops & sends') + hotkeyHint('follow_up', 'queues'));
@@ -4988,7 +5157,9 @@
       if (c.kind === 'native') {
         const ch = S.nativeChoice.get(c.file);
         const adv = S.nativeAdv.get(c.file);
-        const s = claudeRow(S.native.find(n => n.file === c.file)) ? await api('/claude-sessions/resume', { file: c.file, message, ...imagePayload(attachment), ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) })
+        const nRow = S.native.find(n => n.file === c.file);
+        const s = claudeRow(nRow) ? await api('/claude-sessions/resume', { file: c.file, message, ...imagePayload(attachment), ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) })
+          : agyRow(nRow) ? await api('/agy-sessions/resume', { id: nRow.id || nRow.agySessionId || c.file, message, ...imagePayload(attachment), ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) })
           : await api('/omp-sessions/resume', { file: c.file, message, ...imagePayload(attachment), ...(ch ? { model: ch.model, thinking: ch.thinking } : {}), ...(adv === undefined ? {} : { advisor: adv }) });
         if (s.status === 'error') { retryView = 'session:' + s.id; await refresh(); if (S.view === sendView) location.hash = '#/s/' + s.id; throw new Error(s.error || 'OMP could not send this message.'); }
         await refresh();
@@ -5092,23 +5263,25 @@
   function openLaunch(ctx) {
     const s = ctx === 'home' ? null : S.store?.sessions.find(x => x.id === current().id);
     const o = (ctx === 'home' ? S.home.launch : s?.launch) || {};
-    // A Claude Code session (or New session with Claude Code picked) has only the options Claude's CLI takes.
+    // A Claude Code or Antigravity CLI session (or New session with one picked) has only the options its CLI takes.
     const cc = ctx === 'home' ? homeEngine() === 'claude' : isClaude(s);
+    const ag = ctx === 'home' ? homeEngine() === 'agy' : isAgy(s);
+    const cli = cc || ag, engLabel = cc ? 'Claude Code' : ag ? 'Antigravity CLI' : 'OMP';
     const models = (S.models?.models || []).map(m => `<option value="${esc(m.selector)}">${esc(m.name)}</option>`).join('');
     const model = (k, label) => `<label>${esc(label)}<input name="${k}" list="launchModels" value="${esc(o[k] || '')}" placeholder="provider/model" spellcheck="false" autocomplete="off"></label>`;
     modal('Launch options', `<form data-launch="${ctx === 'home' ? 'home' : 'session'}" class="launch-form">
-      <p class="muted">${ctx === 'home' ? 'Command-line options for the next session you start here.' : `Command-line options for this session. ${cc ? 'Claude Code' : 'OMP'} restarts (while idle) to apply them.`}</p>
+      <p class="muted">${ctx === 'home' ? 'Command-line options for the next session you start here.' : `Command-line options for this session. ${engLabel} restarts (while idle) to apply them.`}</p>
       <datalist id="launchModels">${models}</datalist>
-      <label>Tool approvals<select name="approvalMode"><option value="">${cc ? 'Settings › Claude Code permission mode' : 'OMP setting (tools.approvalMode)'}</option>${['always-ask', 'write', 'yolo'].map(v => `<option value="${v}" ${o.approvalMode === v ? 'selected' : ''}>${cc ? { 'always-ask': 'always-ask (ask before edits)', write: 'write (accept edits)', yolo: 'yolo (bypass permissions)' }[v] : v}</option>`).join('')}</select></label>
+      <label>Tool approvals<select name="approvalMode"><option value="">${cli ? `Settings › ${engLabel} permission mode` : 'OMP setting (tools.approvalMode)'}</option>${['always-ask', 'write', 'yolo'].map(v => `<option value="${v}" ${o.approvalMode === v ? 'selected' : ''}>${cli ? { 'always-ask': 'always-ask (ask before edits)', write: 'write (accept edits)', yolo: 'yolo (bypass permissions)' }[v] : v}</option>`).join('')}</select></label>
       <label>Max run time<input name="maxTime" value="${esc(o.maxTime || '')}" placeholder="e.g. 600, 10m or 1h" spellcheck="false"></label>
-      <label>Only these tools<input name="tools" value="${esc((o.tools || []).join(','))}" placeholder="${cc ? 'Allowed without asking, e.g. Read,Edit,Bash(git log:*)' : 'Comma-separated, e.g. read,grep,edit'}" spellcheck="false"></label>
-      ${cc ? '' : `<label>Skill filter<input name="skills" value="${esc((o.skills || []).join(','))}" placeholder="Glob patterns, e.g. git-*,docker" spellcheck="false"></label>`}
+      <label>Only these tools<input name="tools" value="${esc((o.tools || []).join(','))}" placeholder="${cli ? 'Allowed without asking, e.g. Read,Edit,Bash(git log:*)' : 'Comma-separated, e.g. read,grep,edit'}" spellcheck="false"></label>
+      ${cli ? '' : `<label>Skill filter<input name="skills" value="${esc((o.skills || []).join(','))}" placeholder="Glob patterns, e.g. git-*,docker" spellcheck="false"></label>`}
       <label class="span2">Extra workspace folders<textarea name="addDirs" rows="2" placeholder="One absolute path per line" spellcheck="false">${esc((o.addDirs || []).join('\n'))}</textarea></label>
-      ${cc ? '' : `${model('smol', 'Smol model (fast tasks)')}${model('slow', 'Slow model (deep reasoning)')}${model('plan', 'Plan model')}${model('prewalkInto', 'Prewalk target model')}${model('planYoloInto', 'Plan YOLO execution model')}`}
-      <fieldset class="span2"><legend>Switches</legend>${(cc ? [['planYolo', 'Plan first: start in plan mode, then approve the plan to implement (first launch only)']] : LAUNCH_FLAGS).map(([k, label]) => `<label class="check"><input type="checkbox" name="${k}" ${o[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}</fieldset>
-      <label class="span2">Append to system prompt<textarea name="appendSystemPrompt" rows="2" maxlength="8000" placeholder="Extra instructions added to ${cc ? 'Claude Code' : 'OMP'}'s system prompt">${esc(o.appendSystemPrompt || '')}</textarea></label>
-      <label class="span2">Replace system prompt<textarea name="systemPrompt" rows="2" maxlength="8000" placeholder="Leave empty to keep ${cc ? 'Claude Code' : 'OMP'}'s coding-assistant prompt">${esc(o.systemPrompt || '')}</textarea></label>
-      <div class="question-actions span2">${launchCount(o) ? '<button class="btn sm ghost" type="button" data-launch-clear>Clear all</button>' : ''}<button class="btn sm primary" type="submit">${ctx === 'home' ? 'Use for next session' : `Save and restart ${cc ? 'Claude Code' : 'OMP'}`}</button></div></form>`);
+      ${cli ? '' : `${model('smol', 'Smol model (fast tasks)')}${model('slow', 'Slow model (deep reasoning)')}${model('plan', 'Plan model')}${model('prewalkInto', 'Prewalk target model')}${model('planYoloInto', 'Plan YOLO execution model')}`}
+      <fieldset class="span2"><legend>Switches</legend>${(cli ? [['planYolo', 'Plan first: start in plan mode, then approve the plan to implement (first launch only)']] : LAUNCH_FLAGS).map(([k, label]) => `<label class="check"><input type="checkbox" name="${k}" ${o[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}</fieldset>
+      <label class="span2">Append to system prompt<textarea name="appendSystemPrompt" rows="2" maxlength="8000" placeholder="Extra instructions added to ${engLabel}'s system prompt">${esc(o.appendSystemPrompt || '')}</textarea></label>
+      <label class="span2">Replace system prompt<textarea name="systemPrompt" rows="2" maxlength="8000" placeholder="Leave empty to keep ${engLabel}'s coding-assistant prompt">${esc(o.systemPrompt || '')}</textarea></label>
+      <div class="question-actions span2">${launchCount(o) ? '<button class="btn sm ghost" type="button" data-launch-clear>Clear all</button>' : ''}<button class="btn sm primary" type="submit">${ctx === 'home' ? 'Use for next session' : `Save and restart ${engLabel}`}</button></div></form>`);
     $('#modal')?.classList.add('wide-modal');
   }
   function launchValues(form) {
@@ -6474,17 +6647,18 @@
   }
 
   // Settings shows one engine's page: the one the route names, else the sidebar's engine filter (Claude Code or OMP).
-  const settingsEngine = () => current().engine || (S.engineFilter === 'claude' ? 'claude' : 'omp');
+  const settingsEngine = () => current().engine || (S.engineFilter === 'claude' ? 'claude' : S.engineFilter === 'agy' ? 'agy' : 'omp');
   function buildSettings() {
-    const cl = (S.set.engine = settingsEngine()) === 'claude';
+    S.set.engine = settingsEngine();
+    const cl = S.set.engine === 'claude', ag = S.set.engine === 'agy';
     const pick = (e, label) => `<a class="btn sm ${S.set.engine === e ? 'primary' : 'ghost'}" href="#/settings/${e}" aria-current="${S.set.engine === e ? 'page' : 'false'}">${label}</a>`;
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>${cl ? 'Claude Code settings' : 'OMP settings'}</h1><div class="meta" id="setMeta"></div></div>
-      <div class="actions"><span role="group" aria-label="Engine" style="display:inline-flex;gap:4px">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}</span>${cl ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div></div>
+      <div class="title-block"><h1>${cl ? 'Claude Code settings' : ag ? 'Antigravity CLI settings' : 'OMP settings'}</h1><div class="meta" id="setMeta"></div></div>
+      <div class="actions"><span role="group" aria-label="Engine" style="display:inline-flex;gap:4px">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}${pick('agy', 'Antigravity CLI')}</span>${cl || ag ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div></div>
       <div class="settings"><nav class="set-nav" id="setNav"></nav>
-        <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
+        <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : ag ? 'Search Antigravity CLI settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : ag ? 'Search Antigravity CLI settings… (e.g. model, effort, permission)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
           <label class="check"><input type="checkbox" id="setChanged" ${S.set.changed ? 'checked' : ''}> Changed only</label></div>
-          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : 'OMP'} settings…</div>${SKEL_SET(8)}</div></div></div>`;
+          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : ag ? 'Antigravity CLI' : 'OMP'} settings…</div>${SKEL_SET(8)}</div></div></div>`;
     renderUpdateStatus();refreshUpdater();loadSettings();
   }
   function renderUpdateStatus() {
@@ -6514,8 +6688,10 @@
   // Settings and plugins render as soon as they arrive; the slow model list (`omp models --json`) only fills in chip labels afterwards.
   async function loadSettings() {
     claudeLoad = null; loadClaude(); if (S.claudeRaw === undefined) loadClaudeSettings(true);
-    // Claude Code's page needs none of OMP's settings, plugins or models (each re-renders when it lands).
+    agyLoad = null; loadAgy();
+    // Claude Code / Antigravity CLI pages need none of OMP's settings, plugins or models.
     if (S.set.engine === 'claude') { renderSettings(); await Promise.all([claudeLoad, claudeSettingsLoad]); return; }
+    if (S.set.engine === 'agy') { renderSettings(); await agyLoad; return; }
     // MCP servers load on their own: the first read imports OMP's SDK, which must not hold up the rest of the page.
     api('/mcp').then(m => { S.set.mcp = m; S.set.mcpError = ''; }, e => { S.set.mcpError = e.message; }).then(() => { if (current().kind === 'settings') renderSettings(); });
     const [d, p] = await Promise.all([api('/settings').catch(e => ({ _error: e.message })), api('/plugins').catch(e => ({ _error: e.message }))]);
@@ -6548,6 +6724,12 @@
       const f = S.claudeSettings?.file;
       $('#setMeta').innerHTML = f ? `<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(f)}" title="Copy path" aria-label="Copy path ${esc(f)}">${esc(f)}</button>` : '';
       $('#setNav').innerHTML = nav('claude', 'Claude Code') + nav('claude-settings', 'settings.json') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
+      return;
+    }
+    if (S.set.engine === 'agy') {
+      const nav = (id, label) => `<a href="#sg-${id}" data-setgroup="${id}" class="${claudeHtml.includes(`id="sg-${id}"`) ? '' : 'dim'}">${label}</a>`;
+      $('#setMeta').innerHTML = '';
+      $('#setNav').innerHTML = nav('agy', 'Antigravity CLI') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
       return;
     }
     const d = S.set.data, plug = S.set.plugins?.plugins || [];
@@ -6583,10 +6765,16 @@
       keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
       return;
     }
-    if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : `<div role="status" aria-label="Reading OMP settings">${SKEL_SET(8)}</div>`); }); return; }
+    if (S.set.engine === 'agy') {
+      const html = agySection() + dashboardSection() + hotkeysSection();
+      renderSettingsChrome(html);
+      keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
+      return;
+    }
+    if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + agySection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : `<div role="status" aria-label="Reading OMP settings">${SKEL_SET(8)}</div>`); }); return; }
     renderSettingsChrome();
     const groups = d ? (() => { const by = new Map(settingGroups(d).map(g => [g, []])); for (const x of settingsView()) (by.get(x.group) || by.set(x.group, []).get(x.group)).push(x); return [...by].filter(([, list]) => list.length).map(([g, list]) => `<section class="set-group" id="sg-${esc(g)}"><h2>${esc(groupLabel(g))}${g === 'internal' ? ' <small>used by OMP itself; change with care</small>' : ''}</h2>${list.map(settingRow).join('')}</section>`).join(''); })() : (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : '');
-    keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + enhanceSection() + pluginsSection() + mcpSection() + (groups || (d ? '<div class="history-note">No settings match.</div>' : '')); });
+    keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + agySection() + enhanceSection() + pluginsSection() + mcpSection() + (groups || (d ? '<div class="history-note">No settings match.</div>' : '')); });
   }
   function hotkeysSection() {
     const q = settingsQuery(), h = hotkeys();
@@ -7004,8 +7192,9 @@
       }
       return;
     }
-    const stripHtml = attachPreviewHtml(attached()), enhanceHtml = enhanceButton(S.view, h.prompt), cc = homeEngine() === 'claude';
+    const stripHtml = attachPreviewHtml(attached()), enhanceHtml = enhanceButton(S.view, h.prompt), eng = homeEngine(), cc = eng === 'claude', ag = eng === 'agy', cli = cc || ag, engLabel = cc ? 'Claude Code' : ag ? 'Antigravity CLI' : 'OMP';
     if (!S.claude) loadClaude();
+    if (!S.agy) loadAgy();
     const html = `
       <div><h2>Where do you want to <em>work</em>?</h2></div>
       <p class="sub">Pick a workspace, say what to do, press Enter.<span class="kbd-hint"> <kbd>Ctrl</kbd> <kbd>K</kbd> jumps to any session or folder.</span></p>
@@ -7030,23 +7219,23 @@
       </div>
       ${l ? `
       <div>
-        <div class="picked" style="margin-bottom:8px"><span>Working in</span><b>${esc(base(l.path))}</b>${l.isGit ? '<span class="tag">git</span>' : ''}<span id="isoTag">${h.isolate ? `<span class="tag" title="${esc(isolateHint(cc, true, isoMode(l)))}">${isoMode(l) === 'copy' ? 'folder copy' : 'worktree'}</span>` : ''}</span></div>
+        <div class="picked" style="margin-bottom:8px"><span>Working in</span><b>${esc(base(l.path))}</b>${l.isGit ? '<span class="tag">git</span>' : ''}<span id="isoTag">${h.isolate ? `<span class="tag" title="${esc(isolateHint(cli, true, isoMode(l)))}">${isoMode(l) === 'copy' ? 'folder copy' : 'worktree'}</span>` : ''}</span></div>
         ${engineHtml()}
         <div class="composer home-composer">
           <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
           <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,video/*" multiple hidden>
           <div class="attach-preview" id="imagePreview"${stripHtml ? '' : ' hidden'}>${stripHtml}</div>
-          <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash" placeholder="What should ${cc ? 'Claude Code' : 'OMP'} do in ${esc(base(l.path))}? Type / for commands${cc ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
+          <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash" placeholder="What should ${engLabel} do in ${esc(base(l.path))}? Type / for commands${cli ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
           <div class="composer-bar">
-            ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
+            ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : ag ? agyModelChip(h.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', h.agyEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
             <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button>
-            <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cc ? 'Claude Code launch options: permissions, allowed tools, extra folders, system prompt…' : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
-            <span class="hint">${cc ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cc ? 'Auto-approve: answer Claude Code’s permission asks with Allow once from the first turn.' : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label><label class="check" title="${esc(isolateHint(cc, !!h.isolate, isoMode(l)))}"><input type="checkbox" id="isolate" aria-describedby="isoHint" ${h.isolate ? 'checked' : ''}> ${isoMode(l) === 'copy' ? 'Isolated folder copy' : 'Isolated git worktree'}</label></span>
+            <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cli ? `${engLabel} launch options: permissions, allowed tools, extra folders, system prompt…` : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
+            <span class="hint">${cli ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cli ? `Auto-approve: answer ${engLabel}’s permission asks with Allow once from the first turn.` : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label><label class="check" title="${esc(isolateHint(cli, !!h.isolate, isoMode(l)))}"><input type="checkbox" id="isolate" aria-describedby="isoHint" ${h.isolate ? 'checked' : ''}> ${isoMode(l) === 'copy' ? 'Isolated folder copy' : 'Isolated git worktree'}</label></span>
             <span id="homeEnhance">${enhanceHtml}</span>
             <button class="btn primary" data-act="start" ${S.sending.has(S.view) || attachLoading(attached()) ? 'disabled' : ''}${attachLoading(attached()) ? ' title="Wait until the attachments finish loading"' : ''}>${S.sending.has(S.view) ? (h.isolate && isoMode(l) === 'copy' ? 'Copying the folder…' : 'Starting…') : 'Start session ↵'}</button>
           </div>
         </div>
-        <div class="iso-hint muted" id="isoHint"${h.isolate ? '' : ' hidden'}>${h.isolate ? isoHintHtml(l, cc) : ''}</div>
+        <div class="iso-hint muted" id="isoHint"${h.isolate ? '' : ' hidden'}>${h.isolate ? isoHintHtml(l, cli) : ''}</div>
       </div>` : ''}
       <div id="homeRecent">${homeRecentHtml()}</div>`;
     // Late /browse or /models results re-render home: keep the typed path, the prompt's focus and its caret.
@@ -7747,7 +7936,7 @@
       else if (act === 'lastReply') copyLastReply();
       else if (act === 'cycleModel' || act === 'cycleThinking') cycle(act === 'cycleModel' ? 'cycle_model' : 'cycle_thinking');
       else if (act === 'launch') { if (!S.models) ensureModels().then(() => openLaunch('session'), () => openLaunch('session')); else openLaunch('session'); }
-      else if (act === 'newSession') { if (confirm(isClaude(s) ? 'Start a fresh Claude Code session in this panel entry (/clear)? The current conversation stays in Claude Code history.' : 'Start a fresh OMP session in this panel entry? The current conversation is kept in its own session file and stays in OMP history.')) sessionAction({ type: 'new_session' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; refreshNative(); toast('Started a fresh session'); } }); }
+      else if (act === 'newSession') { if (confirm(isClaude(s) ? 'Start a fresh Claude Code session in this panel entry (/clear)? The current conversation stays in Claude Code history.' : isAgy(s) ? 'Start a fresh Antigravity CLI session in this panel entry (/clear)? The current conversation stays in Antigravity CLI history.' : 'Start a fresh OMP session in this panel entry? The current conversation is kept in its own session file and stays in OMP history.')) sessionAction({ type: 'new_session' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; refreshNative(); toast('Started a fresh session'); } }); }
       else if (act === 'switchSession') openSwitch();
       else if (act === 'share' && s?.sessionFile) openTool('share', 'share', { session: s.sessionFile });
       else if (act === 'commit' && s) openTool('commit', 'run', { dryRun: true }, s.cwd);
@@ -7755,9 +7944,11 @@
     else if (act === 'usage') { $('#usagePanel') ? closeUsage() : openUsage(a); }
     else if (act === 'permMode') cyclePermission();
     else if (act === 'permSet') { closeMenu(a.closest('.menu')); sessionAction({ type: 'permission_mode', mode: a.dataset.mode }); }
-    else if (act === 'continueOmp' || act === 'continueClaude') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) continueEngine(s, act === 'continueOmp' ? 'omp' : 'claude'); }
+    else if (act === 'continueOmp' || act === 'continueClaude' || act === 'continueAgy') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) continueEngine(s, act === 'continueOmp' ? 'omp' : act === 'continueAgy' ? 'agy' : 'claude'); }
     else if (act === 'claudeRecheck') { toast('Looking for the Claude Code CLI…'); loadClaude(true).then(d => toast(d.found ? `Found Claude Code${d.version ? ' ' + d.version : ''}` : 'Claude Code CLI not found', d.found ? undefined : 'err')); }
+    else if (act === 'agyRecheck') { toast('Looking for the Antigravity CLI…'); loadAgy(true).then(d => toast(d.found ? `Found Antigravity CLI${d.version ? ' ' + d.version : ''}` : 'Antigravity CLI not found', d.found ? undefined : 'err')); }
     else if (act === 'claudeMcp') checkClaudeMcp();
+    else if (act === 'agyMcp') checkAgyMcp();
     else if (act === 'claudeRawSave') { const t = $('#claudeRaw')?.value ?? ''; try { const v = JSON.parse(t); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('settings.json must be a JSON object.'); } catch (err) { toast(err.message.startsWith('settings.json') ? err.message : 'Not valid JSON: ' + err.message, 'err'); return; } saveClaudeSetting({ text: t }); }
     else if (act === 'claudeRawReset') { S.claudeRaw = undefined; renderSettings(); }
     else if (act === 'claudeSetReset') saveClaudeSetting({ set: Object.fromEntries(a.dataset.keys.split(' ').map(k => [k, null])) });
@@ -7836,7 +8027,7 @@
     else if (act === 'autoApprove') { const s = c.kind === 'session' && S.store.sessions.find(x => x.id === c.id); if (s) sessionAction({ type: 'auto_approve', enabled: !s.autoApprove }); }
     else if (act === 'model') {
       const cur = current(), cs = cur.kind === 'session' ? S.store?.sessions.find(x => x.id === cur.id) : null, cn = cur.kind === 'native' ? S.native.find(n => n.file === cur.file) : null;
-      if (isClaude(cs)) openClaudeModel({ s: cs }); else if (claudeRow(cn)) openClaudeModel({ file: cn.file, model: cn.model }); else if (cur.kind === 'home' && homeEngine() === 'claude') openClaudeModel({});
+      if (isClaude(cs)) openClaudeModel({ s: cs }); else if (isAgy(cs)) openAgyModel({ s: cs }); else if (claudeRow(cn)) openClaudeModel({ file: cn.file, model: cn.model }); else if (agyRow(cn)) openAgyModel({ file: cn.file, model: cn.model }); else if (cur.kind === 'home' && homeEngine() === 'claude') openClaudeModel({}); else if (cur.kind === 'home' && homeEngine() === 'agy') openAgyModel({});
       else { const ctx = pickerCtx(); if (ctx) openPicker(ctx); }
     }
     else if (act === 'retry') {
@@ -7856,6 +8047,7 @@
       newSession(s ? projectOf(s)?.path || s.cwd : (S.native.find(n => n.file === c.file)?.cwd || S.previews.get(c.file)?.cwd));
     }
     else if (act === 'resumeOnly' && claudeRow(S.native.find(n => n.file === c.file))) { const ch = S.nativeChoice.get(c.file); api('/claude-sessions/resume', { file: c.file, ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
+    else if (act === 'resumeOnly' && agyRow(S.native.find(n => n.file === c.file))) { const rn = S.native.find(n => n.file === c.file), ch = S.nativeChoice.get(c.file); api('/agy-sessions/resume', { id: rn.id || rn.agySessionId || c.file, ...(ch?.model ? { model: ch.model } : {}), ...(ch?.thinking ? { thinking: ch.thinking } : {}) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
     else if (act === 'resumeOnly') { const adv = S.nativeAdv.get(c.file); api('/omp-sessions/resume', { file: c.file, ...(adv === undefined ? {} : { advisor: adv }) }).then(async s => { await refreshNative(); location.hash = '#/s/' + s.id; }).catch(err => toast(err.message, 'err')); }
     else if (act === 'takeover') { closeMenu(a.closest('.menu')); openTakeover(); }
     else if (act === 'takeoverIdle') { closeMenu(a.closest('.menu')); const t = takeoverTarget(); if (t) doTakeover(t, 'idle'); }
@@ -7979,6 +8171,7 @@
       { label: 'Engine: all', keywords: 'filter engine omp claude code both', hint: on(S.engineFilter || 'all', 'all'), run: () => setEngineFilter('all') },
       { label: 'Engine: OMP only', keywords: 'filter engine omp', hint: on(S.engineFilter, 'omp'), run: () => setEngineFilter('omp') },
       { label: 'Engine: Claude Code only', keywords: 'filter engine claude code', hint: on(S.engineFilter, 'claude'), run: () => setEngineFilter('claude') },
+      { label: 'Engine: Antigravity CLI only', keywords: 'filter engine agy antigravity', hint: on(S.engineFilter, 'agy'), run: () => setEngineFilter('agy') },
       { label: 'Group sessions by status', keywords: 'group by time status', hint: on(S.groupBy, 'time'), run: () => setGroupBy('time') },
       { label: 'Group sessions by project', keywords: 'group by project workspace folder', hint: on(S.groupBy, 'project'), run: () => setGroupBy('project') },
       { label: 'Open Settings', keywords: 'preferences config page', run: go('#/settings') },
@@ -8242,6 +8435,7 @@
   });
   document.addEventListener('change', e => {
     if (e.target.dataset?.claudepref) { saveClaudePref(e.target.dataset.claudepref, e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim()); return; }
+    if (e.target.dataset?.agypref) { saveAgyPref(e.target.dataset.agypref, e.target.type === 'checkbox' ? e.target.checked : e.target.value.trim()); return; }
     // Dynamic workflows: like /config, turning it on or off also clears the older disableWorkflows, which would win.
     if (e.target.dataset?.claudeset) { const k = e.target.dataset.claudeset; saveClaudeSetting({ set: { [k]: claudeSettingValue(e.target), ...(k === 'enableWorkflows' ? { disableWorkflows: null } : {}) } }); return; }
     if (e.target.dataset?.pluginPin != null) { const k = e.target.dataset.pluginPin; if (e.target.checked) S.hiddenPlugins.delete(k); else S.hiddenPlugins.add(k); try { localStorage.setItem('omp-hidden-plugins', JSON.stringify([...S.hiddenPlugins])); } catch {} update(); return; }
@@ -8405,9 +8599,9 @@
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
     }
     // Shift+Tab in a Claude Code session's composer cycles its permission mode, as in Claude Code's terminal.
-    if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.id === 'input' && !S.slash && current().kind === 'session' && isClaude(S.store?.sessions.find(x => x.id === current().id))) { e.preventDefault(); cyclePermission(); return; }
+    if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.id === 'input' && !S.slash && current().kind === 'session' && (() => { const s = S.store?.sessions.find(x => x.id === current().id); return isClaude(s) || isAgy(s); })()) { e.preventDefault(); cyclePermission(); return; }
     // Arrow keys move between the engine radios on New session.
-    if (e.target.dataset?.enginePick && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); pickEngine(e.target.dataset.enginePick === 'omp' ? 'claude' : 'omp'); return; }
+    if (e.target.dataset?.enginePick && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); const opts = [...document.querySelectorAll('[data-engine-pick]:not(:disabled)')].map(b => b.dataset.enginePick); const i = opts.indexOf(e.target.dataset.enginePick); if (opts.length > 1 && i >= 0) { const next = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? opts[(i - 1 + opts.length) % opts.length] : opts[(i + 1) % opts.length]; pickEngine(next); } return; }
     // Ctrl+Shift+E enhances the composer draft (again cancels a running enhance).
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && keyIs(e, 'e') && (e.target.id === 'input' || e.target.id === 'homePrompt')) { e.preventDefault(); enhanceCurrent(); return; }
     // Ctrl+P cycles model roles from the composer (and closes the picker); elsewhere it stays the browser's Print.

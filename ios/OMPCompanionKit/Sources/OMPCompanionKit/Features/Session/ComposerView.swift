@@ -208,6 +208,8 @@ public struct ComposerView: View {
         if session.isWorking { return String(localized: "Steer mid-turn or queue follow-up…", bundle: .main) }
         return session.isClaude
             ? String(localized: "Message Claude Code (/ commands, @ files)…", bundle: .main)
+            : session.isAgy
+            ? String(localized: "Message Antigravity CLI (/ commands, @ files)…", bundle: .main)
             : String(localized: "Message OMP (/ commands, @ files)…", bundle: .main)
     }
 
@@ -375,6 +377,8 @@ public struct ComposerView: View {
                         HStack(spacing: OMPSpace.xs) {
                             if session.isClaude {
                                 claudeChips
+                            } else if session.isAgy {
+                                agyChips
                             } else {
                                 Button {
                                     showModelPicker = true
@@ -906,6 +910,96 @@ public struct ComposerView: View {
         }
         .disabled(!store.canPerformMutatingActions)
         .accessibilityLabel("Permission mode: \(ClaudeCode.permissionLabel(mode))")
+
+        Button {
+            let next = session.autoApprove != true
+            Task { await runClaudeCommand { try await $0.setAutoApprove(sessionId: session.id, enabled: next) } }
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: "checkmark.circle")
+                Text("Auto-approve")
+                if session.autoApprove == true {
+                    Text("On")
+                        .foregroundStyle(palette.green)
+                }
+            }
+            .modifier(ComposerChip())
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel(session.autoApprove == true ? "Auto-approve on" : "Auto-approve off")
+    }
+
+    @ViewBuilder
+    private var agyChips: some View {
+        let models = store.agyStatus?.models ?? AntigravityCLI.defaultModels
+        let model = session.agyModelID
+        let effort = AntigravityCLI.effort(session.thinkingChoice)
+        let shownEffort = effort ?? AntigravityCLI.effort(store.agyStatus?.prefs?.effort)
+        let mode = session.agyPermissionMode(defaultMode: store.agyStatus?.prefs?.permissionMode)
+        let bypass = mode == "bypassPermissions"
+
+        Menu {
+            Section("Model") {
+                ForEach(models) { m in
+                    Button {
+                        Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: m.id, thinking: nil) } }
+                    } label: {
+                        if m.id == model { Label(m.label, systemImage: "checkmark") } else { Text(m.label) }
+                    }
+                }
+            }
+            Section("Effort") {
+                Button {
+                    Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: model, thinking: "default") } }
+                } label: {
+                    if effort == nil { Label("Default", systemImage: "checkmark") } else { Text("Default") }
+                }
+                ForEach(AntigravityCLI.efforts, id: \.self) { level in
+                    Button {
+                        Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: model, thinking: level) } }
+                    } label: {
+                        if effort == level { Label(level, systemImage: "checkmark") } else { Text(level) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: "cpu")
+                Text(verbatim: AntigravityCLI.modelLabel(model, models: models))
+                    .lineLimit(1)
+                if let shownEffort {
+                    Text(verbatim: shownEffort)
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .modifier(ComposerChip())
+        }
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Antigravity model and effort")
+
+        Menu {
+            ForEach(AntigravityCLI.permissionModes) { m in
+                Button {
+                    Task { await runClaudeCommand { try await $0.setPermissionMode(sessionId: session.id, mode: m.id) } }
+                } label: {
+                    if m.id == mode { Label(m.label, systemImage: "checkmark") } else { Text(m.label) }
+                }
+            }
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: bypass ? "exclamationmark.shield" : "shield")
+                Text(verbatim: AntigravityCLI.permissionLabel(mode))
+                    .lineLimit(1)
+            }
+            .modifier(ComposerChip(
+                foreground: bypass ? palette.red : palette.foreground,
+                background: bypass ? palette.redSoft : palette.raised,
+                stroke: bypass ? palette.red : palette.border
+            ))
+        }
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Permission mode: \(AntigravityCLI.permissionLabel(mode))")
 
         Button {
             let next = session.autoApprove != true

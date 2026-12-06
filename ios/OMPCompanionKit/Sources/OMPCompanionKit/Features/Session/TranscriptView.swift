@@ -354,6 +354,8 @@ public struct TranscriptView: View {
     private var workingLabel: String {
         session.isClaude
             ? String(localized: "Claude Code is working…", bundle: .main)
+            : session.isAgy
+            ? String(localized: "Antigravity CLI is working…", bundle: .main)
             : String(localized: "OMP is working…", bundle: .main)
     }
 

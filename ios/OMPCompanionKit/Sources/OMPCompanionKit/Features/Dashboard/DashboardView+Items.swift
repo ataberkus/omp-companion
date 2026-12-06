@@ -297,7 +297,8 @@ extension DashboardView {
     func applyEngineFilter(_ items: [DashboardItem]) -> [DashboardItem] {
         switch engineFilter {
         case ClaudeCode.engine: return items.filter(\.isClaude)
-        case "omp": return items.filter { !$0.isClaude }
+        case AntigravityCLI.engine: return items.filter(\.isAgy)
+        case "omp": return items.filter { !$0.isClaude && !$0.isAgy }
         default: return items
         }
     }

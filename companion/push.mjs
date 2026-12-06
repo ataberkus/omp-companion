@@ -13,7 +13,7 @@ import { now, error, replaceFile } from './util.mjs';
 const MAX_DEVICES=20;
 const HOSTS={production:'https://api.push.apple.com',development:'https://api.sandbox.push.apple.com'};
 // The iOS app's own wording for a Face ID–locked phone (NotificationManager.scheduleLocalNotification).
-const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`},done:{redacted:'A Claude Code session finished',title:t=>`Claude Code finished in a terminal: ${t}`},'omp-done':{redacted:'An OMP session finished',title:t=>`OMP finished in a terminal: ${t}`},'omp-waiting':{redacted:'An OMP session is waiting for you',title:t=>`OMP is waiting for you: ${t}`}};
+const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`},done:{redacted:'A Claude Code session finished',title:t=>`Claude Code finished in a terminal: ${t}`},'agy-done':{redacted:'An Antigravity CLI session finished',title:t=>`Antigravity CLI finished in a terminal: ${t}`},'omp-done':{redacted:'An OMP session finished',title:t=>`OMP finished in a terminal: ${t}`},'omp-waiting':{redacted:'An OMP session is waiting for you',title:t=>`OMP is waiting for you: ${t}`}};
 function loadConfig(env=process.env){
  const keyId=env.APNS_KEY_ID?.trim(),teamId=env.APNS_TEAM_ID?.trim(),file=env.APNS_KEY_FILE?.trim();
  let pem=env.APNS_KEY?.replace(/\\n/g,'\n').trim();
@@ -82,7 +82,7 @@ export async function createPush(ctx){
    let changed=false;
    await Promise.all([...devices.values()].map(async d=>{
     const copy=COPY[kind];
-    const alert=d.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}:{title:copy.title(title||'Session'),body:String(detail||'').slice(0,300)||(kind==='plan'?'Plan ready for review':kind==='done'?'Finished':'Waiting for your answer')};
+    const alert=d.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}:{title:copy.title(title||'Session'),body:String(detail||'').slice(0,300)||(kind==='plan'?'Plan ready for review':kind==='done'||kind==='agy-done'?'Finished':'Waiting for your answer')};
     const payload={aps:{alert,sound:'default','thread-id':sessionId},sessionID:sessionId,hostID:d.hostRef,kind,...(extra&&typeof extra==='object'?extra:{})};
     try{
      // The same identifier as the app's local notification for this event (omp-<session>-<kind>), so the two replace each other.

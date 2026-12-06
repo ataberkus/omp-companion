@@ -10,6 +10,7 @@ import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subage
 import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { createClaudeRunner } from './claude-runner.mjs';
+import { createAgyRunner } from './agy-runner.mjs';
 import { isCopy, copyPrompt } from './folder-copy.mjs';
 // What a session resumed after a restart is told: its interrupted turn is in OMP's session file, so it carries on from there.
 const RESTART_PROMPT='Continue where you left off; the companion was restarted.';
@@ -20,6 +21,7 @@ export function createRunner(ctx){
  // Defined by modules created after this one: called through ctx once they exist.
  // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
  const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude,history:{claudeFileFor:id=>ctx.claudeFileFor?.(id),claudeProjectsDir:()=>ctx.claudeProjectsDir?.()}});
+ const agyHost=ctx.agyHost||createAgyRunner();
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);
@@ -134,10 +136,32 @@ export function createRunner(ctx){
    append(s,'system',`Always allowed in this session: ${f.tools.join(', ')}.`);void persist(s);
   }
  }
+ function agyFrame(s,f){
+  if(f.type==='agy_session'){
+   if(f.sessionId)s.agySessionId=f.sessionId;
+   if(f.model){s.agyModel=f.model;s.model=f.model;s.provider='antigravity-cli';}
+   if(f.thinking){s.thinking=f.thinking;}
+   if(f.permissionMode)s.agyPermission=f.permissionMode;
+   if(Array.isArray(f.commands))commands.set(s.id,slashList(f.commands.map(c=>({...c,source:'agy'}))).filter(c=>c.name!=='btw'));
+   scheduleSave(s);
+   return;
+  }
+  if(f.type==='agy_todos'&&Array.isArray(f.phases)){s.todos=f.phases;scheduleSave(s);return;}
+  if(f.type==='agy_commands'&&Array.isArray(f.commands)){commands.set(s.id,slashList(f.commands.map(c=>({...c,source:'agy'}))).filter(c=>c.name!=='btw'));return;}
+  if(f.type==='agy_title'&&f.title&&!s.renamed){s.title=f.title.slice(0,120);delete s.autoTitle;scheduleSave(s);return;}
+  if(f.type==='agy_result'){
+   if(typeof f.contextTokens==='number')s.contextTokens=f.contextTokens;
+   if(typeof f.contextWindow==='number'&&f.contextWindow>0)s.contextWindow=f.contextWindow;
+   if(s.contextWindow&&typeof s.contextTokens==='number')s.contextPercent=Math.min(100,Math.round(s.contextTokens/s.contextWindow*1000)/10);
+   scheduleSave(s);
+   return;
+  }
+ }
 function event(s,f){
   // /btw side questions stream outside the transcript: kept on the session for the dashboard only (not persisted).
   if(f.type==='btw_record'&&f.record?.id){const r=btwView(f.record);s._btw=[r,...(s._btw||[]).filter(x=>x.id!==r.id)].slice(0,20);return;}
   if(typeof f.type==='string'&&f.type.startsWith('claude_')){claudeFrame(s,f);return;}
+  if(typeof f.type==='string'&&f.type.startsWith('agy_')){agyFrame(s,f);return;}
   if(f.type==='btw_delta'){const r=s._btw?.find(x=>x.id===f.recordId);if(r&&typeof f.delta==='string'){const t=r.followUps.at(-1)||r;t.answer=(t.answer+f.delta).slice(-100000);}return;}
   s.updatedAt=now();
   const status=s.status;
@@ -354,7 +378,7 @@ async function start(s){
    const model=sel&&(s.modelSelector||!s.native)?sel:'';
    const pick=[...(model?['--model',model]:[]),...(s.thinkingChoice?['--thinking',s.thinkingChoice]:[]),...launchArgs(isCopy(s)?{...s.launch,appendSystemPrompt:[copyPrompt(s),s.launch?.appendSystemPrompt].filter(Boolean).join('\n\n')}:s.launch,!hasPrompt(s)),...agy];
    const args=s.native?[...(s.sessionFile?['--resume',s.sessionFile]:[]),...pick]:['--session-dir',sessionDir,'--continue',...pick];
-   const runner=(s.engine==='claude'?claudeHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
@@ -364,13 +388,13 @@ async function start(s){
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
    // OMP gave it, or one renamed in a terminal, is the session's own (it was sent back as a user rename on every start).
-   try{await runner.ready;if(!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName(s.title);
-    // The advisor the user chose while no OMP ran (a quick-start or resume option): applied before the first prompt, so its
-    // first review is on the model it should use. A local command: it asks no model.
-    if(s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
-    // Per-session toggles live in the OMP session, so a restarted runner gets them back.
-    for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
-    await refresh(s,runner);return runner;}catch(e){runners.delete(s.id);runner.kill();
+  try{await runner.ready;if(s.engine!=='agy'&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
+   // The advisor the user chose while no OMP ran (a quick-start or resume option): applied before the first prompt, so its
+   // first review is on the model it should use. A local command: it asks no model.
+   if(s.engine!=='claude'&&s.engine!=='agy'&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
+   // Per-session toggles live in the OMP session, so a restarted runner gets them back.
+   if(s.engine!=='claude'&&s.engine!=='agy')for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
+   await refresh(s,runner);return runner;}catch(e){runners.delete(s.id);runner.kill();
     // OMP could not open the session at all. With nothing to keep there is nothing to resume: the path is dropped so the
     // user's next send starts a fresh session instead of failing on the same one forever. A session with turns keeps it,
     // and its error, rather than silently continuing on a new thread.
@@ -387,7 +411,7 @@ async function start(s){
 function titleSession(s,runner){
  if(!s.autoTitle||!runner?.alive)return;
  // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
- if(s.engine==='claude'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
+ if(s.engine==='claude'||s.engine==='agy'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
  // /rename names the conversation OMP holds, and OMP admits a prompt before its message joins that conversation (prewalk
  // and other setup run in between): asked at admission, the first prompt's /rename finds nothing to name and answers
  // "Could not generate a session title". So the request waits for the prompt's user message to land (event()).
@@ -411,11 +435,11 @@ function titleSession(s,runner){
   // Likewise a streaming OMP is working whatever s.status says: a run reported aborted or failed can keep going
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
-  if(state?.isSettled===true&&s.engine!=='claude'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;s.todos=Array.isArray(state?.todoPhases)?state.todoPhases:[];if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;s.contextPercent=typeof cu?.percent==='number'?cu.percent:undefined;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagents=list.length;s.subagentList=list.slice(-50).map(subagentView);
+  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
   // The header's total adds what the subagents cost (history.mjs refreshSubagentCost).
   ctx.refreshSubagentCost?.(s);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}
-  if(state?.isSettled===true&&s.engine!=='claude'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
+  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
  // A prompt recorded without OMP's entry ID: sent before the companion bound prompts, or a binding that failed.
  // Slash commands and steers OMP hasn't read are not session entries; nor are collab prompts (custom entries, `from`).
  const unbound=m=>m.role==='user'&&!m.entryId&&!m.ompAt&&!m.steer&&!m.from&&!/^\/\S/.test(m.text);
