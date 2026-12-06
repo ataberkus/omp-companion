@@ -1,9 +1,6 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
-                                // The sheet has no text input; drop the composer's focus so the keyboard does not
-                                // stay up over the enhanced draft.
-                                isInputFocused = false
 
 #if canImport(UIKit)
 import UIKit
@@ -675,6 +672,9 @@ public struct ComposerView: View {
                         // A draft of only images enhances too (as on the web); PDFs alone do not, enhance takes images.
                         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty {
                             Button {
+                                // The sheet has no text input; drop the composer's focus so the keyboard does not
+                                // stay up over the enhanced draft.
+                                isInputFocused = false
                                 showEnhanceSheet = true
                             } label: {
                                 Label("Enhance", systemImage: "sparkles")

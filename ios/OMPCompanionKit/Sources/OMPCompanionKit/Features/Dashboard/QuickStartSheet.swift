@@ -1,10 +1,6 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
-                    // The enhance sheet has no text input; close the prompt editor's keyboard first.
-                    #if canImport(UIKit)
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                    #endif
 
 #if canImport(UIKit)
 import UIKit
@@ -195,6 +191,10 @@ public struct QuickStartSheet: View {
             // A prompt of only images enhances too (as on the web).
             if !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty {
                 Button {
+                    // The enhance sheet has no text input; close the prompt editor's keyboard first.
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
                     showEnhanceSheet = true
                 } label: {
                     attachmentLabel("Enhance", systemImage: "sparkles", iconOnly: iconOnly)
