@@ -645,6 +645,10 @@ test('a dropped PDF shows as a "Reading…" chip that holds Send, then goes out 
   await d.key('Enter');
   assert.equal(d.commands().length, 0, 'Send waits until every PDF is read');
   gate.resolve(); await flush();
+  for (let i = 0; i < 100 && /Reading…/.test(preview.innerHTML); i++) {
+    await new Promise(r => setTimeout(r, 10));
+    await flush();
+  }
   assert.match(preview.innerHTML, /data-pdfchip="report\.pdf"[^>]*>.*3 pages/s);
   assert.doesNotMatch(preview.innerHTML, /fake\.pdf/, 'a file that is not a PDF is dropped, the other stays');
 

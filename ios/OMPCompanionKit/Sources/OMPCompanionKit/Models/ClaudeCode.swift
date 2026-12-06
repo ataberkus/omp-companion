@@ -92,7 +92,7 @@ public enum AntigravityCLI {
         Choice(id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)"),
     ]
     public static let efforts = ["low", "medium", "high", "xhigh"]
-    public static let permissionModes: [Choice] = ClaudeCode.permissionModes
+    public static let permissionModes: [Choice] = ClaudeCode.permissionModes.map { Choice(id: $0.id, label: $0.label) }
 
     public static func modelLabel(_ model: String?, models: [Choice] = defaultModels) -> String {
         guard let model, !model.isEmpty else { return "Gemini 4 Carbon" }
