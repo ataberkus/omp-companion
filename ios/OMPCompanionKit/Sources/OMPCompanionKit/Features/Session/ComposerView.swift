@@ -1,6 +1,9 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+                                // The sheet has no text input; drop the composer's focus so the keyboard does not
+                                // stay up over the enhanced draft.
+                                isInputFocused = false
 
 #if canImport(UIKit)
 import UIKit

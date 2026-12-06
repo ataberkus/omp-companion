@@ -1,6 +1,10 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+                    // The enhance sheet has no text input; close the prompt editor's keyboard first.
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
 
 #if canImport(UIKit)
 import UIKit
