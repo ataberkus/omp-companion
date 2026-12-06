@@ -62,6 +62,33 @@ export function claudeEnhanceArgs({model,effort,system,guard}){
   '--permission-mode=dontAsk','--strict-mcp-config','--disable-slash-commands','--no-session-persistence',...(model?['--model='+model]:[]),...(effort?['--effort='+effort]:[]),
   '--system-prompt-file='+system,'--settings='+JSON.stringify({hooks:{PreToolUse:[{matcher:'.*',hooks:[{type:'command',command:hookCommand(guard),timeout:15}]}]}})];
 }
+// Antigravity CLI's `-p` / `--print` takes a mandatory prompt value (so `-p --output-format ...` consumes `--output-format`
+// as the prompt). Passing `--input-format stream-json --output-format stream-json ... -p ""` keeps the prompt on stdin as
+// NDJSON (`{"event":"user","message":{"content":...}}`), avoiding Windows 32K command-line limits and quoting hazards.
+export function agyEnhanceArgs({model,effort}){
+ return ['--input-format','stream-json','--output-format','stream-json','--mode','plan',...(model?['--model',model]:[]),...(effort?['--effort',effort]:[]),'-p',''];
+}
+function killEnhanceChild(child){
+ if(!child)return;
+ try{child.stdin?.end();}catch{}
+ if(process.platform==='win32'&&child.pid){
+  try{
+   const tk=spawn('taskkill',['/PID',String(child.pid),'/T','/F'],{stdio:'ignore',windowsHide:true});
+   tk.on('error',()=>{try{child.kill();}catch{}});
+   tk.unref?.();
+   return;
+  }catch{}
+ }
+ try{child.kill();}catch{}
+ if(child.pid)setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},2000).unref();
+}
+function agyStepLabel(name,params,cwd){
+ const raw=String(name||'').toLowerCase(),p=params&&typeof params==='object'?params:{};
+ if(raw==='read_file'||raw==='view_file'||raw==='read')return stepLabel('read',{path:p.Path??p.AbsolutePath??p.file_path??p.path},cwd);
+ if(raw==='grep_search'||raw==='grep')return stepLabel('grep',{pattern:p.Query??p.Pattern??p.pattern??''},cwd);
+ if(raw==='find_by_name'||raw==='glob'||raw==='list_dir')return stepLabel('glob',{pattern:p.Pattern??p.pattern??p.DirectoryPath??p.SearchDirectory??'files'},cwd);
+ return stepLabel(raw,{path:p.Path??p.file_path??p.path,pattern:p.Pattern??p.pattern,query:p.Query??p.query},cwd);
+}
 // The last 6 turns, each run of assistant messages reduced to its last (the reply the user saw). Clips keep both ends: the
 // start holds the ask or context, the end of a reply its options and question; the latest reply gets the most room.
 // Tag lookalikes inside messages are defused so quoted text cannot close <conversation> or open a <draft>.
@@ -195,56 +222,68 @@ export function createEnhance(ctx){
    child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
   return {id,model:job.model,mode};
  }
- // Antigravity CLI session: one-shot `agy -p --output-format stream-json --mode plan`, never passing OMP's system prompt.
+ // Antigravity CLI session: one-shot `agy --input-format stream-json --output-format stream-json --mode plan ... -p ""`,
+ // sending the prompt over stdin as NDJSON so it never hits Windows command-line limits or `-p` flag-consumption errors.
  async function startAgyEnhance({s,cwd,draft,mode,checks,body}){
   const bin=ctx.options.agyBin||findAgy();
   if(!bin)throw error('Antigravity CLI (`agy`) not found. Install it, then press Re-check in Settings.');
-  const model=s?(s.agyModel||s.model||'gemini-4-carbon'):(typeof body?.model==='string'&&body.model.trim()?body.model.trim().replace(/^antigravity-cli\//,''):'gemini-4-carbon');
-  const effort=AGY_EFFORT_MAP[s?(s.thinkingChoice||s.thinking):(body?.thinking||'')]||'medium';
+  const rawModel=s?(s.agyModel||s.model||'gemini-4-carbon'):(typeof body?.model==='string'&&body.model.trim()?body.model.trim().replace(/^antigravity-cli\//,''):'gemini-4-carbon');
+  const effMatch=/-(low|medium|high|xhigh|max)$/i.exec(rawModel);
+  const model=effMatch&&!/^gpt-oss-/i.test(rawModel)?rawModel.slice(0,-effMatch[0].length):rawModel;
+  const rawThinking=s?(s.thinkingChoice||s.thinking):(body?.thinking||'');
+  const effort=!/^gpt-oss-|^gemini-3\.8-flash$/i.test(model)?(AGY_EFFORT_MAP[rawThinking]||(effMatch?effMatch[1].toLowerCase():'')):'';
   const id=randomUUID(),dir=path.join(dataDir,'enhance',id);
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   const job={id,sessionId:s?.id||null,status:'running',step:'',model:`Antigravity CLI · ${model}`,mode,text:'',error:'',dir};
   const sysText=await fs.readFile(enhanceSystemFile(mode,checks),'utf8').catch(()=>'');
-  const args=['-p','--output-format','stream-json','--mode','plan','--model',model,'--effort',effort];
+  const args=agyEnhanceArgs({model,effort});
   const child=spawn(bin.command,[...(bin.prefix||[]),...args],{cwd,env:agyEnv(),stdio:['pipe','pipe','pipe'],windowsHide:true});
   job.child=child;enhanceJobs.set(id,job);
-  let stderr='',answer='',failure='';
+  let stderr='',answer='',streamed='',failure='';
   const promptText=(sysText?`<instructions>\n${sysText}\n</instructions>\n\n`:'')+enhanceInput(draft,s?.messages??[]);
-  child.stdin.on('error',()=>{});child.stdin.end(promptText,'utf8');
+  child.stdin.on('error',()=>{});
+  child.stdin.end(JSON.stringify({event:'user',message:{content:promptText}})+'\n','utf8');
   child.stderr.on('data',b=>{stderr=(stderr+b).slice(-8000);});
   createInterface({input:child.stdout,crlfDelay:Infinity}).on('line',line=>{
    let f;try{f=JSON.parse(line);}catch{return;}
-   if(f.type==='assistant')for(const b of f.message?.content||[]){
-    if(b?.type==='tool_use'){const i=b.input||{};job.step=stepLabel(String(b.name||'').toLowerCase(),{path:i.file_path??i.path,pattern:i.pattern},cwd);}
-    else if(b?.type==='text'&&b.text){
-     const rel=antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:b.text}]});
-     if(rel)failure=rel;
+   if(f.event==='step_update'&&f.step_update&&typeof f.step_update==='object'){
+    const u=f.step_update;
+    if(u.step_type==='tool'&&u.state==='ACTIVE'){
+     const name=u.tool_name||u.tool_info?.name||'';
+     if(name)job.step=agyStepLabel(name,u.tool_info?.parameters,cwd);
+    }else if(u.step_type==='agent_response'&&typeof u.text_delta==='string'&&u.text_delta){
+     streamed+=u.text_delta;
     }
-   }else if(f.type==='result'){
-    const txt=String(f.result||f.errors?.join?.('; ')||'').trim();
-    const rel=antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:txt}]});
-    if(f.is_error||rel||(f.subtype&&f.subtype!=='success'))failure=rel||txt||f.subtype||'Antigravity CLI failed.';
-    else answer=txt;
+   }else if(f.event==='result'&&f.result&&typeof f.result==='object'){
+    const r=f.result;
+    const errTxt=String(r.error||'').trim();
+    const respTxt=String(r.response||'').trim();
+    const rel=respTxt?antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:respTxt}]}):'';
+    if(r.status==='ERROR'||r.finished_reason==='error'||errTxt||rel)failure=rel||errTxt||respTxt||'Antigravity CLI failed.';
+    else if(respTxt)answer=respTxt;
    }
   });
-  const timer=setTimeout(()=>{job.timedOut=true;child.kill();},ENHANCE_TIMEOUT_MS);timer.unref();
-  job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);
-   const out=cleanEnhanced(answer);
-   const rel=antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:out}]});
+  const timer=setTimeout(()=>{job.timedOut=true;killEnhanceChild(child);},ENHANCE_TIMEOUT_MS);timer.unref();
+  let exitFallback=null;
+  job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);clearTimeout(exitFallback);
+   const out=cleanEnhanced(answer||streamed);
+   const rel=out?antigravityFailure({provider:'antigravity-cli',content:[{type:'text',text:out}]}):'';
    if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
    else if(job.stopped)job.status='cancelled';
    else if(rel)Object.assign(job,{status:'error',error:rel});
    else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
-   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Antigravity CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Antigravity CLI exited (${code}).`)});
+   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Antigravity CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||(code===0?'The enhancer returned no text.':`Antigravity CLI exited (${code}).`)});
    delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
    resolve();};
-   child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
+   child.on('error',e=>finish(null,e));
+   child.on('exit',code=>{if(!done)exitFallback=setTimeout(()=>{try{child.stdout?.destroy();child.stderr?.destroy();}catch{}void finish(code);},500);exitFallback.unref?.();});
+   child.on('close',code=>finish(code));});
   return {id,model:job.model,mode};
  }
  // Resolves once the enhancer process has exited and its image folder is gone.
- async function stopEnhance(job){if(job.child){job.stopped=true;job.child.kill();}await job.closed;}
+ async function stopEnhance(job){if(job.child){job.stopped=true;killEnhanceChild(job.child);}await job.closed;}
  const stopAllEnhance=()=>Promise.allSettled([...enhanceJobs.values()].map(stopEnhance));
  return {enhanceJobs,stopEnhance,startEnhance,stopAllEnhance};
 }

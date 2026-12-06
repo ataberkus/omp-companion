@@ -589,7 +589,7 @@ async function providerUsage(s){
    // OMP fixes prompt and tools when it starts, so a process that came up on an Antigravity model without the Antigravity
    // launch (its model was OMP's default, or a switch landed while a turn ran) would be refused with 429. It is restarted
    // with that profile (launch.mjs) before the turn, once.
-   if(prompting&&s._agy!==true){
+   if(prompting&&s.engine!=='claude'&&s.engine!=='agy'&&s._agy!==true){
     const live=await runner.state().catch(()=>null);
     // The live model is what the restart must launch with: the session never had a selector of its own.
     if(live?.model&&agySessionArgs(`${live.model.provider}/${live.model.id}`,s.launch).length>0){s.provider=live.model.provider;s.model=live.model.id;await runner.kill().catch(()=>{});runner=await start(s);}

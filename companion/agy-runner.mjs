@@ -13,6 +13,22 @@ export const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGY_EFFORT_MAP = { off: 'low', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
 const MAX_LINE = 16 * 1024 * 1024;
 const STARTUP_TIMEOUT_MS = 60_000;
+const ABORT_GRACE_MS = 2500;
+const ABORT_KILL_MS = 4000;
+
+function killProcessTree(proc) {
+ if (!proc) return;
+ try { proc.stdin?.end(); } catch {}
+ if (process.platform === 'win32' && proc.pid) {
+  try {
+   const tk = spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+   tk.on('error', () => { try { proc.kill('SIGKILL'); } catch {} });
+   tk.unref?.();
+   return;
+  } catch {}
+ }
+ try { proc.kill('SIGKILL'); } catch {}
+}
 
 // Map ACP tool kinds / names to the dashboard's tool cards (toolLine/keyArg in local-dist/app.js).
 const KIND_TO_TOOL = {
@@ -95,18 +111,25 @@ export function agyError(text) {
 }
 
 class AgySession {
- constructor({ cwd, s, first, onEvent, onExit }) {
+ constructor({ cwd, s, first, onEvent, onExit, bin, abortGraceMs, abortKillMs }) {
   this.cwd = cwd;
   this.s = s;
   this.first = first;
   this.onEvent = onEvent;
   this.onExit = onExit;
+  this._bin = bin || null;
+  this._abortGraceMs = abortGraceMs ?? ABORT_GRACE_MS;
+  this._abortKillMs = abortKillMs ?? ABORT_KILL_MS;
   this.proc = null;
-  this._alive = false;
-  this._ready = false;
+  this.stopping = false;
+  this._killing = false;
+  this._alive = true;
+  this._readyFlag = false;
   this._nextId = 1;
   this._pendingRpc = new Map();
   this._pendingUi = new Map();
+  this._abortWaiters = [];
+  this._exitWaiters = [];
   this._buf = '';
   this._sessionId = s.agySessionId || '';
   this._model = s.agyModel || s.model || 'gemini-4-carbon';
@@ -120,21 +143,24 @@ class AgySession {
   this._todoReminder = '';
   this._toolCalls = new Map();
   this._closed = false;
-  this._starting = this._start();
+  this.ready = this._start();
+  this.ready.catch(() => {});
  }
 
  get alive() { return this._alive && !this._closed; }
- get ready() { return this._ready && this.alive; }
  get pid() { return this.proc?.pid ?? null; }
 
  async _start() {
-  const bin = findAgy();
-  if (!bin) throw error('Antigravity CLI (`agy`) not found. Install it, then press Re-check in Settings.');
+  const bin = this._bin || findAgy();
+  if (!bin) {
+   this._alive = false;
+   throw error('Antigravity CLI (`agy`) not found. Install it, then press Re-check in Settings.');
+  }
   const args = ['acp'];
   if (this._permMode === 'bypassPermissions') args.push('--dangerously-skip-permissions');
   for (const d of this.s.launch?.addDirs || []) args.push('--add-dir', d);
 
-  const proc = spawn(bin.command, [...bin.prefix, ...args], {
+  const proc = spawn(bin.command, [...(bin.prefix || []), ...args], {
    cwd: this.cwd,
    stdio: ['pipe', 'pipe', 'pipe'],
    windowsHide: true,
@@ -146,11 +172,12 @@ class AgySession {
   let stderrTail = '';
   proc.stderr?.setEncoding('utf8');
   proc.stderr?.on('data', chunk => {
-   stderrTail = (stderrTail + chunk).slice(-4000);
+   if (this.proc === proc) stderrTail = (stderrTail + chunk).slice(-4000);
   });
 
   proc.stdout?.setEncoding('utf8');
   proc.stdout?.on('data', chunk => {
+   if (this.proc !== proc) return;
    this._buf += chunk;
    if (this._buf.length > MAX_LINE) {
     this._buf = '';
@@ -167,33 +194,45 @@ class AgySession {
    }
   });
 
-  proc.on('exit', (code, signal) => {
+  proc.stdin?.on('error', () => {});
+
+  const handleExit = (code, signal, err) => {
+   if (proc.__done) return;
+   proc.__done = true;
+   proc.stdout?.removeAllListeners('data');
+   proc.stderr?.removeAllListeners('data');
+   if (this.proc === proc) this.proc = null;
    this._alive = false;
-   this._ready = false;
-   const errMsg = stderrTail.trim() ? agyError(stderrTail) : `Antigravity CLI exited (${signal || code || 0})`;
+   this._readyFlag = false;
+   const errMsg = err?.message || (stderrTail.trim() ? agyError(stderrTail) : `Antigravity CLI exited (${signal || code || 0}).`);
    for (const { reject, timer } of this._pendingRpc.values()) {
     clearTimeout(timer);
     reject(new Error(errMsg));
    }
    this._pendingRpc.clear();
-   for (const { resolve } of this._pendingUi.values()) resolve({ outcome: { outcome: 'cancelled' } });
-   this._pendingUi.clear();
-   if (this._activeTurn && !this._activeTurn.settled) {
-    this._finishTurn(false, errMsg);
+   const hadUi = this._pendingUi.size > 0;
+   this._closePendingUi(false);
+   this._queue.length = 0;
+   const turn = this._activeTurn;
+   const stopping = this.stopping || this._killing || !!turn?.aborting || (!turn && !hadUi && code === 0 && !err);
+   if (turn && !turn.settled) {
+    if (turn.aborting) {
+     if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`);
+     else this._finishTurn('aborted');
+    } else {
+     this._finishTurn('error', errMsg);
+    }
    }
+   for (const w of this._abortWaiters.splice(0)) w();
+   for (const w of this._exitWaiters.splice(0)) w();
    if (!this._closed) {
     this._closed = true;
-    this.onExit?.(code ?? 0, signal);
+    try { this.onExit?.(new Error(errMsg), stopping); } catch {}
    }
-  });
+  };
 
-  proc.on('error', err => {
-   this._alive = false;
-   if (!this._closed) {
-    this._closed = true;
-    this.onExit?.(1, err.message);
-   }
-  });
+  proc.once('exit', (code, signal) => handleExit(code, signal));
+  proc.once('error', err => handleExit(1, null, err));
 
   await this._rpc('initialize', {
    protocolVersion: 1,
@@ -226,7 +265,7 @@ class AgySession {
   }
 
   await this._applyConfig();
-  this._ready = true;
+  this._readyFlag = true;
   this.onEvent({
    type: 'agy_session',
    sessionId: this._sessionId,
@@ -439,6 +478,14 @@ class AgySession {
   });
  }
 
+ _closePendingUi(reply = true) {
+  for (const [uiId, pending] of [...this._pendingUi.entries()]) {
+   this._pendingUi.delete(uiId);
+   this.onEvent({ type: 'extension_ui_request', id: randomUUID(), method: 'cancel', targetId: uiId });
+   if (reply) pending.resolve({ outcome: { outcome: 'cancelled' } });
+  }
+ }
+
  answer(uiId, response) {
   const pending = this._pendingUi.get(uiId);
   if (!pending) return false;
@@ -454,135 +501,263 @@ class AgySession {
   return true;
  }
 
- async prompt({ message, images = [] }) {
-  await this._starting;
+ async prompt(input) {
+  await this.ready;
+  if (!this.alive) throw error('Antigravity CLI is not running.');
+  const item = {
+   id: input?.id || randomUUID(),
+   message: input?.message ?? '',
+   images: Array.isArray(input?.images) ? input.images : [],
+  };
   if (this._activeTurn) {
-   return new Promise((resolve, reject) => this._queue.push({ message, images, resolve, reject }));
+   this._queue.push(item);
+   return { id: item.id, agentInvoked: true };
   }
-  return this._runTurn(message, images);
+  this._startTurn(item);
+  return { id: item.id, agentInvoked: true };
  }
 
- async steer({ message, images = [] }) {
-  if (this._activeTurn) {
-   await this.abort();
-  }
-  return this.prompt({ message, images });
+ async steer(input) {
+  return this.prompt(input);
  }
 
- followUp(opts) {
-  return this.prompt(opts);
+ followUp(input) {
+  return this.prompt(input);
  }
 
- async _runTurn(rawMessage, images = []) {
+ // Stop & send: abort the running turn and start this prompt once it settles.
+ async interrupt(input) {
+  if (!this._activeTurn) return this.prompt(input);
+  this._activeTurn.replaceWith = {
+   id: input?.id || randomUUID(),
+   message: input?.message ?? '',
+   images: Array.isArray(input?.images) ? input.images : [],
+  };
+  await this.abort({ wait: false });
+  return { id: input?.id, agentInvoked: true };
+ }
+
+ _startTurn(item) {
   const prefix = this._todoReminder;
   this._todoReminder = '';
-  const text = prefix + String(rawMessage || '');
+  let body = String(item.message || '');
+  const handoff = this.s.agyHandoff;
+  if (typeof handoff === 'string' && handoff) {
+   body = handoff + '\n\n---\n\n' + body;
+   delete this.s.agyHandoff;
+  }
+  const text = prefix + body;
   const blocks = [];
   if (text) blocks.push({ type: 'text', text });
-  for (const img of images || []) {
+  for (const img of item.images || []) {
    if (img?.data && img?.mimeType) blocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
   }
   if (!blocks.length) blocks.push({ type: 'text', text: '' });
 
-  let resolveTurn, rejectTurn;
-  const done = new Promise((res, rej) => { resolveTurn = res; rejectTurn = rej; });
   const maxMs = maxTimeMs(this.s.launch?.maxTime);
   const turn = {
+   id: item.id || randomUUID(),
    text: '',
    thinking: '',
    toolCalls: [],
    settled: false,
-   resolve: resolveTurn,
-   reject: rejectTurn,
-   timer: maxMs > 0 ? setTimeout(() => { void this.abort(); }, maxMs) : null,
+   aborting: false,
+   timedOut: false,
+   replaceWith: null,
+   stopTimers: [],
+   timer: null,
   };
+  if (maxMs > 0) {
+   turn.timer = setTimeout(() => {
+    if (this._activeTurn === turn) {
+     turn.timedOut = true;
+     void this.abort({ wait: false });
+    }
+   }, maxMs);
+  }
   this._activeTurn = turn;
   this.onEvent({ type: 'agent_start' });
 
-  try {
-   const res = await this._rpc('session/prompt', { sessionId: this._sessionId, prompt: blocks });
-   this._finishTurn(res?.stopReason !== 'cancelled', res?.stopReason === 'cancelled' ? 'Aborted' : undefined, res?.usage);
-  } catch (err) {
-   this._finishTurn(false, agyError(err?.message || err));
-  }
-  return done;
+  void this._rpc('session/prompt', { sessionId: this._sessionId, prompt: blocks }).then(
+   res => {
+    if (this._activeTurn !== turn) return;
+    if (turn.aborting || res?.stopReason === 'cancelled') {
+     if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`, res?.usage);
+     else this._finishTurn('aborted', undefined, res?.usage);
+    } else {
+     this._finishTurn('completed', undefined, res?.usage);
+    }
+   },
+   err => {
+    if (this._activeTurn !== turn) return;
+    if (turn.aborting) {
+     if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`);
+     else this._finishTurn('aborted');
+    } else {
+     this._finishTurn('error', agyError(err?.message || err));
+    }
+   },
+  );
  }
 
- _finishTurn(ok, errorMessage, usage) {
+ _finishTurn(status, errorMessage, usage) {
   const turn = this._activeTurn;
   if (!turn || turn.settled) return;
   turn.settled = true;
   clearTimeout(turn.timer);
+  for (const t of turn.stopTimers) clearTimeout(t);
+  turn.stopTimers.length = 0;
   this._activeTurn = null;
+  this._toolCalls.clear();
+  this._closePendingUi(false);
 
   const content = [];
   if (turn.thinking) content.push({ type: 'thinking', thinking: turn.thinking });
   if (turn.text) content.push({ type: 'text', text: turn.text });
   for (const tc of turn.toolCalls) content.push(tc);
 
-  this.onEvent({
-   type: 'message_end',
-   message: {
-    role: 'assistant',
-    content,
-    stopReason: ok ? 'stop' : 'error',
-    ...(errorMessage ? { errorMessage } : {}),
-    ...(usage ? { usage } : {}),
-   },
-  });
+  const stopReason = status === 'completed' ? 'stop' : status === 'aborted' ? 'aborted' : 'error';
+  if (content.length || status !== 'completed') {
+   this.onEvent({
+    type: 'message_end',
+    message: {
+     role: 'assistant',
+     content,
+     provider: 'antigravity-cli',
+     model: this._model,
+     stopReason,
+     ...(status === 'error' && errorMessage ? { errorMessage } : {}),
+     ...(usage ? { usage } : {}),
+    },
+   });
+  }
   this.onEvent({
    type: 'agy_result',
    contextTokens: this._contextTokens,
    contextWindow: this._contextWindow,
    usage,
   });
-  this.onEvent({ type: 'prompt_result', ok, ...(errorMessage ? { error: errorMessage } : {}) });
-  if (ok) turn.resolve({ ok: true });
-  else turn.reject(error(errorMessage || 'Antigravity CLI turn failed.'));
+  if (status === 'completed') {
+   this.onEvent({ type: 'prompt_result', id: turn.id, status: 'completed', sessionSettled: true });
+  } else if (status === 'aborted') {
+   this.onEvent({ type: 'prompt_result', id: turn.id, status: 'aborted', sessionSettled: true });
+  } else {
+   this.onEvent({ type: 'prompt_result', id: turn.id, status: 'error', error: { message: errorMessage || 'Antigravity CLI turn failed.' } });
+  }
 
-  const next = this._queue.shift();
-  if (next && this.alive) {
-   void this._runTurn(next.message, next.images).then(next.resolve, next.reject);
+  for (const w of this._abortWaiters.splice(0)) w();
+
+  if (turn.replaceWith && this.alive) {
+   this._startTurn(turn.replaceWith);
+   return;
+  }
+  if (status === 'completed' && this._queue.length && this.alive) {
+   this._startTurn(this._queue.shift());
   }
  }
 
- async abort() {
-  if (!this._sessionId || !this.alive) return;
-  this._notify('session/cancel', { sessionId: this._sessionId });
-  await new Promise(r => setTimeout(r, 1500));
-  if (this._activeTurn && !this._activeTurn.settled) {
-   this._finishTurn(false, 'Stopped');
+ // Stop: cancel queued work and pending permission prompts, send ACP `session/cancel`, then escalate to signal /
+ // process-tree termination if `agy acp` does not settle within the grace period.
+ abort({ wait = true } = {}) {
+  this._queue.length = 0;
+  this._closePendingUi(true);
+  const turn = this._activeTurn;
+  if (!turn) {
+   // Stop clicked before the process finished initializing (e.g. during startup / session/new).
+   if (!this._readyFlag && this.alive) return this.kill();
+   return Promise.resolve();
   }
+  if (!turn.aborting) {
+   turn.aborting = true;
+   if (this._sessionId && this.alive) {
+    this._notify('session/cancel', { sessionId: this._sessionId });
+   }
+   const proc = this.proc;
+   if (process.platform !== 'win32' && this._abortGraceMs > 0) {
+    const tSig = setTimeout(() => {
+     if (this._activeTurn === turn && this.proc === proc) {
+      try { proc.kill('SIGINT'); } catch {}
+     }
+    }, this._abortGraceMs);
+    tSig.unref?.();
+    turn.stopTimers.push(tSig);
+   }
+   const killDelay = process.platform === 'win32' ? this._abortGraceMs : this._abortKillMs;
+   const tKill = setTimeout(() => {
+    if (this._activeTurn === turn && !turn.settled) {
+     if (this.proc === proc && proc) {
+      this._killing = true;
+      killProcessTree(proc);
+     }
+     const tForce = setTimeout(() => {
+      if (this._activeTurn === turn && !turn.settled) {
+       if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`);
+       else this._finishTurn('aborted');
+      }
+     }, 1000);
+     tForce.unref?.();
+     turn.stopTimers.push(tForce);
+    }
+   }, killDelay);
+   tKill.unref?.();
+   turn.stopTimers.push(tKill);
+  }
+  if (!wait) return Promise.resolve();
+  return new Promise(resolve => {
+   if (turn.settled || this._activeTurn !== turn) return resolve();
+   this._abortWaiters.push(resolve);
+   const cap = setTimeout(resolve, Math.max(killDelayMs(this._abortGraceMs, this._abortKillMs) + 1500, 1500));
+   cap.unref?.();
+  });
  }
 
- async kill() {
-  this._closed = true;
-  this._alive = false;
-  this._ready = false;
-  for (const next of this._queue.splice(0)) next.reject(new Error('Session stopped.'));
-  if (this._activeTurn && !this._activeTurn.settled) this._finishTurn(false, 'Stopped');
-  if (this.proc) {
-   try { this.proc.kill('SIGKILL'); } catch {}
-   this.proc = null;
+ kill() {
+  this.stopping = true;
+  this._queue.length = 0;
+  this._closePendingUi(false);
+  const proc = this.proc;
+  if (!proc) {
+   if (this._activeTurn && !this._activeTurn.settled) this._finishTurn('aborted');
+   if (!this._closed) {
+    this._closed = true;
+    this._alive = false;
+    this._readyFlag = false;
+    try { this.onExit?.(new Error('Antigravity CLI stopped.'), true); } catch {}
+   }
+   return Promise.resolve();
   }
+  return new Promise(resolve => {
+   this._exitWaiters.push(resolve);
+   try { proc.stdin?.end(); } catch {}
+   try { proc.kill(); } catch {}
+   const tKill = setTimeout(() => {
+    if (this.proc === proc) killProcessTree(proc);
+   }, process.platform === 'win32' ? 300 : 1500);
+   tKill.unref?.();
+   const cap = setTimeout(() => {
+    if (this.proc === proc) killProcessTree(proc);
+    resolve();
+   }, 4000);
+   cap.unref?.();
+  });
  }
 
  async setModel(model, effort) {
   this._model = model || this._model;
   if (effort) this._effort = AGY_EFFORT_MAP[effort] || effort;
-  if (this._ready) await this._applyConfig();
+  if (this._readyFlag) await this._applyConfig();
  }
 
  async setThinkingLevel(effort) {
   this._effort = AGY_EFFORT_MAP[effort] || effort;
-  if (this._ready) await this._applyConfig();
+  if (this._readyFlag) await this._applyConfig();
  }
 
  async setPermissionMode(mode) {
   if (!AGY_PERMISSION_MODES.includes(mode)) throw error('Invalid permission mode.');
   const wasYolo = this._permMode === 'bypassPermissions';
   this._permMode = mode;
-  if (this._ready && mode === 'plan') {
+  if (this._readyFlag && mode === 'plan') {
    await this._rpc('session/set_mode', { sessionId: this._sessionId, modeId: 'plan' }).catch(() => {});
   }
   if (wasYolo !== (mode === 'bypassPermissions')) {
@@ -596,11 +771,17 @@ class AgySession {
  }
 
  async state() {
+  const busy = !!this._activeTurn;
+  const win = this._contextWindow, tokens = this._contextTokens;
   return {
-   model: this._model,
+   isSettled: !busy && !this._pendingUi.size,
+   isStreaming: busy,
+   isCompacting: false,
+   model: { id: this._model, provider: 'antigravity-cli' },
    thinkingLevel: this._effort,
-   contextTokens: this._contextTokens,
-   contextWindow: this._contextWindow,
+   contextUsage: { tokens, contextWindow: win, percent: win && tokens ? Math.min(100, tokens / win * 100) : undefined },
+   contextTokens: tokens,
+   contextWindow: win,
    commands: this._commands,
    agySessionId: this._sessionId,
    permissionMode: this._permMode,
@@ -608,10 +789,14 @@ class AgySession {
  }
 }
 
-export function createAgyRunner() {
+function killDelayMs(grace, kill) {
+ return process.platform === 'win32' ? grace : kill;
+}
+
+export function createAgyRunner(opts = {}) {
  return {
   start({ cwd, s, first, onEvent, onExit }) {
-   return new AgySession({ cwd, s, first, onEvent, onExit });
+   return new AgySession({ cwd, s, first, onEvent, onExit, ...opts });
   },
  };
 }

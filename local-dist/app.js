@@ -1605,7 +1605,7 @@
     } else if (c.kind === 'native') {
       const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file), ch = S.nativeChoice.get(c.file);
       if (!n?.cwd) return toast('This session has no folder to read.', 'err');
-      body = { path: n.cwd, model: ch?.model || n.model || undefined, thinking: ch?.thinking || undefined, text, ...images };
+      body = { path: n.cwd, ...(agyRow(n) ? { engine: 'agy' } : {}), model: ch?.model || n.model || undefined, thinking: ch?.thinking || undefined, text, ...images };
     } else return;
     startEnhance(view, body, input.value);
   }
@@ -4239,10 +4239,13 @@
       editorApplied.set(s.id, id); input.value = input.value.trim() ? input.value + '\n\n' + s._editorText.text : s._editorText.text; drafts.set(S.view, input.value); autosize(input);
       api(`/sessions/${encodeURIComponent(s.id)}/command`, { type: 'editor_text_applied', id }).catch(() => {});
     }
-    // The same composer drives a Claude Code session: its words name that engine, and !cmd (OMP's shell) is not offered.
+    // The same composer drives Claude Code and Antigravity CLI sessions: its words name that engine, and !cmd (OMP's shell) is not offered.
     if (isClaude(s) || claudeRow(native)) {
       placeholder = placeholder.replace(/\bOMP\b/g, 'Claude Code'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab permission mode');
       status = status.replace('From OMP history', 'From Claude Code history').replace('OMP finished.', 'Claude Code finished.').replace('OMP reported an error.', 'Claude Code reported an error.');
+    } else if (isAgy(s) || agyRow(native)) {
+      placeholder = placeholder.replace(/\bOMP\b/g, 'Antigravity CLI'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab permission mode');
+      status = status.replace('From OMP history', 'From Antigravity CLI history').replace('OMP finished.', 'Antigravity CLI finished.').replace('OMP reported an error.', 'Antigravity CLI reported an error.');
     }
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.readOnly = !!enhancing;
