@@ -9912,13 +9912,101 @@
         }
       }
     },
-    "Steer dropped before delivery": {
+    "%@ did not take this message. Send it again.": {
       "extractionState": "manual",
       "localizations": {
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yönlendirme teslimden önce düştü"
+            "value": "%@ bu mesajı almadı. Yeniden gönderin."
+          }
+        }
+      }
+    },
+    "%@ did not take this message; send it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bu mesajı almadı; yeniden gönderin."
+          }
+        }
+      }
+    },
+    "%@ has taken this steer; it can no longer be edited or cancelled.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bu yönlendirmeyi aldı; artık düzenlenemez veya iptal edilemez."
+          }
+        }
+      }
+    },
+    "Steering · waiting for %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yönlendirme · %@ bekleniyor"
+          }
+        }
+      }
+    },
+    "Steering · delivery started": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yönlendirme · teslim başladı"
+          }
+        }
+      }
+    },
+    "Not delivered": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Teslim edilmedi"
+          }
+        }
+      }
+    },
+    "Claude Code reads steers at its next tool call, or when its current turn ends.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Claude Code yönlendirmeleri bir sonraki araç çağrısında ya da geçerli tur bittiğinde okur."
+          }
+        }
+      }
+    },
+    "Antigravity CLI takes a steer into the running turn and reads it after its current step. Until it takes it (a permission or question card holds steers back), you can edit or cancel it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity CLI yönlendirmeyi çalışan tura alır ve geçerli adımından sonra okur. Onu alana kadar (açık bir izin ya da soru kartı yönlendirmeleri bekletir) düzenleyebilir veya iptal edebilirsiniz."
+          }
+        }
+      }
+    },
+    "OMP reads steers at the next tool or turn boundary.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP yönlendirmeleri bir sonraki araç ya da tur sınırında okur."
           }
         }
       }
