@@ -224,6 +224,7 @@ public struct InteractivePromptCard: View {
                     VStack(spacing: OMPSpace.xs) {
                         ForEach(Array(q.options.enumerated()), id: \.offset) { idx, opt in
                             let selected = selectedByQuestion[q.id]?.contains(opt.label) ?? false
+                            let recommended = q.recommended == idx
                             Button {
                                 toggleAskOption(question: q, label: opt.label)
                             } label: {
@@ -235,13 +236,13 @@ public struct InteractivePromptCard: View {
                                         .foregroundStyle(selected ? palette.accent : palette.muted)
                                         .accessibilityHidden(true)
 
-                                        Text(opt.label)
+                                        Text(Self.displayLabel(opt.label, recommended: recommended))
                                             .font(OMPFont.body.weight(.medium))
                                             .foregroundStyle(palette.foreground)
                                             .multilineTextAlignment(.leading)
                                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                                        if q.recommended == idx {
+                                        if recommended {
                                             Text("Recommended")
                                                 .font(OMPFont.micro.weight(.semibold))
                                                 .foregroundStyle(palette.green)
@@ -273,13 +274,13 @@ public struct InteractivePromptCard: View {
                                 .background(selected ? palette.accentSoft : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
-                                        .stroke(selected ? palette.accentLine : palette.border, lineWidth: 1)
+                                        .stroke(selected ? palette.accentLine : recommended ? palette.green.opacity(0.6) : palette.border, lineWidth: recommended && !selected ? 1.5 : 1)
                                 )
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(selected ? .isSelected : [])
-                            .accessibilityValue(q.recommended == idx ? Text("Recommended") : Text(verbatim: ""))
+                            .accessibilityValue(recommended ? Text("Recommended") : Text(verbatim: ""))
                         }
                     }
 
@@ -311,6 +312,15 @@ public struct InteractivePromptCard: View {
             .buttonStyle(.plain)
             .disabled(isSubmitting || !store.canPerformMutatingActions || questions.isEmpty)
         }
+    }
+
+    /// An option's label as shown: a "(Recommended)" it carries (Claude Code's and Antigravity's way of marking the
+    /// recommended option) is shown once, as the Recommended tag. The answer still sends the exact label.
+    static func displayLabel(_ label: String, recommended: Bool) -> String {
+        guard recommended else { return label }
+        let stripped = label
+            .replacingOccurrences(of: #"^\s*\((?i:recommended)\)\s*|\s*\((?i:recommended)\)\s*$"#, with: "", options: .regularExpression)
+        return stripped.isEmpty ? label : stripped
     }
 
     private func toggleAskOption(question: AskQuestion, label: String) {

@@ -98,8 +98,11 @@ async function agyProcesses() {
   const tr = await agyTranscript(s.agySessionId, 150, dir).catch(() => null);
   if (!tr) return false;
   s._agySeen = stamp;
-  if (tr.messages?.length && (!s.messages?.length || tr.messages.length > s.messages.length)) {
+  // Compared by the conversation's full message count: the transcript returned is the newest part only.
+  const total = tr.total ?? tr.messages?.length ?? 0;
+  if (tr.messages?.length && (!s.messages?.length || total > (s._agyTotal ?? s.messages.length))) {
    s.messages = tr.messages;
+   s._agyTotal = total;
   }
   if (tr.title && !s.renamed && tr.title !== 'Antigravity CLI session') {
    s.title = tr.title.slice(0, 120);

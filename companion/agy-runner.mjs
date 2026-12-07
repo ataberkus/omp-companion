@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { findAgy, agyEnv } from './agy-cli.mjs';
 import { maxTimeMs } from './launch.mjs';
 import { error } from './util.mjs';
+import { agyTool, agyToolName, agyEditDetails, agyCleanText, agyPermissionTitle } from './agy-tools.mjs';
 
 export const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGY_EFFORT_MAP = { off: 'low', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
@@ -30,20 +31,6 @@ function killProcessTree(proc) {
  try { proc.kill('SIGKILL'); } catch {}
 }
 
-// Map ACP tool kinds / names to the dashboard's tool cards (toolLine/keyArg in local-dist/app.js).
-const KIND_TO_TOOL = {
- read: 'read',
- edit: 'edit',
- delete: 'bash',
- move: 'bash',
- search: 'grep',
- execute: 'bash',
- think: 'think',
- fetch: 'web_fetch',
- switch_mode: 'plan',
- other: 'bash',
-};
-
 export const AGY_COMMANDS = [
  { name: 'compact', description: 'Summarize the conversation so far to free context' },
  { name: 'clear', description: 'Start a fresh Antigravity CLI session in this panel entry' },
@@ -61,20 +48,180 @@ export function agyPermissionMode(launch, first, mode) {
  return AGY_APPROVAL_TO_MODE[launch?.approvalMode] || 'default';
 }
 
-export function agyToolName(tc) {
- const raw = String(tc?.title || '').trim();
- const low = raw.toLowerCase();
- if (/^(read_file|view_file|read)\b/.test(low)) return 'read';
- if (/^(write_to_file|write_file|write)\b/.test(low)) return 'write';
- if (/^(replace_file_content|multi_replace_file_content|edit_file|edit)\b/.test(low)) return 'edit';
- if (/^(run_command|execute|bash|shell|command_status)\b/.test(low)) return 'bash';
- if (/^(grep_search|grep|ripgrep|search_files)\b/.test(low)) return 'grep';
- if (/^(find_by_name|glob|list_dir|find)\b/.test(low)) return 'glob';
- if (/^(read_url_content|web_fetch|fetch)\b/.test(low)) return 'web_fetch';
- if (/^(search_web|web_search)\b/.test(low)) return 'web_search';
- if (/^(task|subagent|agent)\b/.test(low)) return 'task';
- if (/^(todo|plan)\b/.test(low)) return 'todo';
- return KIND_TO_TOOL[tc?.kind] || (raw ? raw.split(/\s+/)[0].toLowerCase() : 'bash');
+const txt = v => typeof v === 'string' ? v.trim() : '';
+const RECOMMENDED = /^\s*\(recommended\)|\(recommended\)\s*$/i;
+
+// agy's ask_question input ({questions:[{question, options:[label], is_multi_select}]}) in AskUserQuestion's shape
+// ({questions:[{question, header, options:[{label, description}], multiSelect}]}), so its tool card reads as Claude's does.
+export function agyAskInput(raw) {
+ const list = Array.isArray(raw?.questions) ? raw.questions.slice(0, 20) : [];
+ return {
+  questions: list.map(q => ({
+   question: txt(q?.question) || txt(q?.header) || 'Question',
+   ...(txt(q?.header) ? { header: txt(q.header) } : {}),
+   options: (Array.isArray(q?.options) ? q.options : []).slice(0, 50)
+    .map(o => typeof o === 'string' ? { label: o } : { label: txt(o?.label) || txt(o?.title), ...(txt(o?.description) ? { description: txt(o.description) } : {}) })
+    .filter(o => o.label),
+   multiSelect: q?.is_multi_select === true || q?.multiSelect === true || q?.multi_select === true,
+  })),
+ };
+}
+
+// What a question call asks, for its tool line: the questions' headers, else the questions.
+export function agyAskIntent(input) {
+ const text = (Array.isArray(input?.questions) ? input.questions : []).map(q => txt(q?.header) || txt(q?.question)).filter(Boolean).join(' · ');
+ return text.length > 300 ? text.slice(0, 300) + '…' : text;
+}
+
+// Card labels are unique within a question (the answer names them back); a repeated one gets " (2)", " (3)"...
+function uniqueLabels(choices) {
+ const seen = new Map();
+ for (const c of choices) {
+  const n = (seen.get(c.label) || 0) + 1;
+  seen.set(c.label, n);
+  if (n > 1) c.label = `${c.label} (${n})`;
+ }
+ return choices;
+}
+
+// An ACP form elicitation (elicitation/create, how `agy acp` puts its ask_question tool to a client that offers forms) as
+// the panel's ask card. Each top-level property is one question: a string enum / oneOf / anyOf of {const, title} is a
+// single choice, an array of those a multi-select, a boolean Yes / No, a plain string or number free text. A "<key>_other"
+// property beside one is that question's write-in. Returns {questions, fields} or {error} for a payload no card can show.
+export function agyElicitQuestions(params) {
+ const mode = params?.mode ?? 'form';
+ if (mode !== 'form') return { error: `OMP Control Room answers form elicitations only, not ${String(mode).slice(0, 40)}.` };
+ const schema = params?.requestedSchema;
+ const props = schema && typeof schema === 'object' && schema.properties && typeof schema.properties === 'object' && !Array.isArray(schema.properties) ? schema.properties : null;
+ const keys = props ? Object.keys(props) : [];
+ if (!keys.length) return { error: 'The question arrived without anything to answer (requestedSchema has no properties).' };
+ const otherOf = new Map(), others = new Set();
+ for (const k of keys) {
+  const m = /^(.+?)[_-]?other$/i.exec(k);
+  if (m && m[1] !== k && props[m[1]] && !others.has(m[1])) { otherOf.set(m[1], k); others.add(k); }
+ }
+ const main = keys.filter(k => !others.has(k));
+ if (main.length > 30) return { error: `Too many questions at once (${main.length}); ask at most 30.` };
+ const titled = list => list.filter(o => o && typeof o === 'object' && 'const' in o)
+  .map(o => ({ value: o.const, label: txt(o.title) || String(o.const), ...(txt(o.description) ? { description: txt(o.description) } : {}) }));
+ const listed = (values, names) => values.map((v, i) => ({ value: v, label: typeof names?.[i] === 'string' && names[i] ? names[i] : String(v) }));
+ const fields = [], questions = [];
+ for (const key of main) {
+  const p = props[key];
+  if (!p || typeof p !== 'object') return { error: `Question "${key}" has no schema.` };
+  const type = Array.isArray(p.type) ? p.type.find(t => t !== 'null') : p.type;
+  let multi = false, choices = [];
+  if (type === 'array') {
+   multi = true;
+   const it = p.items && typeof p.items === 'object' ? p.items : {};
+   choices = Array.isArray(it.anyOf) ? titled(it.anyOf) : Array.isArray(it.oneOf) ? titled(it.oneOf) : Array.isArray(it.enum) ? listed(it.enum, it.enumNames) : [];
+  } else if (Array.isArray(p.oneOf)) choices = titled(p.oneOf);
+  else if (Array.isArray(p.anyOf)) choices = titled(p.anyOf);
+  else if (Array.isArray(p.enum)) choices = listed(p.enum, p.enumNames);
+  else if (type === 'boolean') choices = [{ value: true, label: 'Yes' }, { value: false, label: 'No' }];
+  else if (type !== undefined && !['string', 'number', 'integer'].includes(type)) return { error: `Question "${key}" has an unsupported answer type (${String(type).slice(0, 40)}).` };
+  choices = uniqueLabels(choices.filter(c => c.label).slice(0, 50));
+  const title = txt(p.title), description = txt(p.description);
+  const question = description || title || (main.length === 1 ? txt(params?.message) : '') || key;
+  const header = description && title && title !== description && title.length <= 60 ? title : '';
+  const def = Array.isArray(p.default) ? p.default[0] : p.default;
+  let recommended = def === undefined ? -1 : choices.findIndex(c => c.value === def);
+  if (recommended < 0) recommended = choices.findIndex(c => RECOMMENDED.test(c.label));
+  fields.push({ id: key, key, other: otherOf.get(key) || '', multi, numeric: type === 'number' || type === 'integer', choices });
+  questions.push({
+   id: key,
+   question,
+   ...(header ? { header } : {}),
+   multi,
+   options: choices.map(c => ({ label: c.label, ...(c.description ? { description: c.description } : {}) })),
+   ...(recommended >= 0 ? { recommended } : {}),
+  });
+ }
+ return { questions, fields };
+}
+
+// The card's answers ({id, selectedOptions, customInput}) as the elicitation's content: each picked label back to its
+// exact const, a typed answer into the question's "_other" field when it has one, else into the question itself.
+export function agyElicitContent(fields, answers) {
+ const content = {};
+ for (const f of fields) {
+  const a = (Array.isArray(answers) ? answers : []).find(x => x?.id === f.id) || {};
+  const picked = (Array.isArray(a.selectedOptions) ? a.selectedOptions : []).map(l => f.choices.find(c => c.label === l)).filter(Boolean).map(c => c.value);
+  const custom = txt(a.customInput);
+  const typed = f.numeric && custom && Number.isFinite(Number(custom)) ? Number(custom) : custom;
+  if (f.multi) {
+   const values = custom && !f.other ? [...picked, typed] : picked;
+   if (values.length || !custom) content[f.key] = values;
+  } else if (picked.length) content[f.key] = picked[0];
+  else if (custom && !f.other) content[f.key] = typed;
+  if (custom && f.other) content[f.other] = custom;
+ }
+ return content;
+}
+
+// What the user answered, one "question → answer" line each: the result shown on the question's tool card.
+export function agyAnswerSummary(questions, answers) {
+ return (Array.isArray(questions) ? questions : []).map(q => {
+  const a = (Array.isArray(answers) ? answers : []).find(x => x?.id === q.id) || {};
+  const parts = [...(Array.isArray(a.selectedOptions) ? a.selectedOptions : []), txt(a.customInput)].filter(Boolean);
+  return `${q.question}\n→ ${parts.join(', ') || '(no answer)'}`;
+ }).join('\n\n');
+}
+
+// agy asks in its reply text when the client takes no form (its "asking in chat instead" path), or a model writes its
+// questions out itself: each question line followed by "- [1] option", "- [2] option"... When the reply ends on such a
+// list, those questions become a card. Nothing else is read as one: options must be numbered 1, 2, 3... in order.
+const OPTION_LINE = /^\s*(?:[-*•]\s+)?\[(\d{1,2})\]\s+(.+?)\s*$/;
+const strip = s => s.replace(/^\s*(?:#{1,6}\s+|[-*•]\s+|\d{1,2}[.)]\s+)/, '').replace(/^\*\*(.+)\*\*$/, '$1').replace(/^__(.+)__$/, '$1').trim();
+export function agyChatQuestions(text) {
+ const lines = String(text || '').split(/\r?\n/);
+ while (lines.length && !lines.at(-1).trim()) lines.pop();
+ if (!lines.length || !OPTION_LINE.test(lines.at(-1))) return [];
+ const groups = [];
+ let cur = null, prose = '';
+ for (const line of lines) {
+  const m = OPTION_LINE.exec(line);
+  if (m) {
+   const n = Number(m[1]);
+   if (!cur) {
+    if (n !== 1 || !prose) return [];
+    cur = { question: prose, options: [] };
+    groups.push(cur);
+   }
+   if (n !== cur.options.length + 1) return [];
+   cur.options.push(m[2]);
+   continue;
+  }
+  if (!line.trim()) continue;
+  cur = null;
+  prose = strip(line);
+ }
+ if (!groups.length || groups.some(g => g.options.length < 2) || groups.length > 20) return [];
+ return groups.map((g, i) => {
+  const options = uniqueLabels(g.options.slice(0, 50).map(label => ({ label })));
+  const rec = options.findIndex(o => RECOMMENDED.test(o.label));
+  return {
+   id: 'q' + (i + 1),
+   question: g.question.slice(0, 2000),
+   multi: /\b(select|choose|pick) (all|any|one or more|multiple)\b|\ball that apply\b|\bmulti(ple)?[- ]select\b/i.test(g.question),
+   options,
+   ...(rec >= 0 ? { recommended: rec } : {}),
+  };
+ });
+}
+
+// The card's answers to questions agy asked in its reply, sent back as the user's next message: each question with the
+// option numbers and labels picked (as agy's own chat prompt asks for), or the typed answer.
+export function agyChatAnswer(questions, answers) {
+ return questions.map((q, i) => {
+  const a = (Array.isArray(answers) ? answers : []).find(x => x?.id === q.id) || {};
+  const picked = (Array.isArray(a.selectedOptions) ? a.selectedOptions : []).map(l => {
+   const n = q.options.findIndex(o => o.label === l);
+   return n >= 0 ? `[${n + 1}] ${l}` : l;
+  });
+  const parts = [...picked, txt(a.customInput)].filter(Boolean);
+  return `${i + 1}. ${q.question}\n   → ${parts.join('; ')}`;
+ }).join('\n\n');
 }
 
 export function agyPlanPhases(entries) {
@@ -155,6 +302,10 @@ class AgySession {
   this._queue = [];
   this._todoReminder = '';
   this._toolCalls = new Map();
+  // ask_question calls the user answered on their card: toolCallId → "question → answer" lines for the tool's result.
+  this._askResults = new Map();
+  // Tool calls whose permission the user refused: toolCallId → the error their card shows.
+  this._denied = new Map();
   this._closed = false;
   this.ready = this._start();
   this.ready.catch(() => {});
@@ -240,7 +391,7 @@ class AgySession {
    }
    this._pendingRpc.clear();
    const hadUi = this._pendingUi.size > 0;
-   this._closePendingUi(false);
+   this._closePendingUi(false, true);
    this._queue.length = 0;
    const stopping = this.stopping || this._killing || !!turn?.aborting || (!turn && !hadUi && code === 0 && !err);
    if (turn && !turn.settled) {
@@ -264,7 +415,8 @@ class AgySession {
 
   await this._rpc('initialize', {
    protocolVersion: 1,
-   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+   // Form elicitation: agy puts its ask_question tool to the client as elicitation/create (else it asks in its reply).
+   clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
    clientInfo: { name: 'omp-control-room', version: '1.1.0' },
   }, STARTUP_TIMEOUT_MS);
 
@@ -371,6 +523,23 @@ class AgySession {
    return;
   }
 
+  if (msg.method === 'elicitation/create' && msg.id !== undefined) {
+   this._onElicitation(msg.id, msg.params);
+   return;
+  }
+
+  // agy withdrawing a request it sent (its turn was cancelled): the card for it goes, unanswered.
+  if (msg.method === '$/cancel_request') {
+   const rid = msg.params?.requestId ?? msg.params?.id;
+   for (const [uiId, p] of [...this._pendingUi.entries()]) {
+    if (p.rpcId !== undefined && p.rpcId === rid) {
+     this._pendingUi.delete(uiId);
+     this.onEvent({ type: 'extension_ui_request', id: randomUUID(), method: 'cancel', targetId: uiId });
+    }
+   }
+   return;
+  }
+
   if (msg.id !== undefined && msg.method) {
    this._write({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Unsupported method: ${msg.method}` } });
   }
@@ -397,45 +566,15 @@ class AgySession {
     return;
    }
    case 'tool_call': {
-    const id = String(u.toolCallId || randomUUID());
-    const name = agyToolName(u);
-    const args = (u.rawInput && typeof u.rawInput === 'object') ? u.rawInput : {};
-    this._toolCalls.set(id, { id, name, args, started: true });
-    if (turn) turn.toolCalls.push({ type: 'toolCall', id, name, arguments: args });
-    this.onEvent({ type: 'tool_execution_start', toolCallId: id, toolName: name, args });
+    this._toolStart(String(u.toolCallId || randomUUID()), u, turn);
     return;
    }
    case 'tool_call_update': {
     const id = String(u.toolCallId || '');
     const tc = this._toolCalls.get(id);
-    const name = tc?.name || agyToolName(u);
-    if (!tc && id) {
-     const args = (u.rawInput && typeof u.rawInput === 'object') ? u.rawInput : {};
-     this._toolCalls.set(id, { id, name, args, started: true });
-     if (turn) turn.toolCalls.push({ type: 'toolCall', id, name, arguments: args });
-     this.onEvent({ type: 'tool_execution_start', toolCallId: id, toolName: name, args });
-    }
-    if (u.status === 'completed' || u.status === 'failed') {
-     this._toolCalls.delete(id);
-     const content = [];
-     if (Array.isArray(u.content)) {
-      for (const item of u.content) {
-       if (item?.type === 'content' && item.content?.type === 'text') content.push({ type: 'text', text: String(item.content.text || '') });
-       else if (item?.type === 'diff') content.push({ type: 'text', text: `Edited ${item.path || 'file'}` });
-       else if (item?.type === 'text') content.push({ type: 'text', text: String(item.text || '') });
-      }
-     }
-     if (!content.length && u.rawOutput !== undefined) {
-      content.push({ type: 'text', text: typeof u.rawOutput === 'string' ? u.rawOutput : JSON.stringify(u.rawOutput) });
-     }
-     this.onEvent({
-      type: 'tool_execution_end',
-      toolCallId: id,
-      toolName: name,
-      result: { content },
-      isError: u.status === 'failed',
-     });
-    }
+    if (!tc && id) this._toolStart(id, u, turn);
+    else if (tc) this._toolRefresh(tc, u, turn);
+    if (u.status === 'completed' || u.status === 'failed') this._toolEnd(id, u);
     return;
    }
    case 'plan': {
@@ -464,10 +603,127 @@ class AgySession {
   }
  }
 
+ // A tool call's card, named and worded as the panel's own tools (agy-tools.mjs). ask_question's input reads as
+ // AskUserQuestion's (what it asked, answered once the user replies); agy's think tool is thinking, not a card.
+ _toolStart(id, u, turn) {
+  const call = { title: u.title, kind: u.kind, rawInput: u.rawInput, locations: u.locations };
+  const t = agyTool(call);
+  const tc = { id, call, tool: t, name: t.name, args: {}, intent: '', started: true };
+  this._toolCalls.set(id, tc);
+  if (t.name === 'think') { this._toolThought(tc, turn); return; }
+  this._toolCard(tc, turn);
+ }
+
+ // Emits (or re-emits, same id, same card) the card for a call's current input.
+ _toolCard(tc, turn) {
+  const t = tc.tool;
+  tc.name = t.name;
+  tc.args = t.name === 'ask' ? agyAskInput(tc.call.rawInput && typeof tc.call.rawInput === 'object' ? tc.call.rawInput : {}) : t.args;
+  tc.intent = t.name === 'ask' ? agyAskIntent(tc.args) : t.intent;
+  if (t.name === 'ask' && turn && tc.args.questions.length) turn.askInput = tc.args;
+  const entry = { type: 'toolCall', id: tc.id, name: tc.name, arguments: tc.args, ...(tc.intent ? { intent: tc.intent } : {}) };
+  if (turn) {
+   const i = turn.toolCalls.findIndex(x => x.id === tc.id);
+   if (i >= 0) turn.toolCalls[i] = entry; else turn.toolCalls.push(entry);
+  }
+  this.onEvent({ type: 'tool_execution_start', toolCallId: tc.id, toolName: tc.name, args: tc.args, ...(tc.intent ? { intent: tc.intent } : {}) });
+ }
+
+ _toolThought(tc, turn) {
+  const thought = String(tc.tool.thought || '').trim();
+  if (!thought || tc.thought === thought || !turn) return;
+  const delta = thought.startsWith(tc.thought || '\0') ? thought.slice(tc.thought.length) : (turn.thinking ? '\n\n' : '') + thought;
+  tc.thought = thought;
+  turn.thinking += delta;
+  this.onEvent({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta } });
+ }
+
+ // An update bringing the call's input (or a new title) after the call itself: the card shows it.
+ _toolRefresh(tc, u, turn) {
+  const hadInput = tc.call.rawInput && typeof tc.call.rawInput === 'object' && Object.keys(tc.call.rawInput).length;
+  const newInput = u.rawInput && typeof u.rawInput === 'object' && Object.keys(u.rawInput).length && JSON.stringify(u.rawInput) !== JSON.stringify(tc.call.rawInput);
+  const newTitle = typeof u.title === 'string' && u.title && u.title !== tc.call.title;
+  if (!newInput && !newTitle && !(u.locations?.length && !tc.call.locations?.length)) return;
+  tc.call = { title: u.title ?? tc.call.title, kind: u.kind ?? tc.call.kind, rawInput: newInput ? u.rawInput : tc.call.rawInput, locations: u.locations?.length ? u.locations : tc.call.locations };
+  tc.tool = agyTool(tc.call);
+  if (tc.tool.name === 'think' || tc.name === 'think') { if (tc.tool.name === 'think') this._toolThought(tc, turn); return; }
+  if (newInput || !hadInput || newTitle) this._toolCard(tc, turn);
+ }
+
+ // A finished call: its output with clean paths, the diff of each file it changed, and failures (including a refused
+ // permission) as errors with agy's own message.
+ _toolEnd(id, u) {
+  const tc = this._toolCalls.get(id) || { id, tool: agyTool(u), name: agyToolName(u) };
+  this._toolCalls.delete(id);
+  if (tc.name === 'think') return;
+  const t = tc.tool;
+  const content = [], diffs = [];
+  const answered = this._askResults.get(id);
+  this._askResults.delete(id);
+  const denied = this._denied.get(id);
+  this._denied.delete(id);
+  if (answered) content.push({ type: 'text', text: answered });
+  else if (Array.isArray(u.content)) {
+   for (const item of u.content) {
+    if (item?.type === 'content' && item.content?.type === 'text') content.push({ type: 'text', text: agyCleanText(item.content.text || '') });
+    else if (item?.type === 'diff') diffs.push(item);
+    else if (item?.type === 'text') content.push({ type: 'text', text: agyCleanText(item.text || '') });
+   }
+  }
+  if (!content.length && u.rawOutput !== undefined && u.rawOutput !== null && u.rawOutput !== '') {
+   const out = u.rawOutput;
+   const text = typeof out === 'string' ? out : typeof out?.error === 'string' ? out.error : typeof out?.output === 'string' ? out.output : JSON.stringify(out, null, 2);
+   content.push({ type: 'text', text: agyCleanText(text) });
+  }
+  const failed = u.status === 'failed' || !!denied;
+  if (denied) content.unshift({ type: 'text', text: denied });
+  const changes = ['edit', 'write', 'delete', 'move'].includes(t.name) || diffs.length;
+  const details = changes && !failed ? agyEditDetails(t, diffs, { readAfter: true }) : undefined;
+  if (!content.length) {
+   const files = details?.perFileResults || [];
+   const verb = { create: 'Created', write: 'Wrote', edit: 'Edited', delete: 'Deleted', rename: 'Moved to' };
+   if (failed) content.push({ type: 'text', text: `${t.name} failed.` });
+   else if (files.length) content.push({ type: 'text', text: files.map(f => `${verb[f.op] || 'Changed'} ${f.path}`).join('\n') });
+  }
+  this.onEvent({ type: 'tool_execution_end', toolCallId: id, toolName: tc.name, result: { content, ...(details ? { details } : {}) }, isError: failed });
+ }
+
+ // agy's ask_question as a form elicitation: the user's question card. Questions always reach the user: no permission
+ // mode or auto-approve answers them. Dismissed is `decline`; Stop, kill and the rest are `cancel`. A payload no card can
+ // show is refused with why, and agy then asks in its reply instead (which _finishTurn offers as a card).
+ _onElicitation(rpcId, params) {
+  const reply = result => this._write({ jsonrpc: '2.0', id: rpcId, result });
+  const parsed = agyElicitQuestions(params);
+  if (parsed.error) {
+   this._write({ jsonrpc: '2.0', id: rpcId, error: { code: -32602, message: parsed.error } });
+   return;
+  }
+  const turn = this._activeTurn;
+  if (turn) turn.elicited = true;
+  const asked = String(params?.toolCallId || params?._meta?.toolCallId || '')
+   || [...this._toolCalls.values()].reverse().find(t => t.name === 'ask')?.id || '';
+  const uiId = `agy-ask-${rpcId}-${randomUUID().slice(0, 8)}`;
+  const done = () => this._pendingUi.delete(uiId);
+  this._pendingUi.set(uiId, {
+   rpcId,
+   cancel: send => { done(); if (send) reply({ action: 'cancel' }); },
+   answer: response => {
+    done();
+    if (response?.cancelled) { reply({ action: 'decline' }); return; }
+    if (asked) this._askResults.set(asked, agyAnswerSummary(parsed.questions, response?.answers));
+    reply({ action: 'accept', content: agyElicitContent(parsed.fields, response?.answers) });
+   },
+  });
+  this.onEvent({ type: 'extension_ui_request', id: uiId, method: 'ask', questions: parsed.questions });
+ }
+
  _onPermissionRequest(rpcId, params) {
   const tc = params?.toolCall || {};
   const options = Array.isArray(params?.options) ? params.options : [];
   const kind = String(tc.kind || 'other');
+  // The request may carry only the call's id: the call's input as it arrived earlier names the file or command.
+  const known = this._toolCalls.get(String(tc.toolCallId || ''))?.call;
+  const tool = agyTool(known ? { title: tc.title ?? known.title, kind: tc.kind ?? known.kind, rawInput: tc.rawInput && Object.keys(tc.rawInput).length ? tc.rawInput : known.rawInput, locations: tc.locations?.length ? tc.locations : known.locations } : tc);
   const pickOption = (preferredKinds) => {
    for (const k of preferredKinds) {
     const found = options.find(o => o.kind === k);
@@ -476,27 +732,51 @@ class AgySession {
    return options[0]?.optionId;
   };
 
+  // Asking the user is no risk to approve: the question itself still comes to the user's card (_onElicitation).
+  if (tool.name === 'ask') {
+   const optionId = pickOption(['allow_once', 'allow_always']);
+   this._write({ jsonrpc: '2.0', id: rpcId, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
+   return;
+  }
+
   if (this._permMode === 'bypassPermissions' || this.s.autoApprove) {
    const optionId = pickOption(['allow_always', 'allow_once']);
    this._write({ jsonrpc: '2.0', id: rpcId, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
    return;
   }
 
-  if (this._permMode === 'acceptEdits' && ['read', 'edit', 'search', 'think', 'fetch'].includes(kind)) {
+  if (this._permMode === 'acceptEdits' && (['read', 'edit', 'search', 'think', 'fetch'].includes(kind) || ['read', 'edit', 'write', 'grep', 'glob', 'find', 'think'].includes(tool.name))) {
    const optionId = pickOption(['allow_once', 'allow_always']);
    this._write({ jsonrpc: '2.0', id: rpcId, result: { outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } } });
    return;
   }
 
   const uiId = `agy-perm-${rpcId}-${randomUUID().slice(0, 8)}`;
-  const toolLabel = agyToolName(tc);
-  const title = `Allow ${toolLabel}${tc.title ? `: ${String(tc.title).slice(0, 160)}` : ''}?`;
+  const title = agyPermissionTitle(tool);
+  const callId = String(tc.toolCallId || '');
+  // A refused call's card says so (_toolEnd), whatever agy reports back for it.
+  const refused = opt => {
+   if (!callId || (opt && !/^reject/.test(String(opt.kind || '')))) return;
+   this._denied.set(callId, `Permission denied: you did not allow this ${tool.name === 'bash' ? 'command' : tool.name}.`);
+  };
   const labels = options.map(o => o.name || o.kind || o.optionId);
   const resolve = outcome => {
    this._pendingUi.delete(uiId);
    this._write({ jsonrpc: '2.0', id: rpcId, result: outcome });
   };
-  this._pendingUi.set(uiId, { resolve, options });
+  this._pendingUi.set(uiId, {
+   rpcId,
+   cancel: send => { if (send) resolve({ outcome: { outcome: 'cancelled' } }); else this._pendingUi.delete(uiId); },
+   answer: response => {
+    if (response?.cancelled) { refused(null); resolve({ outcome: { outcome: 'cancelled' } }); return; }
+    const idx = typeof response?.selectedIndex === 'number'
+     ? response.selectedIndex
+     : options.findIndex(o => (o.name || o.kind || o.optionId) === response?.value);
+    const opt = options[idx >= 0 ? idx : 0];
+    refused(opt || null);
+    resolve(opt ? { outcome: { outcome: 'selected', optionId: opt.optionId } } : { outcome: { outcome: 'cancelled' } });
+   },
+  });
   this.onEvent({
    type: 'extension_ui_request',
    id: uiId,
@@ -506,26 +786,20 @@ class AgySession {
   });
  }
 
- _closePendingUi(reply = true) {
+ // Withdraws open cards. reply: agy hears each request it is still waiting on was cancelled; stopped: a question agy
+ // asked in its reply (chat card) ends its turn as aborted, else as completed.
+ _closePendingUi(reply = true, stopped = reply) {
   for (const [uiId, pending] of [...this._pendingUi.entries()]) {
    this._pendingUi.delete(uiId);
    this.onEvent({ type: 'extension_ui_request', id: randomUUID(), method: 'cancel', targetId: uiId });
-   if (reply) pending.resolve({ outcome: { outcome: 'cancelled' } });
+   pending.cancel(reply, stopped);
   }
  }
 
  answer(uiId, response) {
   const pending = this._pendingUi.get(uiId);
   if (!pending) return false;
-  if (response?.cancelled) {
-   pending.resolve({ outcome: { outcome: 'cancelled' } });
-   return true;
-  }
-  const idx = typeof response?.selectedIndex === 'number'
-   ? response.selectedIndex
-   : pending.options.findIndex(o => (o.name || o.kind || o.optionId) === response?.value);
-  const opt = pending.options[idx >= 0 ? idx : 0];
-  pending.resolve(opt ? { outcome: { outcome: 'selected', optionId: opt.optionId } } : { outcome: { outcome: 'cancelled' } });
+  pending.answer(response);
   return true;
  }
 
@@ -539,6 +813,8 @@ class AgySession {
    break;
   }
   if (!this.alive) throw error('Antigravity CLI is not running.');
+  // A new message answers in place of a question card agy's reply asked: that card goes.
+  if (!this._activeTurn) this._closeChatQuestions();
   const item = {
    id: input?.id || randomUUID(),
    message: input?.message ?? '',
@@ -643,7 +919,16 @@ class AgySession {
   for (const t of turn.stopTimers) clearTimeout(t);
   turn.stopTimers.length = 0;
   this._activeTurn = null;
+  // Calls agy never reported finished: their cards end as errors instead of spinning on.
+  for (const [id, tc] of [...this._toolCalls]) {
+   if (tc.name === 'think' || (tc.name === 'ask' && status === 'completed')) continue;
+   const text = this._denied.get(id) || (status === 'aborted' ? 'Cancelled.' : status === 'error' ? 'Did not finish: the turn failed.' : 'Did not finish.');
+   this._denied.delete(id);
+   this._toolEnd(id, { status: 'failed', content: [{ type: 'content', content: { type: 'text', text } }] });
+  }
+  this._denied.clear();
   this._toolCalls.clear();
+  this._askResults.clear();
   this._closePendingUi(false);
 
   const content = [];
@@ -673,6 +958,12 @@ class AgySession {
    usage,
   });
   if (status === 'completed') {
+   // agy asked in its reply (no form, or one it could not send): the card waits for the answer, and the turn's
+   // prompt_result with it (_offerChatQuestions). A queued or Stop & send message answers instead.
+   if (!turn.replaceWith && !this._queue.length && this._offerChatQuestions(turn)) {
+    for (const w of this._abortWaiters.splice(0)) w();
+    return;
+   }
    this.onEvent({ type: 'prompt_result', id: turn.id, status: 'completed', sessionSettled: true });
   } else if (status === 'aborted') {
    this.onEvent({ type: 'prompt_result', id: turn.id, status: 'aborted', sessionSettled: true });
@@ -688,6 +979,44 @@ class AgySession {
    return;
   }
   if (next) this._startTurn(next);
+ }
+
+ // Questions agy put in its reply text instead of a card: from its ask_question call when that was the turn's last
+ // step and no card was shown for it, else from a reply that ends on numbered options (agyChatQuestions). The answer
+ // goes back as the user's next message, in this same prompt (so the panel sees one run); dismissing ends the turn.
+ _offerChatQuestions(turn) {
+  if (turn.elicited) return false;
+  const last = turn.toolCalls.at(-1);
+  const fromTool = last?.name === 'ask' && turn.askInput ? turn.askInput.questions.map((q, i) => {
+   const options = uniqueLabels(q.options.map(o => ({ ...o })));
+   const rec = options.findIndex(o => RECOMMENDED.test(o.label));
+   return { id: 'q' + (i + 1), question: q.question, ...(q.header ? { header: q.header } : {}), multi: q.multiSelect, options, ...(rec >= 0 ? { recommended: rec } : {}) };
+  }) : [];
+  const questions = fromTool.length ? fromTool : agyChatQuestions(turn.text);
+  if (!questions.length) return false;
+  const uiId = `agy-chat-${randomUUID()}`;
+  const ended = status => this.onEvent({ type: 'prompt_result', id: turn.id, status, sessionSettled: true });
+  this._pendingUi.set(uiId, {
+   chat: true,
+   cancel: (_reply, stopped) => { this._pendingUi.delete(uiId); ended(stopped ? 'aborted' : 'completed'); },
+   answer: response => {
+    this._pendingUi.delete(uiId);
+    if (response?.cancelled) { ended('completed'); return; }
+    const message = agyChatAnswer(questions, response?.answers);
+    this.onEvent({ type: 'message_start', mirrored: true, message: { role: 'user', content: [{ type: 'text', text: message }] } });
+    void this.prompt({ id: turn.id, message }).catch(e => this.onEvent({ type: 'prompt_result', id: turn.id, status: 'error', error: { message: e.message } }));
+   },
+  });
+  this.onEvent({ type: 'extension_ui_request', id: uiId, method: 'ask', questions });
+  return true;
+ }
+
+ _closeChatQuestions() {
+  for (const [uiId, pending] of [...this._pendingUi.entries()]) {
+   if (!pending.chat) continue;
+   this._pendingUi.delete(uiId);
+   this.onEvent({ type: 'extension_ui_request', id: randomUUID(), method: 'cancel', targetId: uiId });
+  }
  }
 
  // The process's --dangerously-skip-permissions no longer matches the permission mode (switched during a turn).
@@ -805,7 +1134,8 @@ class AgySession {
   const turn = this._activeTurn;
   if (turn && !turn.settled) turn.aborting = true;
   this._queue.length = 0;
-  this._closePendingUi(false);
+  // Questions it still waits on hear they were cancelled before its input closes.
+  this._closePendingUi(true, true);
   const proc = this.proc;
   if (!proc) {
    if (this._activeTurn && !this._activeTurn.settled) this._finishTurn('aborted');

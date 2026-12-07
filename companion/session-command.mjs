@@ -241,8 +241,11 @@ async function providerUsage(s){
   }
   if(body.type==='compact'){if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for Antigravity CLI to finish first.');const instructions=typeof body.instructions==='string'?body.instructions.trim().slice(0,5000):'';return command(s,{type:'prompt',message:'/compact'+(instructions?' '+instructions:'')});}
   if(body.type==='new_session'||(slash==='clear'&&said==='/clear')){
-   if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for Antigravity CLI to finish first.');
-   const runner=runners.get(s.id);if(runner?.alive)await runner.kill();
+   // A run that only waits on a question agy asked in its reply (agy-runner.mjs _offerChatQuestions) is no work to wait
+   // for: /clear withdraws the question with the rest.
+   const runner=runners.get(s.id),asking=s.status==='running'&&s.uiRequests?.length>0&&runner?.alive&&!(await runner.state().catch(()=>({isStreaming:true}))).isStreaming;
+   if((['running','queued'].includes(s.status)&&!asking)||s._task||s._bash)throw error('Wait for Antigravity CLI to finish first.');
+   if(runner?.alive)await runner.kill();
    s.messages=[];delete s.promptTrimmed;s.todos=[];delete s.contextTokens;delete s.contextPercent;delete s.agySessionId;
    append(s,'system','Started a fresh Antigravity CLI session. The previous conversation stays in Antigravity CLI’s history.');
    s.status='paused';await persist(s);return s;

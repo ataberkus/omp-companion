@@ -2550,8 +2550,19 @@
     if (!a && (n === 'bash' || n === 'task')) a = clippedArgs(t.args);
     const p = a && (a.path || a.file_path || a.file || a.filePath), files = realFiles(t);
     if (n === 'read' && p) return { k: 'read', v: 'Read', b: baseName(p).replace(/:.*$/, ''), keys: [String(p).replace(/(?<=[^\\/]):[^\\/]*$/, '')] };
-    if (files.length) return { k: 'edit', v: 'Edited', b: [...new Set(files.map(f => baseName(f.path)))].join(', '), keys: files.map(f => f.path) };
-    if (['grep', 'glob', 'find'].includes(n)) return { k: 'search', v: 'Searched', d: line1(a?.pattern || a?.query || a?.path) };
+    if (n === 'delete' && p) return { k: 'edit', v: 'Deleted', b: baseName(p), keys: [p] };
+    if (n === 'move' && p) return { k: 'edit', v: 'Moved', b: baseName(p), d: a.to ? '→ ' + baseName(a.to) : '', keys: [p] };
+    if (files.length) {
+      // One verb for what the call did to every file it touched: created, wrote over, deleted or edited.
+      const ops = new Set(files.map(f => f.op === 'create' ? 'Created' : f.op === 'write' ? 'Wrote' : f.op === 'delete' ? 'Deleted' : 'Edited'));
+      return { k: 'edit', v: ops.size === 1 ? [...ops][0] : 'Edited', b: [...new Set(files.map(f => baseName(f.path)))].join(', '), keys: files.map(f => f.path) };
+    }
+    // An edit or write with no diff yet (running) or none at all (failed) still names its file.
+    if ((n === 'edit' || n === 'write') && p) return { k: 'other', v: n === 'edit' ? 'Edit' : 'Write', b: baseName(p), name: n };
+    if (['grep', 'glob', 'find'].includes(n)) {
+      const what = line1(a?.pattern || a?.query), where = (a?.path && what) ? ' in ' + shortPath(a.path) : '';
+      return { k: 'search', v: n === 'find' && !what ? 'Listed' : 'Searched', d: (what || line1(a?.path && shortPath(a.path))) + where };
+    }
     if (n === 'web_search') return { k: 'web', v: 'Searched the web for', d: line1(a?.query) };
     if (n === 'bash') return { k: 'run', v: 'Ran', c: line1(a?.command) };
     if (n === 'eval') return { k: 'run', v: 'Ran code', d: t.intent };
@@ -3944,9 +3955,12 @@
   }
 
   // OMP's ask dialog: every question at once, checkboxes for multi-select, radios for single choice, free text for Other.
+  // The recommended option is outlined and tagged; a "(Recommended)" its label carries (Claude Code's and Antigravity's
+  // way of marking it) is shown once, as the tag. The value sent back stays the exact label.
+  const recLabel = (label, rec) => rec ? label.replace(/^\s*\(recommended\)\s*|\s*\(recommended\)\s*$/i, '') || label : label;
   const askForm = q => `<form data-askform="${esc(q.id)}">${q.questions.map((x, i) => `<fieldset class="ask-q" data-qid="${esc(x.id)}">
       <legend>${x.header ? `<span class="ask-chip">${esc(x.header)}</span>` : ''}${esc(x.question)}${x.multi ? ' <span class="muted">· choose any</span>' : ''}</legend>
-      <div class="question-options">${x.options.map((o, j) => `<label class="ask-opt"><input type="${x.multi ? 'checkbox' : 'radio'}" name="q${i}" value="${esc(o.label)}"><span>${esc(o.label)}${j === x.recommended ? ' <em class="ask-rec">Recommended</em>' : ''}</span>${o.description ? `<small>${esc(o.description)}</small>` : ''}${o.preview ? `<pre class="ask-preview">${esc(o.preview)}</pre>` : ''}</label>`).join('')}</div>
+      <div class="question-options">${x.options.map((o, j) => `<label class="ask-opt${j === x.recommended ? ' rec' : ''}"><input type="${x.multi ? 'checkbox' : 'radio'}" name="q${i}" value="${esc(o.label)}"><span>${esc(recLabel(o.label, j === x.recommended))}${j === x.recommended ? ' <em class="ask-rec">Recommended</em>' : ''}</span>${o.description ? `<small>${esc(o.description)}</small>` : ''}${o.preview ? `<pre class="ask-preview">${esc(o.preview)}</pre>` : ''}</label>`).join('')}</div>
       <input name="c${i}" class="ask-other" maxlength="20000" placeholder="Other (type your own)" aria-label="Other answer: ${esc(x.question)}"${x.multi ? '' : ' data-single'}>
     </fieldset>`).join('')}<div class="question-actions"><button class="btn sm primary" type="submit">${q.questions.length > 1 ? 'Submit answers' : 'Submit answer'}</button></div></form>`;
   const formKey = f => f.dataset.uiform ?? f.dataset.askform ?? f.dataset.uitext;

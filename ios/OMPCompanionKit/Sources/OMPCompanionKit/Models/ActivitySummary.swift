@@ -68,15 +68,27 @@ public struct ActivityStepLine: Hashable, Sendable {
         if name == "read", let path {
             let clean = Self.stripRange(path)
             self.init(.read, verb: String(localized: "Read", bundle: .main), bold: Self.baseName(clean), keys: [clean])
+        } else if name == "delete", let path {
+            self.init(.edit, verb: String(localized: "Deleted", bundle: .main), bold: Self.baseName(path), keys: [path])
+        } else if name == "move", let path {
+            let target = Self.nonEmpty(args["to"]?.stringValue).map { "→ " + Self.baseName($0) }
+            self.init(.edit, verb: String(localized: "Moved", bundle: .main), bold: Self.baseName(path), detail: target, keys: [path])
         } else if !files.isEmpty {
             var names: [String] = []
             for file in files where !names.contains(Self.baseName(file.path)) { names.append(Self.baseName(file.path)) }
             let stat = Self.diffStat(files)
-            self.init(.edit, verb: String(localized: "Edited", bundle: .main), bold: names.joined(separator: ", "),
+            self.init(.edit, verb: Self.changeVerb(files), bold: names.joined(separator: ", "),
                       keys: files.map(\.path), adds: stat.adds, dels: stat.dels)
+        } else if name == "edit" || name == "write", let path {
+            // No diff yet (running) or none at all (failed): the line still names the file.
+            self.init(.other, verb: name == "edit" ? String(localized: "Edit", bundle: .main) : String(localized: "Write", bundle: .main),
+                      bold: Self.baseName(path), toolName: tool.name)
         } else if ["grep", "glob", "find"].contains(name) {
-            let what = Self.nonEmpty(args["pattern"]?.stringValue) ?? Self.nonEmpty(args["query"]?.stringValue) ?? path
-            self.init(.search, verb: String(localized: "Searched", bundle: .main), detail: what.map(Self.firstLine))
+            let what = Self.nonEmpty(args["pattern"]?.stringValue) ?? Self.nonEmpty(args["query"]?.stringValue)
+            let scope = path.map { ToolCallSummary.shortPath($0) }
+            let detail = what.map { Self.firstLine($0) + (scope.map { " in " + $0 } ?? "") } ?? scope
+            let verb = name == "find" && what == nil ? String(localized: "Listed", bundle: .main) : String(localized: "Searched", bundle: .main)
+            self.init(.search, verb: verb, detail: detail)
         } else if ["web_search", "websearch"].contains(name) {
             self.init(.web, verb: String(localized: "Searched the web for", bundle: .main),
                       detail: Self.nonEmpty(args["query"]?.stringValue).map(Self.firstLine))
@@ -104,6 +116,25 @@ public struct ActivityStepLine: Hashable, Sendable {
         case "fetch", "web_fetch", "webfetch": return String(localized: "Fetched", bundle: .main)
         case "wait": return String(localized: "Waited", bundle: .main)
         default: return nil
+        }
+    }
+
+    /// One verb for what an edit call did to every file it touched, as `toolLine` words it.
+    private static func changeVerb(_ files: [ToolFileDiff]) -> String {
+        let ops = Set(files.map { file -> String in
+            switch file.op ?? "" {
+            case "create": return "create"
+            case "write": return "write"
+            case "delete": return "delete"
+            default: return "edit"
+            }
+        })
+        guard ops.count == 1, let op = ops.first else { return String(localized: "Edited", bundle: .main) }
+        switch op {
+        case "create": return String(localized: "Created", bundle: .main)
+        case "write": return String(localized: "Wrote", bundle: .main)
+        case "delete": return String(localized: "Deleted", bundle: .main)
+        default: return String(localized: "Edited", bundle: .main)
         }
     }
 
