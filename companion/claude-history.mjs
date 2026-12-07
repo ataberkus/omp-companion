@@ -13,10 +13,12 @@ import * as os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { error, text, clip, replaceFile } from './util.mjs';
 import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './transcript.mjs';
-import { CLAUDE_EDITS, claudeToolName, claudeToolArgs, toolIntent, claudeEditDetails } from './claude-runner.mjs';
+import { CLAUDE_EDITS, claudeToolName, claudeToolArgs, toolIntent, claudeEditDetails, claudeResultContent } from './claude-runner.mjs';
+import { cardImages } from './images.mjs';
 import { ompSources } from './omp-sdk.mjs';
 
-const HEAD_BYTES=128*1024,CWD_SCAN_BYTES=64*1024*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=2*1024*1024,COUNT_MAX=256*1024*1024;
+// MAX_LINE: a tool result carrying an image read holds it as base64 twice (the result and toolUseResult), up to ~5 MB each.
+const HEAD_BYTES=128*1024,CWD_SCAN_BYTES=64*1024*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=16*1024*1024,COUNT_MAX=256*1024*1024;
 // ~/.claude, the folder of the login claude runs with: claudeEnv (claude-cli.mjs) does not pass CLAUDE_CONFIG_DIR on.
 export const claudeConfigDir=()=>path.resolve(path.join(os.homedir(),'.claude'));
 export const claudeProjectsDir=()=>path.join(claudeConfigDir(),'projects');
@@ -91,12 +93,13 @@ export async function claudeRow(file,st){
  return {engine:'claude',file,id,title:cleanTitle(title||preview||lastPrompt).slice(0,120)||'Claude Code session',named,cwd,preview:clip(preview||lastPrompt,300),
   createdAt:createdAt||new Date(st.birthtimeMs||st.mtimeMs).toISOString(),updatedAt:updatedAt||st.mtime.toISOString(),size:st.size,model,branch,version,messages,...(claudeWorktree?{claudeWorktree}:{})};
 }
-// A transcript's records as panel messages: prompts, replies, thinking and tool cards (with their results and edits).
-// live: the session is open in a terminal claude (claude-live.mjs), so a tool call of the current turn with no result yet
-// is still running there (or waiting for its approval) rather than done. sidechain: the records are one subagent's own
-// (claudeSubagentMessages), which the main conversation leaves out.
-export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
- const out=[],tools=new Map(),answered=new Set(),inputs=new Map();
+// A transcript's records as panel messages: prompts, replies, thinking and tool cards (with their results, edits and
+// images). live: the session is open in a terminal claude (claude-live.mjs), so a tool call of the current turn with no
+// result yet is still running there (or waiting for its approval) rather than done. sidechain: the records are one
+// subagent's own (claudeSubagentMessages), which the main conversation leaves out. stash: stashImages, which stores a
+// result's images by ID (without it cards carry none).
+export function claudeMessages(list,limit=150,{live=false,sidechain=false,stash}={}){
+ const out=[],tools=new Map(),answered=new Set(),inputs=new Map(),shots=new Map();
  const at=r=>str(r.timestamp)||new Date().toISOString();
  for(const r of list){
   if(r.isSidechain&&!sidechain)continue;
@@ -107,6 +110,7 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
     const res=typeof b.content==='string'?b.content:Array.isArray(b.content)?b.content.filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n'):'';
     m.tool.status=b.is_error?'error':'done';m.tool.result=clip(res,8000);
     const files=!b.is_error&&editFiles(claudeEditDetails(inputs.get(b.tool_use_id)?.name,inputs.get(b.tool_use_id)?.input,r.toolUseResult));if(files)m.tool.files=files;
+    if(stash)shots.set(m,[b.content,r.toolUseResult,str(r.cwd)]);
     m.text=toolSummary(m.tool);}
    const t=promptText(r,sidechain);
    const hasImage=Array.isArray(c)&&c.some(b=>b?.type==='image');
@@ -128,7 +132,10 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false}={}){
  }
  if(live){let i=out.length;while(i>0&&out[i-1].role!=='user')i--;
   for(const [id,m] of tools)if(!answered.has(id)&&out.indexOf(m)>=i){m.tool.status='running';m.text=toolSummary(m.tool);}}
- return out.slice(-limit);
+ const kept=out.slice(-limit);
+ // Only messages that are kept get their images decoded and stored.
+ for(const m of kept){const shot=shots.get(m);if(shot)cardImages(m.tool,claudeResultContent(shot[0],shot[1]),stash,shot[2]);}
+ return kept;
 }
 // The tool call a live session's current turn still waits on (no result yet), from the transcript's tail: {summary, at}.
 export async function claudePendingTool(file){
@@ -182,7 +189,7 @@ async function legacySidechain(mainFile,agentId,toolUseId){
 }
 // One subagent's transcript as panel messages, with what its records say about it: {messages, title, agent, model,
 // updatedAt}. file: its subagents/agent-<id>.jsonl path (also for an older session that kept it inside the session file).
-export async function claudeSubagentMessages(file,toolUseId,limit=600){
+export async function claudeSubagentMessages(file,toolUseId,limit=600,stash){
  const agentId=agentIdOf(file);if(!agentId)throw error('Not a Claude Code subagent transcript.',404);
  let list,st;
  try{st=await fs.stat(file);const chunk=st.size>PREVIEW_BYTES?await readTail(file,PREVIEW_BYTES):await fs.readFile(file,'utf8');list=records(chunk,{cutStart:st.size>PREVIEW_BYTES});}
@@ -190,7 +197,7 @@ export async function claudeSubagentMessages(file,toolUseId,limit=600){
  const meta=await readMeta(file);
  let model=str(meta.model),updatedAt='';
  for(let i=list.length-1;i>=0;i--){const r=list[i];if(!updatedAt&&str(r.timestamp))updatedAt=r.timestamp;if(!model&&r.type==='assistant'&&str(r.message?.model)&&r.message.model!=='<synthetic>')model=r.message.model;if(updatedAt&&model)break;}
- return {messages:claudeMessages(list,limit,{sidechain:true}),title:str(meta.description),agent:str(meta.agentType),model,toolUseId:str(meta.toolUseId)||toolUseId||'',stopped:meta.stoppedByUser===true,updatedAt:updatedAt||st.mtime.toISOString()};
+ return {messages:claudeMessages(list,limit,{sidechain:true,stash}),title:str(meta.description),agent:str(meta.agentType),model,toolUseId:str(meta.toolUseId)||toolUseId||'',stopped:meta.stoppedByUser===true,updatedAt:updatedAt||st.mtime.toISOString()};
 }
 // The subagents a session's folder has transcripts for, oldest first: {id (the tool call that started it), agentId,
 // agent, description, model, stopped, file, startedAt, updatedAt}. Workflow agents (subagents/workflows/) are left out.
@@ -271,7 +278,7 @@ export function createClaudeHistory(ctx){
   // Open in a terminal claude (claude-live.mjs): its turns come in as it writes them, under one note per terminal run, and a
   // tool card added while it ran gets its result once that is written.
   const live=ctx.claudeLive?.liveOf(s.claudeSessionId);
-  const LIMIT=600,BYTES=48*1024*1024,tail=await claudeTranscript(file,LIMIT,BYTES,{live:!!live}),have=new Map(list.map(m=>[m.id,m]));
+  const LIMIT=600,BYTES=48*1024*1024,tail=await claudeTranscript(file,LIMIT,BYTES,{live:!!live,stash:ctx.stashImages}),have=new Map(list.map(m=>[m.id,m]));
   // A tail cut short (by count or bytes) whose first message is still newer than the mark: older terminal turns did not fit.
   const cut=(tail.length>=LIMIT||st.size>BYTES)&&tail[0]?.at>mark,fresh=tail.filter(m=>typeof m.at==='string'&&m.at>mark&&!have.has(m.id));
   s.claudeFileSeen=seen;
@@ -292,7 +299,7 @@ export function createClaudeHistory(ctx){
  async function claudePreview(file){
   let st;try{st=await fs.stat(file);}catch{throw error('Session file not found.',404);}
   const row=await claudeRow(file,st),live=ctx.claudeLive?.liveOf(row.id);
-  return {...row,managedId:managedId(row.id),live,tag:claudeTag(st,live),messages:await claudeTranscript(file,150,PREVIEW_BYTES,{live:!!live})};
+  return {...row,managedId:managedId(row.id),live,tag:claudeTag(st,live),messages:await claudeTranscript(file,150,PREVIEW_BYTES,{live:!!live,stash:ctx.stashImages})};
  }
  // A preview's validator: the file's size and time, and whether (and how) a terminal claude has it open.
  const claudeTag=(st,live)=>`"cp-${st.size}-${Math.floor(st.mtimeMs)}-${live?live.status+(live.pendingTool?'p':''):'off'}"`;

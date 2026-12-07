@@ -140,7 +140,7 @@ test('images in tool results are kept live and from the transcript, served by ID
   assert.equal(res.status, 200);
   const live = () => app.store.sessions[0].messages.find(m => m.id === 'tool-r1');
   for (let i = 0; i < 100 && live()?.tool?.status !== 'done'; i++) await new Promise(r => setTimeout(r, 10));
-  assert.equal(live().tool.result, 'Read image file [image/png]');
+  assert.equal(live().tool.result, undefined, 'the read\'s image placeholder leaves the output once the card shows the image');
   const id = expectOne(live().tool.images);
   const [status, type, bytes] = await image(id);
   assert.equal(status, 200);

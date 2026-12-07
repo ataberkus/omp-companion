@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { now, contentText, clip } from './util.mjs';
-import { toolImages } from './images.mjs';
+import { cardImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 export function advisorMessage(m,id,at){
  if(m.customType!=='advisor'||m.display!==true||!Array.isArray(m.details?.notes))return null;
@@ -201,8 +201,9 @@ export function entryMessages(frames,limit=400,stash,info={}){
   else if(m.role==='bashExecution'){const tool=shellRecord(m.command,m);out.push({id:'tool-'+(f.id||randomUUID()),role:'tool',tool,text:toolSummary(tool),at});}
  }
  const kept=capMessages(info,out,limit);
- // Only messages that are kept get their images decoded and stored.
- for(const msg of kept){const content=shots.get(msg);if(!content)continue;const images=toolImages(content);if(images.length)msg.tool.images=stash(images);}
+ // Only messages that are kept get their images decoded and stored (or, for an image read without them, its file read).
+ let cwd;
+ for(const msg of kept){const content=shots.get(msg);if(!content)continue;cwd??=frames.find(f=>f?.type==='session')?.cwd||'';cardImages(msg.tool,content,stash,cwd);}
  return kept;
 }
 // OMP's session tree, flattened for display. Indentation grows only where the conversation forks.

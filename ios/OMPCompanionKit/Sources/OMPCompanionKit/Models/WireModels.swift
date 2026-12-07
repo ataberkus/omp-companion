@@ -1102,6 +1102,8 @@ public struct ToolRecord: Codable, Hashable, Sendable {
     public var result: String?
     public var ms: Int?
     public var images: [ToolImageRef]?
+    /// Why an image the call read is not shown (too large, an unsupported format, the file gone); set instead of `images`.
+    public var imageIssue: String?
     public var files: [ToolFileDiff]?
     public var tasks: [ToolTaskItem]?
     public var command: String?
@@ -1115,6 +1117,7 @@ public struct ToolRecord: Codable, Hashable, Sendable {
         result: String? = nil,
         ms: Int? = nil,
         images: [ToolImageRef]? = nil,
+        imageIssue: String? = nil,
         files: [ToolFileDiff]? = nil,
         tasks: [ToolTaskItem]? = nil,
         command: String? = nil,
@@ -1127,6 +1130,7 @@ public struct ToolRecord: Codable, Hashable, Sendable {
         self.result = result
         self.ms = ms
         self.images = images
+        self.imageIssue = imageIssue
         self.files = files
         self.tasks = tasks
         self.command = command
@@ -1149,6 +1153,7 @@ public struct ToolRecord: Codable, Hashable, Sendable {
         result = c.lenient(String.self, forKey: .result)
         ms = c.lenient(Int.self, forKey: .ms)
         images = c.lossyArray(ToolImageRef.self, forKey: .images)
+        imageIssue = c.lenient(String.self, forKey: .imageIssue)
         files = c.lossyArray(ToolFileDiff.self, forKey: .files)
         tasks = c.lossyArray(ToolTaskItem.self, forKey: .tasks)
         command = c.lenient(String.self, forKey: .command)
@@ -1163,9 +1168,15 @@ public struct ToolTaskItem: Codable, Hashable, Sendable {
     public var assignment: String?
 }
 
+/// A tool-result image the companion stores by content ID (`GET /api/tool-image?id=`), with what its caption shows when
+/// the companion knew it: file name, pixel size and byte size.
 public struct ToolImageRef: Codable, Hashable, Identifiable, Sendable {
     public var id: String
     public var mimeType: String?
+    public var name: String?
+    public var w: Int?
+    public var h: Int?
+    public var size: Int?
 }
 
 public struct ToolFileDiff: Codable, Hashable, Identifiable, Sendable {

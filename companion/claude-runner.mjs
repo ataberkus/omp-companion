@@ -191,11 +191,13 @@ export function claudeEditDetails(name,input,result){
 }
 // The tools whose input claudeEditDetails needs again when their result arrives.
 export const CLAUDE_EDITS=new Set(['Edit','MultiEdit']);
-// tool_result content as OMP content blocks (text and images).
-function resultContent(c){
- if(typeof c==='string')return [{type:'text',text:c}];
- if(!Array.isArray(c))return [];
- return c.map(b=>b?.type==='text'?{type:'text',text:str(b.text)}:b?.type==='image'&&b.source?.type==='base64'?{type:'image',data:b.source.data,mimeType:b.source.media_type}:null).filter(Boolean);
+// tool_result content as OMP content blocks (text and images). An image read Claude Code recorded only in its
+// tool_use_result ({type:'image', file:{base64, type}}) gives that image.
+export function claudeResultContent(c,res){
+ const out=typeof c==='string'?[{type:'text',text:c}]:!Array.isArray(c)?[]:c.map(b=>b?.type==='text'?{type:'text',text:str(b.text)}:b?.type==='image'&&b.source?.type==='base64'?{type:'image',data:b.source.data,mimeType:b.source.media_type}:null).filter(Boolean);
+ const f=res&&typeof res==='object'&&res.type==='image'?res.file:null;
+ if(f&&typeof f.base64==='string'&&typeof f.type==='string'&&!out.some(b=>b.type==='image'))out.push({type:'image',data:f.base64,mimeType:f.type});
+ return out;
 }
 // Claude's TodoWrite list as the panel's todo phases.
 export function claudeTodos(todos){
@@ -443,7 +445,7 @@ class ClaudeSession {
   if(Number(o.totalDurationMs))r.durationMs=Number(o.totalDurationMs);
   // The final message's usage (its reply is the tool's result, not a message of its own in the stream).
   const u=usageOf(o.usage);if(u&&r.status!=='stopped')for(const k of Object.keys(r.usage))r.usage[k]+=u[k];
-  const text=(Array.isArray(o.content)?o.content:resultContent(b.content)).filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n').replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>\s*/g,'').trim();
+  const text=(Array.isArray(o.content)?o.content:claudeResultContent(b.content)).filter(x=>x?.type==='text').map(x=>str(x.text)).join('\n').replace(/<tools-used-before-summary>[\s\S]*?<\/tools-used-before-summary>\s*/g,'').trim();
   if(text&&!b.is_error)this.#subRecord(r,{type:'assistant',message:{role:'assistant',model:r.model,content:[{type:'text',text}]},uuid:'result-'+r.id});
   this.#subEnd(r,b.is_error?(/interrupt|stopp|cancel/i.test(text)?'stopped':'failed'):subFinal(str(o.status)||'completed'),text);
  }
@@ -889,7 +891,7 @@ class ClaudeSession {
     const call=this.#toolNames.get(b.tool_use_id),name=call?.name||'';this.#toolNames.delete(b.tool_use_id);
     const input=this.#editInputs.get(b.tool_use_id);this.#editInputs.delete(b.tool_use_id);
     if(name==='Task'||name==='Agent')this.#subResult(b,j.tool_use_result);
-    this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:call?.shown||'tool',isError:b.is_error===true,result:{content:resultContent(b.content),details:b.is_error?undefined:claudeEditDetails(name,input,j.tool_use_result)}});
+    this.#emit({type:'tool_execution_end',toolCallId:b.tool_use_id,toolName:call?.shown||'tool',isError:b.is_error===true,result:{content:claudeResultContent(b.content,j.tool_use_result),details:b.is_error?undefined:claudeEditDetails(name,input,j.tool_use_result)}});
    }
    return;
   }
@@ -1070,11 +1072,11 @@ class ClaudeSession {
  async predictFeedback(){}
  // A subagent's transcript (routes/history.mjs /api/transcript): its file, or what this runner holds of it while it runs
  // (whichever has more). False for a file no subagent of this session has.
- async subagentTranscript(file){
+ async subagentTranscript(file,stash){
   const r=[...this.#subs.values()].find(x=>x.sessionFile&&samePath(x.sessionFile,file));
   if(!r)return false;
-  let disk=null;try{disk=await claudeSubagentMessages(file,r.id);}catch{}
-  const mem=r.records.length?claudeMessages(r.records,600,{sidechain:true}):[];
+  let disk=null;try{disk=await claudeSubagentMessages(file,r.id,600,stash);}catch{}
+  const mem=r.records.length?claudeMessages(r.records,600,{sidechain:true,stash}):[];
   const messages=disk&&disk.messages.length>=mem.length?disk.messages:mem;
   const cost=this.#subCost(r);
   return {messages,title:r.description||disk?.title||'',agent:r.agent||disk?.agent||'',model:r.model||disk?.model||'',effort:this.#effort(),active:SUB_RUNNING.test(r.status),status:r.status,

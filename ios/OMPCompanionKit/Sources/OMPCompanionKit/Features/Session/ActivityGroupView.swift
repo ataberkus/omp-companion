@@ -81,6 +81,13 @@ struct ActivityGroupView: View {
                         .foregroundStyle(palette.red)
                         .fixedSize()
                 }
+                // A closed group shows its steps' images, as the web dashboard's header does.
+                if !isOpen {
+                    let images = messages.flatMap { $0.tool?.images ?? [] }
+                    if !images.isEmpty {
+                        ToolImageThumbs(store: store, images: images)
+                    }
+                }
                 Spacer(minLength: OMPSpace.xs)
                 Image(systemName: "chevron.right")
                     .font(OMPFont.micro.weight(.semibold))
@@ -141,6 +148,9 @@ private struct ActivityStepRow: View {
                         DiffStatLabel(adds: line.adds, dels: line.dels)
                     }
                     Spacer(minLength: OMPSpace.xs)
+                    if !isOpen, let images = message.tool?.images, !images.isEmpty {
+                        ToolImageThumbs(store: store, images: images)
+                    }
                     if running && message.tool?.status != "done" && message.tool?.status != "error" {
                         ProgressView().controlSize(.mini).tint(palette.accent)
                     } else if failed {

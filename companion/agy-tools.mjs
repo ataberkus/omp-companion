@@ -40,7 +40,7 @@ const snake = k => String(k).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s
 // else the ACP kind. Unknown names stay as agy named them, never "bash".
 const BY_NAME = [
  [/^(ask_question|ask_user\w*|askuserquestion|ask(ing)?)$/, 'ask'],
- [/^(read_file|view_file\w*|view_code_item|read)$/, 'read'],
+ [/^(read_file|view_file\w*|view_code_item|view_image\w*|read_image\w*|view_media\w*|read)$/, 'read'],
  [/^(list_dir\w*|list_directory|ls)$/, 'find'],
  [/^(find_by_name|glob|find)$/, 'glob'],
  [/^(grep_search|grep|ripgrep|search_files|codebase_search|search_code)$/, 'grep'],

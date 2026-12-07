@@ -111,6 +111,57 @@ public actor OfflineCache {
         try? FileManager.default.removeItem(at: fileURL(for: hostID))
     }
 
+    // MARK: Tool-result images
+
+    /// Tool-result images (`/api/tool-image`) kept on the device so cards show them offline and on reopen without a round
+    /// trip. Content-addressed like the companion's own store (`<sha256>.<ext>`), so one file serves every host and never
+    /// goes stale; pruned least recently used first to `toolImageCap` bytes.
+    private static let toolImageCap = 96 * 1024 * 1024
+    private var toolImageDirectory: URL { baseDirectory.appendingPathComponent("ToolImages", isDirectory: true) }
+
+    private func toolImageURL(_ id: String) -> URL? {
+        // Only the companion's own IDs (a SHA-256 and an image extension), so an ID never names another path.
+        guard id.range(of: "^[0-9a-f]{64}\\.(png|jpg|webp|gif)$", options: .regularExpression) != nil else { return nil }
+        return toolImageDirectory.appendingPathComponent(id, isDirectory: false)
+    }
+
+    public func toolImage(id: String) -> Data? {
+        guard let url = toolImageURL(id), let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        // Marks it recently used for pruning.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return data
+    }
+
+    public func storeToolImage(id: String, data: Data) {
+        guard let url = toolImageURL(id), !data.isEmpty else { return }
+        do {
+            try FileManager.default.createDirectory(at: toolImageDirectory, withIntermediateDirectories: true)
+            try excludeFromBackup(baseDirectory)
+            // Images can show code and secrets too: encrypted while the device is locked, never in backups.
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            try excludeFromBackup(url)
+        } catch {
+            return
+        }
+        pruneToolImages()
+    }
+
+    private func pruneToolImages() {
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        guard let urls = try? FileManager.default.contentsOfDirectory(at: toolImageDirectory, includingPropertiesForKeys: keys) else { return }
+        var files: [(url: URL, used: Date, size: Int)] = urls.compactMap { url in
+            guard let v = try? url.resourceValues(forKeys: Set(keys)) else { return nil }
+            return (url, v.contentModificationDate ?? .distantPast, v.fileSize ?? 0)
+        }
+        var total = files.reduce(0) { $0 + $1.size }
+        guard total > Self.toolImageCap else { return }
+        files.sort { $0.used < $1.used }
+        for file in files where total > Self.toolImageCap {
+            try? FileManager.default.removeItem(at: file.url)
+            total -= file.size
+        }
+    }
+
     public func hydratedSnapshot(from cache: CachedHostState) -> StoreSnapshot {
         var snapshot = cache.snapshot
         snapshot.activity = cache.activity

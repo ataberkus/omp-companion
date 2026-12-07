@@ -1381,15 +1381,42 @@ public final class AppStore {
 
     // MARK: - Tool Image Fetching with Cache
 
-    public func loadToolImageData(id: String) async -> Data? {
-        if let cached = cachedToolImages[id] { return cached }
-        guard let client = activeClient else { return nil }
-        guard let data = try? await client.fetchToolImage(id: id) else { return nil }
+    /// What became of loading a tool-result image.
+    public enum ToolImageLoad: Sendable, Equatable {
+        case loaded(Data)
+        /// The companion no longer stores it (404).
+        case gone
+        /// Offline or another failure: worth a retry.
+        case failed
+    }
+
+    /// A tool-result image by its content ID: from memory, then the device's offline cache (OfflineCache), then the
+    /// companion, which stores it there for next time (offline, a reopened session, another host with the same image).
+    public func loadToolImage(id: String) async -> ToolImageLoad {
+        if let cached = cachedToolImages[id] { return .loaded(cached) }
+        if let disk = await offlineCache.toolImage(id: id) {
+            remember(toolImage: disk, id: id)
+            return .loaded(disk)
+        }
+        guard let client = activeClient else { return .failed }
+        do {
+            let data = try await client.fetchToolImage(id: id)
+            guard !data.isEmpty else { return .failed }
+            remember(toolImage: data, id: id)
+            await offlineCache.storeToolImage(id: id, data: data)
+            return .loaded(data)
+        } catch let error as CompanionAPIError where error.statusCode == 404 {
+            return .gone
+        } catch {
+            return .failed
+        }
+    }
+
+    private func remember(toolImage data: Data, id: String) {
         if cachedToolImages.count > 64 {
             cachedToolImages.removeAll()
         }
         cachedToolImages[id] = data
-        return data
     }
 
     // MARK: - High-Level Session & Workspace Actions
