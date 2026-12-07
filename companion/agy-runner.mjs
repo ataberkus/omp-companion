@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { findAgy, agyEnv } from './agy-cli.mjs';
 import { maxTimeMs } from './launch.mjs';
 import { error } from './util.mjs';
-import { agyTool, agyToolName, agyEditDetails, agyCleanText, agyPermissionTitle } from './agy-tools.mjs';
+import { agyTool, agyToolName, agyEditDetails, agyCleanText, agyPermissionTitle, agyTodoList, agyTodoPhases } from './agy-tools.mjs';
 
 export const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const AGY_EFFORT_MAP = { off: 'low', minimal: 'low', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' };
@@ -224,29 +224,31 @@ export function agyChatAnswer(questions, answers) {
  }).join('\n\n');
 }
 
-export function agyPlanPhases(entries) {
- if (!Array.isArray(entries) || !entries.length) return [];
- const statusMap = { completed: 'completed', in_progress: 'in_progress', pending: 'pending' };
- return [{
-  id: 'agy-plan',
-  name: 'Plan',
-  tasks: entries.map((e, i) => ({
-   id: `agy-task-${i}`,
-   title: String(e?.content || '').slice(0, 500),
-   status: statusMap[e?.status] || 'pending',
-  })),
- }];
+// A todo list the companion saved for this session (s.todos), as the panel's phases: lists an older companion saved
+// from agy's plan ({id, title} tasks) read as {content}; null when it holds no task.
+export function agySavedTodos(v) {
+ if (!Array.isArray(v)) return null;
+ const phases = v.filter(p => p && Array.isArray(p.tasks)).map(p => ({
+  name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Todos',
+  tasks: p.tasks.map(t => typeof t?.content === 'string' && t.content.trim() ? t : agyTodoList([t])?.[0]).filter(Boolean),
+ })).filter(p => p.tasks.length);
+ return phases.length ? phases : null;
 }
 
+// A todo list edited in the panel, told to agy with the next message (_startTurn) as Claude Code hears of one.
 export function agyTodoReminder(phases) {
+ const mark = { completed: '[x]', in_progress: '[/]' };
+ const note = { blocked: ' (blocked)', abandoned: ' (dropped)' };
  const items = [];
- for (const ph of phases || []) {
-  for (const t of ph.tasks || []) {
-   if (t?.title) items.push(`- [${t.status === 'completed' ? 'x' : t.status === 'in_progress' ? '/' : ' '}] ${t.title}`);
+ for (const ph of Array.isArray(phases) ? phases : []) {
+  for (const t of Array.isArray(ph?.tasks) ? ph.tasks : []) {
+   const text = String(t?.content || t?.title || '').trim();
+   if (text) items.push(`- ${mark[t.status] || '[ ]'} ${text}${note[t.status] || ''}`);
   }
  }
- if (!items.length) return '';
- return `<system-reminder>\nThe user updated the todo list in the panel:\n${items.join('\n')}\n</system-reminder>\n\n`;
+ return items.length
+  ? `<system-reminder>\nThe user updated the todo list in the panel. Keep it as your plan from now on (update_steps):\n${items.join('\n')}\n</system-reminder>\n\n`
+  : '<system-reminder>\nThe user cleared the todo list in the panel.\n</system-reminder>\n\n';
 }
 
 export function agyError(text) {
@@ -271,7 +273,7 @@ export function agyExitMessage(code, signal, { midTurn = false, undelivered = 0 
 }
 
 class AgySession {
- constructor({ cwd, s, first, onEvent, onExit, bin, abortGraceMs, abortKillMs }) {
+ constructor({ cwd, s, first, onEvent, onExit, bin, abortGraceMs, abortKillMs, lastTodos }) {
   this.cwd = cwd;
   this.s = s;
   this.first = first;
@@ -300,7 +302,13 @@ class AgySession {
   this._contextWindow = s.contextWindow || 1048576;
   this._activeTurn = null;
   this._queue = [];
-  this._todoReminder = '';
+  // The todo list the panel shows (state().todoPhases), from agy's plan updates and the panel's edits; kept from the
+  // saved session, so a companion restart or respawn does not lose it. A panel edit agy has not heard of yet waits in
+  // _todoReminder (saved on the session) for the next message.
+  this._todos = agySavedTodos(s.todos);
+  this._replayTodos = null;
+  this._lastTodos = typeof lastTodos === 'function' ? lastTodos : null;
+  this._todoReminder = typeof s.agyTodoReminder === 'string' ? s.agyTodoReminder : '';
   this._toolCalls = new Map();
   // ask_question calls the user answered on their card: toolCallId → "question → answer" lines for the tool's result.
   this._askResults = new Map();
@@ -422,7 +430,7 @@ class AgySession {
 
   const sysPrompt = [this.s.launch?.systemPrompt, this.s.launch?.appendSystemPrompt].filter(Boolean).join('\n\n');
   const meta = sysPrompt ? { antigravity: { systemPrompt: { append: sysPrompt } } } : undefined;
-  let sessionRes;
+  let sessionRes, resumed = false;
   if (this._sessionId) {
    try {
     sessionRes = await this._rpc('session/load', {
@@ -431,6 +439,7 @@ class AgySession {
      mcpServers: [],
      ...(meta ? { _meta: meta } : {}),
     }, STARTUP_TIMEOUT_MS);
+    resumed = true;
    } catch {
     this._sessionId = '';
    }
@@ -445,6 +454,14 @@ class AgySession {
   }
 
   await this._applyConfig();
+  // A resumed conversation that never had its plan here (opened before its plan was kept, or by a companion that dropped
+  // it): the plan agy replayed while loading it, else the last one its saved conversation holds. A list the panel took
+  // from agy and the user then cleared (agyTodosSeen) stays cleared.
+  if (!this._todos && !this.s.agyTodosSeen) {
+   const phases = this._replayTodos || (resumed && this._lastTodos ? await Promise.resolve().then(() => this._lastTodos(this._sessionId)).catch(() => null) : null);
+   if (phases && !this._todos) this._setPlan(phases);
+  }
+  this._replayTodos = null;
   this._readyFlag = true;
   this.onEvent({
    type: 'agy_session',
@@ -578,8 +595,7 @@ class AgySession {
     return;
    }
    case 'plan': {
-    const phases = agyPlanPhases(u.entries);
-    this.onEvent({ type: 'agy_todos', phases });
+    this._plan(agyTodoPhases(u.entries));
     return;
    }
    case 'available_commands_update': {
@@ -627,6 +643,22 @@ class AgySession {
    if (i >= 0) turn.toolCalls[i] = entry; else turn.toolCalls.push(entry);
   }
   this.onEvent({ type: 'tool_execution_start', toolCallId: tc.id, toolName: tc.name, args: tc.args, ...(tc.intent ? { intent: tc.intent } : {}) });
+  // agy plans with a tool (update_steps): its list is the plan, as an ACP plan update is.
+  if (t.name === 'todo') this._plan(agyTodoPhases(tc.args.todos));
+ }
+
+ // A plan agy sent (ACP plan update or todo tool call): the panel's list, unless it names no task. While a resumed
+ // conversation loads, agy replays its old plans: the last one counts only when this session kept none (_start).
+ _plan(phases) {
+  if (!phases) return;
+  if (!this._readyFlag) { this._replayTodos = phases; return; }
+  if (JSON.stringify(phases) === JSON.stringify(this._todos)) return;
+  this._setPlan(phases);
+ }
+
+ _setPlan(phases) {
+  this._todos = phases;
+  this.onEvent({ type: 'agy_todos', phases });
  }
 
  _toolThought(tc, turn) {
@@ -851,6 +883,7 @@ class AgySession {
  _startTurn(item) {
   const prefix = this._todoReminder;
   this._todoReminder = '';
+  delete this.s.agyTodoReminder;
   let body = String(item.message || '');
   const handoff = this.s.agyHandoff;
   if (typeof handoff === 'string' && handoff) {
@@ -905,6 +938,8 @@ class AgySession {
      if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`);
      else this._finishTurn('aborted');
     } else {
+     // The prompt never ran: the panel's todo edit it carried goes with the next one.
+     if (prefix && !this._todoReminder) this._todoReminder = this.s.agyTodoReminder = prefix;
      this._finishTurn('error', agyError(err?.message || err));
     }
    },
@@ -1195,7 +1230,9 @@ class AgySession {
  async restore() { return {}; }
 
  setTodos(phases) {
-  this._todoReminder = agyTodoReminder(phases);
+  this._todos = phases;
+  this._todoReminder = this.s.agyTodoReminder = agyTodoReminder(phases);
+  return { todoPhases: phases };
  }
 
  async state() {
@@ -1213,6 +1250,7 @@ class AgySession {
    commands: this._commands,
    agySessionId: this._sessionId,
    permissionMode: this._permMode,
+   ...(this._todos ? { todoPhases: this._todos } : {}),
   };
  }
 }

@@ -64,7 +64,7 @@ function byShape(k) {
  if (has('commandline')) return 'bash';
  if (has('commandid')) return 'wait';
  if (has('servername') && has('toolname')) return 'mcp';
- if (has('steps') && Array.isArray(k.get('steps')[1])) return 'todo';
+ if (['steps', 'todos'].some(n => Array.isArray(k.get(n)?.[1]))) return 'todo';
  if (has('content', 'codecontent', 'filecontent') && PATH_KEYS.some(n => k.has(n))) return 'write';
  if (has('directorypath') && !has('pattern')) return 'find';
  if (has('searchdirectory')) return 'glob';
@@ -104,6 +104,46 @@ export function agyChunks(raw) {
  return out;
 }
 const chunksText = chunks => chunks.map((c, i) => `${chunks.length > 1 ? `── edit ${i + 1} of ${chunks.length} ──\n` : ''}<<<<<<< target\n${c.old}\n=======\n${c.new}\n>>>>>>> replacement`).join('\n\n');
+
+// A todo status however agy spells it (update_steps' "done", ACP plan's "in_progress", "In progress", "STEP_STATUS_DONE",
+// …) as one of the panel's (session-views.mjs TODO_STATUS); anything else is pending.
+const TODO_STATUS = {
+ completed: ['done', 'complete', 'completed', 'finished', 'success', 'succeeded', 'resolved', 'checked'],
+ in_progress: ['inprogress', 'active', 'running', 'doing', 'current', 'started', 'working', 'ongoing', 'wip'],
+ abandoned: ['cancelled', 'canceled', 'abandoned', 'skipped', 'dropped', 'removed', 'obsolete'],
+ blocked: ['blocked', 'failed', 'failure', 'error', 'stuck'],
+};
+export function agyTodoStatus(v) {
+ const s = str(v).toLowerCase().replace(/[^a-z]/g, '').replace(/^(step|task|todo|plan|entry|item)?status/, '');
+ for (const [status, names] of Object.entries(TODO_STATUS)) if (names.includes(s)) return status;
+ return 'pending';
+}
+// A todo list as agy sends it (update_steps' Steps of {title, status}, a todo tool's todos of {content, status}, ACP plan
+// entries; plain strings or JSON text too) as the panel's tasks [{content, status}]; null when no item names a task, so
+// a malformed or empty list never replaces the one shown.
+export function agyTodoList(v) {
+ if (typeof v === 'string') { try { v = JSON.parse(v); } catch { return null; } }
+ if (v && typeof v === 'object' && !Array.isArray(v)) {
+  const k = keyed(v);
+  v = ['steps', 'todos', 'entries', 'items', 'tasks'].map(n => k.get(n)?.[1]).find(Array.isArray);
+ }
+ if (!Array.isArray(v)) return null;
+ const out = [];
+ for (const e of v.slice(0, 200)) {
+  const k = keyed(e);
+  const text = typeof e === 'string' ? e : ['content', 'title', 'step', 'description', 'text', 'task', 'name'].map(n => k.get(n)?.[1]).find(x => typeof x === 'string' && x.trim());
+  if (typeof text !== 'string' || !text.trim()) continue;
+  const st = k.get('status')?.[1] ?? k.get('state')?.[1];
+  const done = st === undefined && (k.get('done')?.[1] === true || k.get('completed')?.[1] === true);
+  out.push({ content: text.trim().slice(0, 2000), status: done ? 'completed' : agyTodoStatus(st) });
+ }
+ return out.length ? out : null;
+}
+// The same list as the panel's todo phases (what s.todos holds), or null.
+export function agyTodoPhases(v) {
+ const tasks = agyTodoList(v);
+ return tasks ? [{ name: 'Todos', tasks }] : null;
+}
 
 // A tool call as the panel's tool card: {name, args, intent}, plus what agy-runner and the diff need (path, chunks,
 // thought). args use the names toolLine/keyArg/toolBody read; anything else stays, in snake_case, readable as is.
@@ -147,10 +187,10 @@ export function agyTool(tc) {
   case 'web_fetch': args = { url: get('url', 'uri', 'link') }; break;
   case 'web_search': args = { query: get('query', 'q', 'search') }; break;
   case 'todo': {
-   const steps = k.get('steps')?.[1] ?? k.get('todos')?.[1];
-   used.add('steps'); used.add('todos');
-   const status = s => /^(done|complete|completed|finished)$/i.test(str(s)) ? 'completed' : /^(in_progress|in-progress|active|running|doing)$/i.test(str(s)) ? 'in_progress' : 'pending';
-   args = { todos: (Array.isArray(steps) ? steps : []).slice(0, 100).map(s => ({ content: str(s?.title || s?.content || s?.step), status: status(s?.status) })) };
+   const names = ['steps', 'todos', 'entries', 'items', 'tasks', 'plan'];
+   const list = agyTodoList(names.map(n => k.get(n)?.[1]).find(v => v !== undefined));
+   // A list nothing reads from stays as agy sent it (the remaining arguments below), never an empty plan.
+   if (list) { names.forEach(n => used.add(n)); args = { todos: list }; } else args = {};
    break;
   }
   case 'think': return { name, args: {}, intent: '', thought: get('thought', 'thoughts', 'text', 'content') };

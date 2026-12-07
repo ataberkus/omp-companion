@@ -21,7 +21,7 @@ export function createRunner(ctx){
  // Defined by modules created after this one: called through ctx once they exist.
  // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
  const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude,history:{claudeFileFor:id=>ctx.claudeFileFor?.(id),claudeProjectsDir:()=>ctx.claudeProjectsDir?.()}});
- const agyHost=ctx.agyHost||createAgyRunner();
+ const agyHost=ctx.agyHost||createAgyRunner({lastTodos:id=>ctx.agyLastTodos?.(id)??null});
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);
@@ -146,7 +146,9 @@ export function createRunner(ctx){
    scheduleSave(s);
    return;
   }
-  if(f.type==='agy_todos'&&Array.isArray(f.phases)){s.todos=f.phases;scheduleSave(s);return;}
+  // agy's plan (agy-runner.mjs _plan). agyTodosSeen: the last plan agy wrote, which agy-live.mjs compares a terminal's
+  // conversation with, so only a newer plan from there replaces the list (and with it a panel edit).
+  if(f.type==='agy_todos'&&Array.isArray(f.phases)){s.todos=f.phases;s.agyTodosSeen=JSON.stringify(f.phases);scheduleSave(s);return;}
   if(f.type==='agy_commands'&&Array.isArray(f.commands)){commands.set(s.id,slashList(f.commands.map(c=>({...c,source:'agy'}))).filter(c=>c.name!=='btw'));return;}
   if(f.type==='agy_title'&&f.title&&!s.renamed){s.title=f.title.slice(0,120);delete s.autoTitle;scheduleSave(s);return;}
   if(f.type==='agy_result'){

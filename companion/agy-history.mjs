@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { agyAppDir } from './agy-cli.mjs';
 import { agyAskInput, agyAskIntent, agyAnswerSummary } from './agy-runner.mjs';
-import { agyTool, agyEditDetails, agyCleanText, agyPath, rowsDiff } from './agy-tools.mjs';
+import { agyTool, agyEditDetails, agyCleanText, agyPath, rowsDiff, agyTodoPhases } from './agy-tools.mjs';
 import { toolRecord, toolSummary, editFiles } from './transcript.mjs';
 import { clip } from './util.mjs';
 
@@ -236,6 +236,20 @@ function toolMessage(t, at) {
  return { id: `tool-${t.id || 'agy-' + t.step}`, role: 'tool', tool, text: toolSummary(tool), at };
 }
 
+// The plan a conversation's last todo step (update_steps) set, as the panel's todo phases; null when it has none. Every
+// call counts, as it does live (agy-runner.mjs _toolCard), so the same steps read the same list either way.
+function lastPlan(steps) {
+ for (let i = steps.length - 1; i >= 0; i--) {
+  const call = agyTool({ title: steps[i].name, rawInput: steps[i].input });
+  const phases = call.name === 'todo' ? agyTodoPhases(call.args.todos) : null;
+  if (phases) return phases;
+ }
+ return null;
+}
+export async function agyLastTodos(id, appDir = agyAppDir()) {
+ return lastPlan(await agyToolSteps(path.join(appDir, 'conversations', `${id}.db`)));
+}
+
 export async function agySummary(id, appDir = agyAppDir()) {
  const db = await openDb(path.join(appDir, 'conversation_summaries.db'));
  if (!db) return null;
@@ -266,7 +280,10 @@ export async function agyTranscript(id, limit = 150, appDir = agyAppDir()) {
   // A one-message read (agy-live's scan for a title and folder) skips the step tables.
   const deep = limit > 1;
   const asks = deep ? await agyAskSteps(file) : [];
-  const tools = deep ? (await agyToolSteps(file)).filter(t => !['ask', 'think'].includes(agyTool({ title: t.name, rawInput: t.input }).name)) : [];
+  const steps = deep ? await agyToolSteps(file) : [];
+  const tools = steps.filter(t => !['ask', 'think'].includes(agyTool({ title: t.name, rawInput: t.input }).name));
+  // The plan as it stood at the end: the panel's todo list for this conversation.
+  const todos = lastPlan(steps);
   const placed = new Set();
   const inChunk = (ch, x) => !placed.has(x) && x.step >= Number(ch.chunk_first_step) && x.step <= Number(ch.chunk_last_step);
   const before = ch => [...asks.filter(a => a.answers && inChunk(ch, a)), ...tools.filter(t => inChunk(ch, t))]
@@ -301,6 +318,7 @@ export async function agyTranscript(id, limit = 150, appDir = agyAppDir()) {
    count: row?.step_count || messages.length,
    total: messages.length,
    messages: messages.slice(start),
+   ...(todos ? { todos } : {}),
   };
  } catch {
   return { id, file, cwd: '', title: 'Antigravity CLI session', messages: [] };
@@ -368,5 +386,11 @@ export function createAgyHistory(ctx) {
   }
  }
 
- return { listAgySessions, agyDefaults, agyTranscript: (id, limit) => agyTranscript(id, limit, appDir() || agyAppDir()) };
+ return {
+  listAgySessions,
+  agyDefaults,
+  agyTranscript: (id, limit) => agyTranscript(id, limit, appDir() || agyAppDir()),
+  // A resumed panel session's plan when it kept none (agy-runner.mjs _start); none where agy's history is not watched.
+  agyLastTodos: id => { const dir = appDir(); return dir ? agyLastTodos(id, dir) : null; },
+ };
 }
