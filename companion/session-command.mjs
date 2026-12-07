@@ -16,7 +16,7 @@ const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pr
 const OMP_ONLY_SLASH=['goal','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking'];
 import { addAntigravityCliUsage, antigravityCliReports } from './antigravity-usage.mjs';
 import { claudeTodoReminder } from './claude-runner.mjs';
-import { AGY_EFFORTS, AGY_PERMISSION_MODES, agyPermissionMode } from './agy-runner.mjs';
+import { AGY_EFFORTS, AGY_PERMISSION_MODES, agyPermissionMode, agyTodoReminder } from './agy-runner.mjs';
 import { agyUsageReport } from './agy-cli.mjs';
 export function createSessionCommand(ctx){
  const {start,append,notice,store,refresh,dataDir,execOmp,activity,persist,scheduleSave,runners,accountsChanged,autoApprove,cancelResume,dropSteers,reload,advisorStatus,titleSession,retriesStopped}=ctx;
@@ -246,7 +246,7 @@ async function providerUsage(s){
    const runner=runners.get(s.id),asking=s.status==='running'&&s.uiRequests?.length>0&&runner?.alive&&!(await runner.state().catch(()=>({isStreaming:true}))).isStreaming;
    if((['running','queued'].includes(s.status)&&!asking)||s._task||s._bash)throw error('Wait for Antigravity CLI to finish first.');
    if(runner?.alive)await runner.kill();
-   s.messages=[];delete s.promptTrimmed;s.todos=[];delete s.contextTokens;delete s.contextPercent;delete s.agySessionId;
+   s.messages=[];delete s.promptTrimmed;s.todos=[];delete s.contextTokens;delete s.contextPercent;delete s.agySessionId;delete s.agyTodoReminder;delete s.agyTodosSeen;
    append(s,'system','Started a fresh Antigravity CLI session. The previous conversation stays in Antigravity CLI’s history.');
    s.status='paused';await persist(s);return s;
   }
@@ -461,8 +461,9 @@ async function providerUsage(s){
    if(typeof r.level==='string')s.thinkingChoice=r.level;
    await refresh(s,runner);await persist(s);return s;
   }
-  // Claude Code with no process running: kept on the session, where the next runner picks the list and its reminder up.
- if(body.type==='todos'&&(s.engine==='claude'||s.engine==='agy')&&!runners.get(s.id)?.alive){const phases=todoPhases(body.phases);s.todos=phases;if(s.engine==='claude'){s.claudeTodosAt=Date.now();s.claudeTodoReminder=claudeTodoReminder(phases);}await persist(s);return s;}
+  // Claude Code or Antigravity CLI with no process running: kept on the session, where the next runner picks the list and
+  // its reminder up.
+ if(body.type==='todos'&&(s.engine==='claude'||s.engine==='agy')&&!runners.get(s.id)?.alive){const phases=todoPhases(body.phases);s.todos=phases;if(s.engine==='claude'){s.claudeTodosAt=Date.now();s.claudeTodoReminder=claudeTodoReminder(phases);}else s.agyTodoReminder=agyTodoReminder(phases);await persist(s);return s;}
   if(body.type==='todos'){const phases=todoPhases(body.phases);const runner=await start(s);const r=await runner.setTodos(phases);s.todos=Array.isArray(r?.todoPhases)?r.todoPhases:phases;await persist(s);return s;}
   if(body.type==='launch'){
    busy();const launch=await launchOptions(body.launch,{engine:s.engine});

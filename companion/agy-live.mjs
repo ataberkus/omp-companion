@@ -107,6 +107,15 @@ async function agyProcesses() {
   if (tr.title && !s.renamed && tr.title !== 'Antigravity CLI session') {
    s.title = tr.title.slice(0, 120);
   }
+  // The plan a terminal turn set: replaces the panel's list only when it is not the plan the panel already took from agy
+  // (runner.mjs agyFrame), so reading the same conversation again keeps a panel edit. A newer plan supersedes that edit,
+  // which agy is then no longer told of.
+  const plan = tr.todos ? JSON.stringify(tr.todos) : '';
+  if (plan && plan !== s.agyTodosSeen) {
+   s.todos = tr.todos;
+   s.agyTodosSeen = plan;
+   delete s.agyTodoReminder;
+  }
   if (tr.updatedAt && !(s.updatedAt >= tr.updatedAt)) s.updatedAt = tr.updatedAt;
   return true;
  }

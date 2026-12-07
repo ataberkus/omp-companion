@@ -73,6 +73,8 @@ export async function openAgyInPanel(ctx, idOrFile, { model: asked, thinking = '
  s.thinkingChoice = effort;
  s.thinking = effort;
  if (d.permissionMode) s.agyPermission = d.permissionMode;
+ // The plan the conversation ended with: the panel's todo list (agy-live.mjs syncAgySession keeps it current).
+ if (Array.isArray(tr.todos) && tr.todos.length) { s.todos = tr.todos; s.agyTodosSeen = JSON.stringify(tr.todos); }
  await persist(s);
  return { s, created: true };
 }
