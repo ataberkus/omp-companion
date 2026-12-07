@@ -2996,9 +2996,14 @@
       }
       const user = m.role === 'user';
       const editing = user && m.steer === 'pending' && S.editSteer?.id === m.id;
-      const steer = user && m.steer === 'pending' ? `<span class="steer-state" title="${opts.speaker === 'Claude Code' ? 'Claude Code reads steers at its next tool call, or when its current turn ends' : 'OMP reads steers at the next tool or turn boundary'}">Steering · waiting for ${opts.speaker === 'Claude Code' ? 'Claude Code' : 'OMP'}</span>${editing ? '' : `${m.hasImage || m.pdfs?.length ? '' : `<button class="steer-btn" data-steeract="edit_steer" data-id="${esc(m.id)}">Edit</button>`}<button class="steer-btn" data-steeract="cancel_steer" data-id="${esc(m.id)}">Cancel</button>`}`
-        : user && m.steer === 'received' ? `<span class="steer-state" title="${opts.speaker === 'Claude Code' ? 'Claude Code' : 'OMP'} has taken this steer; it can no longer be edited or cancelled">Steering · delivery started</span>`
-        : user && m.steer === 'dropped' ? `<span class="steer-state dropped" title="${opts.speaker === 'Claude Code' ? 'Claude Code did not take this message; send it again' : `The turn ended before ${esc(opts.speaker || 'OMP')} read this message; send it again`}">Not delivered</span>${status !== 'history' && !m.hasImage && m.pdfs?.every(p => p.path) !== false ? `<button class="steer-btn" data-steeract="resend" data-id="${esc(m.id)}" title="Send this message again">Resend</button>` : ''}` : '';
+      // The engine the steer waits on, with how it reads one (OMP sessions name no speaker).
+      const agent = opts.speaker || 'OMP';
+      const steerHow = agent === 'Claude Code' ? 'Claude Code reads steers at its next tool call, or when its current turn ends'
+        : agent === 'Antigravity CLI' ? 'Antigravity CLI takes a steer into the running turn and reads it after its current step. Until it takes it (a permission or question card holds steers back), you can edit or cancel it'
+        : 'OMP reads steers at the next tool or turn boundary';
+      const steer = user && m.steer === 'pending' ? `<span class="steer-state" title="${esc(steerHow)}">Steering · waiting for ${esc(agent)}</span>${editing ? '' : `${m.hasImage || m.pdfs?.length ? '' : `<button class="steer-btn" data-steeract="edit_steer" data-id="${esc(m.id)}">Edit</button>`}<button class="steer-btn" data-steeract="cancel_steer" data-id="${esc(m.id)}">Cancel</button>`}`
+        : user && m.steer === 'received' ? `<span class="steer-state" title="${esc(agent)} has taken this steer; it can no longer be edited or cancelled">Steering · delivery started</span>`
+        : user && m.steer === 'dropped' ? `<span class="steer-state dropped" title="${agent === 'Claude Code' || agent === 'Antigravity CLI' ? `${esc(agent)} did not take this message; send it again` : `The turn ended before ${esc(agent)} read this message; send it again`}">Not delivered</span>${status !== 'history' && !m.hasImage && m.pdfs?.every(p => p.path) !== false ? `<button class="steer-btn" data-steeract="resend" data-id="${esc(m.id)}" title="Send this message again">Resend</button>` : ''}` : '';
       const history = !opts.history || m.steer ? ''
         : i === lastUser ? '<button class="steer-btn" data-msgact="edit" title="Go back to before this message in a new OMP session file and put it in the composer">Edit &amp; resend</button>'
         : i === lastReply ? '<button class="steer-btn" data-msgact="regenerate" title="Go back to before your last message in a new OMP session file and send it again">Regenerate</button>'

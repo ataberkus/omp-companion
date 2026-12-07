@@ -364,13 +364,15 @@ async function providerUsage(s){
   const runner=runners.get(s.id),agent=s.engine==='claude'?'Claude Code':s.engine==='agy'?'Antigravity CLI':'OMP';
    // OMP queued the text as sent: the user's own (none for an attachment-only steer) with its PDFs' lines.
    const own=(m.hasImage&&m.text==='Image attached')||(m.pdfs?.length&&m.text==='PDF attached')?'':m.text;
-   const r=m.steer==='pending'&&runner?.alive?await runner.removeQueued(withPdfRefs(own,m.pdfs),'steering'):null;
+   // A runner that cannot take a steer back (no removeQueued) already handed it to its engine.
+   const takesBack=typeof runner?.removeQueued==='function';
+   const r=m.steer==='pending'&&runner?.alive&&takesBack?await runner.removeQueued(withPdfRefs(own,m.pdfs),'steering'):null;
    if(!r?.removed){
     if(m.steer==='pending'&&!runner?.alive)throw error(agent+' is no longer running.');
     // Delivery can win the cancel request before its transcript echo arrives.
     if(m.steer==='pending')m.steer='received';
-    if(body.type==='cancel_steer')notice(s,'info',agent+' has already started delivering this steer; it can no longer be cancelled.');
-    await persist(s);if(body.type==='edit_steer')throw error(agent+' already read this steer.');
+    if(body.type==='cancel_steer')notice(s,'info',takesBack?agent+' has already started delivering this steer; it can no longer be cancelled.':agent+' cannot take back a steer it was sent; it can no longer be cancelled.');
+    await persist(s);if(body.type==='edit_steer')throw error(takesBack?agent+' already read this steer.':agent+' cannot take back a steer it was sent; it can no longer be edited.');
     return s;
    }
    // RPC events can reorder the transcript while removal is awaiting its reply.
