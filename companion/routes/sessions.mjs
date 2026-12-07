@@ -173,6 +173,7 @@ function useAgy(s,model,thinking){
     if(submitted&&ctx.ompLive?.terminalHolds(file))throw error(OMP_TERMINAL_HOLDS,409);
     const gone=k=>k!=='f:'+file&&k!=='f:'+body.file;store.archived=store.archived.filter(gone);store.pinned=store.pinned.filter(gone);
     const {s,created}=await openOmpInPanel(ctx,file,{model:body.model,thinking:body.thinking,advisor:body.advisor,launch:body.launch});
+    if(submitted)ctx.noteActive(s,'prompt');
     json(submitted?await lock(s.id,()=>command(s,{type:created||s.status!=='running'?'prompt':'follow_up',message,images,pdfs:body.pdfs,preview:body.preview},images)):s,created?201:200);return;
    },
    'POST /api/archive':archiveOrPin,'POST /api/pin':archiveOrPin,
@@ -183,7 +184,7 @@ function useAgy(s,model,thinking){
    // Commands answer with the session; one whose transcript nothing has read yet gets it read for the reply only (deferTranscript).
    // ?lean=1 (the dashboard, whose polls carry the transcript) leaves out the transcript and /btw answers and reads nothing:
    // every prompt sent got the whole transcript back (600 messages: ~0.7-0.9 MB gzipped) before the dashboard polled.
-   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s)throw error('Session not found.',404);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
+   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s)throw error('Session not found.',404);ctx.noteActive(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
     json(r!==s?r:url.searchParams.get('lean')==='1'?{...s,messages:undefined,_btw:undefined}:unread(s)?{...s,messages:readTranscript(s)}:r);return;}
    },
  };

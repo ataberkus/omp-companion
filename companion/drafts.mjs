@@ -67,8 +67,10 @@ export async function createDrafts(ctx){
    if(draftGone(key)){await sweepDraftImages(key,[...meta,...pdfMetas].map(i=>i.id));throw error('Session not found.',404);}
    // Strictly later than the last save, so every change gets a timestamp the other devices see as new.
    if(body.text||meta.length||pdfMetas.length)store.drafts[key]={text:body.text,images:meta,pdfs:pdfMetas,at:Math.max(Date.now(),(old?.at??0)+1)};else delete store.drafts[key];
-   // Oldest drafts go first past 200, so an abandoned pile cannot grow workspace.json and drafts/ without bound.
-   const keys=Object.keys(store.drafts);if(keys.length>200)for(const k of keys.sort((a,b)=>store.drafts[a].at-store.drafts[b].at).slice(0,keys.length-200))dropDraft(k);
+   // Oldest drafts go first past 200, so an abandoned pile cannot grow workspace.json and drafts/ without bound. A draft
+   // session's draft never goes this way: it stays until the session is sent or discarded.
+   const draftSession=k=>{const id=/^session:(.+)$/.exec(k)?.[1];return id!==undefined&&!!store.sessions.find(x=>x.id===id)?.draft;};
+   const keys=Object.keys(store.drafts).filter(k=>!draftSession(k));if(keys.length>200)for(const k of keys.sort((a,b)=>store.drafts[a].at-store.drafts[b].at).slice(0,keys.length-200))dropDraft(k);
    scheduleSave([]);
    await sweepDraftImages(key,fileIds(old));
    const d=store.drafts[key];return {at:d?.at??null,images:(d?.images??[]).map(i=>i.name),...(d?.pdfs?.length?{pdfs:d.pdfs.map(i=>i.name)}:{})};

@@ -1744,6 +1744,27 @@ public final class AppStore {
         }
     }
 
+    /// Discard Draft (the session's ⋯ menu): the only way a draft session (Enhance on New session) goes besides sending
+    /// it. Leaving it, on this phone or any dashboard, keeps it with its text, attachments and enhance result. The
+    /// companion removes the session, its draft, OMP process, session file and worktree or folder copy.
+    public func discardDraft(_ session: SessionSummary) async {
+        guard canPerformMutatingActions, let client = activeClient else { return }
+        do {
+            guard try await client.discardDraftSession(sessionId: session.id) else {
+                showToast(String(localized: "This session was already sent, so it is no longer a draft.", bundle: .main), isError: true)
+                return
+            }
+            if selectedSessionID == session.id {
+                selectedSessionID = nil
+                isDetailActiveOnCompact = false
+            }
+            notificationManager.triggerHaptic(.success)
+            await pollOnce()
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
     public func renameSession(_ session: SessionSummary, to name: String) async {
         guard let client = activeClient else { return }
         do {

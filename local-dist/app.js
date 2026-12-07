@@ -315,8 +315,6 @@
     // view → its in-flight send: { text, imagePreview, queued, at } for a composer message, {} for other prompts. Keyed by
     // view, so a send still going out to one session never blocks another session's composer.
     sending: new Map(),
-    sendingBash: new Set(), discardAfterSend: new Set(), // draft-session views whose discard waits for an in-flight send or start
-    homeStarts: 0, // New-session Enhances between their click and their enhance request (enhanceFromHome)
     ownDrafts: new Map(), // draft-session view → { home, seq } for those New-session Enhance moved a draft into
   };
   S.sideOpen = innerWidth > 1100;
@@ -494,14 +492,11 @@
   const modelLabel = (sel, thinking) => sel ? modelName(sel) + (thinking && thinking !== 'off' ? ' · ' + thinking : '') : '';
   const archivedKeys = () => new Set(S.store?.archived || []);
   const pinnedKeys = () => new Set(S.store?.pinned || []);
-  // Sort position moves only when a session settles (done / needs review), never on tool-call activity (updatedAt).
-  const rank = new Map();
-  const settleAt = s => {
-    const st = s.uiRequests?.length ? 'review' : s.status, busy = st === 'running' || st === 'queued', k = s.id, prev = rank.get(k);
-    if (!prev) rank.set(k, { st, at: busy ? s.createdAt : s.updatedAt });
-    else if (prev.st !== st) { if (!busy) prev.at = new Date().toISOString(); prev.st = st; }
-    return rank.get(k).at;
-  };
+  // Sort position: the session's last interaction (activeAt, kept by the companion: a message or shell command sent, a
+  // question or plan answered, an Enhance started, the session created), so the order is the same after a reload, a
+  // companion restart and on every device. Status never moves a row, nor does tool-call activity (updatedAt). Sessions
+  // saved before activeAt existed fall back to their last work start (set when a message is sent), then their creation.
+  const activeAt = s => s.activeAt || s.workStartedAt || s.createdAt || s.updatedAt;
   // A render pass that lists the sessions more than once (the sidebar, then the home page's recent list and cards) holds
   // one listing for the pass (heldItems): building it costs 1.6-4.6 ms on a desktop, and nothing in between changes it.
   let heldItems = null;
@@ -519,7 +514,7 @@
       // the panel last saw it (a terminal turn) moves the session's time and place. A working session's own state leads.
       const title = n?.named && !s.renamed ? n.title : s.title;
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
-      const at = settleAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
+      const at = activeAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
       return { engine: s.engine === 'claude' ? 'claude' : s.engine === 'agy' ? 'agy' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
@@ -532,9 +527,9 @@
     }
     const arch = archivedKeys(), pins = pinnedKeys();
     for (const it of out) { it.archived = arch.has(it.key); it.pinned = pins.has(it.key); }
-    const live = it => it.needsReview || it.working || ['review', 'error'].includes(it.status) ? 0 : 1; // running / blue above done
-    // Keys computed once per item: the comparator runs ~10 times per item and built two Dates each time.
-    return out.map(it => ({ it, l: live(it), t: new Date(it.at).getTime() })).sort((a, b) => a.l - b.l || b.t - a.t).map(x => x.it);
+    // Newest interaction first, whatever the status; a terminal turn (a history row's newer file) counts as one. Keys
+    // computed once per item: the comparator runs ~10 times per item and built two Dates each time.
+    return out.map(it => ({ it, t: new Date(it.at).getTime() || 0 })).sort((a, b) => b.t - a.t).map(x => x.it);
   }
   const reviewish = it => it.needsReview || it.status === 'review' || it.status === 'error';
   // Waits for you: a question, a failure, finished work to review, or news since you last looked. Archived sessions and
@@ -621,12 +616,12 @@
     renderList();
   }
   // Group by Project › ⇅ Recent: the shown engine's workspace order becomes last-used first, by the newest session each
-  // header shows (the time its row shows, updatedAt), so rows outside the sidebar's filters (history, archived, another
+  // header shows (the time its row shows: its last interaction, as the rows are sorted), so rows outside the sidebar's filters (history, archived, another
   // engine) do not move a header. Saved like a dragged order, so headers still stay put while sessions update until it is
   // pressed again.
   function sortGroupsByRecent() {
     const last = new Map();
-    for (const it of sidebarItems(items())) { const k = norm(it.cwd), t = Date.parse(it.updatedAt) || 0; if (!last.has(k) || t > last.get(k).t) last.set(k, { t, cwd: it.cwd }); }
+    for (const it of sidebarItems(items())) { const k = norm(it.cwd), t = Date.parse(it.at) || 0; if (!last.has(k) || t > last.get(k).t) last.set(k, { t, cwd: it.cwd }); }
     const recent = [...last.values()].sort((a, b) => b.t - a.t).map(x => x.cwd), seen = new Set(recent.map(norm));
     uiSet(orderKey(), [...recent, ...orderGet().filter(k => !seen.has(norm(k)))]);
     renderList();
@@ -735,7 +730,7 @@
     ].filter(Boolean).join(' · ');
     return [prefix + ':' + it.key, `<div class="item-row">
       <button class="item ${it.status === 'history' ? 'history' : ''} ${it.key === sel ? 'sel' : ''}${it.unseen ? ' unseen' : ''}" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd + (it.live?.name ? '\nIn terminal: ' + it.live.name : ''))}"${it.key === sel ? ' aria-current="page"' : ''}>
-        <span class="dot ${it.needsReview ? 'review' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.updatedAt))}</span>
+        <span class="dot ${it.needsReview ? 'review' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.at))}</span>
         <span></span><span class="m">${meta}</span>${workTime(it)}
       </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${!it.key.startsWith('s:') ? '' : it.copying ? `<button type="button" class="del" data-copycancel="${esc(it.key.slice(2))}" title="Cancel copying the folder (removes the session)" aria-label="Cancel copying the folder: ${esc(it.title)}">✕</button>` : it.isolated && (it.isolation === 'copy' || it.branch?.startsWith('omp-web/')) ? `<button type="button" class="del" data-wtdelete="${esc(it.key.slice(2))}" title="${it.isolation === 'copy' ? 'Delete folder copy (frees its disk space)' : 'Delete worktree and branch (frees its disk space)'}" aria-label="${it.isolation === 'copy' ? 'Delete folder copy' : 'Delete worktree and branch'}: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}`}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
   }
@@ -791,10 +786,10 @@
       add('Working now', working);
       add('Needs your review', review);
       const day = 86400000, startToday = new Date().setHours(0, 0, 0, 0);
-      add('Today', rest.filter(it => new Date(it.updatedAt) >= startToday));
-      add('Yesterday', rest.filter(it => { const t = new Date(it.updatedAt); return t < startToday && t >= startToday - day; }));
-      add('Previous 7 days', rest.filter(it => { const t = new Date(it.updatedAt); return t < startToday - day && t >= startToday - 7 * day; }));
-      add('Older', rest.filter(it => new Date(it.updatedAt) < startToday - 7 * day));
+      add('Today', rest.filter(it => new Date(it.at) >= startToday));
+      add('Yesterday', rest.filter(it => { const t = new Date(it.at); return t < startToday && t >= startToday - day; }));
+      add('Previous 7 days', rest.filter(it => { const t = new Date(it.at); return t < startToday - day && t >= startToday - 7 * day; }));
+      add('Older', rest.filter(it => new Date(it.at) < startToday - 7 * day));
     }
     const sel = selKey(), collapsed = new Set(uiGet('collapsed'));
     // Rows of "Needs you" repeat a project's rows, so they get their own keys (a:) next to the project's (r:).
@@ -889,7 +884,6 @@
     if (view !== S.view) {
       const prev = S.view;
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
-      leaveDraft(prev, c);
       if (prev === 'screen:') leaveScreen();
       // Per-file caches only matter for recently viewed sessions; keep them bounded. The viewed preview moves to the newest end
       // first so the trim can't evict it, and a cached failure is dropped so it is fetched again.
@@ -1389,7 +1383,7 @@
     if (he) setIfChanged(he, enhanceButton(S.view, S.home.prompt));
     else renderHome();
   };
-  // An enhance counts as running from here (✕, read-only composer, no draft pull or discard), before its request goes out.
+  // An enhance counts as running from here (✕, read-only composer, no draft pull), before its request goes out.
   function enhanceJob(view, original) {
     const job = { id: null, original, model: '', mode: S.store?.enhanceMode, step: '' };
     S.enhanceFail.delete(view); S.enhance.set(view, job); refreshComposer();
@@ -1505,11 +1499,11 @@
     drafts.set(S.view, input.value); autosize(input); updateComposer();
   }
   // Enhance on New session: create the session in the picked folder as a draft (no prompt yet), start its OMP,
-  // carry the draft and images over, and enhance there. Leaving it unsent discards it unless the enhance still runs (leaveDraft).
-  // From the click until the enhance runs, New session takes no second Enhance or Start and no draft session is discarded
-  // (S.homeStarts): the panel lists the new session before /quick-start answers, and opening and leaving it meanwhile must
-  // not remove the session the enhance is about to use. The draft moves only when the enhance starts there, so a start
-  // given up (failed, or New session left for another view meanwhile) leaves it on New session.
+  // carry the draft and images over, and enhance there. A draft session stays until it is sent or discarded on purpose
+  // (Discard draft): leaving it, closing the tab or restarting the companion keeps it, its text, attachments and the
+  // enhance's result. From the click until the enhance runs, New session takes no second Enhance or Start. The draft
+  // moves once the session exists, also when New session was left meanwhile: the enhance then runs there in the
+  // background and its result lands in that draft; a failed start leaves the draft on New session.
   const homeStartBody = l => homeEngine() === 'claude'
     ? { path: l.path, engine: 'claude', isolate: S.home.isolate === true, model: S.home.claudeModel || S.claude?.prefs?.model || 'sonnet', ...(S.home.claudeEffort ? { thinking: S.home.claudeEffort } : {}), autoApprove: !!S.home.autoApprove, ...(S.home.launch ? { launch: S.home.launch } : {}) }
     : homeEngine() === 'agy'
@@ -1519,59 +1513,45 @@
     const l = S.home.listing, home = S.view;
     if (!l || S.sending.has(home) || enhanceBlocked(S.home.prompt, attached().filter(a => a.image).length)) return;
     if (!await confirmBigCopy(l)) return;
-    S.sending.set(home, {}); S.homeStarts++; renderHome();
-    const end = () => { S.sending.delete(home); S.homeStarts--; flushDiscards(); if (current().kind === 'home') renderHome(); };
+    S.sending.set(home, {}); renderHome();
+    const end = () => { S.sending.delete(home); if (current().kind === 'home') renderHome(); };
     let s;
     try { s = await api('/quick-start', { ...homeStartBody(l), draft: true }, { timeout: 90000 }); }
     catch (e) { end(); toast(e.message, 'err'); return; }
     api('/commands?session=' + encodeURIComponent(s.id)).catch(() => {}); // starts OMP in the picked folder
     await refresh(); // the session view renders from a state that lists the session
-    const view = 'session:' + s.id;
-    S.discardAfterSend.delete(view); // decided here, not by a leave of it during the start
-    if (S.view !== home && S.view !== view) {
-      end(); discardView(view);
-      toast('Enhance cancelled: you left New session. Your draft is still there.');
-      return;
-    }
+    const view = 'session:' + s.id, away = S.view !== home && S.view !== view;
     // What New session holds now moves, including text typed or images attached during the start.
     const draft = S.home.prompt, moved = S.attachments.filter(a => a.view === home);
     for (const a of moved) a.view = view;
     drafts.set(view, draft); S.home.prompt = ''; rememberWsDefaults(l.path);
     S.ownDrafts.set(view, { home, seq: stateSeq });
-    // Running before the session view is built, so its draft pull keeps the composer and a leave keeps the session.
+    // Running before the session view is built, so its draft pull keeps the composer.
     const job = enhanceJob(view, draft);
     if (S.view === view) { const input = $('#input'); if (input) { input.value = draft; autosize(input); } update(); renderAttachments(); }
-    else { location.hash = '#/s/' + s.id; route(); }
+    else if (!away) { location.hash = '#/s/' + s.id; route(); }
     end();
+    if (away) toast(`Enhancing in “${s.title}”: your draft moved there and stays until you send or discard it.`);
     startEnhance(view, { session: s.id, text: draft.trim(), ...imagePayload(moved.filter(a => a.image)) }, draft, job);
   }
-  // A draft session left for New session, another session or history is discarded; its own sub-views and
-  // Settings/Tools/Spend keep it. An enhance still running keeps it as is, checked first so no deferral below can queue it:
-  // job, text and images stay, the result lands in its draft, and the session stays listed. Leaving it again once nothing
-  // runs (enhance done, failed or cancelled with ✕) discards it. Otherwise a send still in flight decides first (the server
-  // would otherwise race it), and so does a New-session Enhance still starting (the draft session left may be the one it
-  // created, which has no enhance job until the start ends).
-  function leaveDraft(prev, c) {
-    if (!prev.startsWith('session:') || !['home', 'session', 'native'].includes(c.kind)) return;
-    if (!S.store?.sessions.find(x => 'session:' + x.id === prev)?.draft) return;
-    if (S.enhance.has(prev)) return;
-    if (S.sending.has(prev) || S.sendingBash.has(prev) || S.homeStarts) { S.discardAfterSend.add(prev); return; }
-    discardView(prev);
+  // Discard draft (the composer's status line): the only way a draft session goes besides sending it. The companion
+  // removes the session with its draft, attachments, OMP process, session file and worktree or folder copy.
+  const DISCARD_DRAFT_BTN = '<button class="btn sm ghost danger" data-act="discardDraft" title="Delete this draft session, its text and attachments">Discard draft</button>';
+  function discardDraft(view) {
+    const s = S.store?.sessions.find(x => 'session:' + x.id === view);
+    if (!s?.draft || !confirm(`Discard the draft “${s.title}”? Its text and attachments are deleted, with its ${isCopyS(s) ? 'folder copy' : s.isolated ? 'worktree and branch' : 'session'}.`)) return;
+    if (S.view === view) location.hash = '#/new';
+    discardView(view);
   }
   function discardView(view) {
     S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view); S.ownDrafts.delete(view); drafts.delete(view); S.attachments = S.attachments.filter(a => a.view !== view);
-    api(`/sessions/${encodeURIComponent(view.slice('session:'.length))}/command`, { type: 'discard' }).then(() => refresh()).catch(() => {});
+    api(`/sessions/${encodeURIComponent(view.slice('session:'.length))}/command`, { type: 'discard' }).then(() => refresh(), e => toast(e.message, 'err'));
   }
-  // After a send settles: if the user left its draft session meanwhile, let the server decide (no-op once sent).
-  // A New-session Enhance still starting holds it until it ends (flushDiscards). A draft whose enhance started after it
-  // was queued (opened again, enhanced, left) leaves the queue kept; leaving it once the enhance ends discards it.
-  function afterSend(view) { if (!S.homeStarts && S.discardAfterSend.delete(view) && S.view !== view && !S.enhance.has(view)) discardView(view); }
-  const flushDiscards = () => { for (const view of [...S.discardAfterSend]) if (!S.sending.has(view) && !S.sendingBash.has(view)) afterSend(view); };
-  // A draft session New-session Enhance made, removed by someone else (another dashboard left it, a companion restart
-  // cleaned it up): its text and images go back to New session instead of staying in a view that no longer exists.
+  // A draft session New-session Enhance made, removed by someone else (discarded or removed from the panel on another
+  // dashboard or the phone): its text and images go back to New session instead of staying in a view that no longer exists.
   function rescueDraft(view) {
     const { home } = S.ownDrafts.get(view);
-    S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view); S.discardAfterSend.delete(view);
+    S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view);
     clearTimeout(draftTimers.get(view)); draftTimers.delete(view);
     const text = Map.prototype.get.call(drafts, view) || '';
     Map.prototype.delete.call(drafts, view); // not saved: the companion keeps no draft for a removed session
@@ -4302,8 +4282,8 @@
       placeholder = 'Type feedback to keep planning without approving…';
     }
     if (enhancing) { const m = splitSel(enhancing.model); status = `<span class="grow">Enhancing (${esc(enhanceModeLabel(enhancing.mode))}) with ${esc(modelName(m.sel) || 'OMP')} · ${esc(enhancing.step || 'starting')}…${s?.draft ? ' · Draft kept if you leave' : ''}</span>`; }
-    else if (s?.draft && S.enhanceFail.get(S.view)) status = `<span class="grow wrap">⚠ Enhance failed: ${esc(S.enhanceFail.get(S.view))} · Draft kept if you leave</span>`;
-    else if (s?.draft) status = `<span class="grow">Draft · discarded if you leave without sending</span>`;
+    else if (s?.draft && S.enhanceFail.get(S.view)) status = `<span class="grow wrap">⚠ Enhance failed: ${esc(S.enhanceFail.get(S.view))} · Draft kept until you send or discard it</span>${DISCARD_DRAFT_BTN}`;
+    else if (s?.draft) status = `<span class="grow">Draft · kept until you send or discard it</span>${DISCARD_DRAFT_BTN}`;
     if (s?._bash) btns = `<button class="btn danger" data-act="abortBash" title="Stop the shell command">■ Stop command</button>` + btns;
     // Extensions can pre-fill the composer (set_editor_text); apply each request once, after any unsent draft. Not before this
     // page knows the view's synced draft (it would add to an empty composer and save that over the draft), and once applied
@@ -5217,9 +5197,7 @@
     // "!command" runs in the session's shell (OMP's bash RPC); the output joins the conversation context.
     if (c.kind === 'session' && !retry && !attachment.length && /^!\S/.test(text) && !isClaude(S.store?.sessions.find(x => x.id === c.id))) {
       input.value = ''; drafts.delete(S.view); autosize(input);
-      S.sendingBash.add(sendView);
-      try { if (!await sessionAction({ type: 'bash', command: text.slice(1) })) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } } }
-      finally { S.sendingBash.delete(sendView); afterSend(sendView); }
+      if (!await sessionAction({ type: 'bash', command: text.slice(1) })) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } }
       return;
     }
     // Everything below targets c / sendView as captured here: the user may switch views before the request settles.
@@ -5259,7 +5237,6 @@
       if (attachment.length) { S.attachments.push(...attachment.map(a => ({ ...a, view: retryView }))); saveDraft(retryView); }
     } finally {
       S.sending.delete(pendingView); S.lastSig = ''; update();
-      afterSend(sendView);
     }
   }
   async function sendSub(file, text, attachment) {
@@ -7230,14 +7207,15 @@
   const homeRecentHtml = () => {
     const recent = items().filter(it => !it.archived && !it.hiddenWs).slice(0, 5);
     return recent.length ? `<div class="section-label">Pick up where you left off</div><div class="session-list" style="margin:0">${recent.map(it => `
-        <button class="item ${it.status === 'history' ? 'history' : ''}" data-key="${esc(it.key)}"><span class="dot ${it.needsReview ? 'review' : it.status}"></span><span class="t">${esc(it.title)}</span><span class="ago">${esc(ago(it.updatedAt))}</span><span></span><span class="m"><span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>${it.model ? ` · <span class="mdl">${esc(modelLabel(it.model, it.thinking))}</span>` : ''}</span></button>`).join('')}</div>` : '';
+        <button class="item ${it.status === 'history' ? 'history' : ''}" data-key="${esc(it.key)}"><span class="dot ${it.needsReview ? 'review' : it.status}"></span><span class="t">${esc(it.title)}</span><span class="ago">${esc(ago(it.at))}</span><span></span><span class="m"><span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>${it.model ? ` · <span class="mdl">${esc(modelLabel(it.model, it.thinking))}</span>` : ''}</span></button>`).join('')}</div>` : '';
   };
   // Registered workspaces as cards (live branch, what works, what waits for you), most recently used first; folders known
   // only from OMP's history stay chips below.
   function homeWsHtml() {
     const h = S.home, l = h.listing, byCwd = new Map(); // items by folder, in items() order: one pass, not one per workspace
     for (const it of items()) { const k = norm(it.cwd); (byCwd.get(k) || byCwd.set(k, []).get(k)).push(it); }
-    const ws = (S.store?.projects || []).filter(p => !p.hidden).map(p => { const mine = byCwd.get(norm(p.path)) || []; return { p, mine, at: mine.reduce((a, it) => it.updatedAt > a ? it.updatedAt : a, '') }; }).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 9);
+    // items() is newest interaction first, so each workspace's first row is its latest: the sidebar's order, per workspace.
+    const ws = (S.store?.projects || []).filter(p => !p.hidden).map(p => { const mine = byCwd.get(norm(p.path)) || []; return { p, mine, at: mine[0]?.at || '' }; }).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0)).slice(0, 9);
     const cards = ws.map(({ p, mine, at }) => {
       const w = mine.filter(it => it.working && !it.needsReview).length, r = mine.filter(needsYou).length, branch = p.branch && p.branch !== 'workspace' ? p.branch : '';
       const sel = l && norm(l.path) === norm(p.path);
@@ -7543,9 +7521,9 @@
     if (await refreshLivePreview()) fresh = true;
     // Hidden (a background tab, the desktop app in the tray): only the title badge and notifications follow (checkAttention);
     // showing the page refreshes it (visibilitychange), and renderedAt = 0 has the first visible poll render regardless.
-    // Sort ranks (settleAt) and the viewed session's subagent starts (firstSeen) are still noted, as a render would: what
-    // settled or started while hidden keeps its order and its running time.
-    if (poll && document.hidden) { for (const s of panelSessions()) settleAt(s); if (current().kind === 'session') for (const a of S.store?.sessions.find(x => x.id === view)?.subagentList || []) if (a.id) firstSeen(a.id); checkAttention(); renderedAt = 0; return; }
+    // The viewed session's subagent starts (firstSeen) are still noted, as a render would: what started while hidden
+    // keeps its running time.
+    if (poll && document.hidden) { if (current().kind === 'session') for (const a of S.store?.sessions.find(x => x.id === view)?.subagentList || []) if (a.id) firstSeen(a.id); checkAttention(); renderedAt = 0; return; }
     if (!fresh && S.online === online && !busyNow() && Date.now() - renderedAt < 10000) {
       // A tab looked at again still takes its sessions off the title badge and out of the sidebar marks.
       const unseen = [...attn.unseen.keys()].join();
@@ -8054,6 +8032,7 @@
     else if (act === 'mergeMain') { const s = S.store?.sessions.find(x => x.id === c.id); if (s?.branch) sendOrQueue(c.id, MERGE_INTO_BASE(s.branch, pushBase(s) || 'main')); }
     else if (act === 'abortRetry') sessionAction({ type: 'abort_retry' });
     else if (act === 'abortBash') sessionAction({ type: 'abort_bash' });
+    else if (act === 'discardDraft') discardDraft(S.view);
     else if (act === 'dismissUrl') { S.urlDismissed = a.dataset.id; update(); }
     else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off' });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
@@ -8297,7 +8276,7 @@
       return head + `<button type="button" class="sw-row${i === sw.hi ? ' hi' : ''}" role="option" id="sw-${i}" aria-selected="${i === sw.hi}" data-swi="${i}" tabindex="-1">${r.a
         ? `<span class="sw-act" aria-hidden="true">${ICON_CMD}</span><span class="sw-t">${esc(r.a.label)}</span><span class="sw-hint">${r.a.hint ? esc(r.a.hint) : ''}</span><span>${r.a.kbd ? kbdHtml(r.a.kbd) : ''}</span>`
         : r.it
-        ? `<span class="dot ${r.it.needsReview ? 'review' : r.it.status}"></span><span class="sw-t">${esc(r.it.title)}</span><span class="sw-ws" style="--pc:${esc(r.it.color)}">${esc(r.it.folder)}</span><span class="sw-ago">${esc(ago(r.it.updatedAt))}</span>`
+        ? `<span class="dot ${r.it.needsReview ? 'review' : r.it.status}"></span><span class="sw-t">${esc(r.it.title)}</span><span class="sw-ws" style="--pc:${esc(r.it.color)}">${esc(r.it.folder)}</span><span class="sw-ago">${esc(ago(r.it.at))}</span>`
         : `<span class="sw-plus" aria-hidden="true">${ICON_PLUS}</span><span class="sw-t">New session in <b>${esc(r.w.folder)}</b></span><span class="sw-ws sw-path" style="--pc:${esc(r.w.color)}" title="${esc(r.w.cwd)}">${esc(midPath(r.w.cwd))}</span><span></span>`}</button>`;
     }).join('') || '<div class="sw-empty">No session, workspace or command matches.</div>';
     input.setAttribute('aria-activedescendant', sw.rows.length ? 'sw-' + sw.hi : '');

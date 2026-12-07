@@ -149,7 +149,7 @@ export function agyRoutes(ctx) {
    if (thinking && !AGY_EFFORTS.includes(thinking)) throw error('Effort must be low, medium, high, xhigh or max.');
    const submitted = !!message || images.length > 0 || !!body.pdfs?.length;
    if (submitted && ctx.agyLive?.terminalHolds(id)) throw error(TERMINAL_HOLDS, 409);
-   const send = s => lock(s.id, () => command(s, { type: s.status === 'running' ? 'follow_up' : 'prompt', message, images, pdfs: body.pdfs, preview: body.preview }, images));
+   const send = s => { ctx.noteActive(s, 'prompt'); return lock(s.id, () => command(s, { type: s.status === 'running' ? 'follow_up' : 'prompt', message, images, pdfs: body.pdfs, preview: body.preview }, images)); };
    const { s, created } = await openAgyInPanel(ctx, id, { model: body.model, thinking });
    json(submitted ? await send(s) : s, created ? 201 : 200);
   },

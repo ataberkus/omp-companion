@@ -506,6 +506,9 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: String?
     public var updatedAt: String
     public var lastActivityAt: String?
+    /// The last interaction (a message sent, a question answered, an Enhance started, the session created): the
+    /// companion keeps it, and it orders the session lists on every device. Nil from a companion that predates it.
+    public var activeAt: String?
     public var workStartedAt: String?
     public var workFinishedAt: String?
     public var hidden: Bool?
@@ -603,6 +606,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         createdAt: String? = nil,
         updatedAt: String? = nil,
         lastActivityAt: String? = nil,
+        activeAt: String? = nil,
         workStartedAt: String? = nil,
         workFinishedAt: String? = nil,
         hidden: Bool? = nil,
@@ -692,6 +696,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt ?? ""
         self.lastActivityAt = lastActivityAt
+        self.activeAt = activeAt
         self.workStartedAt = workStartedAt
         self.workFinishedAt = workFinishedAt
         self.hidden = hidden
@@ -786,6 +791,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         createdAt = c.lenient(String.self, forKey: .createdAt)
         updatedAt = c.lenient(String.self, forKey: .updatedAt) ?? ""
         lastActivityAt = c.lenient(String.self, forKey: .lastActivityAt)
+        activeAt = c.lenient(String.self, forKey: .activeAt)
         workStartedAt = c.lenient(String.self, forKey: .workStartedAt)
         workFinishedAt = c.lenient(String.self, forKey: .workFinishedAt)
         hidden = c.lenientFlag(forKey: .hidden)

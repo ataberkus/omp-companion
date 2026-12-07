@@ -81,6 +81,10 @@ export async function openStore(ctx){
  {const a=store.agy||{};store.agy={model:typeof a.model==='string'&&/^[\w.:-]{1,80}$/.test(a.model)?a.model:'gemini-4-carbon',permissionMode:['default','acceptEdits','plan','bypassPermissions'].includes(a.permissionMode)?a.permissionMode:'',effort:['low','medium','high','xhigh'].includes(a.effort)?a.effort:''};}
  for(const p of store.projects){if(!projectColor(p.color))p.color=colors[store.projects.indexOf(p)%colors.length];if(p.hidden!==true)delete p.hidden;}
  for(const s of store.sessions){finishWork(s,s.updatedAt||now());delete s._streamId;delete s._thinkId;delete s._compacting;delete s.uiRequests;if(['running','queued'].includes(s.status)){s.status='paused';s.error=undefined;}for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';}
+ // activeAt: the session's last interaction (a message sent, a question answered, an Enhance started, its creation),
+ // which orders every dashboard's session list. Sessions saved before it existed start at their last work start (set
+ // when a message is sent), else their creation.
+ for(const s of store.sessions)if(typeof s.activeAt!=='string')s.activeAt=s.workStartedAt||s.createdAt||s.updatedAt||now();
  // Event saves are batched: within 300 ms when a session's status changed, else within 5 s (streamed text, tool output,
  // refreshed state), which only a crash can lose; OMP's own session file still has the turn. Quit and pause save everything.
  // Scopes as in persist(); the batch saves their union. saveNow runs a pending batch at once.

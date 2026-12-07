@@ -414,7 +414,7 @@ test('lone discard removes the session, its empty session file and only after OM
   assert.deepEqual((await call('/sessions/session/command', { type: 'discard' })).body, { discarded: false });
 });
 
-test('isolated draft: worktree and branch removed; leftover drafts cleaned on startup', async t => {
+test('isolated draft: discard removes worktree and branch; a draft left behind survives a restart', async t => {
   const { dir, call, restart } = await boot(t);
   const repo = join(dir, 'repo');
   await mkdir(repo);
@@ -426,12 +426,12 @@ test('isolated draft: worktree and branch removed; leftover drafts cleaned on st
   assert.deepEqual((await call(`/sessions/${s.id}/command`, { type: 'discard' })).body, { discarded: true });
   assert.ok(!(await git('worktree', 'list')).stdout.includes(s.id));
   assert.ok(!(await git('branch')).stdout.includes('omp-web/'));
-  // A draft left behind by a closed tab or crash is removed on the next start, worktree included.
+  // A draft left behind by a closed tab or crash stays after the next start, worktree and branch included.
   const { body: left } = await call('/quick-start', { path: repo, isolate: true, draft: true });
   await restart();
-  assert.equal((await call('/state')).body.sessions.some(x => x.id === left.id), false);
-  assert.ok(!(await git('worktree', 'list')).stdout.includes(left.id));
-  assert.ok(!(await git('branch')).stdout.includes('omp-web/'));
+  const kept = (await call('/state')).body.sessions.find(x => x.id === left.id);
+  assert.equal(kept?.draft, true, 'still listed as a draft');
+  assert.ok((await git('worktree', 'list')).stdout.includes(left.id) || (await git('branch')).stdout.includes('omp-web/'), 'worktree and branch kept');
 });
 
 test('isolation falls back to a folder copy with the real reason: plain folder, repo without commits, git error (partial worktree removed)', async t => {

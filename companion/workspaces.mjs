@@ -71,7 +71,7 @@ export function createWorkspaces(ctx){
   // Commit the session started from: the Changes working-tree view can diff against it, so the agent's own commits show too.
   // A copy's snapshot commit is made once the copy is done.
   const baseSha=isolation==='copy'?undefined:await git(cwd,['rev-parse','--verify','HEAD']).catch(()=>undefined);
-  const s={id,projectId:p.id,title,prompt,status:prompt?'queued':'paused',model:String(model||'OMP default'),provider:String(provider||''),branch,cwd,isolated:!!isolation,...(isolation?{isolation}:{}),native,sessionFile,createdAt:now(),updatedAt:now(),tokens:0,cost:0,messages,todos:[],...(baseSha?{baseSha}:{}),...(launch?{launch}:{}),...(draft?{draft:true}:{})};
+  const at=now(),s={id,projectId:p.id,title,prompt,status:prompt?'queued':'paused',model:String(model||'OMP default'),provider:String(provider||''),branch,cwd,isolated:!!isolation,...(isolation?{isolation}:{}),native,sessionFile,createdAt:at,updatedAt:at,activeAt:at,tokens:0,cost:0,messages,todos:[],...(baseSha?{baseSha}:{}),...(launch?{launch}:{}),...(draft?{draft:true}:{})};
   if(isolation==='copy'){s.copyOf=p.path;s.copying={files:0,bytes:0};s._task='Copying the folder…';if(prompt)s.status='paused';}
   if(selector){const i=selector.indexOf('/');s.modelSelector=selector;s.provider=selector.slice(0,i);s.model=selector.slice(i+1);}if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
   for(const n of notes)append(s,'system',n);store.sessions.unshift(s);
@@ -140,13 +140,19 @@ export function createWorkspaces(ctx){
  // What copying a folder would take, for New session's warning before a copy past 1 GB.
  async function copyEstimate(value){return estimateCopy(await resolveDir(value),{skip:[dataDir]});}
  const sent=s=>s.messages.some(m=>m.role==='user'||m.id?.startsWith('tool-bash-'))||!!s.queuedMessages?.length;
- // Removes an Enhance-created session nobody sent anything to: enhance job, OMP process (awaited), its empty
+ // OMP's transcript is the truth: after a crash mid first send, workspace.json can still say draft with no messages.
+ // Such a session was sent, so it stops being a draft (at startup, and before a discard). True when it did.
+ async function draftSent(s){
+  const recorded=s.sessionFile?(await importMessages(s.sessionFile).catch(()=>[])).some(m=>m.role==='user'):false;
+  if(recorded){delete s.draft;await persist(s);}
+  return recorded;
+ }
+ // Removes an Enhance-created session nobody sent anything to, on an explicit Discard draft only (a draft session
+ // otherwise stays, across leaving it, closed tabs and restarts): enhance job, OMP process (awaited), its empty
  // session file, and its isolated worktree and branch. A worktree Windows still holds stays recorded for next startup.
  async function discardDraft(s){
   if(!s.draft||sent(s))return {discarded:false};
-  // OMP's transcript is the truth: after a crash mid first send, workspace.json can still say draft with no messages.
-  const recorded=s.sessionFile?(await importMessages(s.sessionFile).catch(()=>[])).some(m=>m.role==='user'):false;
-  if(recorded){delete s.draft;await persist(s);return {discarded:false};}
+  if(await draftSent(s))return {discarded:false};
   await Promise.allSettled([...enhanceJobs.values()].filter(j=>j.sessionId===s.id).map(stopEnhance));
   await stopRunner(s);
   // rmdir (not rm -r) only succeeds on an empty folder, so OMP's other sessions for the same cwd are never touched.
@@ -159,7 +165,8 @@ export function createWorkspaces(ctx){
   }
   else if(s.isolated&&root&&s.branch?.startsWith('omp-web/')){removed=await removeWorktree(s,root);if(!removed)console.error(`Could not remove draft worktree ${s.cwd}; will retry on next start.`);}
   if(removed){await dropSession(s);return {discarded:true};}
-  s.hidden=true;
+  // Discarded, with its folder still to remove: hidden, and marked so the next start finishes the removal.
+  s.hidden=true;s.discarding=true;dropDraft('session:'+s.id);
   await persist(s);return {discarded:true};
  }
  // Stops the session's OMP and waits until it has let go, so Windows releases its working directory.
@@ -340,5 +347,5 @@ export function createWorkspaces(ctx){
   });
   return {path:dir,files:files.slice(0,cap),truncated:truncated||files.length>cap};
  }
- return {sent,browse,searchFiles,discardDraft,worktreeStatus,finishWorktree,deleteWorktree,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
+ return {sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
 }

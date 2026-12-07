@@ -75,7 +75,16 @@ extension DashboardView {
             let working = s.isWorking
             let title = (native?.named == true && s.renamed != true) ? (native?.title ?? s.title) : s.title
             let fresher = native != nil && !working && (native!.updatedAt > s.updatedAt)
-            let updatedAt = fresher ? native!.updatedAt : s.updatedAt
+            // Rows sort by the last interaction (activeAt: a message sent, a question answered, an Enhance started, the
+            // session created), as the web dashboard does: status never moves a row, nor does tool-call activity. A
+            // terminal turn since (the history file is newer) counts as one. Older companions send no activeAt: the last
+            // work start (set when a message is sent), then the creation stand in.
+            let active = s.activeAt ?? s.workStartedAt ?? s.createdAt ?? s.updatedAt
+            let activeDate = SidebarLayoutHelper.parseISODate(active) ?? .distantPast
+            let nativeDate = fresher ? SidebarLayoutHelper.parseISODate(native!.updatedAt) : nil
+            let sortDate = nativeDate.map { max($0, activeDate) } ?? activeDate
+            // The row's time is the one it sorts by, so the order reads right.
+            let updatedAt = nativeDate.map { $0 > activeDate } == true ? native!.updatedAt : active
             let selector = (fresher ? native?.model : nil) ?? s.effectiveModelSelector
             let thinking = (fresher && native?.model != nil) ? native?.thinking : s.thinking
             let needsReview = !(s.uiRequests?.isEmpty ?? true) || s.hasPlanReviewPending
@@ -89,8 +98,6 @@ extension DashboardView {
                 if let b = s._bash, !b.isEmpty { return "Running a shell command" }
                 return nil
             }()
-            let sortDate = SidebarLayoutHelper.parseISODate(updatedAt) ?? .distantPast
-            let livePriority: Double = (needsReview || working || s.status == .review || s.status == .error) ? 1_000_000_000_000.0 : 0.0
 
             items.append(
                 DashboardItem(
@@ -111,7 +118,7 @@ extension DashboardView {
                     isPinned: store.isPinned(s),
                     isArchived: isArchived,
                     updatedAt: updatedAt,
-                    sortTime: livePriority + sortDate.timeIntervalSince1970,
+                    sortTime: sortDate.timeIntervalSince1970,
                     status: s.status,
                     taskText: taskText,
                     modelLabel: formattedModelLabel(selector, thinking: thinking),
@@ -431,7 +438,7 @@ extension DashboardView {
     }
 
     /// ⇅ Recent: the shown workspace groups' keys, ordered by the newest session each shows (the time its row shows,
-    /// `updatedAt`, compared as dates). Only shown rows count, so filtered-out history or archived sessions move nothing;
+    /// `updatedAt`: a panel session's last interaction, as rows sort; compared as dates). Only shown rows count, so filtered-out history or archived sessions move nothing;
     /// empty groups keep their saved place.
     var recentGroupOrderKeys: [String] {
         let groups = orderedProjectGroups.enumerated().compactMap { index, group -> (key: String, at: Date, index: Int)? in

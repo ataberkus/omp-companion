@@ -408,18 +408,18 @@ test('Merge into <base> of a hidden workspace’s session asks git once: the com
   assert.match(sent[1].body.message, /merge omp-web\/abcd1234 into release\/2\.0 in the project folder/);
 });
 
-// ---------- hidden page: settle order ----------
-test('sessions that settle while the page is hidden keep the order they settled in', async () => {
-  const run = (id, status) => session(id, [reply('m-' + id, 'x')], { status, createdAt: at(-100), updatedAt: at(-50) });
-  let sessions = [run('x', 'running'), run('y', 'running')];
+// ---------- hidden page: settling never reorders ----------
+test('sessions that settle while the page is hidden keep their place: the last interaction orders them, not settling', async () => {
+  const run = (id, status, sent) => session(id, [reply('m-' + id, 'x')], { status, createdAt: at(-100), activeAt: at(sent), updatedAt: at(-50) });
+  let sessions = [run('x', 'running', -80), run('y', 'running', -90)];
   const app = boot({ hash: '', respond: url => url.startsWith('/api/state') ? { body: store(sessions) } : undefined });
   await flush(); await app.poll();
   await app.visible(false);
-  sessions = [run('x', 'review'), run('y', 'running')]; app.clock.now += 1000; await app.poll();
-  sessions = [run('x', 'review'), run('y', 'review')]; app.clock.now += 25000; await app.poll();
+  sessions = [run('x', 'review', -80), run('y', 'running', -90)]; app.clock.now += 1000; await app.poll();
+  sessions = [run('x', 'review', -80), run('y', 'review', -90)]; app.clock.now += 25000; await app.poll();
   app.clock.now += 25000; await app.visible(true); await app.poll();
   const keys = [...app.list().matchAll(/data-key="s:([^"]+)"/g)].map(m => m[1]);
-  assert.ok(keys.indexOf('y') < keys.indexOf('x'), `y settled last, so it lists first: ${keys}`);
+  assert.ok(keys.indexOf('x') < keys.indexOf('y'), `x was sent to last, so it lists first however they settled: ${keys}`);
 });
 
 test('a view switch while the OMP session list downloads renders without waiting for it; the poll that asked for it shows it', async () => {

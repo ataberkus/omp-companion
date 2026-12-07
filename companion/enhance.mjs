@@ -169,6 +169,16 @@ export function createEnhance(ctx){
  const {options,store,dataDir,ompExecutable,ompPrefix,enhanceOverlay,enhanceSystemFile,enhanceGuard,modelChoice}=ctx;
  // Enhance jobs: one read-only `omp -p` per click; the dashboard polls GET /api/enhance until it settles.
  const enhanceJobs=new Map();
+ // A session's finished enhance also lands in its draft here, so the result is kept when the dashboard that asked left
+ // the session, closed or crashed meanwhile: only while that draft still holds the text that was enhanced (an edit made
+ // since wins), with its attachments as they are. A dashboard still watching applies the same text itself.
+ function landResult(job,draft){
+  if(job.status!=='done'||!job.sessionId)return;
+  const s=store.sessions.find(x=>x.id===job.sessionId),key='session:'+job.sessionId,d=store.drafts?.[key];
+  if(!s||s.worktreeRemoved||!d||d.text.trim()!==draft.trim())return;
+  store.drafts[key]={...d,text:job.text,at:Math.max(Date.now(),d.at+1)};
+  ctx.scheduleSave([]);
+ }
  async function startEnhance(body){
  // A draft may be only images (as a prompt may): no text, at least one image; chatImages validates them below.
  const imageOnly=typeof body.text==='string'&&!body.text.trim()&&Array.isArray(body.images)&&body.images.length>0;
@@ -187,6 +197,8 @@ export function createEnhance(ctx){
   const cwd=s?s.cwd:await resolveDir(body.path);
   const images=chatImages(body);
   if([...enhanceJobs.values()].filter(j=>j.status==='running').length>=3)throw error('Wait for the running enhance to finish.',409);
+  // Starting an enhance is working on the session: it moves up the session lists (activeAt, as a sent message does).
+  if(s){s.activeAt=now();ctx.scheduleSave(s);}
   if(s?.engine==='claude')return startClaudeEnhance({s,cwd,draft,images,mode,checks});
   if(s?.engine==='agy'||(!s&&body.engine==='agy'))return startAgyEnhance({s,cwd,draft,images,mode,checks,body});
   const choice=s?null:modelChoice(body);
@@ -223,7 +235,7 @@ export function createEnhance(ctx){
    // OMP prints the error first and a "Run `omp …`" hint after it; skip warnings (e.g. MCP connect failures). A run that
    // died with nothing on stderr (a provider that never answered) reports the reason its frames carried, not the code.
    else Object.assign(job,{status:'error',error:err?.message||relayed||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||failure||`OMP exited (${code}).`});
-   delete job.child;job.finishedAt=now();
+   landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
    resolve();};
@@ -254,7 +266,7 @@ export function createEnhance(ctx){
    else if(job.stopped)job.status='cancelled';
    else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
    else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Claude Code CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Claude Code exited (${code}).`)});
-   delete job.child;job.finishedAt=now();
+   landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
    resolve();};
@@ -363,7 +375,7 @@ export function createEnhance(ctx){
    else if(outcome?.text)Object.assign(job,{status:'done',text:outcome.text});
    else{const line=stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l));
     Object.assign(job,{status:'error',error:outcome?.error||(err?.code==='ENOENT'?'Antigravity CLI not found.':err?agyEnhanceError(err.message):'')||(line?agyEnhanceError(line):'')||`Antigravity CLI exited (${code}).`});}
-   delete job.child;job.finishedAt=now();
+   landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
    resolve();};

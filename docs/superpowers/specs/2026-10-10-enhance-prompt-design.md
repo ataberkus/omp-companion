@@ -286,41 +286,34 @@ Assistant: …              (last 6 user/assistant turns; a run of assistant mes
 - **Existing session, OMP not running:** in parallel with `POST /api/enhance`, the frontend calls `GET /api/commands?session=<id>`. That route already runs `start(s)` under the session lock (it is what the slash menu uses). Once OMP is up, ghost text works and the next Send doesn't wait for OMP to start. No new endpoint.
 - **New-session screen:**
   1. Enhance calls `POST /api/quick-start` with the same options as Start (`path`, `isolate`, `model`, `thinking`, `fast`, `advisor`, `launch`) plus `draft: true`, but **no prompt and no images**. This only creates and saves the session: with an empty prompt, `createSession` persists without starting OMP, and quick-start starts OMP only as a side effect of the `advisor`/`fast` options. So the frontend then calls `GET /api/commands?session=<id>`, the same start path as an existing session that isn't running (above), so OMP always starts on the picked folder.
-  2. From the click until step 4, New session takes no second Enhance or Start (`S.sending` for the home view), and `leaveDraft` defers every draft discard (`S.homeStarts`; flushed when the start ends). The new session is listed (sidebar, recent sessions) as soon as `createSession` stores it, before quick-start answers: opening it and leaving again used to discard it, so `/api/enhance` then failed with `Session not found.`.
-  3. After quick-start the frontend refreshes the state. If the user has meanwhile left New session for any view other than the new session, it does not navigate: the start is given up, the unused session is discarded, and the draft and attachments stay on New session (info toast).
-  4. Otherwise what New session holds now (text and staged attachments, `a.view = 'session:' + id`) moves to the new view, its enhance job is registered (`S.enhance`) **before** the view is built, so the view's draft pull cannot replace the composer and a leave keeps the session, then the browser navigates to `#/s/<id>` and the enhance starts there in session mode (cwd = the new session's cwd, including an isolated worktree).
-  5. If quick-start fails, the user stays on the home screen with the draft and attachments unchanged, and an error toast is shown. If the session is gone later (`/api/enhance` answers 404, or a state requested after step 4 no longer lists it, e.g. another dashboard left it), its text and images go back to New session with an error toast (`rescueDraft`); a session discarded by this page's own leave is not rescued (leaving without sending discards the draft by design).
+  2. From the click until step 4, New session takes no second Enhance or Start (`S.sending` for the home view). The new session is listed (sidebar, recent sessions) as soon as `createSession` stores it, before quick-start answers; opening and leaving it meanwhile changes nothing, since leaving never discards a draft session.
+  3. After quick-start the frontend refreshes the state. If the user has meanwhile left New session for any view other than the new session, it does not navigate, but the draft still moves (step 4) and the enhance runs in the background there; an info toast names the session.
+  4. What New session holds now (text and staged attachments, `a.view = 'session:' + id`) moves to the new view (saved as its draft on the companion), its enhance job is registered (`S.enhance`) **before** the view is built, so the view's draft pull cannot replace the composer, then (unless the user left) the browser navigates to `#/s/<id>` and the enhance starts there in session mode (cwd = the new session's cwd, including an isolated worktree).
+  5. If quick-start fails, the user stays on the home screen with the draft and attachments unchanged, and an error toast is shown. If the session is gone later (`/api/enhance` answers 404, or a state requested after step 4 no longer lists it, e.g. another dashboard or the phone discarded it or removed it from the panel), its text and images go back to New session with an error toast (`rescueDraft`); a session this page discarded itself (Discard draft) is not rescued.
 - **OMP-history view (`native`):** enhance runs in `path` mode with the view's cwd and model choice. It does not resume the session, because resuming requires sending a message.
 - **Images:** the view's staged attachments are sent with the enhance request (`imagePayload`). They are not removed from the composer.
 
-### Draft sessions (discarded if you leave without sending)
+### Draft sessions (kept until sent or discarded)
 
-A session created by Enhance is a **draft session** until its first message goes out. Picking workspace A, pressing Enhance, then going back to New session and picking B must not leave A's session, OMP process or worktree behind.
+A session created by Enhance is a **draft session** until its first message goes out. Once opened it is never removed behind the user's back: the user is writing in it, or may come back to. Only a send or an explicit **Discard draft** ends it.
 
-- **Marker:** quick-start with `draft: true` sets `s.draft = true` on the stored session. The marker is cleared, and the session becomes a normal one, the first time `command()` handles a `prompt`, `steer`, `follow_up`, `interrupt` or `bash` for it, including slash commands and queued follow-ups. It is cleared **synchronously at the top of `command()`, before any `await`**: the prompt and bash paths `await start(s)` before they record the user message (server.mjs:671, 747), so "no user message yet" is not a safe test on its own.
-- **Visible:** while `s.draft` is set, the status line reads `Draft · discarded if you leave without sending`.
-- **What counts as leaving** (frontend, on route change from `#/s/<id>` of a draft session to):
-  - New session (`#/new`, Alt+N, `＋ New here`), including then picking another folder;
-  - another panel session or an OMP-history item.
-
-  Settings, Tools, Spend, and that session's own subagent, changes and transcript views do **not** count, so the user can, for example, set the `enhance` role and come back. Discard is fire-and-forget: navigation never waits for it.
-- **Discard** (`POST /api/sessions/<id>/command {type:'discard'}`) runs **under the session lock** (`lock(s.id, …)`), like every other command except `answer` and `predict_word`. Discard is not on a per-keystroke path. Because it is serialised behind any Send in flight, and Send clears `s.draft` first, discard can't kill a session whose first prompt is being dispatched. Under the lock it is a no-op unless `s.draft` is still set and the session has no user message. When it runs:
+- **Marker:** quick-start with `draft: true` sets `s.draft = true` on the stored session. The marker is cleared, and the session becomes a normal one, the first time `command()` handles a `prompt`, `steer`, `follow_up`, `interrupt` or `bash` for it, including slash commands and queued follow-ups. It is cleared **synchronously at the top of `command()`, before any `await`**: the prompt and bash paths `await start(s)` before they record the user message, so "no user message yet" is not a safe test on its own.
+- **Visible:** while `s.draft` is set, the status line reads `Draft · kept until you send or discard it` with a **Discard draft** button (iOS: *⋯ › Discard Draft…*); during an enhance `· Draft kept if you leave`.
+- **Leaving** (New session, another session, history, a closed tab, a crash, a companion restart) keeps the session, its draft text and attachments (saved by the companion: `POST /api/draft`, `drafts.mjs`) and its enhance: a result that finishes while no dashboard watches lands in the companion's draft (`landResult` in `enhance.mjs`, only while the saved draft still holds the enhanced text). A draft session's draft is never dropped by the 200-draft cap.
+- **Discard** (`POST /api/sessions/<id>/command {type:'discard'}`, sent only by Discard draft after a confirm) runs **under the session lock** (`lock(s.id, …)`). Because it is serialised behind any Send in flight, and Send clears `s.draft` first, discard can't kill a session whose first prompt is being dispatched. Under the lock it is a no-op unless `s.draft` is still set and the session has no user message (also checked in OMP's transcript: `draftSent`). When it runs:
   1. Stop the session's running enhance job, if any, and **await its process's `close` event**.
-  2. Stop its OMP process and **await `close`**, using the same pattern as `discoverCommands` (server.mjs:380-382: `once('close')`, `kill()` unless already stopping, await only if still alive). `hide` (line 701) kills without waiting, which isn't enough here.
-  3. Delete its OMP session file only if `readSessionHead` shows no user message. In a file that has messages, it is left alone and the session is simply hidden.
-  4. If `s.isolated` and `s.branch` starts with `omp-web/`: `git worktree remove --force <cwd>`, then `git branch -D <branch>`, both in the project path. On Windows a just-exited process tree (OMP's LSP/MCP children, antivirus, indexers) can briefly keep the folder busy. So the remove is retried with growing backoff like `replaceFile` (server.mjs:361): up to 20 tries, 50 ms × attempt, retrying on a failing `git worktree remove`.
-  5. If the worktree still can't be removed, the session is **not** dropped from the store. It keeps `draft: true`, is marked `hidden: true` so it leaves the sidebar, and is retried by the startup cleanup below. Otherwise it is removed from `store.sessions` (not just hidden). Either way the client drops its staged attachments and in-tab draft, and the store is persisted.
-- **Tab closed or companion quit while a draft session exists:** in-tab drafts don't survive a reload, so the session would come back empty. On companion **startup**, every stored session that still has `draft: true` and no user message, hidden or not, is discarded the same way. No OMP processes exist at that point, so worktree removal normally succeeds then. A worktree that still fails stays recorded for the next startup.
-- **Known limit:** with two dashboard tabs, leaving the draft in one tab discards it even if the other tab is showing it. The other tab sees the session disappear on its next poll; if that tab created it with New-session Enhance, the draft and images it moved there go back to its New session. This is acceptable, because draft sessions are short-lived and single-tab in practice.
+  2. Stop its OMP process and **await `close`**.
+  3. Delete its OMP session file (and its folder, if then empty).
+  4. If `s.isolated` and `s.branch` starts with `omp-web/`: remove the worktree and branch (a folder copy: remove the copy), retried with backoff while Windows still holds the folder.
+  5. If the folder still can't be removed, the session is **not** dropped from the store: it keeps `draft: true`, is marked `hidden: true` and `discarding: true`, its draft is dropped, and the next startup finishes the removal. Otherwise it is removed from `store.sessions` (not just hidden) with its draft.
+- **Startup:** draft sessions stay. One whose OMP transcript already holds a user message (a crash mid first send) stops being a draft; one marked `discarding` has its removal finished.
 
 ## 5. Frontend (`local-dist/app.js`, `app.css`)
 
 - State: `S.enhance = Map<view, { id, original, model, step, pollTimer }>`.
 - Polls `GET /api/enhance?id=` every 500 ms while the view's job runs. On `done`, applies the result as described in §1.
 - The button is rendered by `renderComposer` and the home composer bar. The status line uses the existing `#statusLine`; on the home screen the job never runs, because Enhance moves to the new session first.
-- Draft discard hooks into the existing `route()` change handling: remember the previous view; if it was a draft session and the new view counts as leaving (§4), send `discard`.
-  - **In-flight guard:** skip `discard` while a send for that view is still in flight. The server lock alone can't order them: the server reads the whole request body (server.mjs:1081) before it takes the lock (1134). A Send with several MB of images can therefore lose the lock to a tiny `discard` sent just after it, leaving the Send with a 404 and its draft restored into a view that no longer exists. The guard checks `S.pending?.view === prevView` (set by `send()` before its request, app.js:1942) **and** a new `S.sendingBash` view marker set around the `!cmd` path (1890-1893), which sends `bash` without setting `S.pending`.
-  - **After the guard:** when that send finishes, the session either has a message (no longer a draft) or the send failed. On failure, if the user is no longer on that view, `discard` is sent then, from the send's `finally`.
+- Leaving a draft session sends nothing: no route change discards. **Discard draft** (`discardDraft` → `discardView`) asks for confirmation, leaves the view and sends `discard`; the next state drops the row.
 - The keyboard shortcut is added to the global keydown handler, next to Ctrl+P.
 
 ## 6. Error handling summary
@@ -334,10 +327,10 @@ A session created by Enhance is a **draft session** until its first message goes
 | A fourth job while three are running | 409 toast `Wait for the running enhance to finish.` |
 | Draft edited while running | Not applied; info toast with `Use enhanced prompt` action |
 | Companion shutdown | Processes killed; images directory removed |
-| Leaving a draft session without sending | Session, OMP process, empty session file and its worktree/branch removed after both processes have exited (§4) |
-| Worktree still busy after 20 retries | Session hidden but kept with `draft: true`; removal retried on the next companion startup |
-| Send and leave in quick succession | The client skips `discard` while that view's send is in flight; if the send fails after the user left, `discard` is sent then. On the server, a send that takes the lock first clears `draft` before any `await`, so a later discard does nothing |
-| Draft session left over after a crash or tab close | Discarded on the next companion startup |
+| Leaving a draft session without sending | Kept: session, draft text, attachments and enhance result stay until a send or Discard draft (§4) |
+| Discard draft while the worktree is still busy after 20 retries | Session hidden and marked `discarding`, kept with `draft: true`; removal finished on the next companion startup |
+| Send and leave in quick succession | Nothing is discarded: leaving keeps a draft session. On the server, a send that takes the lock first clears `draft` before any `await`, so a Discard draft sent after it does nothing |
+| Draft session left over after a crash or tab close | Kept, with its saved draft; one whose transcript already has the first prompt stops being a draft on the next startup |
 
 ## 7. Testing
 
@@ -347,13 +340,12 @@ A session created by Enhance is a **draft session** until its first message goes
   3. Cancel mid-run.
   4. Set `modelRoles.enhance` to a bad model: error toast.
   5. Enhance in a session whose OMP is stopped: OMP starts.
-  6. Enhance on New session in folder A with *Isolated git worktree* ticked, then Alt+N and pick folder B: A's session is gone from the sidebar, its `omp` process has exited, and `git worktree list` / `git branch` in A no longer show `omp-web/…`. Repeat without leaving and press Send: the session stays.
+  6. Enhance on New session in folder A with *Isolated git worktree* ticked, then Alt+N and pick folder B: A's draft session stays in the sidebar with its text. **Discard draft** on it: the session is gone, its `omp` process has exited, and `git worktree list` / `git branch` in A no longer show `omp-web/…`.
 - **Permanent tests (`tests/enhance.test.mjs`), only for the boundaries:**
   - The result is applied only when the draft is unchanged; otherwise the offer toast appears.
   - Undo restores the original draft.
   - New-session Enhance moves the attachments and draft to the new session's view.
-  - Leaving a draft session for New session or another session sends `discard`; leaving for Settings does not; a session that has sent a message is never discarded (server no-op).
-  - Leaving a draft session while its Send (or `!cmd`) request is still pending sends no `discard`. If that request then fails, `discard` is sent once it settles.
+  - Leaving a draft session (for New session, another session, with a send in flight, after an enhance) sends no `discard`; its status line offers Discard draft.
   - Server (with a fake `omp` via the existing `ompCommand` option): a `prompt` and a `discard` sent back to back for a draft session leave the session in the store with its message, and a lone `discard` removes it only after the fake process has exited.
   - Server: model resolution order (`@enhance` → session model at the session's reasoning level → none) and the argument list never contains the draft text. Tested by exporting the argument builder for unit use.
   - Server: the lookup guard allows in-repo read/grep/glob and blocks `..`, absolute, `~`, `scheme:` and `.env` paths, other tools and the 7th lookup; the overlay turns every discovery provider off; quoted `<draft>`/`<conversation>` tags cannot break out of the request.

@@ -679,5 +679,9 @@ async function providerUsage(s){
   const thinking=typeof body.thinking==='string'&&body.thinking?body.thinking:THINKING.includes(suffix)?suffix:'';if(thinking&&!THINKING.includes(thinking))throw error('Invalid thinking level.');
   return {selector:THINKING.includes(suffix)?raw.slice(0,-suffix.length-1):raw,thinking};
  }
- return {command,sendQueued,providerUsage,modelChoice};
+ // A dashboard or phone acted on the session (not an automatic resume or a tool call): its activeAt, which orders the
+ // session lists, moves to now. Called by the HTTP routes before the command runs; a session created there starts with it.
+ const ACTIVE_TYPES=new Set(['prompt','steer','follow_up','send_follow_up','interrupt','bash','answer','plan_review','plan_approve','edit_last','regenerate']);
+ function noteActive(s,type){if(!ACTIVE_TYPES.has(type))return;s.activeAt=now();scheduleSave(s);}
+ return {command,sendQueued,providerUsage,modelChoice,noteActive};
 }

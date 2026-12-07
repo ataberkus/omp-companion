@@ -195,7 +195,7 @@ export function claudeRoutes(ctx){
     const submitted=!!message||images.length>0||!!body.pdfs?.length;
     // Open in a terminal claude: adding it to the panel is fine (it is only read), sending to it is not.
     if(submitted&&ctx.claudeLive?.terminalHolds(path.basename(file,'.jsonl')))throw error(TERMINAL_HOLDS,409);
-    const send=s=>lock(s.id,()=>command(s,{type:s.status==='running'?'follow_up':'prompt',message,images,pdfs:body.pdfs,preview:body.preview},images));
+    const send=s=>{ctx.noteActive(s,'prompt');return lock(s.id,()=>command(s,{type:s.status==='running'?'follow_up':'prompt',message,images,pdfs:body.pdfs,preview:body.preview},images));};
     const {s,created}=await openClaudeInPanel(ctx,file,{model:body.model,thinking});
     json(submitted?await send(s):s,created?201:200);return;},
    // Imports a Claude Code transcript into OMP's own session history; the dashboard opens the new OMP file.

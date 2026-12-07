@@ -393,7 +393,7 @@ test('New-session Enhance: a draft session left while its own enhance runs is no
   await d.runPolls();
   assert.equal(d.input.value, 'Tidier');
   await d.go('#/new');
-  assert.deepEqual(discardUrls(d), ['/api/sessions/d/command'], 'leaving once its enhance ended discards it as before');
+  assert.deepEqual(discardUrls(d), [], 'leaving once its enhance ended keeps it too: only Discard draft removes it');
 });
 
 test('New-session Enhance: a draft queued for discard during the start but enhancing when it ends is kept', async () => {
@@ -440,15 +440,16 @@ test('New-session Enhance: a draft save answered while the start refreshes does 
   assert.match(d.elements.get('imagePreview').innerHTML, /src="data:image\/jpeg;base64,UFJF"/);
 });
 
-test('New-session Enhance: leaving New session while the start runs keeps you there and the draft on New session', async () => {
+test('New-session Enhance: leaving New session while the start runs keeps you there; the draft moves to its session and is enhanced there', async () => {
   const sessions = [idle('b')], started = deferred(), d = await homeEnhance(created(sessions, started), sessions);
   await d.go('#/s/b');
   started.resolve(); await flush();
   assert.equal(d.location.hash, '#/s/b', 'no jump to the new session');
-  assert.deepEqual(d.posts('/enhance'), []);
-  assert.deepEqual(discardUrls(d), ['/api/sessions/n/command'], 'the unused draft session goes');
-  await d.go('#/new');
-  homeHasDraft(d);
+  assert.deepEqual(d.posts('/enhance'), [{ session: 'n', text: 'fix it', images: shot, preview: shotPreview, mode: 'full' }], 'the enhance runs in the background');
+  assert.deepEqual(discardUrls(d), [], 'the draft session stays');
+  assert.deepEqual(errToasts(d), []);
+  await d.go('#/s/n');
+  assert.equal(d.input.value, 'fix it');
 });
 
 test('New-session Enhance: a draft session removed elsewhere while its enhance runs puts the draft back on New session', async () => {
@@ -462,20 +463,21 @@ test('New-session Enhance: a draft session removed elsewhere while its enhance r
   homeHasDraft(d);
 });
 
-test('leaving an idle draft for New session or another session discards it; its own Changes view does not', async () => {
+test('leaving an idle draft for New session or another session keeps it', async () => {
   const d = await boot({ hash: '#/s/d', sessions: [idle('d', { draft: true }), idle('b')] });
   const discards = () => d.calls.filter(c => c.body?.type === 'discard').map(c => c.url);
   await d.go('#/changes/s:d');
   await d.go('#/s/d');
-  assert.deepEqual(discards(), []);
   await d.go('#/new');
-  assert.deepEqual(discards(), ['/api/sessions/d/command']);
   await d.go('#/s/b');
   await d.go('#/new');
-  assert.equal(discards().length, 1, 'normal sessions are never discarded');
+  assert.deepEqual(discards(), [], 'a draft session goes only when sent or discarded on purpose');
+  await d.go('#/s/d');
+  assert.match(d.elements.get('statusLine').innerHTML, /Draft · kept until you send or discard it/);
+  assert.match(d.elements.get('statusLine').innerHTML, /data-act="discardDraft"/);
 });
 
-for (const outcome of ['fails', 'succeeds']) test(`a send in flight defers discard; it is sent once the send ${outcome}`, async () => {
+for (const outcome of ['fails', 'succeeds']) test(`a draft left with a send in flight is kept once the send ${outcome}`, async () => {
   const pending = deferred();
   const d = await boot({ hash: '#/s/d', sessions: [idle('d', { draft: true })], routes: {
     '/sessions/d/command': body => body.type === 'prompt' ? pending.promise : { discarded: true },
@@ -484,14 +486,13 @@ for (const outcome of ['fails', 'succeeds']) test(`a send in flight defers disca
   await d.type('hi');
   await d.key('Enter');
   await d.go('#/new');
-  assert.equal(discards(), 0, 'no discard while the send is in flight');
   if (outcome === 'fails') pending.reject(new Error('down')); else pending.resolve({ id: 'd', status: 'review' });
   for (let i = 0; i < 16; i++) await new Promise(setImmediate);
-  assert.equal(discards(), 1, 'the server decides once the send settled');
+  assert.equal(discards(), 0, 'no discard, during the send or after it');
 });
 
 // Leaving while the enhance runs keeps the draft session: no discard, no stop; text, images and the enhance state stay,
-// and a result that lands meanwhile is in the composer on return. Leaving again once nothing runs discards it.
+// and a result that lands meanwhile is in the composer on return. Leaving again once nothing runs keeps it too.
 for (const outcome of ['done', 'error']) test(`a draft left while its enhance runs is kept; on return the ${outcome === 'done' ? 'result' : 'original after a failure'} is there`, async () => {
   let status = { status: 'running', step: 'reading src/a.js' };
   const d = await boot({ hash: '#/s/d', sessions: [idle('d', { draft: true }), idle('b')], routes: {
@@ -521,11 +522,11 @@ for (const outcome of ['done', 'error']) test(`a draft left while its enhance ru
   assert.equal(d.input.value, outcome === 'done' ? 'Better' : 'fix it');
   assert.equal(d.input.readOnly, false);
   // A failure names its reason on the draft (the toast goes, the status line stays); a result leaves the plain draft notice.
-  if (outcome === 'done') assert.match(d.elements.get('statusLine').innerHTML, /Draft · discarded if you leave without sending/);
-  else assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: model down · Draft kept if you leave/);
+  if (outcome === 'done') assert.match(d.elements.get('statusLine').innerHTML, /Draft · kept until you send or discard it/);
+  else assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: model down · Draft kept until you send or discard it/);
   assert.match(d.elements.get('imagePreview').innerHTML, /src="data:image\/jpeg;base64,UFJF"/);
   await d.go('#/new');
-  assert.equal(discards(), 1, 'an unsent draft with nothing running is discarded as before');
+  assert.equal(discards(), 0, 'an unsent draft with nothing running is kept');
 });
 
 test('a failed enhance keeps the draft and its reason; a new enhance replaces it', async () => {
@@ -536,7 +537,7 @@ test('a failed enhance keeps the draft and its reason; a new enhance replaces it
   await d.runPolls();
   assert.equal(d.input.value, 'fix it', 'the draft is untouched');
   assert.equal(d.input.readOnly, false, 'and editable again');
-  assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: provider unreachable · Draft kept if you leave/);
+  assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: provider unreachable · Draft kept until you send or discard it/);
   assert.match(d.elements.get('statusLine').className, /\berr\b/);
   assert.ok(errToasts(d).some(t => /provider unreachable/.test(t)), 'the toast carries the same reason');
   assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Enhance prompt"[^>]*>✨/);
@@ -545,7 +546,7 @@ test('a failed enhance keeps the draft and its reason; a new enhance replaces it
   assert.match(d.elements.get('statusLine').innerHTML, /Enhancing \(Full spec\) with m · reading src\/a\.js… · Draft kept if you leave/);
 });
 
-test('cancelling the enhance with ✕ makes the draft discardable again', async () => {
+test('cancelling the enhance with ✕ keeps the draft session when you leave', async () => {
   const d = await boot({ hash: '#/s/d', sessions: [idle('d', { draft: true })], routes: {
     '/enhance': body => body ? { id: 'j', model: 'p/m' } : { status: 'running', step: '' },
     '/enhance/stop': () => ({ status: 'cancelled' }),
@@ -555,5 +556,5 @@ test('cancelling the enhance with ✕ makes the draft discardable again', async 
   await d.fire('click', { target: d.act('enhance') });
   assert.deepEqual(d.posts('/enhance/stop'), [{ id: 'j' }]);
   await d.go('#/new');
-  assert.equal(d.calls.filter(c => c.body?.type === 'discard').length, 1);
+  assert.equal(d.calls.filter(c => c.body?.type === 'discard').length, 0);
 });

@@ -54,8 +54,8 @@ export const internals={launchOptions,launchArgs,agySessionArgs,AGY_PROMPT,AGY_T
 // options.onStage(name): each startup step as it begins (files, sessions, setup, cleanup, save), for the desktop host's
 // startup progress. options.deferStart: the caller runs start() once it listens (the desktop host after ready, the server
 // entry below); otherwise createCompanion runs it before it resolves. start() is everything that may load OMP's SDK
-// (warming it, resuming sessions, an automatic resume that is due, the live watchers' lease probe) or wait on git for
-// each session (discarding drafts): none of that holds up the dashboard.
+// (warming it, resuming sessions, an automatic resume that is due, the live watchers' lease probe): none of that holds
+// up the dashboard.
 export async function createCompanion(options={}){
  const stage=name=>options.onStage?.(name);
  // OMP_WEB_PASSWORD: a password you choose becomes the connection token, so the same Bearer check enforces it. It is never served in the page.
@@ -132,7 +132,7 @@ use(createSpend(ctx));
  use(createStatic(ctx));
  use(createLifecycle(ctx));
  use(createRouter(ctx));
- const {store,persist,saveNow,commandProbes,armResume,resumeAfterRestart,discardDraft,restartWhenIdle,cliProcs,stopAllEnhance,refreshTimer,accountTimer,setScreen,dropViewer,onRequest,pauseSessions,onUpgrade}=ctx;
+ const {store,persist,saveNow,commandProbes,armResume,resumeAfterRestart,restartWhenIdle,cliProcs,stopAllEnhance,refreshTimer,accountTimer,setScreen,dropViewer,onRequest,pauseSessions,onUpgrade}=ctx;
  // serve(): one more listener for this companion (the desktop app's tailnet address), sharing its sessions, token and screen;
  // Host/Origin follow the address each listener is bound to. close() closes every one.
  // Each listener tracks every socket it accepted, upgraded ones included: closeAllConnections() skips a socket handed to
@@ -159,8 +159,11 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
   omp.warm?.();
-  // Drafts left by a closed tab or a crash: the in-tab draft text is gone, so the session would come back empty.
-  for(const s of store.sessions.filter(x=>x.draft)){if(ctx.closing)return;await discardDraft(s).catch(e=>console.error('Draft cleanup failed:',e.message));}
+  // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's
+  // drafts (drafts.mjs), and only a send or an explicit discard ends one. One a crash cut off mid first send (its
+  // transcript has the prompt) is no draft any more; one discarded whose worktree or folder copy Windows still held
+  // (hidden, `discarding`) has its removal finished.
+  for(const s of store.sessions.filter(x=>x.draft)){if(ctx.closing)return;await (s.discarding?ctx.discardDraft(s):ctx.draftSent(s)).catch(e=>console.error('Draft check failed:',e.message));}
   if(ctx.closing)return;
   // An automatic resume (rate limit, lost connection) saved before a restart: re-armed; one already due fires right away.
   for(const s of store.sessions)if(s.rateLimitResume||s.connectionResume)armResume(s);

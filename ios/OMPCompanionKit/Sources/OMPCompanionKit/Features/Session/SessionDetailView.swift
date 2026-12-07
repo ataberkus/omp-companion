@@ -28,6 +28,7 @@ public struct SessionDetailView: View {
     @State private var showRenameAlert = false
     @State private var showShutdownConfirm = false
     @State private var showRestartConfirm = false
+    @State private var showDiscardDraftConfirm = false
     @State private var renameDraft = ""
     /// Alerts past the first one, folded behind its "+N" button unless expanded.
     @State private var bannersExpanded = false
@@ -82,6 +83,7 @@ public struct SessionDetailView: View {
         case .toggleAutoShutdown:
             Task { await store.setAutoShutdown(on: !(store.snapshot.autoShutdown?.on == true)) }
         case .hide: Task { await store.hideSession(session) }
+        case .discardDraft: showDiscardDraftConfirm = true
         }
     }
 
@@ -130,6 +132,7 @@ public struct SessionDetailView: View {
                         isDone: liveSession.status == .done,
                         isRunning: liveSession.status == .running,
                         isAutoShutdownOn: store.snapshot.autoShutdown?.on == true,
+                        isDraft: liveSession.draft == true,
                         canRestart: store.snapshot.canRestart == true,
                         canMutate: store.canPerformMutatingActions
                     ),
@@ -211,6 +214,14 @@ public struct SessionDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This will power off the remote companion computer over Tailscale after pausing active sessions.")
+        }
+        .alert("Discard Draft?", isPresented: $showDiscardDraftConfirm) {
+            Button("Discard Draft", role: .destructive) {
+                Task { await store.discardDraft(liveSession) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The draft session is deleted with its text, attachments and enhance result, and its worktree or folder copy if it has one.")
         }
     }
 
@@ -845,6 +856,8 @@ struct SessionActionsMenu: View, Equatable {
         let isDone: Bool
         let isRunning: Bool
         let isAutoShutdownOn: Bool
+        /// A draft session (Enhance on New session, nothing sent yet): kept until sent or discarded here.
+        let isDraft: Bool
         /// The companion runs under a wrapper that relaunches it (desktop app or start script); the web hides the item otherwise.
         let canRestart: Bool
         let canMutate: Bool
@@ -852,7 +865,7 @@ struct SessionActionsMenu: View, Equatable {
 
     enum Action {
         case modes, btw, togglePin, rename, rewind, tree, stats, usage, formulaSize, terminal, markDone, toggleArchive,
-             restartCompanion, shutdownPC, toggleAutoShutdown, hide
+             restartCompanion, shutdownPC, toggleAutoShutdown, hide, discardDraft
     }
 
     let state: MenuState
@@ -946,6 +959,10 @@ struct SessionActionsMenu: View, Equatable {
             Item(action: .hide, title: text("Hide from Sidebar"), systemImage: "eye.slash",
                  isDisabled: locked || state.isRunning, isDestructive: true),
         ]
+        if state.isDraft {
+            host.append(Item(action: .discardDraft, title: text("Discard Draft…"), systemImage: "trash",
+                             isDisabled: locked, isDestructive: true))
+        }
 
         return [
             [

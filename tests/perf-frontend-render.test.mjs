@@ -376,7 +376,7 @@ test('a thread render reads the thread width once for its diff layout, not per g
   assert.equal(reads, 1, `${reads} width reads for one render`);
 });
 
-test('home: workspace cards and recent sessions read as before (grouped by folder once, sorted on precomputed keys)', async () => {
+test('home: workspace cards and recent sessions follow the last interaction (grouped by folder once, sorted on precomputed keys)', async () => {
   const projects = [{ id: 'pa', name: 'Alpha', path: '/proj/a', color: 'red' }, { id: 'pb', name: 'Beta', path: 'C:\\Proj\\B', color: 'blue' }, { id: 'pc', name: 'Gamma', path: '/proj/c', color: 'green' }, { id: 'ph', name: 'Hidden', path: '/proj/h', color: 'gray', hidden: true }];
   const s = (id, cwd, extra) => session(id, [], { cwd, ...extra });
   const sessions = [s('s1', '/proj/a', { updatedAt: at(10) }), s('s2', '/PROJ/A', { status: 'running', updatedAt: at(20), createdAt: at(5) }), s('s3', 'c:/proj/b', { status: 'review', updatedAt: at(30) }),
@@ -386,9 +386,9 @@ test('home: workspace cards and recent sessions read as before (grouped by folde
   await flush();
   const home = app.els.get('home').innerHTML;
   const cards = [...home.matchAll(/<button type="button" class="ws-card[^"]*" data-go="([^"]*)"[^>]*>.*?<span class="ws-card-stats">(.*?)<\/span><\/button>/g)].map(m => [m[1], m[2].replace(/<[^>]+>/g, '')]);
-  assert.deepEqual(cards, [['/proj/c', '3 sessions'], ['C:\\Proj\\B', '1 waiting for you'], ['/proj/a', '1 working · 1 waiting for you']]);
+  assert.deepEqual(cards, [['C:\\Proj\\B', '1 waiting for you'], ['/proj/a', '1 working · 1 waiting for you'], ['/proj/c', '3 sessions']], 'each card at its newest row, a garbled time last');
   const recent = [...home.matchAll(/<button class="item[^"]*" data-key="s:([^"]*)"/g)].map(m => m[1]);
-  assert.deepEqual(recent, ['s3', 's9', 's2', 's8', 's5'], 'waiting and working first, then by time');
+  assert.deepEqual(recent, ['s8', 's5', 's3', 's9', 's1'], 'by last interaction, whatever the status');
   // The sidebar lists sessions in items() order within its groups.
   const side = [...app.els.get('list').innerHTML.matchAll(/data-key="s:([^"]*)"/g)].map(m => m[1]);
   assert.deepEqual(side, ['s2', 's3', 's9', 's8', 's5', 's1', 's4', 's7', 's10']);
