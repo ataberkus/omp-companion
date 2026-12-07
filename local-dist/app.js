@@ -2649,30 +2649,81 @@
       const c = t.name === 'task' && clippedArgs(t.args);
       if (c?.tasks) out.push(subtasks(c.tasks, t.callId));
     }
+    if (t.images?.length || t.imageIssue) out.push(toolImagesHtml(t, a));
     if (t.result && !(files.length && t.status !== 'error')) out.push(`<div class="result ${t.status === 'error' ? 'bad' : ''}"><div class="bar"><span>${t.status === 'error' ? 'Error' : 'Output'}</span></div><pre>${looksDiff(t.result) ? highlight(t.result, 'diff') : esc(t.result)}</pre></div>`);
     if (t.result && files.length && t.status !== 'error') out.push(`<details class="raw"><summary>Tool output</summary><pre class="fd-raw">${esc(t.result)}</pre></details>`);
-    if (t.images?.length) out.push(`<div class="attach-preview tool-images">${t.images.map((img, i) => `<div class="attach-item"><button type="button" class="btn-reset" data-lightbox aria-label="View image ${i + 1} full size"><img data-tool-image="${esc(img.id)}" loading="lazy" decoding="async" alt="Image from ${esc(t.name || 'tool')} output"></button></div>`).join('')}</div>`);
     return out.join('') || '<div class="muted" style="padding:4px 0">No details.</div>';
   }
+  // ---------- tool-result images ----------
+  // A card's images (an image read, or any tool whose output carried images; the companion stores them by ID): each with
+  // its name, pixel size and file size, full size in the lightbox on click, and for a read an Open file action. A card whose
+  // image can't be shown (too large, an SVG, the file gone) says why instead (t.imageIssue).
+  const fmtBytes = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+  const imageMeta = (w, h, size) => [w && h ? `${w} × ${h}` : '', size ? fmtBytes(size) : ''].filter(Boolean).join(' · ');
+  // The file a read named, without read's line-range suffix: what Open file opens.
+  const readFile = (t, a) => { const p = t.name === 'read' && a && (a.path || a.file_path || a.file || a.filePath); return typeof p === 'string' && p && !/^[a-z][\w+.-]+:\/\//i.test(p) ? p.replace(/(?<=[^\\/]):\d+(?:-\d*)?$/, '') : ''; };
+  const IMAGE_ICON = '<svg class="ti-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor"/><circle cx="5.5" cy="6.5" r="1.3" fill="currentColor"/><path d="M2 12l4-4 3 3 2-2 3 3" fill="none" stroke="currentColor" stroke-linejoin="round"/></svg>';
+  function toolImagesHtml(t, a) {
+    const file = readFile(t, a), open = file ? openLink(file, '', 'Open file', 'ti-open-file') : '';
+    if (!t.images?.length) return `<div class="tool-image-issue" role="note">${IMAGE_ICON}<span class="ti-why">${esc(t.imageIssue)}</span>${open}</div>`;
+    const many = t.images.length > 1;
+    return `<div class="tool-images${many ? ' many' : ''}" role="group" aria-label="${many ? `${t.images.length} images` : 'Image'} from ${esc(t.name || 'tool')} output">${t.images.map((img, i) => {
+      const name = img.name || (!many && file ? baseName(file) : `Image ${i + 1}`);
+      const w = +img.w || 0, h = +img.h || 0, dims = w && h ? ` width="${w}" height="${h}"` : '';
+      return `<figure class="tool-image"><button type="button" class="btn-reset ti-view" data-lightbox aria-label="View ${esc(name)} full size"><img data-tool-image="${esc(img.id)}"${dims} loading="lazy" decoding="async" alt="${esc(name)}"></button>`
+        + `<figcaption><span class="ti-name" title="${esc(name)}">${esc(name)}</span><span class="ti-meta" data-ti-meta>${esc(imageMeta(w, h, +img.size || 0))}</span>${many ? '' : open}</figcaption></figure>`;
+    }).join('')}${many && open ? `<div class="ti-actions">${open}</div>` : ''}</div>`;
+  }
+  // The collapsed card's header shows its first three images small, so they are seen without opening it.
+  const toolThumbs = t => t.images?.length
+    ? `<span class="ti-thumbs" aria-hidden="true">${t.images.slice(0, 3).map(img => `<img data-tool-image="${esc(img.id)}" alt="" decoding="async">`).join('')}${t.images.length > 3 ? `<span class="ti-more">+${t.images.length - 3}</span>` : ''}</span><span class="sr-only">, ${plural(t.images.length, '1 image', 'images')}</span>`
+    : t.imageIssue ? `<span class="ti-thumbs ti-none" title="${esc(t.imageIssue)}">${IMAGE_ICON}<span class="sr-only">, image not shown</span></span>` : '';
   // Tool-result images come from /api/tool-image, which needs the Authorization header, so the <img> gets an object URL.
-  // Only images in open rows load; the 40 most recently shown stay cached. A transient failure is retried on the next render.
-  const toolImageUrls = new Map();
+  // Only images in open rows (or a row's header) load; the 40 most recently shown stay cached. A transient failure offers a
+  // retry; one the companion no longer stores ('gone') says so.
+  const toolImageUrls = new Map(), toolImageBytes = new Map();
   function toolImageUrl(id) {
     let p = toolImageUrls.get(id);
     if (p) { toolImageUrls.delete(id); toolImageUrls.set(id, p); return p; }
     p = fetch('/api/tool-image?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + S.token } })
-      .then(async r => r.ok ? URL.createObjectURL(await r.blob()) : r.status === 404 ? 'gone' : null, () => null);
+      .then(async r => { if (!r.ok) return r.status === 404 ? 'gone' : null; const b = await r.blob(); toolImageBytes.set(id, b.size); trim(toolImageBytes, 200); return URL.createObjectURL(b); }, () => null);
     p.then(u => { if (!u && toolImageUrls.get(id) === p) toolImageUrls.delete(id); });
     toolImageUrls.set(id, p);
     for (const [k, old] of toolImageUrls) { if (toolImageUrls.size <= 40) break; toolImageUrls.delete(k); old.then(u => u?.startsWith('blob:') && URL.revokeObjectURL(u)); }
     return p;
   }
-  function showToolImage(img) {
-    if (!img.isConnected || img.closest('details:not([open])')) return;
+  // Hidden: inside a closed <details> other than in that details' own header.
+  const imageHidden = img => { for (let d = img.closest('details:not([open])'); d; d = d.parentElement?.closest('details:not([open])')) if (img.closest('summary')?.parentElement !== d) return true; return false; };
+  // Header thumbnails load once they come near the view: a long transcript's closed cards don't all fetch at once.
+  const thumbsSeen = typeof IntersectionObserver === 'function' ? new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { thumbsSeen.unobserve(e.target); e.target.dataset.seen = '1'; showToolImage(e.target); } }, { rootMargin: '300px 0px' }) : null;
+  // A failed image is fetched again on the next render (or the user's Retry, force), keeping its failed state until it loads.
+  function showToolImage(img, force) {
+    if (!img.isConnected || imageHidden(img)) return;
+    if (!img.dataset.seen && img.parentElement?.classList.contains('ti-thumbs')) { thumbsSeen?.observe(img); return; }
+    const btn = img.closest('.ti-view');
+    if (btn && !img.dataset.state && !img.getAttribute('src')) img.dataset.state = 'loading';
+    if (force && img.dataset.state === 'failed') { img.dataset.state = 'loading'; btn?.querySelector('.ti-state')?.remove(); }
     toolImageUrl(img.dataset.toolImage).then(u => {
-      if (!u || !img.isConnected) return;
-      if (u === 'gone') img.closest('.attach-item')?.replaceWith(Object.assign(document.createElement('span'), { className: 'msg-image-label', textContent: 'Image no longer stored' }));
-      else if (img.getAttribute('src') !== u) img.src = u;
+      if (!img.isConnected) return;
+      delete img.dataset.state;
+      if (u === 'gone') {
+        const fig = img.closest('.tool-image'), note = document.createElement('div');
+        note.className = 'ti-gone'; note.setAttribute('role', 'note'); note.textContent = 'This image is no longer stored on the companion.';
+        if (fig) fig.querySelector('.ti-view')?.replaceWith(note);
+        else img.remove();
+      } else if (!u) {
+        if (!btn) return;
+        img.dataset.state = 'failed';
+        btn.dataset.label ??= btn.getAttribute('aria-label') || '';
+        btn.setAttribute('aria-label', 'Couldn’t load the image. Retry');
+        if (!btn.querySelector('.ti-state')) { const s = document.createElement('span'); s.className = 'ti-state'; s.setAttribute('aria-hidden', 'true'); s.textContent = 'Couldn’t load the image. Retry'; btn.appendChild(s); }
+      } else if (img.getAttribute('src') !== u) {
+        btn?.querySelector('.ti-state')?.remove();
+        if (btn?.dataset.label !== undefined) { btn.setAttribute('aria-label', btn.dataset.label); delete btn.dataset.label; }
+        const meta = img.closest('.tool-image')?.querySelector('[data-ti-meta]');
+        if (meta && !meta.textContent) img.addEventListener('load', () => { if (!meta.textContent) meta.textContent = imageMeta(img.naturalWidth, img.naturalHeight, toolImageBytes.get(img.dataset.toolImage)); }, { once: true });
+        img.src = u;
+      }
     });
   }
   function showToolImages(root) { for (const img of root?.querySelectorAll?.('img[data-tool-image]') || []) showToolImage(img); }
@@ -2734,10 +2785,10 @@
     const open = rowOpen.has(rid) ? rowOpen.get(rid) : def;
     const bg = a?.async === true;
     const tip = [t.intent, t.ms ? fmtMs(t.ms) : ''].filter(Boolean).join(' · ');
-    const [lazy, body] = lazyHtml('r:' + rid, open, () => memo(bodyCache, [rid, t.status, t.args?.length, t.result?.length, t.result?.slice(-64), realFiles(t).map(f => f.path + ':' + (f.diff?.length || 0)).join(), t.images?.map(i => i.id).join(), diffMode()].join('|'), () => toolBody({ ...t, callId: String(rid).replace(/^tool-/, '') }, a), 1000));
+    const [lazy, body] = lazyHtml('r:' + rid, open, () => memo(bodyCache, [rid, t.status, t.args?.length, t.result?.length, t.result?.slice(-64), realFiles(t).map(f => f.path + ':' + (f.diff?.length || 0)).join(), t.images?.map(i => i.id + ':' + (i.w || '') + ':' + (i.size || '')).join(), t.imageIssue || '', diffMode()].join('|'), () => toolBody({ ...t, callId: String(rid).replace(/^tool-/, '') }, a), 1000));
     return `<details class="row tool ${bad ? 'bad' : ''} ${edits ? 'edit' : ''}" data-rid="${esc(rid)}" data-def="${def ? 1 : 0}" ${open ? 'open' : ''}>
       <summary title="${esc(tip)}"><span class="ln">${esc(L.v)}${L.b ? ` <b>${esc(L.b)}</b>` : ''}${L.d ? ` <span class="ds">${esc(L.d)}</span>` : ''}${L.c ? ` <code>${esc(L.c.slice(0, 120))}</code>` : ''}</span>
-      ${bg ? '<span class="tag">background</span>' : ''}${edits ? `<span class="fd-stat"><span class="plus">+${edits.adds}</span> <span class="minus">−${edits.dels}</span></span>` : ''}${running ? '<span class="spinner"></span>' : bad ? '<span class="bad">✕<span class="sr-only">failed</span></span>' : ''}</summary>
+      ${toolThumbs(t)}${bg ? '<span class="tag">background</span>' : ''}${edits ? `<span class="fd-stat"><span class="plus">+${edits.adds}</span> <span class="minus">−${edits.dels}</span></span>` : ''}${running ? '<span class="spinner"></span>' : bad ? '<span class="bad">✕<span class="sr-only">failed</span></span>' : ''}</summary>
       <div class="row-body"${lazy}>${body}</div></details>`;
   }
   function legacyTools(group) {
@@ -2791,7 +2842,9 @@
     const def = S.expandAll || live;
     const open = groupOpen.has(gid) ? groupOpen.get(gid) : def;
     const head = `<details class="activity ${live ? 'live' : ''}" data-gid="${esc(gid)}" data-def="${def ? 1 : 0}" ${open ? 'open' : ''}>`;
-    const sum = `${live ? '<span class="spinner"></span>' : ''}<span class="lbl">${esc(groupPhrase(lines))}</span>${cst ? `<span class="fd-stat" title="${esc([...new Set(changed.map(f => f.path))].join('\n'))}"><span class="plus">+${cst.adds}</span> <span class="minus">−${cst.dels}</span></span>` : ''}${failed ? `<span class="bad">${failed} failed</span>` : ''}${live ? `<span class="now">${esc(now)}</span>` : ''}`;
+    // A closed group's header shows its rows' images too.
+    const shots = rows.flatMap(r => r.tool?.images || []);
+    const sum = `${live ? '<span class="spinner"></span>' : ''}<span class="lbl">${esc(groupPhrase(lines))}</span>${shots.length ? toolThumbs({ images: shots }) : ''}${cst ? `<span class="fd-stat" title="${esc([...new Set(changed.map(f => f.path))].join('\n'))}"><span class="plus">+${cst.adds}</span> <span class="minus">−${cst.dels}</span></span>` : ''}${failed ? `<span class="bad">${failed} failed</span>` : ''}${live ? `<span class="now">${esc(now)}</span>` : ''}`;
     const kids = () => rows.map((r, j) => [r.id, cachedPart(rowParts, [r], rowCtx(r, live, j === rows.length - 1), () => activityRow(r, live, j === rows.length - 1, lines[j]))]);
     // The live group is open and patched row by row: its rows always go out. A closed settled one on a lean screen waits.
     if (live) { const k = kids(); return { head, sum, kids: k, html: `${head}
@@ -8343,15 +8396,16 @@
     vv.addEventListener('resize', unscrollPage);
     addEventListener('scroll', unscrollPage); // only the page's own scroll reaches window: pane scrolls don't bubble
   }
-  // Click any chat, queued or not-yet-sent image to see it full size.
-  function openLightbox(src, alt) {
+  // Click any chat, queued or not-yet-sent image to see it full size. file: a tool image's source file, opened in the editor.
+  function openLightbox(src, alt, file) {
     if (!safeImg(src)) return;
     const returnFocus = document.activeElement;
     closeLightbox();
     const el = document.createElement('div');
-    el.id = 'lightbox'; el.className = 'lightbox'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Image preview');
+    el.id = 'lightbox'; el.className = 'lightbox'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', alt ? `Image preview: ${alt}` : 'Image preview');
     el._returnFocus = returnFocus;
-    el.innerHTML = `<img src="${esc(src)}" alt="${esc(alt || 'Image')}"><div class="lb-bar"><a class="btn sm" href="${esc(src)}" download="image">Download</a><button class="btn sm" data-lb-close>Close <kbd>Esc</kbd></button></div>`;
+    const name = alt && /\.\w{2,5}$/.test(alt) ? alt : 'image';
+    el.innerHTML = `<img src="${esc(src)}" alt="${esc(alt || 'Image')}"><div class="lb-bar"><a class="btn sm" href="${esc(src)}" download="${esc(name)}">Download</a>${file ? `<button type="button" class="btn sm" data-open-file="${esc(file)}" title="Open ${esc(file)} in editor">Open file</button>` : ''}<button class="btn sm" data-lb-close>Close <kbd>Esc</kbd></button></div>`;
     document.body.appendChild(el);
     el.querySelector('[data-lb-close]').focus();
   }
@@ -8360,7 +8414,11 @@
     const lb = e.target.closest?.('#lightbox');
     if (lb) { if (e.target.tagName !== 'IMG' && !e.target.closest('a')) closeLightbox(); return; }
     const img = e.target.closest?.('.msg-image-btn, [data-lightbox]')?.querySelector('img') || e.target.closest?.('img.msg-image');
-    if (img) { e.preventDefault(); e.stopPropagation(); openLightbox(img.src, img.alt); }
+    if (!img) return;
+    e.preventDefault(); e.stopPropagation();
+    // A tool image still loading does nothing yet; one that failed to load is fetched again.
+    if (img.dataset.toolImage && !img.getAttribute('src')) { if (img.dataset.state === 'failed') showToolImage(img, true); return; }
+    openLightbox(img.src, img.alt, img.closest('.tool-images')?.querySelector('[data-open-file]')?.dataset.openFile);
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#lightbox')) { e.stopPropagation(); closeLightbox(); } }, true);
   // A focused custom panel takes every key a terminal would get (no app shortcuts meanwhile); pastes go bracketed.

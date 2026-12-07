@@ -9,6 +9,7 @@ import { agyAskInput, agyAskIntent, agyAnswerSummary } from './agy-runner.mjs';
 import { agyTool, agyEditDetails, agyCleanText, agyPath, rowsDiff } from './agy-tools.mjs';
 import { toolRecord, toolSummary, editFiles } from './transcript.mjs';
 import { clip } from './util.mjs';
+import { cardImages } from './images.mjs';
 
 let sqliteOpen;
 async function openDb(file) {
@@ -246,7 +247,8 @@ export async function agySummary(id, appDir = agyAppDir()) {
  } catch { return null; } finally { db.close?.(); }
 }
 
-export async function agyTranscript(id, limit = 150, appDir = agyAppDir()) {
+// stash: stashImages, which shows an image read's file on its card (agy keeps only "Showing binary file of type …").
+export async function agyTranscript(id, limit = 150, appDir = agyAppDir(), stash) {
  const db = await openDb(path.join(appDir, 'conversation_summaries.db'));
  const file = path.join(appDir, 'conversations', `${id}.db`);
  if (!db) return { id, file, cwd: '', title: 'Antigravity CLI session', messages: [] };
@@ -292,6 +294,8 @@ export async function agyTranscript(id, limit = 150, appDir = agyAppDir()) {
    if (messages[start - 1].role !== 'tool' && ++said > limit) break;
    start--;
   }
+  const kept = messages.slice(start);
+  if (stash) for (const m of kept) if (m.role === 'tool') cardImages(m.tool, null, stash, cwd);
   return {
    id,
    file,
@@ -300,7 +304,7 @@ export async function agyTranscript(id, limit = 150, appDir = agyAppDir()) {
    updatedAt,
    count: row?.step_count || messages.length,
    total: messages.length,
-   messages: messages.slice(start),
+   messages: kept,
   };
  } catch {
   return { id, file, cwd: '', title: 'Antigravity CLI session', messages: [] };
@@ -368,5 +372,5 @@ export function createAgyHistory(ctx) {
   }
  }
 
- return { listAgySessions, agyDefaults, agyTranscript: (id, limit) => agyTranscript(id, limit, appDir() || agyAppDir()) };
+ return { listAgySessions, agyDefaults, agyTranscript: (id, limit) => agyTranscript(id, limit, appDir() || agyAppDir(), ctx.stashImages) };
 }

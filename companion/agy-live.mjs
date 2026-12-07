@@ -95,7 +95,7 @@ async function agyProcesses() {
   if (!sum) return false;
   const stamp = `${sum.last_modified_time}:${sum.step_count}`;
   if (s._agySeen === stamp) return false;
-  const tr = await agyTranscript(s.agySessionId, 150, dir).catch(() => null);
+  const tr = await agyTranscript(s.agySessionId, 150, dir, ctx.stashImages).catch(() => null);
   if (!tr) return false;
   s._agySeen = stamp;
   // Compared by the conversation's full message count: the transcript returned is the newest part only.

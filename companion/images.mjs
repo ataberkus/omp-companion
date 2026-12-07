@@ -1,6 +1,7 @@
 // Chat and tool-result images: size and format checks, token estimates, and the per-companion tool-image store
 // (content-addressed files under the data dir, pruned to a byte cap, backed by OMP's blob store).
 import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { error, replaceFile } from './util.mjs';
@@ -11,8 +12,9 @@ export const IMAGE_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp'
 export const textTokens=t=>Math.ceil(String(t||'').length/4);
 const imageTokens=(w,h)=>{if(!(w>0&&h>0))return 1600;const k=Math.min(1,1568/Math.max(w,h),Math.sqrt(1.15e6/(w*h)));return Math.ceil(w*h*k*k/750);};
 // Pixel size from the file header; null when the header can't be read (costed as the 1600-token maximum).
-function imageSize({mimeType,data}){
- try{const b=Buffer.from(data,'base64');
+const imageSize=({mimeType,data})=>{try{return pixelSize(mimeType,Buffer.from(data,'base64'));}catch{return null;}};
+function pixelSize(mimeType,b){
+ try{
   if(mimeType==='image/png')return [b.readUInt32BE(16),b.readUInt32BE(20)];
   if(mimeType==='image/gif')return [b.readUInt16LE(6),b.readUInt16LE(8)];
   if(mimeType==='image/webp'){const k=b.toString('ascii',12,16);
@@ -48,6 +50,45 @@ function checkImage(image){const data=image?.data;
 export const toolImages=content=>Array.isArray(content)?content.filter(c=>c?.type==='image').slice(0,8).map(c=>{
  const blob=Object.hasOwn(IMAGE_EXT,c.mimeType)&&typeof c.data==='string'&&/^blob:sha256:([0-9a-f]{64})$/.exec(c.data)?.[1];
  return blob?{mimeType:c.mimeType,blob}:{mimeType:c.mimeType,bytes:checkImage(c).bytes};}).filter(i=>i.blob||i.bytes):[];
+// ---- images on tool cards ----
+// Image files by extension: the ones the card shows, and other image formats an engine can read, which the card names
+// as not shown (the same PNG/JPEG/WebP/GIF allowlist chat attachments use).
+const FILE_TYPES={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',jpe:'image/jpeg',webp:'image/webp',gif:'image/gif'};
+const OTHER_IMAGE=/\.(svgz?|bmp|ico|icns|tiff?|heic|heif|avif|jxl|psd|tga|dds|exr|hdr)$/i;
+// What engines put in a read's output in place of an image: Antigravity CLI's "Showing binary file of type image/jpeg",
+// OMP's "Read image file [image/png]". Shown nowhere once the card shows the image (or says why it can't).
+const PLACEHOLDER=/^\s*(?:Showing binary file of type image\/[\w.+-]+|Read image file \[image\/[\w.+-]+\])\.?\s*$/i;
+const placeholderOnly=t=>{const lines=String(t||'').split('\n').filter(l=>l.trim());return lines.length>0&&lines.every(l=>PLACEHOLDER.test(l));};
+const stripPlaceholders=t=>String(t||'').split('\n').filter(l=>!PLACEHOLDER.test(l)).join('\n').trim();
+const toolArgs=t=>{if(t?.args&&typeof t.args==='object')return t.args;try{const v=JSON.parse(t?.args);return v&&typeof v==='object'?v:{};}catch{return {};}};
+// The image file a tool card read: a read (or any tool whose output is an engine's image placeholder) of a path with an
+// image extension. Read's line-range suffix ("x.png:1-20") is dropped. '' for anything else.
+export function imageReadPath(tool){
+ if(tool?.name!=='read'&&!(typeof tool?.result==='string'&&tool.result.length<400&&placeholderOnly(tool.result)))return '';
+ const a=toolArgs(tool),raw=[a.path,a.file_path,a.file,a.filePath,a.absolute_path].find(v=>typeof v==='string'&&v.trim());
+ if(!raw||/^[a-z][\w+.-]+:\/\//i.test(raw))return '';
+ const p=raw.trim().replace(/(?<=[^\\/]):\d+(?:-\d*)?$/,'');
+ return Object.hasOwn(FILE_TYPES,path.extname(p).slice(1).toLowerCase())||OTHER_IMAGE.test(p)?p:'';
+}
+// A finished tool card's images, set on `tool` (a toolRecord with its result): those its result carries, stored by ID
+// (stash: stashImages), else for an image read whose result carries none (Antigravity CLI never sends the bytes; a
+// transcript may have dropped them) the file it read, if still readable (stash.fromFile). One that can't be shown sets
+// tool.imageIssue to why. Either way the engine's image placeholder leaves the output; any other text stays.
+// cwd resolves a relative path.
+export function cardImages(tool,content,stash,cwd){
+ if(!stash||!tool)return;
+ const found=toolImages(content),file=imageReadPath(tool);
+ delete tool.imageIssue;
+ if(found.length){if(file&&found.length===1)found[0].name=path.basename(file);tool.images=stash(found);}
+ // An SVG read as text shows its text; only a binary read of a format the card can't show says so.
+ else if(file&&tool.status!=='error'&&stash.fromFile&&(Object.hasOwn(FILE_TYPES,path.extname(file).slice(1).toLowerCase())||!tool.result||placeholderOnly(tool.result))){
+  const abs=path.isAbsolute(file)?file:cwd?path.resolve(cwd,file):'';
+  const r=abs?stash.fromFile(abs):{issue:'The image’s location is not known, so it can’t be shown.'};
+  if(r.images)tool.images=r.images;else tool.imageIssue=r.issue;
+ }
+ else return;
+ if(typeof tool.result==='string'){const t=stripPlaceholders(tool.result);if(t)tool.result=t;else delete tool.result;}
+}
 export function chatImages(body){
  if(body.images===undefined)return [];
  if(!Array.isArray(body.images)||!body.images.length)throw error('Attach at least one image.');
@@ -82,23 +123,50 @@ export function createToolImages(ctx){
  const {options,dataDir}=ctx;
  // Defined by modules created after this one: called through ctx once they exist.
  const agentDir=(...args)=>ctx.agentDir(...args);
- // Tool-result images (say a read of a .jpg) are files named by their content hash; messages keep only {mimeType,id}, so
- // /api/state polls and workspace.json stay small. The folder holds at most toolImageCap bytes: least recently stored go first.
+ // Tool-result images (say a read of a .jpg) are files named by their content hash; messages keep only {mimeType,id} and
+ // what the card's caption says (pixel size w×h, byte size, file name) when known, so /api/state polls and workspace.json
+ // stay small. The folder holds at most toolImageCap bytes: least recently stored go first.
  // Images from OMP's session files are copied from its blob store, which names them by the same SHA-256.
  const toolImageDir=path.join(dataDir,'tool-images'),toolImageCap=options.toolImageCap??256*1024*1024;
  const imageWrites=new Map();let pruneTimer;
- const stashImages=list=>list.map(({mimeType,bytes,blob})=>{
+ const store=(id,mimeType,bytes,blob,file)=>{if(!imageWrites.has(id))imageWrites.set(id,saveImage(id,mimeType,bytes,blob,file).catch(e=>console.error('Could not store a tool image:',e.message)).finally(()=>imageWrites.delete(id)));};
+ const stashImages=list=>list.map(({mimeType,bytes,blob,name})=>{
   const id=(blob||createHash('sha256').update(bytes).digest('hex'))+'.'+IMAGE_EXT[mimeType];
-  if(!imageWrites.has(id))imageWrites.set(id,saveImage(id,mimeType,bytes,blob).catch(e=>console.error('Could not store a tool image:',e.message)).finally(()=>imageWrites.delete(id)));
-  return {mimeType,id};});
- async function saveImage(id,mimeType,bytes,blob){
-  const file=path.join(toolImageDir,id),t=new Date();
-  try{await fs.utimes(file,t,t);return;}catch(e){if(e.code!=='ENOENT')throw e;}
+  store(id,mimeType,bytes,blob);
+  const size=bytes&&pixelSize(mimeType,bytes);
+  return {mimeType,id,...(size&&size[0]>0&&size[1]>0?{w:size[0],h:size[1]}:{}),...(bytes?{size:bytes.length}:{}),...(name?{name:String(name).slice(0,200)}:{})};});
+ // file: an image file the card read (fromFile), read again only if the stored copy was pruned and it still has this content.
+ async function saveImage(id,mimeType,bytes,blob,file){
+  const out=path.join(toolImageDir,id),t=new Date();
+  try{await fs.utimes(out,t,t);return;}catch(e){if(e.code!=='ENOENT')throw e;}
   if(blob){bytes=await ompBlob(blob,mimeType);if(!bytes)return;}
+  if(!bytes&&file){bytes=await fs.readFile(file).catch(()=>null);if(!bytes||!imageBytesValid(mimeType,bytes)||createHash('sha256').update(bytes).digest('hex')!==id.split('.')[0])return;}
+  if(!bytes)return;
   await fs.mkdir(toolImageDir,{recursive:true,mode:0o700});
-  const tmp=`${file}.${process.pid}.tmp`;await fs.writeFile(tmp,bytes,{mode:0o600});await replaceFile(tmp,file);
+  const tmp=`${out}.${process.pid}.tmp`;await fs.writeFile(tmp,bytes,{mode:0o600});await replaceFile(tmp,out);
   clearTimeout(pruneTimer);pruneTimer=setTimeout(()=>pruneImages().catch(e=>{if(e.code!=='ENOENT')console.error('Could not prune tool images:',e.message);}),500);pruneTimer.unref?.();
  }
+ // The image file a read named, for a card whose result carried no image (cardImages): {images} stored as stashImages
+ // stores them, or {issue} saying why none is shown. Read synchronously (at most 5 MB, an image read at a time); a file
+ // unchanged since (same size and time) is not read again, so transcripts re-imported on every poll only stat it.
+ const fileReads=new Map();
+ function fromFile(file){
+  const ext=path.extname(file).slice(1).toLowerCase(),mimeType=FILE_TYPES[ext];
+  if(!mimeType)return {issue:`${ext.toUpperCase()} images aren’t shown here: only PNG, JPEG, WebP and GIF are.`};
+  let st;try{st=statSync(file);}catch{st=null;}
+  if(!st?.isFile()){fileReads.delete(file);return {issue:'The file has been moved or deleted since it was read.'};}
+  if(st.size>MAX_IMAGE_BYTES)return {issue:`The image is ${(st.size/1048576).toFixed(1)} MB; only images up to 5 MB are shown here.`};
+  const key=st.size+':'+st.mtimeMs,hit=fileReads.get(file);
+  if(hit?.key===key){fileReads.delete(file);fileReads.set(file,hit);for(const i of hit.images||[])store(i.id,i.mimeType,null,null,file);return hit.images?{images:hit.images}:{issue:hit.issue};}
+  let bytes;try{bytes=readFileSync(file);}catch{return {issue:'The file could not be read.'};}
+  // A file named for one format holding another (a PNG saved as .jpg) shows as what it holds.
+  const actual=[mimeType,...Object.keys(IMAGE_EXT)].find(m=>imageBytesValid(m,bytes));
+  const r=!bytes.length?{issue:'The file is empty.'}:actual?{images:stashImages([{mimeType:actual,bytes,name:path.basename(file)}])}:{issue:`The file is not a valid ${ext.toUpperCase()} image.`};
+  fileReads.set(file,{key,...r});
+  for(const k of fileReads.keys()){if(fileReads.size<=500)break;fileReads.delete(k);}
+  return r;
+ }
+ stashImages.fromFile=fromFile;
  // The image OMP's blob store holds under a SHA-256, if it is still there (OMP's cleanup sweeps unreferenced blobs) and valid.
  async function ompBlob(hex,mimeType){
   const source=path.join(agentDir(),'blobs',hex);
@@ -111,5 +179,18 @@ export function createToolImages(ctx){
   let total=files.reduce((n,f)=>n+f.size,0);files.sort((a,b)=>a.at-b.at);
   for(const f of files){if(total<=toolImageCap)break;await fs.rm(path.join(toolImageDir,f.name),{force:true}).catch(()=>{});total-=f.size;}
  }
-return {toolImageDir,toolImageCap,imageWrites,stashImages,ompBlob};
+ // A session the panel saved before its image reads showed their images (an Antigravity CLI card saying "Showing binary
+ // file of type image/jpeg"): each such card, once per companion run, gets the file it read (cardImages). True when a
+ // card changed, for the caller to save the session.
+ const backfilled=new WeakSet();
+ function backfillImages(s){
+  let changed=false;
+  for(const m of s?.messages||[]){const t=m?.tool;
+   if(!t||t.images||t.imageIssue||t.status!=='done'||backfilled.has(t))continue;
+   backfilled.add(t);
+   if(!imageReadPath(t))continue;
+   cardImages(t,null,stashImages,s.cwd);if(t.images||t.imageIssue)changed=true;}
+  return changed;
+ }
+return {toolImageDir,toolImageCap,imageWrites,stashImages,ompBlob,backfillImages};
 }

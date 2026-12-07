@@ -316,7 +316,8 @@ test('tool images: every open row\'s images load after a render, a transient fai
   };
   const app = boot({ respond });
   await flush();
-  const imgs = () => [...app.els.get('thread').querySelectorAll('img[data-tool-image]')];
+  // The images in the cards' bodies (header thumbnails load once scrolled near, through IntersectionObserver).
+  const imgs = () => [...app.els.get('thread').querySelectorAll('img[data-tool-image]')].filter(i => !i.closest('.ti-thumbs'));
   // The settled group and its tool rows are closed by default: nothing loads until they are opened.
   assert.deepEqual(asked, []);
   for (const d of app.els.get('thread').querySelectorAll('details.activity,details.row')) if (!d.open) app.toggle(d);

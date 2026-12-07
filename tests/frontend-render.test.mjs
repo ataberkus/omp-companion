@@ -492,18 +492,20 @@ test('a thought keeps streaming live above a steer OMP has not read yet', async 
   assert.ok(html.indexOf('data-rid="th"') < html.indexOf('msg:st'), 'the unread steer waits below the live activity');
 });
 
-test('tool-result images show as full-size-on-tap thumbnails under the text output, also when they arrive after it', async () => {
+test('tool-result images show as full-size-on-tap images with a caption and a header thumbnail, also when they arrive after the output', async () => {
   const id = 'a'.repeat(64) + '.png';
   let images;
-  const app = boot({ respond: stateOf(() => store([toolSession({ name: 'read', status: 'done', args: '{"path":"shot.png"}', result: 'Read image file [image/png]', images })])) });
+  const app = boot({ respond: stateOf(() => store([toolSession({ name: 'read', status: 'done', args: '{"path":"shot.png"}', result: 'Some text output', images })])) });
   await flush();
   assert.doesNotMatch(app.thread(), /data-tool-image/);
-  images = [{ mimeType: 'image/png', id }];
+  images = [{ mimeType: 'image/png', id, w: 640, h: 480, size: 2048 }];
   await app.poll();
   const html = app.thread();
-  assert.match(html, /Read image file \[image\/png\]/);
-  assert.match(html, new RegExp(`<div class="attach-preview tool-images"><div class="attach-item"><button type="button" class="btn-reset" data-lightbox aria-label="View image 1 full size"><img data-tool-image="${id}"`));
-  assert.ok(html.indexOf('Read image file') < html.indexOf('data-tool-image'));
+  assert.match(html, /Some text output/, 'real text output still shows');
+  assert.match(html, new RegExp(`<span class="ti-thumbs" aria-hidden="true"><img data-tool-image="${id}"`), 'the closed card\'s header shows the image');
+  assert.match(html, new RegExp(`data-lightbox aria-label="View shot.png full size"><img data-tool-image="${id}" width="640" height="480"`));
+  assert.match(html, /<span class="ti-name" title="shot.png">shot.png<\/span><span class="ti-meta" data-ti-meta>640 × 480 · 2 KB<\/span>/);
+  assert.match(html, /data-open-file="shot.png"[^>]*>Open file</);
 });
 
 test('diffs: line-number jumps get a gap row, CR rows survive, word marks keep emoji and syntax colours', async () => {

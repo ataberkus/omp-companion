@@ -95,7 +95,9 @@ function useAgy(s,model,thinking){
     if(s?.engine==='claude'&&s.claudeSessionId&&!runners.get(s.id)?.alive&&ctx.syncClaudeSession)void lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(await ctx.syncClaudeSession(s))scheduleSave(s);}).catch(()=>{});
     if(s?.engine==='agy'&&s.agySessionId&&!runners.get(s.id)?.alive&&ctx.syncAgySession)void lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(await ctx.syncAgySession(s))scheduleSave(s);}).catch(()=>{});
     // Its subagents' cost for the header's total, also with no OMP process running (one in a terminal can add subagents).
-    if(s&&!runners.get(s.id)?.alive)ctx.refreshSubagentCost?.(s);}
+    if(s&&!runners.get(s.id)?.alive)ctx.refreshSubagentCost?.(s);
+    // Image reads saved before their cards showed images get them now (images.mjs backfillImages).
+    if(s&&ctx.backfillImages?.(s))scheduleSave(s);}
     const id=url.searchParams.get('session'),since=url.searchParams.get('since'),od=url.searchParams.get('od')==='1',viewed=store.sessions.find(s=>s.id===id);
     const top={...store,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),activity:undefined};
     // store=<epoch>.<rev>, or empty while it holds none: the session list and the rest of the store as changes (storeDelta),

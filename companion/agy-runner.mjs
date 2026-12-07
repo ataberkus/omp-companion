@@ -665,9 +665,11 @@ class AgySession {
   if (answered) content.push({ type: 'text', text: answered });
   else if (Array.isArray(u.content)) {
    for (const item of u.content) {
-    if (item?.type === 'content' && item.content?.type === 'text') content.push({ type: 'text', text: agyCleanText(item.content.text || '') });
+    const c = item?.type === 'content' ? item.content : item;
+    if (c?.type === 'text') content.push({ type: 'text', text: agyCleanText(c.text || '') });
+    // ACP image content, when agy sends the bytes (runner.mjs cardImages stores them; without them it reads the file).
+    else if (c?.type === 'image' && typeof c.data === 'string') content.push({ type: 'image', data: c.data, mimeType: String(c.mimeType || '') });
     else if (item?.type === 'diff') diffs.push(item);
-    else if (item?.type === 'text') content.push({ type: 'text', text: agyCleanText(item.text || '') });
    }
   }
   if (!content.length && u.rawOutput !== undefined && u.rawOutput !== null && u.rawOutput !== '') {

@@ -20,12 +20,12 @@ struct ToolExecutionCard: View {
 
     @State private var isExpanded: Bool
     @State private var showFullResult = false
-    @State private var loadedImages: [String: Data] = [:]
 
     private let tool: ToolRecord
     private let summary: ToolCallSummary
 
-    /// `initiallyExpanded` overrides the default (open when the call has images, diffs or failed).
+    /// `initiallyExpanded` overrides the default (open when the call has diffs or failed; an image read stays closed and
+    /// shows its image in the header, as on the web dashboard).
     init(
         store: AppStore,
         sessionCwd: String,
@@ -40,7 +40,7 @@ struct ToolExecutionCard: View {
         let tool = message.tool ?? ToolRecord(name: "tool", status: "done")
         self.tool = tool
         self.summary = ToolCallSummary(tool: tool, fallbackText: message.text)
-        let hasVisuals = !(tool.images?.isEmpty ?? true) || !(tool.files?.isEmpty ?? true)
+        let hasVisuals = !(tool.files?.isEmpty ?? true)
         self._isExpanded = State(initialValue: initiallyExpanded ?? (hasVisuals || tool.status == "error"))
     }
 
@@ -55,7 +55,7 @@ struct ToolExecutionCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(summary.accessibilityLabel)
+            .accessibilityLabel(headerAccessibilityLabel)
             .accessibilityHint(isExpanded ? "Collapses the tool details" : "Expands the tool details")
             .accessibilityAddTraits(.isButton)
 
@@ -94,6 +94,10 @@ struct ToolExecutionCard: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if !isExpanded, let images = tool.images, !images.isEmpty {
+                ToolImageThumbs(store: store, images: images)
+                    .padding(.top, 1)
+            }
             Image(systemName: "chevron.right")
                 .font(OMPFont.micro.weight(.semibold))
                 .foregroundStyle(palette.muted)
@@ -209,13 +213,9 @@ struct ToolExecutionCard: View {
         }
 
         if let images = tool.images, !images.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: OMPSpace.sm) {
-                    ForEach(images) { ref in
-                        imageThumb(ref)
-                    }
-                }
-            }
+            imageGallery(images)
+        } else if let issue = tool.imageIssue, !issue.isEmpty {
+            imageIssueView(issue)
         }
 
         if let result = tool.result, !result.isEmpty {
@@ -223,29 +223,83 @@ struct ToolExecutionCard: View {
         }
     }
 
+    private var headerAccessibilityLabel: String {
+        guard let count = tool.images?.count, count > 0 else { return summary.accessibilityLabel }
+        return summary.accessibilityLabel + ", " + (count == 1 ? String(localized: "1 image", bundle: .main) : String(localized: "\(count) images", bundle: .main))
+    }
+
+    /// The file an image read named (without read's line-range suffix), for Open file.
+    private var readFile: String? {
+        guard tool.name == "read", summary.kind == .path, let path = summary.primary, !path.isEmpty, !path.contains("://") else { return nil }
+        return path.replacingOccurrences(of: #"(?<=[^\\/]):\d+(-\d*)?$"#, with: "", options: .regularExpression)
+    }
+
+    private func imageName(_ ref: ToolImageRef, index: Int, count: Int) -> String {
+        if let name = ref.name, !name.isEmpty { return name }
+        if count == 1, let file = readFile { return URL(fileURLWithPath: file).lastPathComponent }
+        return String(localized: "Image \(index + 1)", bundle: .main)
+    }
+
+    private var openFileAction: (() -> Void)? {
+        guard let file = readFile else { return nil }
+        return { Task { await store.openInEditor(path: file, cwd: sessionCwd) } }
+    }
+
+    /// One image at its own size within the card (capped in height), or several as a grid of tiles; each opens full size.
     @ViewBuilder
-    private func imageThumb(_ ref: ToolImageRef) -> some View {
-        if let data = loadedImages[ref.id] {
-            Button {
-                onTapImage(data, "\(tool.name) Output")
-            } label: {
-                PlatformRawImageView(data: data)
-                    .frame(maxWidth: 220, maxHeight: 160)
-                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md))
-                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(palette.border, lineWidth: 1))
+    private func imageGallery(_ images: [ToolImageRef]) -> some View {
+        if images.count == 1, let ref = images.first {
+            let name = imageName(ref, index: 0, count: 1)
+            ToolImageView(store: store, ref: ref, style: .full, name: name, onOpenFile: openFileAction) { data in
+                onTapImage(data, name)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(tool.name) output image")
         } else {
-            ProgressView()
-                .frame(width: 96, height: 72)
-                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
-                .task(id: ref.id) {
-                    if let data = await store.loadToolImageData(id: ref.id) {
-                        loadedImages[ref.id] = data
+            VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: OMPSpace.sm, alignment: .top)], alignment: .leading, spacing: OMPSpace.sm) {
+                    ForEach(Array(images.enumerated()), id: \.offset) { index, ref in
+                        let name = imageName(ref, index: index, count: images.count)
+                        ToolImageView(store: store, ref: ref, style: .tile, name: name) { data in
+                            onTapImage(data, name)
+                        }
                     }
                 }
+                if let open = openFileAction {
+                    Button("Open file", action: open)
+                        .font(OMPFont.micro.weight(.semibold))
+                        .frame(minHeight: 44)
+                        .buttonStyle(.borderless)
+                        .tint(palette.accent)
+                }
+            }
         }
+    }
+
+    /// Why the image a read named is not shown (too large, an unsupported format, the file moved or deleted).
+    private func imageIssueView(_ issue: String) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                Image(systemName: "photo")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+                    .accessibilityHidden(true)
+                Text(issue)
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let open = openFileAction {
+                Button("Open file", action: open)
+                    .font(OMPFont.micro.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .buttonStyle(.borderless)
+                    .tint(palette.accent)
+            }
+        }
+        .padding(OMPSpace.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md))
+        .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(palette.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .accessibilityElement(children: .contain)
     }
 
     private func resultView(_ result: String) -> some View {
@@ -310,6 +364,235 @@ struct ToolExecutionCard: View {
                 .foregroundStyle(palette.green)
                 .accessibilityHidden(true)
         }
+    }
+}
+
+// MARK: - Tool-result images
+
+/// A tool-result image as a card shows it: a header thumbnail, the card's one image with its caption (name, pixel size,
+/// file size, Open file), or a grid tile with its caption. It loads through the store (memory, the device's offline
+/// cache, then the companion), so a cached image shows offline, and shows its loading, failed (tap to retry) and
+/// no-longer-stored states instead of a broken image.
+struct ToolImageView: View {
+    enum Style { case thumb, full, tile }
+
+    @Environment(\.ompPalette) private var palette
+    let store: AppStore
+    let ref: ToolImageRef
+    let style: Style
+    let name: String
+    let onOpenFile: (() -> Void)?
+    let onTap: ((Data) -> Void)?
+
+    init(store: AppStore, ref: ToolImageRef, style: Style, name: String = "", onOpenFile: (() -> Void)? = nil, onTap: ((Data) -> Void)? = nil) {
+        self.store = store
+        self.ref = ref
+        self.style = style
+        self.name = name
+        self.onOpenFile = onOpenFile
+        self.onTap = onTap
+    }
+
+    private enum Phase { case loading, loaded(Data), gone, failed }
+
+    @State private var phase: Phase = .loading
+    @State private var image: Image?
+    @State private var pixels: CGSize?
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            switch style {
+            case .thumb:
+                picture
+                    .frame(width: 32, height: 32)
+                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.xs))
+                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.xs).stroke(palette.border, lineWidth: 1))
+            case .full, .tile:
+                VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                    framedPicture
+                    caption
+                }
+            }
+        }
+        .task(id: "\(ref.id)#\(attempt)") { await load() }
+    }
+
+    private func load() async {
+        if case .loaded = phase { return }
+        phase = .loading
+        switch await store.loadToolImage(id: ref.id) {
+        case .loaded(let data):
+            #if canImport(UIKit)
+            if let ui = UIImage(data: data) {
+                image = Image(uiImage: ui)
+                pixels = CGSize(width: ui.size.width * ui.scale, height: ui.size.height * ui.scale)
+            }
+            #endif
+            phase = .loaded(data)
+        case .gone:
+            phase = .gone
+        case .failed:
+            phase = .failed
+        }
+    }
+
+    /// The image, or the state standing in for it, at the size its style gives.
+    @ViewBuilder
+    private var picture: some View {
+        if case .loaded = phase, let image {
+            switch style {
+            case .full: image.resizable().scaledToFit()
+            case .thumb, .tile: image.resizable().scaledToFill()
+            }
+        } else {
+            ZStack {
+                palette.raised
+                switch phase {
+                case .loading:
+                    ProgressView().controlSize(style == .thumb ? .mini : .regular)
+                case .gone:
+                    stateLabel(String(localized: "No longer stored", bundle: .main), icon: "photo.badge.exclamationmark")
+                case .failed:
+                    stateLabel(String(localized: "Couldn’t load. Tap to retry", bundle: .main), icon: "arrow.clockwise")
+                case .loaded:
+                    stateLabel(String(localized: "Can’t show this image", bundle: .main), icon: "photo")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stateLabel(_ text: String, icon: String) -> some View {
+        if style == .thumb {
+            Image(systemName: icon).font(OMPFont.micro).foregroundStyle(palette.muted)
+        } else {
+            VStack(spacing: OMPSpace.xs) {
+                Image(systemName: icon).font(OMPFont.meta)
+                Text(text).font(OMPFont.micro).multilineTextAlignment(.center)
+            }
+            .foregroundStyle(palette.muted)
+            .padding(OMPSpace.sm)
+        }
+    }
+
+    /// Full: the image at its own ratio, as wide as the card and at most 320 pt tall; a placeholder of the known ratio
+    /// while it loads. Tile: a 4:3 crop. Tapped: full size in the lightbox, or a retry after a failure.
+    @ViewBuilder
+    private var framedPicture: some View {
+        let shape = RoundedRectangle(cornerRadius: OMPRadius.md)
+        Button {
+            switch phase {
+            case .loaded(let data): onTap?(data)
+            case .failed: attempt += 1
+            default: break
+            }
+        } label: {
+            Group {
+                if style == .tile {
+                    Color.clear
+                        .aspectRatio(4.0 / 3.0, contentMode: .fit)
+                        .overlay { picture }
+                } else if case .loaded = phase, image != nil {
+                    picture.frame(maxHeight: 320)
+                } else {
+                    picture
+                        .aspectRatio(placeholderRatio, contentMode: .fit)
+                        .frame(maxWidth: 360, maxHeight: 240)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.stroke(palette.border, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(accessibilityHint)
+    }
+
+    private var placeholderRatio: CGFloat {
+        if let w = ref.w, let h = ref.h, w > 0, h > 0 { return CGFloat(w) / CGFloat(h) }
+        return 4.0 / 3.0
+    }
+
+    private var accessibilityLabel: String {
+        switch phase {
+        case .loading: return String(localized: "\(name), loading", bundle: .main)
+        case .gone: return String(localized: "\(name), no longer stored", bundle: .main)
+        case .failed: return String(localized: "\(name), couldn’t load", bundle: .main)
+        case .loaded: return name
+        }
+    }
+
+    private var accessibilityHint: String {
+        switch phase {
+        case .loaded: return String(localized: "Shows the image full size", bundle: .main)
+        case .failed: return String(localized: "Tries loading the image again", bundle: .main)
+        default: return ""
+        }
+    }
+
+    /// Pixel size and file size: from the companion when it knew them, else from the loaded image.
+    private var meta: String {
+        var parts: [String] = []
+        if let w = ref.w, let h = ref.h, w > 0, h > 0 {
+            parts.append("\(w) × \(h)")
+        } else if let pixels {
+            parts.append("\(Int(pixels.width)) × \(Int(pixels.height))")
+        }
+        var bytes = ref.size ?? 0
+        if bytes == 0, case .loaded(let data) = phase { bytes = data.count }
+        if bytes > 0 { parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
+        return parts.joined(separator: " · ")
+    }
+
+    private var caption: some View {
+        HStack(alignment: .center, spacing: OMPSpace.sm) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name)
+                    .font(OMPFont.monoMicro)
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(OMPFont.count)
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if style == .full, let onOpenFile {
+                Spacer(minLength: OMPSpace.xs)
+                Button("Open file", action: onOpenFile)
+                    .font(OMPFont.micro.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .buttonStyle(.borderless)
+                    .tint(palette.accent)
+            }
+        }
+    }
+}
+
+/// A closed card's (or group's) images in its header, up to three, so they are seen without opening it.
+struct ToolImageThumbs: View {
+    @Environment(\.ompPalette) private var palette
+    let store: AppStore
+    let images: [ToolImageRef]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(images.prefix(3).enumerated()), id: \.offset) { _, ref in
+                ToolImageView(store: store, ref: ref, style: .thumb)
+            }
+            if images.count > 3 {
+                Text("+\(images.count - 3)")
+                    .font(OMPFont.count)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 

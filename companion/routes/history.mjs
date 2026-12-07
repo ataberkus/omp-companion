@@ -77,11 +77,11 @@ export function historyRoutes(ctx){
     // Code): from its runner while it runs (what the stream gave it may be ahead of the file), else from the file.
     const claudeAsked=url.searchParams.get('file');
     const claudeOwner=ctx.isClaudeFile?.(claudeAsked)&&store.sessions.find(s=>s.engine==='claude'&&s.subagentList?.some(a=>a.sessionFile&&samePath(a.sessionFile,path.resolve(claudeAsked))));
-    if(!claudeOwner&&ctx.isClaudeFile?.(claudeAsked)&&/[\\/]subagents[\\/]agent-[\w-]+\.jsonl$/.test(claudeAsked)){const file=path.resolve(claudeAsked);let d;try{d=await claudeSubagentMessages(file);}catch(e){throw error(e.message||'Transcript not found.',404);}
+    if(!claudeOwner&&ctx.isClaudeFile?.(claudeAsked)&&/[\\/]subagents[\\/]agent-[\w-]+\.jsonl$/.test(claudeAsked)){const file=path.resolve(claudeAsked);let d;try{d=await claudeSubagentMessages(file,undefined,600,stashImages);}catch(e){throw error(e.message||'Transcript not found.',404);}
      tagged(r,{engine:'claude',steerable:false,title:d.title,agent:d.agent,cwd:'',model:d.model,thinking:'',file,result:'',active:false,updatedAt:d.updatedAt,messages:d.messages});return;}
     if(claudeOwner){const file=path.resolve(claudeAsked),entry=claudeOwner.subagentList.find(a=>a.sessionFile&&samePath(a.sessionFile,file)),runner=runners.get(claudeOwner.id);
-     let d=null;try{d=runner?.subagentTranscript?await runner.subagentTranscript(file):null;}catch{}
-     if(!d){try{d=await claudeSubagentMessages(file,entry?.id);}catch(e){throw error(e.message||'Transcript not found.',404);}}
+     let d=null;try{d=runner?.subagentTranscript?await runner.subagentTranscript(file,stashImages):null;}catch{}
+     if(!d){try{d=await claudeSubagentMessages(file,entry?.id,600,stashImages);}catch(e){throw error(e.message||'Transcript not found.',404);}}
      const p=entry?.progress||{},active=d.active??(!!runner&&/run|start/.test(entry?.status||''));
      tagged(r,{engine:'claude',steerable:false,title:d.title||entry?.description||'',agent:d.agent||entry?.agent||'',cwd:claudeOwner.cwd,model:d.model||p.model||'',thinking:d.effort||p.effort||'',cost:d.cost??(Number(p.cost)||undefined),file,result:d.result||'',active,updatedAt:d.updatedAt,messages:d.messages});return;}
     // A transcript in OMP's sessions folder, or one a running session's subagent roster keeps elsewhere (a collab guest's
