@@ -13,12 +13,13 @@ export function createMessages(ctx){
   try{options.onAttention?.({id:s.id,title:s.title,kind,detail:text});}catch(e){console.error('Attention hook failed:',e.message);}
   const pushKind=kind==='question'?'question':kind==='review'&&(s._planReview||s.planMode?.reviewPending)?'plan':null;
   if(pushKind)ctx.push?.notify({sessionId:s.id,title:s.title,kind:pushKind,detail:text});};
-// Steers OMP hasn't read stay at the end of the transcript: the turn's activity keeps arriving before them, so a steer sent
-// mid-thought doesn't split the live activity group, and its echo moves it to where OMP actually read it.
+// Steers the engine (OMP, Claude Code, Antigravity CLI) hasn't read stay at the end of the transcript: the turn's activity
+// keeps arriving before them, so a steer sent mid-thought doesn't split the live activity group, and its echo moves it to
+// where the engine actually read it.
 const unreadSteer=m=>m.role==='user'&&(m.steer==='pending'||m.steer==='received');
 const place=(s,m)=>{let i=s.messages.length;while(i>0&&unreadSteer(s.messages[i-1]))i--;s.messages.splice(i,0,m);};
 const append=(s,role,value,id=randomUUID())=>{if(!value)return;const existing=s.messages.find(m=>m.id===id);if(existing)existing.text=value.slice(-100000);else{const m={id,role,text:value.slice(-100000),at:now()};if(role==='user')s.messages.push(m);else place(s,m);}s.messages=capMessages(s,s.messages);return s.messages.find(m=>m.id===id);};
- // OMP forgets steers it never read once the turn ends; flag them so the user can resend.
+ // An engine forgets steers it never read once the turn ends; flag them so the user can resend.
  function dropSteers(s){for(const m of s.messages)if(m.steer==='pending')m.steer='dropped';}
  // Info toasts in the dashboard; warnings and errors also stay in the chat.
  function notice(s,level,message){const text=String(message||'').trim().slice(0,2000);if(!text)return;level=['warning','error'].includes(level)?level:'info';

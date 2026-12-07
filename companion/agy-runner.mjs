@@ -1,12 +1,21 @@
 // Antigravity CLI sessions: one `agy acp` process per session, spoken to in ACP JSON-RPC (one NDJSON message per line
-// on stdin and stdout). Mirrors claude-runner.mjs in shape (alive, ready, pid, prompt, steer, followUp, abort, kill,
-// setModel, setThinkingLevel, setPermissionMode, setTodos, answer, state) and translates ACP session/update events into
+// on stdin and stdout). Mirrors claude-runner.mjs in shape (alive, ready, pid, prompt, steer, followUp, removeQueued, abort,
+// kill, setModel, setThinkingLevel, setPermissionMode, setTodos, answer, state) and translates ACP session/update events into
 // the frames runner.mjs event() already renders: agent_start, message_update deltas, message_end, tool_execution_start/end,
 // prompt_result, extension_ui_request. Engine-specific frames start with "agy_".
+//
+// Steering: `agy acp` takes a session/prompt sent while a turn runs into that turn (the model reads it after its current
+// step), answering the earlier prompt `end_turn` as it takes the new one over; the latest prompt's answer ends the turn.
+// agy sends no event when the model reads a steer and has no way to take one back, so a steer is the panel's to edit or
+// cancel only while it waits here: behind a permission or question card (agy refuses a prompt then), behind the steer
+// before it (one at a time, so they arrive in order), or while agy refuses it. Once agy answers the prompt before it, the
+// steer is agy's: the chat shows it there (message_start). A stopped, failed or timed-out turn drops the steers agy did
+// not take (agy_undelivered).
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { findAgy, agyEnv } from './agy-cli.mjs';
 import { maxTimeMs } from './launch.mjs';
+import { splitPdfRefs } from './pdfs.mjs';
 import { error } from './util.mjs';
 import { agyTool, agyToolName, agyEditDetails, agyCleanText, agyPermissionTitle, agyTodoList, agyTodoPhases } from './agy-tools.mjs';
 
@@ -16,6 +25,13 @@ const MAX_LINE = 16 * 1024 * 1024;
 const STARTUP_TIMEOUT_MS = 60_000;
 const ABORT_GRACE_MS = 2500;
 const ABORT_KILL_MS = 4000;
+// A steer agy has not refused by then has joined the turn (agy answers a prompt it cannot add at once), so the next one
+// may follow it.
+const STEER_ACCEPT_MS = 1500;
+// agy's refusal of a prompt sent while the turn waits on a permission or question answer (JSON-RPC -32603).
+const AGY_STEER_BUSY = /waiting for a permission|question answer|can.t add this prompt/i;
+const STEER_RETRY_MS = [250, 1000, 3000];
+const agyItem = input => ({ id: input?.id || randomUUID(), message: input?.message ?? '', images: Array.isArray(input?.images) ? input.images : [] });
 
 function killProcessTree(proc) {
  if (!proc) return;
@@ -302,6 +318,8 @@ class AgySession {
   this._contextWindow = s.contextWindow || 1048576;
   this._activeTurn = null;
   this._queue = [];
+  // The steers being handled, one after another (steer).
+  this._steering = Promise.resolve();
   // The todo list the panel shows (state().todoPhases), from agy's plan updates and the panel's edits; kept from the
   // saved session, so a companion restart or respawn does not lose it. A panel edit agy has not heard of yet waits in
   // _todoReminder (saved on the session) for the next message.
@@ -525,7 +543,8 @@ class AgySession {
    if (!p) return;
    this._pendingRpc.delete(msg.id);
    clearTimeout(p.timer);
-   if (msg.error) p.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+   // An answer of agy's own (it is still running): the code tells it from a transport failure or the process ending.
+   if (msg.error) p.reject(Object.assign(new Error(msg.error.message || JSON.stringify(msg.error)), { rpcCode: msg.error.code ?? 0 }));
    else p.resolve(msg.result);
    return;
   }
@@ -554,6 +573,7 @@ class AgySession {
      this.onEvent({ type: 'extension_ui_request', id: randomUUID(), method: 'cancel', targetId: uiId });
     }
    }
+   this._flushSteers();
    return;
   }
 
@@ -834,11 +854,25 @@ class AgySession {
   const pending = this._pendingUi.get(uiId);
   if (!pending) return false;
   pending.answer(response);
+  // The card no longer holds the turn: the steers waiting behind it go to agy.
+  this._flushSteers();
   return true;
  }
 
- async prompt(input) {
-  // Waits out a restart in progress, and applies one a permission switch left for the next turn (setPermissionMode).
+ // Cancel or edit a steer (session-command.mjs): one still waiting here (not sent to agy yet) is taken back. agy has no
+ // way to withdraw a prompt it was sent, so a steer sent to it cannot be. text is the steer's message as sent, its PDFs'
+ // "Attached PDF:" lines included.
+ async removeQueued(text, queue) {
+  const turn = this._activeTurn;
+  if (queue !== 'steering' || !turn || turn.settled) return { removed: false };
+  const i = turn.held.findIndex(x => String(x.message ?? '') === String(text ?? ''));
+  if (i < 0) return { removed: false };
+  turn.held.splice(i, 1);
+  return { removed: true };
+ }
+
+ // Waits out a restart in progress, and applies one a permission switch left for the next turn (setPermissionMode).
+ async _whenReady() {
   for (;;) {
    const ready = this.ready;
    await ready;
@@ -847,13 +881,13 @@ class AgySession {
    break;
   }
   if (!this.alive) throw error('Antigravity CLI is not running.');
+ }
+
+ async prompt(input) {
+  await this._whenReady();
   // A new message answers in place of a question card agy's reply asked: that card goes.
   if (!this._activeTurn) this._closeChatQuestions();
-  const item = {
-   id: input?.id || randomUUID(),
-   message: input?.message ?? '',
-   images: Array.isArray(input?.images) ? input.images : [],
-  };
+  const item = agyItem(input);
   if (this._activeTurn) {
    this._queue.push(item);
    return { id: item.id, agentInvoked: true };
@@ -862,8 +896,28 @@ class AgySession {
   return { id: item.id, agentInvoked: true };
  }
 
- async steer(input) {
-  return this.prompt(input);
+ // A steer goes into the running turn (see the top of this file); steers are handled one after another, in the order sent.
+ steer(input) {
+  const run = this._steering.then(() => this._steer(input));
+  this._steering = run.catch(() => {});
+  return run;
+ }
+
+ async _steer(input) {
+  await this._whenReady();
+  const item = agyItem(input);
+  const turn = this._activeTurn;
+  // The turn ended meanwhile: the steer starts the next one, and the chat shows it as read.
+  if (!turn) {
+   this._closeChatQuestions();
+   this._startTurn(item);
+   this._emitUser(item);
+   return { id: item.id, agentInvoked: true };
+  }
+  // A turn being stopped takes no steer: it is dropped when the stop lands (_finishTurn).
+  turn.held.push(item);
+  this._flushSteers(turn);
+  return { id: item.id };
  }
 
  followUp(input) {
@@ -873,16 +927,48 @@ class AgySession {
  // Stop & send: abort the running turn and start this prompt once it settles.
  async interrupt(input) {
   if (!this._activeTurn) return this.prompt(input);
-  this._activeTurn.replaceWith = {
-   id: input?.id || randomUUID(),
-   message: input?.message ?? '',
-   images: Array.isArray(input?.images) ? input.images : [],
-  };
+  this._activeTurn.replaceWith = agyItem(input);
   await this.abort({ wait: false });
   return { id: input?.id, agentInvoked: true };
  }
 
  _startTurn(item) {
+  const maxMs = maxTimeMs(this.s.launch?.maxTime);
+  const turn = {
+   id: item.id || randomUUID(),
+   text: '',
+   thinking: '',
+   toolCalls: [],
+   settled: false,
+   aborting: false,
+   timedOut: false,
+   replaceWith: null,
+   stopTimers: [],
+   timer: null,
+   // The turn's session/prompt requests in the order sent: its first prompt, then the steers agy took or may take.
+   prompts: [],
+   // Steers not sent yet (the panel can still edit or cancel them), and the one sent that agy may still refuse.
+   held: [],
+   joining: null,
+   joinTimer: null,
+   retryTimer: null,
+   refusals: 0,
+  };
+  if (maxMs > 0) {
+   turn.timer = setTimeout(() => {
+    if (this._activeTurn === turn) {
+     turn.timedOut = true;
+     void this.abort({ wait: false });
+    }
+   }, maxMs);
+  }
+  this._activeTurn = turn;
+  this.onEvent({ type: 'agent_start' });
+  this._sendPrompt(turn, item, false);
+ }
+
+ // One session/prompt of the turn: its first message, or a steer. Only the answer to the latest one agy took ends the turn.
+ _sendPrompt(turn, item, steer) {
   const prefix = this._todoReminder;
   this._todoReminder = '';
   delete this.s.agyTodoReminder;
@@ -900,52 +986,136 @@ class AgySession {
   }
   if (!blocks.length) blocks.push({ type: 'text', text: '' });
 
-  const maxMs = maxTimeMs(this.s.launch?.maxTime);
-  const turn = {
-   id: item.id || randomUUID(),
-   text: '',
-   thinking: '',
-   toolCalls: [],
-   settled: false,
-   aborting: false,
-   timedOut: false,
-   replaceWith: null,
-   stopTimers: [],
-   timer: null,
-  };
-  if (maxMs > 0) {
-   turn.timer = setTimeout(() => {
-    if (this._activeTurn === turn) {
-     turn.timedOut = true;
-     void this.abort({ wait: false });
-    }
-   }, maxMs);
+  const prev = turn.prompts.at(-1);
+  const entry = { item, steer, prefix, settled: false, outcome: '', error: '', usage: undefined, taken: !steer };
+  turn.prompts.push(entry);
+  if (steer) {
+   turn.joining = entry;
+   clearTimeout(turn.joinTimer);
+   turn.joinTimer = setTimeout(() => {
+    if (turn.joining !== entry) return;
+    turn.joining = null;
+    this._flushSteers(turn);
+   }, STEER_ACCEPT_MS);
+   turn.joinTimer.unref?.();
   }
-  this._activeTurn = turn;
-  this.onEvent({ type: 'agent_start' });
 
   void this._rpc('session/prompt', { sessionId: this._sessionId, prompt: blocks }).then(
    res => {
-    if (this._activeTurn !== turn) return;
-    if (turn.aborting || res?.stopReason === 'cancelled') {
-     if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`, res?.usage);
-     else this._finishTurn('aborted', undefined, res?.usage);
-    } else {
-     this._finishTurn('completed', undefined, res?.usage);
-    }
+    if (this._activeTurn !== turn || entry.settled) return;
+    entry.settled = true;
+    entry.usage = res?.usage;
+    entry.outcome = turn.aborting || res?.stopReason === 'cancelled' ? 'aborted' : 'completed';
+    this._promptSettled(turn);
    },
    err => {
-    if (this._activeTurn !== turn) return;
-    if (turn.aborting) {
-     if (turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`);
-     else this._finishTurn('aborted');
-    } else {
-     // The prompt never ran: the panel's todo edit it carried goes with the next one.
-     if (prefix && !this._todoReminder) this._todoReminder = this.s.agyTodoReminder = prefix;
-     this._finishTurn('error', agyError(err?.message || err));
+    if (this._activeTurn !== turn || entry.settled) return;
+    // agy refused the steer (it is still running): it never joined the turn, which goes on without it.
+    if (steer && !turn.aborting && err?.rpcCode !== undefined) {
+     turn.prompts.splice(turn.prompts.indexOf(entry), 1);
+     this._giveBack(prefix);
+     if (turn.joining === entry) { turn.joining = null; clearTimeout(turn.joinTimer); }
+     // Refused while the turn waits on a permission or question answer: it waits here (editable) and is sent again. With
+     // no prompt of the turn still running at agy there is nothing to wait for: it was not delivered.
+     if (AGY_STEER_BUSY.test(err.message) && turn.prompts.some(e => !e.settled)) { turn.held.unshift(item); this._retrySteers(turn); }
+     else this._undelivered(item, `Antigravity CLI did not take this steer: ${agyError(err.message)}`);
+     this._promptSettled(turn);
+     return;
     }
+    entry.settled = true;
+    if (turn.aborting) entry.outcome = 'aborted';
+    else {
+     // The prompt never ran: the panel's todo edit it carried goes with the next one.
+     this._giveBack(prefix);
+     entry.outcome = 'error';
+     entry.error = agyError(err?.message || err);
+    }
+    this._promptSettled(turn);
    },
   );
+  // Nothing of the turn is running at agy (its last prompt was answered): agy starts this steer at once.
+  if (steer && prev?.settled && prev.outcome === 'completed') this._taken(turn, entry);
+  return entry;
+ }
+
+ // The todo reminder a message carried, back for the next one when that message never reached the model and no newer
+ // reminder is waiting.
+ _giveBack(prefix) {
+  if (prefix && !this._todoReminder) this._todoReminder = this.s.agyTodoReminder = prefix;
+ }
+
+ // A prompt of the turn was answered. agy answers a prompt `end_turn` when it takes the next one (a steer) over, so that
+ // steer is agy's now; the turn ends with the answer to its last prompt once every one is answered. Steers still waiting
+ // here then start a prompt of their own in the same run.
+ _promptSettled(turn) {
+  if (this._activeTurn !== turn || turn.settled) return;
+  const ps = turn.prompts;
+  for (let i = 1; i < ps.length; i++) {
+   if (!ps[i].taken && ps[i - 1].settled && ps[i - 1].outcome === 'completed') this._taken(turn, ps[i]);
+  }
+  if (ps.some(e => !e.settled)) return;
+  const last = ps.at(-1);
+  if (last.outcome === 'completed' && turn.held.length && !turn.aborting && this.alive) {
+   // agy answered every prompt of the turn: the steer waiting here goes on with the run as a prompt of its own.
+   this._sendPrompt(turn, turn.held.shift(), true);
+   return;
+  }
+  if (last.outcome === 'completed' && !last.taken) this._taken(turn, last);
+  if (last.outcome === 'aborted' && turn.timedOut) this._finishTurn('error', `Stopped: this turn ran past the ${this.s.launch?.maxTime || ''} time limit in the launch options.`, last.usage);
+  else this._finishTurn(last.outcome, last.error, last.usage);
+ }
+
+ // agy took the steer: the chat shows it after what agy said before it, and the next steer may follow.
+ _taken(turn, entry) {
+  if (entry.taken) return;
+  entry.taken = true;
+  if (turn.joining === entry) { turn.joining = null; clearTimeout(turn.joinTimer); }
+  if (turn.text || turn.thinking) {
+   const content = [];
+   if (turn.thinking) content.push({ type: 'thinking', thinking: turn.thinking });
+   if (turn.text) content.push({ type: 'text', text: turn.text });
+   this.onEvent({ type: 'message_end', message: { role: 'assistant', content, provider: 'antigravity-cli', model: this._model, stopReason: 'stop' } });
+   turn.text = '';
+   turn.thinking = '';
+  }
+  this._emitUser(entry.item);
+  this._flushSteers(turn);
+ }
+
+ // A steer in the chat where agy took it (runner.mjs moves it there and ends its Steering state).
+ _emitUser(item) {
+  this.onEvent({ type: 'message_start', message: { role: 'user', content: [{ type: 'text', text: splitPdfRefs(String(item?.message ?? '')).text }] } });
+ }
+
+ // A steer agy never took: the chat marks it not delivered, so the user can send it again.
+ _undelivered(item, reason) {
+  this.onEvent({ type: 'agy_undelivered', text: splitPdfRefs(String(item?.message ?? '')).text, ...(reason ? { reason } : {}) });
+ }
+
+ // An open permission or question card holds the turn: agy refuses a prompt until it is answered.
+ _cardOpen() {
+  for (const p of this._pendingUi.values()) if (!p.chat) return true;
+  return false;
+ }
+
+ // Sends the next waiting steer when agy can take it: not while the turn is stopping, a card holds it, or the steer
+ // before it may still be refused.
+ _flushSteers(turn = this._activeTurn) {
+  if (!turn || this._activeTurn !== turn || turn.settled || turn.aborting || turn.joining || !turn.held.length) return;
+  if (!this.alive || this._cardOpen()) return;
+  this._sendPrompt(turn, turn.held.shift(), true);
+ }
+
+ // agy refused a steer with no card here to wait on (one it approves by itself, or a request still on its way): tried
+ // again a few times; after that it waits for the next card answer or the turn's last answer.
+ _retrySteers(turn) {
+  if (turn.retryTimer || turn.refusals >= STEER_RETRY_MS.length) return;
+  const delay = STEER_RETRY_MS[turn.refusals++];
+  turn.retryTimer = setTimeout(() => {
+   turn.retryTimer = null;
+   this._flushSteers(turn);
+  }, delay);
+  turn.retryTimer.unref?.();
  }
 
  _finishTurn(status, errorMessage, usage) {
@@ -955,7 +1125,13 @@ class AgySession {
   clearTimeout(turn.timer);
   for (const t of turn.stopTimers) clearTimeout(t);
   turn.stopTimers.length = 0;
+  clearTimeout(turn.joinTimer);
+  clearTimeout(turn.retryTimer);
   this._activeTurn = null;
+  // Steers agy never took (stopped, failed, timed out or exited before it answered the prompt before them), and those
+  // still waiting here: not delivered.
+  for (const e of turn.prompts) if (!e.taken) this._undelivered(e.item);
+  for (const item of turn.held.splice(0)) this._undelivered(item);
   // Calls agy never reported finished: their cards end as errors instead of spinning on.
   for (const [id, tc] of [...this._toolCalls]) {
    if (tc.name === 'think' || (tc.name === 'ask' && status === 'completed')) continue;

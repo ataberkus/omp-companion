@@ -350,13 +350,27 @@ public struct TranscriptView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Names the engine running the turn, like the web client's `speaker` (Claude Code or OMP).
+    /// Names the engine running the turn, like the web client's `speaker` (Claude Code, Antigravity CLI or OMP).
     private var workingLabel: String {
         session.isClaude
             ? String(localized: "Claude Code is working…", bundle: .main)
             : session.isAgy
             ? String(localized: "Antigravity CLI is working…", bundle: .main)
             : String(localized: "OMP is working…", bundle: .main)
+    }
+
+    /// The engine a steer waits on, as the web client's steer label names it.
+    private var steerAgent: String {
+        session.isClaude ? "Claude Code" : session.isAgy ? "Antigravity CLI" : "OMP"
+    }
+
+    /// How that engine reads a steer (the web label's tooltip).
+    private var steerHow: String {
+        session.isClaude
+            ? String(localized: "Claude Code reads steers at its next tool call, or when its current turn ends.", bundle: .main)
+            : session.isAgy
+            ? String(localized: "Antigravity CLI takes a steer into the running turn and reads it after its current step. Until it takes it (a permission or question card holds steers back), you can edit or cancel it.", bundle: .main)
+            : String(localized: "OMP reads steers at the next tool or turn boundary.", bundle: .main)
     }
 
     /// Tool calls and thoughts between two messages, folded into one line as on the web; the running one starts open.
@@ -509,7 +523,7 @@ public struct TranscriptView: View {
                         .font(OMPFont.meta)
                         .foregroundStyle(palette.red)
                         .accessibilityHidden(true)
-                    Text("Steer dropped before delivery")
+                    Text("\(steerAgent) did not take this message. Send it again.")
                         .font(OMPFont.meta)
                         .foregroundStyle(palette.red)
                         .fixedSize(horizontal: false, vertical: true)
@@ -647,19 +661,27 @@ public struct TranscriptView: View {
 
     @ViewBuilder
     private func steerBadge(_ state: SteerState) -> some View {
-        let (label, fg, bg): (String, Color, Color) = {
+        let (label, fg, bg, hint): (String, Color, Color, String) = {
             switch state {
-            case .pending: return ("Steer Pending", palette.amber, palette.amberSoft)
-            case .received: return ("Steer Delivered", palette.green, palette.greenSoft)
-            case .dropped: return ("Steer Dropped", palette.red, palette.redSoft)
+            case .pending:
+                return (String(localized: "Steering · waiting for \(steerAgent)", bundle: .main), palette.amber, palette.amberSoft, steerHow)
+            case .received:
+                return (String(localized: "Steering · delivery started", bundle: .main), palette.green, palette.greenSoft,
+                        String(localized: "\(steerAgent) has taken this steer; it can no longer be edited or cancelled.", bundle: .main))
+            case .dropped:
+                return (String(localized: "Not delivered", bundle: .main), palette.red, palette.redSoft,
+                        String(localized: "\(steerAgent) did not take this message; send it again.", bundle: .main))
             }
         }()
         Text(label)
             .font(OMPFont.micro.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.horizontal, OMPSpace.xs)
             .padding(.vertical, 1)
             .background(bg, in: RoundedRectangle(cornerRadius: OMPRadius.xs))
             .foregroundStyle(fg)
+            .accessibilityHint(hint)
     }
 
     // MARK: - Assistant Card

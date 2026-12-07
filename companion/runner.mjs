@@ -151,6 +151,15 @@ export function createRunner(ctx){
   if(f.type==='agy_todos'&&Array.isArray(f.phases)){s.todos=f.phases;s.agyTodosSeen=JSON.stringify(f.phases);scheduleSave(s);return;}
   if(f.type==='agy_commands'&&Array.isArray(f.commands)){commands.set(s.id,slashList(f.commands.map(c=>({...c,source:'agy'}))).filter(c=>c.name!=='btw'));return;}
   if(f.type==='agy_title'&&f.title&&!s.renamed){s.title=f.title.slice(0,120);delete s.autoTitle;scheduleSave(s);return;}
+  // A steer Antigravity CLI never took (agy-runner.mjs _undelivered): marked not delivered, the last unread one with that
+  // text, so the user sees which to send again; a refusal says why.
+  if(f.type==='agy_undelivered'){
+   const said=String(f.text||'').trim(),list=s.messages;
+   for(let i=list.length-1;i>=0;i--){const m=list[i];if(m.role!=='user'||m.from||(m.steer!=='pending'&&m.steer!=='received'))continue;
+    if(m.text.trim()===said||(!said&&((m.hasImage&&m.text==='Image attached')||(m.pdfs?.length&&m.text==='PDF attached')))){m.steer='dropped';break;}}
+   if(f.reason)notice(s,'warning',f.reason);
+   scheduleSave(s);return;
+  }
   if(f.type==='agy_result'){
    if(typeof f.contextTokens==='number')s.contextTokens=f.contextTokens;
    if(typeof f.contextWindow==='number'&&f.contextWindow>0)s.contextWindow=f.contextWindow;
