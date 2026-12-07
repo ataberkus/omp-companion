@@ -474,6 +474,10 @@ kbd{font:11px var(--mono);padding:1px 5px;border:1px solid var(--border);border-
 .ask-rec{margin-left:6px;font-size:11px;font-style:normal;color:var(--accent)}
 .ask-preview{max-height:160px;overflow:auto;margin:4px 0 0;padding:6px 8px;border-radius:6px;background:var(--panel);font-size:12px;white-space:pre-wrap}
 .question .ask-other{margin-top:6px}
+.ask-opt>span{overflow-wrap:anywhere}
+.ask-opt.rec:not(:has(input:checked)){border-color:var(--accent-line);box-shadow:inset 3px 0 0 var(--accent-line)}
+.ask-rec{white-space:nowrap}
+@media (pointer:coarse){.ask-opt{min-height:44px;align-items:center}.question .ask-opt input{margin:0;width:20px;height:20px}.question .ask-other{min-height:44px}}
 .queued-messages{max-width:860px;max-height:min(30vh,280px);overflow:auto;margin:0 auto 10px;padding:8px 12px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 1px 0 var(--inset-hi) inset}
 .queued-messages[hidden]{display:none}
 .queued-messages.compact{padding:6px 8px 6px 14px}

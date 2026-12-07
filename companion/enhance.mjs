@@ -12,7 +12,8 @@ import { IMAGE_EXT, chatImages } from './images.mjs';
 import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompts.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { findAgy, agyEnv } from './agy-cli.mjs';
-import { AGY_EFFORT_MAP, agyToolName, agyError } from './agy-runner.mjs';
+import { AGY_EFFORT_MAP, agyError } from './agy-runner.mjs';
+import { agyToolName, agyPath } from './agy-tools.mjs';
 import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
 // One deadline for an enhance run, owned by the server's watchdog (it names the timeout). A slow model at a high
 // reasoning level plus a dozen lookups spends minutes, so OMP's own --max-time sits above the watchdog and only covers a
@@ -86,9 +87,9 @@ function killEnhanceChild(child){
  try{child.kill();}catch{}
  if(child.pid)setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},2000).unref();
 }
-// Read, grep and glob style lookups (agyToolName folds agy's view_file, grep_search, find_by_name, list_dir and ACP kinds
-// read/search into these); `think` is reasoning, not a tool, and is neither refused nor counted.
-const AGY_LOOKUPS=new Set(['read','grep','glob']);
+// Read, grep, glob and directory-listing lookups (agyToolName folds agy's view_file, grep_search, find_by_name, list_dir
+// and ACP kinds read/search into these); `think` is reasoning, not a tool, and is neither refused nor counted.
+const AGY_LOOKUPS=new Set(['read','grep','glob','find']);
 const AGY_PATH_KEYS=['AbsolutePath','Path','path','file_path','FilePath','DirectoryPath','SearchDirectory','SearchPath','directory'];
 const ENHANCE_SECRET=/^\.env(?:\.(?!example$|sample$|template$|dist$)[^\\/]*)?$/i;
 const LOOKUPS_SPENT='Enhance guard: the lookup limit is used up; write the prompt with what you found.';
@@ -96,7 +97,7 @@ const OUTSIDE_REPO='Enhance guard: only paths inside this repository can be look
 const agyParams=u=>u?.rawInput&&typeof u.rawInput==='object'?u.rawInput:{};
 function agyLookupPaths(u){
  const p=agyParams(u);
- return [...AGY_PATH_KEYS.map(k=>p[k]),...(Array.isArray(u?.locations)?u.locations.map(l=>l?.path):[])].filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim());
+ return [...AGY_PATH_KEYS.map(k=>p[k]),...(Array.isArray(u?.locations)?u.locations.map(l=>l?.path):[])].filter(v=>typeof v==='string'&&v.trim()).map(v=>agyPath(v));
 }
 // The deepest existing ancestor resolved through symlinks, the rest appended: a path that does not exist yet still resolves.
 function realPath(p){
@@ -117,8 +118,9 @@ function agyLookupRefusal(u,cwd,root){
 function agyStepLabel(u,cwd){
  const name=agyToolName(u),p=agyParams(u),where=agyLookupPaths(u)[0],title=String(u?.title||'').trim();
  if(name==='read'&&where)return stepLabel('read',{path:where},cwd);
- const pattern=name==='grep'?p.Query??p.query??p.Pattern??p.pattern:name==='glob'?p.Pattern??p.pattern??(where&&(path.relative(cwd,path.resolve(cwd,where)).replace(/\\/g,'/')||'.')):null;
- if(pattern!=null&&String(pattern))return stepLabel(name,{pattern:String(pattern)},cwd);
+ const listing=name==='glob'||name==='find';
+ const pattern=name==='grep'?p.Query??p.query??p.Pattern??p.pattern:listing?p.Pattern??p.pattern??(where&&(path.relative(cwd,path.resolve(cwd,where)).replace(/\\/g,'/')||'.')):null;
+ if(pattern!=null&&String(pattern))return stepLabel(listing?'glob':name,{pattern:String(pattern)},cwd);
  return stepLabel(title||name,{},cwd);
 }
 // Turns that may follow the first when it ends without the prompt (a refused tool, or no text): each tells the model to
@@ -290,6 +292,7 @@ export function createEnhance(ctx){
    const name=agyToolName(u);let v;
    if(name==='think')v={allow:true};
    else if(turn?.final)v={allow:false,why:'Enhance guard: no more tools now.'};
+   else if(name==='ask')v={allow:false,why:'Enhance guard: there is no one to ask here; questions to the user are not available. Decide with what you found and name any assumption in the prompt.'};
    else if(!AGY_LOOKUPS.has(name))v={allow:false,why:`Enhance guard: ${name} is not available here; only read, grep and glob lookups are.`};
    else if(++lookups>limit)v={allow:false,why:LOOKUPS_SPENT};
    else{const why=agyLookupRefusal(u,cwd,root);v=why?{allow:false,why}:{allow:true,step:agyStepLabel(u,cwd)};}
@@ -337,6 +340,8 @@ export function createEnhance(ctx){
     send({jsonrpc:'2.0',id:m.id,result:{outcome:optionId?{outcome:'selected',optionId}:{outcome:'cancelled'}}});
     return;
    }
+   // A question (agy's ask_question as a form) is declined; the turn is redirected to answer with what it found.
+   if(m.method==='elicitation/create'&&m.id!==undefined){send({jsonrpc:'2.0',id:m.id,result:{action:'decline'}});judge({title:'ask_question',toolCallId:m.params?.toolCallId,rawInput:{questions:[]}});return;}
    if(m.id!==undefined&&m.method)send({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:`Unsupported method: ${m.method}`}});
   });
   (async()=>{
