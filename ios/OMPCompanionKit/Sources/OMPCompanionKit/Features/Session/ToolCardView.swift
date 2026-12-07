@@ -16,7 +16,7 @@ struct ToolExecutionCard: View {
     @Bindable var store: AppStore
     let sessionCwd: String
     let message: TranscriptMessage
-    let onTapImage: (Data, String) -> Void
+    let onTapImage: (LightboxImagePayload) -> Void
 
     @State private var isExpanded: Bool
     @State private var showFullResult = false
@@ -31,7 +31,7 @@ struct ToolExecutionCard: View {
         sessionCwd: String,
         message: TranscriptMessage,
         initiallyExpanded: Bool? = nil,
-        onTapImage: @escaping (Data, String) -> Void
+        onTapImage: @escaping (LightboxImagePayload) -> Void
     ) {
         self.store = store
         self.sessionCwd = sessionCwd
@@ -245,13 +245,14 @@ struct ToolExecutionCard: View {
         return { Task { await store.openInEditor(path: file, cwd: sessionCwd) } }
     }
 
-    /// One image at its own size within the card (capped in height), or several as a grid of tiles; each opens full size.
+    /// One image at its own size within the card (capped in height), or several as a grid of tiles; each opens full size,
+    /// with the card's other images a swipe away.
     @ViewBuilder
     private func imageGallery(_ images: [ToolImageRef]) -> some View {
         if images.count == 1, let ref = images.first {
             let name = imageName(ref, index: 0, count: 1)
             ToolImageView(store: store, ref: ref, style: .full, name: name, onOpenFile: openFileAction) { data in
-                onTapImage(data, name)
+                onTapImage(galleryPayload(images, index: 0, data: data))
             }
         } else {
             VStack(alignment: .leading, spacing: OMPSpace.xs) {
@@ -259,7 +260,7 @@ struct ToolExecutionCard: View {
                     ForEach(Array(images.enumerated()), id: \.offset) { index, ref in
                         let name = imageName(ref, index: index, count: images.count)
                         ToolImageView(store: store, ref: ref, style: .tile, name: name) { data in
-                            onTapImage(data, name)
+                            onTapImage(galleryPayload(images, index: index, data: data))
                         }
                     }
                 }
@@ -272,6 +273,21 @@ struct ToolExecutionCard: View {
                 }
             }
         }
+    }
+
+    /// The card's images for the viewer, opened at the tapped one (whose bytes are already loaded; the others load there).
+    private func galleryPayload(_ images: [ToolImageRef], index: Int, data: Data) -> LightboxImagePayload {
+        LightboxImagePayload(items: images.enumerated().map { i, ref in
+            LightboxImageItem(
+                title: imageName(ref, index: i, count: images.count),
+                data: i == index ? data : nil,
+                isFull: i == index,
+                fullId: ref.id,
+                pixelWidth: ref.w,
+                pixelHeight: ref.h,
+                byteCount: ref.size
+            )
+        }, index: index)
     }
 
     /// Why the image a read named is not shown (too large, an unsupported format, the file moved or deleted).
@@ -374,7 +390,9 @@ struct ToolExecutionCard: View {
 /// cache, then the companion), so a cached image shows offline, and shows its loading, failed (tap to retry) and
 /// no-longer-stored states instead of a broken image.
 struct ToolImageView: View {
-    enum Style { case thumb, full, tile }
+    /// thumb: a closed card's 32 pt header icon; full: the card's one image with its caption; tile: a grid tile with its
+    /// caption; chip: a 96 pt square without caption (a user message's attached image), tappable like full and tile.
+    enum Style { case thumb, full, tile, chip }
 
     @Environment(\.ompPalette) private var palette
     let store: AppStore
@@ -408,6 +426,8 @@ struct ToolImageView: View {
                     .frame(width: 32, height: 32)
                     .clipShape(RoundedRectangle(cornerRadius: OMPRadius.xs))
                     .overlay(RoundedRectangle(cornerRadius: OMPRadius.xs).stroke(palette.border, lineWidth: 1))
+            case .chip:
+                framedPicture
             case .full, .tile:
                 VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                     framedPicture
@@ -443,7 +463,7 @@ struct ToolImageView: View {
         if case .loaded = phase, let image {
             switch style {
             case .full: image.resizable().scaledToFit()
-            case .thumb, .tile: image.resizable().scaledToFill()
+            case .thumb, .tile, .chip: image.resizable().scaledToFill()
             }
         } else {
             ZStack {
@@ -489,7 +509,11 @@ struct ToolImageView: View {
             }
         } label: {
             Group {
-                if style == .tile {
+                if style == .chip {
+                    Color.clear
+                        .frame(width: 96, height: 96)
+                        .overlay { picture }
+                } else if style == .tile {
                     Color.clear
                         .aspectRatio(4.0 / 3.0, contentMode: .fit)
                         .overlay { picture }
@@ -506,7 +530,7 @@ struct ToolImageView: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: style == .chip ? nil : .infinity, alignment: .leading)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityHint(accessibilityHint)
     }

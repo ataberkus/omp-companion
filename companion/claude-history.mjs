@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { error, text, clip, replaceFile } from './util.mjs';
 import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './transcript.mjs';
 import { CLAUDE_EDITS, claudeToolName, claudeToolArgs, toolIntent, claudeEditDetails, claudeResultContent } from './claude-runner.mjs';
-import { cardImages } from './images.mjs';
+import { cardImages, promptImages } from './images.mjs';
 import { ompSources } from './omp-sdk.mjs';
 
 // MAX_LINE: a tool result carrying an image read holds it as base64 twice (the result and toolUseResult), up to ~5 MB each.
@@ -99,7 +99,7 @@ export async function claudeRow(file,st){
 // subagent's own (claudeSubagentMessages), which the main conversation leaves out. stash: stashImages, which stores a
 // result's images by ID (without it cards carry none).
 export function claudeMessages(list,limit=150,{live=false,sidechain=false,stash}={}){
- const out=[],tools=new Map(),answered=new Set(),inputs=new Map(),shots=new Map();
+ const out=[],tools=new Map(),answered=new Set(),inputs=new Map(),shots=new Map(),asks=new Map();
  const at=r=>str(r.timestamp)||new Date().toISOString();
  for(const r of list){
   if(r.isSidechain&&!sidechain)continue;
@@ -114,7 +114,7 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false,stash}
     m.text=toolSummary(m.tool);}
    const t=promptText(r,sidechain);
    const hasImage=Array.isArray(c)&&c.some(b=>b?.type==='image');
-   if(t||hasImage)out.push({id:str(r.uuid)||'cu-'+out.length,role:'user',text:t||'Image attached',...(hasImage?{hasImage:true}:{}),at:at(r)});
+   if(t||hasImage){out.push({id:str(r.uuid)||'cu-'+out.length,role:'user',text:t||'Image attached',...(hasImage?{hasImage:true}:{}),at:at(r)});if(hasImage&&stash)asks.set(out.at(-1),c);}
    else if(typeof c==='string'){const o=/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(c)?.[1]?.trim();if(o)out.push({id:str(r.uuid)||'cs-'+out.length,role:'system',text:clip(o,4000),at:at(r)});}
    continue;
   }
@@ -135,6 +135,8 @@ export function claudeMessages(list,limit=150,{live=false,sidechain=false,stash}
  const kept=out.slice(-limit);
  // Only messages that are kept get their images decoded and stored.
  for(const m of kept){const shot=shots.get(m);if(shot)cardImages(m.tool,claudeResultContent(shot[0],shot[1]),stash,shot[2]);}
+ // A prompt's images, stored as tool images are, so the transcript shows them (and the lightbox at full size).
+ for(const m of kept){const c=asks.get(m);if(!c)continue;const refs=promptImages(claudeResultContent(c).filter(b=>b.type==='image'),stash);if(refs.length)m.images=refs;}
  return kept;
 }
 // The tool call a live session's current turn still waits on (no result yet), from the transcript's tail: {summary, at}.

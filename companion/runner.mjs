@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { now, error, contentText, samePath, clip, antigravityFailure } from './util.mjs';
-import { toolImages, cardImages } from './images.mjs';
+import { toolImages, cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView } from './session-views.mjs';
 import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
@@ -195,7 +195,7 @@ function event(s,f){
    // A collab host's own prompt, mirrored into a guest's session: shown as it arrives. Its timestamp binds it to the
    // replica's entry (bindEntries), as a local prompt's does.
    const own=splitPdfRefs(contentText(f.message.content).trim()),said=own.text.trim(),hasImage=Array.isArray(f.message.content)&&f.message.content.some(c=>c?.type==='image');
-   if((said||hasImage||own.pdfs.length)&&!(f.message.synthetic&&f.message.attribution==='agent')){const msg=append(s,'user',attachedText(said,hasImage,own.pdfs));if(msg){if(hasImage)msg.hasImage=true;if(own.pdfs.length)msg.pdfs=own.pdfs;if(typeof f.message.timestamp==='number')msg.ompAt=f.message.timestamp;}}
+   if((said||hasImage||own.pdfs.length)&&!(f.message.synthetic&&f.message.attribution==='agent')){const msg=append(s,'user',attachedText(said,hasImage,own.pdfs));if(msg){if(hasImage){msg.hasImage=true;const refs=promptImages(f.message.content,stashImages);if(refs.length)msg.images=refs;}if(own.pdfs.length)msg.pdfs=own.pdfs;if(typeof f.message.timestamp==='number')msg.ompAt=f.message.timestamp;}}
   }
   else if(f.type==='message_start'&&f.message?.role==='user'){
    // Steers wait for a tool/turn boundary; OMP echoes them when read, so place them where the agent actually saw them.

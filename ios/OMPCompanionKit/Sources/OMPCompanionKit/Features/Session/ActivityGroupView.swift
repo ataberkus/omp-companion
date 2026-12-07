@@ -18,7 +18,7 @@ struct ActivityGroupView: View {
     /// Called then, so the owner can keep it open unless the reader chose otherwise.
     let onSettledWhileHeld: () -> Void
     @Binding var isOpen: Bool
-    let onTapImage: (Data, String) -> Void
+    let onTapImage: (LightboxImagePayload) -> Void
 
     var body: some View {
         let lines = messages.map(ActivityStepLine.init(message:))
@@ -129,7 +129,7 @@ private struct ActivityStepRow: View {
     let message: TranscriptMessage
     let line: ActivityStepLine
     let running: Bool
-    let onTapImage: (Data, String) -> Void
+    let onTapImage: (LightboxImagePayload) -> Void
 
     @State private var isOpen = false
 

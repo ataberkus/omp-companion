@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { now, contentText, clip } from './util.mjs';
-import { cardImages } from './images.mjs';
+import { cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 export function advisorMessage(m,id,at){
  if(m.customType!=='advisor'||m.display!==true||!Array.isArray(m.details?.notes))return null;
@@ -184,13 +184,13 @@ export async function importMessages(file,limit=400,stash,info){
 // stash stores tool-result images ([{mimeType,bytes}] → [{mimeType,id}]); without it they are left out. info.promptTrimmed
 // is set when a prompt of the user's falls outside the newest `limit` messages (capMessages).
 export function entryMessages(frames,limit=400,stash,info={}){
- const out=[];const tools=new Map(),shots=new Map();
+ const out=[];const tools=new Map(),shots=new Map(),asks=new Map();
  for(const f of frames){
   // OMP's /clear: the model's context starts after the latest boundary, and so does the transcript (as in OMP's TUI).
   if(f?.type==='reset_boundary'){out.length=0;tools.clear();shots.clear();out.push({id:f.id||randomUUID(),role:'system',text:'Context reset (/clear): earlier messages are no longer in the model’s context; the session file keeps them.',at:f.timestamp||now()});continue;}
   if(f?.type!=='message'&&f?.type!=='custom_message')continue;const m=f.type==='custom_message'?f:f.message||{};const at=f.timestamp||now();
   // A prompt's PDFs are its trailing "Attached PDF:" lines (pdfs.mjs): shown as chips, not as text.
-  if(m.role==='user'){const agent=m.synthetic&&m.attribution==='agent',raw=contentText(m.content).trim(),own=agent?{text:raw,pdfs:[]}:splitPdfRefs(raw),v=own.text.trim(),hasImage=Array.isArray(m.content)&&m.content.some(c=>c?.type==='image');if(v||hasImage||own.pdfs.length)out.push({id:f.id||randomUUID(),role:agent?'advisor-update':'user',text:attachedText(v.slice(-100000),hasImage,own.pdfs),hasImage,...(own.pdfs.length?{pdfs:own.pdfs}:{}),at,...(f.type==='message'&&f.id&&!agent?{entryId:String(f.id)}:{})});}
+  if(m.role==='user'){const agent=m.synthetic&&m.attribution==='agent',raw=contentText(m.content).trim(),own=agent?{text:raw,pdfs:[]}:splitPdfRefs(raw),v=own.text.trim(),hasImage=Array.isArray(m.content)&&m.content.some(c=>c?.type==='image');if(v||hasImage||own.pdfs.length){out.push({id:f.id||randomUUID(),role:agent?'advisor-update':'user',text:attachedText(v.slice(-100000),hasImage,own.pdfs),hasImage,...(own.pdfs.length?{pdfs:own.pdfs}:{}),at,...(f.type==='message'&&f.id&&!agent?{entryId:String(f.id)}:{})});if(hasImage&&stash)asks.set(out.at(-1),m.content);}}
   else if(m.role==='assistant'){
    const th=thinkingText(m.content).trim();if(th)out.push({id:(f.id||randomUUID())+'-think',role:'thinking',text:th.slice(-40000),at,sourceTimestamp:m.timestamp});
    const v=contentText(m.content).trim();if(v)out.push({id:f.id||randomUUID(),role:'assistant',text:v.slice(-100000),at,model:m.provider&&m.model?`${m.provider}/${m.model}`:undefined});
@@ -204,6 +204,8 @@ export function entryMessages(frames,limit=400,stash,info={}){
  // Only messages that are kept get their images decoded and stored (or, for an image read without them, its file read).
  let cwd;
  for(const msg of kept){const content=shots.get(msg);if(!content)continue;cwd??=frames.find(f=>f?.type==='session')?.cwd||'';cardImages(msg.tool,content,stash,cwd);}
+ // A prompt's images, stored as tool images are, so the transcript shows them (and the lightbox at full size).
+ for(const msg of kept){const content=asks.get(msg);if(!content)continue;const refs=promptImages(content,stash);if(refs.length)msg.images=refs;}
  return kept;
 }
 // OMP's session tree, flattened for display. Indentation grows only where the conversation forks.

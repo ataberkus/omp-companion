@@ -5,7 +5,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { unhostedMessage } from './command-hosts.mjs';
 import { now, error, text, samePath } from './util.mjs';
-import { textTokens, imagesTokens, chatImages } from './images.mjs';
+import { textTokens, imagesTokens, chatImages, promptImages } from './images.mjs';
 import { chatPdfs, storePdfs, splitPdfRefs, withPdfRefs, pdfTokens, attachedText } from './pdfs.mjs';
 import { finishWork, askAnswers, btwView, modelUsage, modelUsageText, todoPhases } from './session-views.mjs';
 import { THINKING, toolSummary, shellRecord, readSessionHead, treeView, userPrompt } from './transcript.mjs';
@@ -571,6 +571,7 @@ async function providerUsage(s){
   }
   if(body.type==='follow_up'&&['running','queued'].includes(s.status)){
    const item={id:randomUUID(),text:shown,hasImage:!!images.length,imagePreview:images.length?body.preview:undefined,...(attachedPdfs.length?{pdfs:attachedPdfs}:{}),at:now()};
+   const refs=promptImages(images,ctx.stashImages);if(refs.length)item.images=refs;
    if(images.length){await fs.mkdir(path.dirname(queuedImageFile(item.id)),{recursive:true,mode:0o700});await fs.writeFile(queuedImageFile(item.id),JSON.stringify(images),{mode:0o600});}
    (s.queuedMessages??=[]).push(item);await persist(s);return s;
   }
@@ -612,7 +613,7 @@ async function providerUsage(s){
    const kind=slashCommand?'prompt':interrupt?'interrupt':body.type,wasRunning=['running','queued'].includes(s.status);
    // A message of the user's own supersedes a pending automatic resume; slash commands (say /usage) leave it armed. Only the
    // companion's own resend after a lost connection (rate-limit.mjs, body.resume) keeps counting resends in a row.
-   let msg;if(prompting){if(!slashCommand){cancelResume(s);if(!body.resume)delete s._connectionAttempt;if(body.type==='prompt'||interrupt){delete s._streamId;delete s._thinkId;}s.status='running';s.error=undefined;}msg=append(s,'user',attachedText(shown,images.length>0,attachedPdfs),queuedId||randomUUID());if(body.type==='steer'&&!slashCommand)msg.steer='pending';if(images.length){msg.hasImage=true;if(body.preview)msg.imagePreview=body.preview;}if(attachedPdfs.length)msg.pdfs=attachedPdfs;}
+   let msg;if(prompting){if(!slashCommand){cancelResume(s);if(!body.resume)delete s._connectionAttempt;if(body.type==='prompt'||interrupt){delete s._streamId;delete s._thinkId;}s.status='running';s.error=undefined;}msg=append(s,'user',attachedText(shown,images.length>0,attachedPdfs),queuedId||randomUUID());if(body.type==='steer'&&!slashCommand)msg.steer='pending';if(images.length){msg.hasImage=true;if(body.preview)msg.imagePreview=body.preview;const refs=promptImages(images,ctx.stashImages);if(refs.length)msg.images=refs;}if(attachedPdfs.length)msg.pdfs=attachedPdfs;}
    const id=randomUUID();
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}

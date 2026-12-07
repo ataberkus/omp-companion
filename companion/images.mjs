@@ -47,9 +47,18 @@ function checkImage(image){const data=image?.data;
 }
 // Images in a tool result (read of a .png/.jpg), at most 8: live results carry base64 ({mimeType,bytes} once checked);
 // OMP's session files reference its blob store instead ("blob:sha256:<hex>" → {mimeType,blob}), checked when copied.
-export const toolImages=content=>Array.isArray(content)?content.filter(c=>c?.type==='image').slice(0,8).map(c=>{
+const imagePart=c=>{
  const blob=Object.hasOwn(IMAGE_EXT,c.mimeType)&&typeof c.data==='string'&&/^blob:sha256:([0-9a-f]{64})$/.exec(c.data)?.[1];
- return blob?{mimeType:c.mimeType,blob}:{mimeType:c.mimeType,bytes:checkImage(c).bytes};}).filter(i=>i.blob||i.bytes):[];
+ return blob?{mimeType:c.mimeType,blob}:{mimeType:c.mimeType,bytes:checkImage(c).bytes};};
+export const toolImages=content=>Array.isArray(content)?content.filter(c=>c?.type==='image').slice(0,8).map(imagePart).filter(i=>i.blob||i.bytes):[];
+// The images of a prompt (sent from the panel, or read from a transcript), stored as tool images are ({mimeType,id,w,h,size}),
+// so the lightbox shows each at the size the model got while the message keeps only its small preview. One ref per image,
+// in order (a message's previews are matched by index), or none at all when any of them can't be stored.
+export function promptImages(content,stash){
+ if(!stash||!Array.isArray(content))return [];
+ const parts=content.filter(c=>c?.type==='image').map(imagePart);
+ return parts.length&&parts.length<=20&&parts.every(i=>i.blob||i.bytes)?stash(parts):[];
+}
 // ---- images on tool cards ----
 // Image files by extension: the ones the card shows, and other image formats an engine can read, which the card names
 // as not shown (the same PNG/JPEG/WebP/GIF allowlist chat attachments use).

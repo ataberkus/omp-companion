@@ -655,9 +655,7 @@ private struct NativeSessionPreviewSheet: View {
             } message: {
                 if let live { Text(CliTakeover.message(for: live)) }
             }
-            .sheet(item: $lightboxImage) { payload in
-                ImageLightboxSheet(payload: payload)
-            }
+            .imageLightbox(item: $lightboxImage, store: store)
             .sheet(isPresented: $showLaunchOptions) {
                 LaunchOptionsSheet(
                     title: "Resume Launch Options",
@@ -736,7 +734,7 @@ private struct NativeSessionPreviewSheet: View {
                 store: store,
                 sessionCwd: preview?.cwd ?? summary.cwd ?? "",
                 message: msg,
-                onTapImage: { data, title in lightboxImage = LightboxImagePayload(title: title, data: data) }
+                onTapImage: { payload in presentLightbox(payload, in: $lightboxImage) }
             )
         case .thinking:
             ThinkingTraceCard(message: msg)
@@ -754,6 +752,11 @@ private struct NativeSessionPreviewSheet: View {
                     }
                 }
                 .accessibilityElement(children: .combine)
+                if msg.role == .user, !(msg.imagePreview ?? []).isEmpty || !(msg.images ?? []).isEmpty {
+                    MessageImageStrip(store: store, previews: msg.imagePreview ?? [], refs: msg.images ?? []) { payload in
+                        presentLightbox(payload, in: $lightboxImage)
+                    }
+                }
                 if msg.role == .assistant || msg.role == .user {
                     MarkdownView(text: msg.text)
                 } else {

@@ -96,7 +96,8 @@ public enum ImageAttachmentError: LocalizedError, Sendable {
 public enum ImageAttachmentProcessor {
     public static let maxSingleImageBytes = 5 * 1024 * 1024
     public static let maxDraftImagesBytes = 45 * 1024 * 1024
-    public static let maxPreviewBytes = 900 * 1024
+    /// A preview's bytes, so its base64 data URL stays under the companion's 1 MB preview limit (`companion/images.mjs`).
+    public static let maxPreviewBytes = 760 * 1024
 
     /// Exact mirror of `companion/images.mjs`:
     /// `(w * h) / 750` after downscaling to `<= 1568px` max edge and `<= 1.15 MP`.
@@ -222,20 +223,25 @@ public enum ImageAttachmentProcessor {
         )
     }
 
+    /// The chat's thumbnail and the viewer's stand-in until the stored full-size image loads (and its only copy for a
+    /// message whose stored image was pruned): at most 1024 px on its longer side, as the web dashboard makes it.
     private static func makePreviewDataURL(fromUIImage image: UIImage) -> String? {
-        let maxThumb: CGFloat = 320
-        let scale = min(1.0, maxThumb / max(1, max(image.size.width, image.size.height)))
-        let size = CGSize(width: max(1, floor(image.size.width * scale)), height: max(1, floor(image.size.height * scale)))
+        let maxEdge: CGFloat = 1024
+        let pixelW = image.size.width * image.scale, pixelH = image.size.height * image.scale
+        let scale = min(1.0, maxEdge / max(1, max(pixelW, pixelH)))
+        let size = CGSize(width: max(1, floor(pixelW * scale)), height: max(1, floor(pixelH * scale)))
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1.0
         fmt.opaque = true
         let thumb = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        guard let data = thumb.jpegData(compressionQuality: 0.7), data.count <= maxPreviewBytes else {
-            return nil
+        for quality in [0.8, 0.65, 0.5] as [CGFloat] {
+            if let data = thumb.jpegData(compressionQuality: quality), data.count <= maxPreviewBytes {
+                return "data:image/jpeg;base64,\(data.base64EncodedString())"
+            }
         }
-        return "data:image/jpeg;base64,\(data.base64EncodedString())"
+        return nil
     }
     #endif
 

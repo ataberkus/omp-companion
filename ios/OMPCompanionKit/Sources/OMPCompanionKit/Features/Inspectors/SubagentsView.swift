@@ -417,8 +417,8 @@ private struct SubagentTranscriptSheet: View {
                                     // Tool calls and thinking as the main chat shows them.
                                     switch msg.role {
                                     case .tool:
-                                        ToolExecutionCard(store: store, sessionCwd: transcript.cwd ?? session.cwd, message: msg) { data, title in
-                                            lightboxImage = LightboxImagePayload(title: title, data: data)
+                                        ToolExecutionCard(store: store, sessionCwd: transcript.cwd ?? session.cwd, message: msg) { payload in
+                                            presentLightbox(payload, in: $lightboxImage)
                                         }
                                     case .thinking:
                                         ThinkingTraceCard(message: msg)
@@ -427,6 +427,11 @@ private struct SubagentTranscriptSheet: View {
                                             Text(roleLabel(msg.role))
                                                 .font(OMPFont.micro.weight(.semibold))
                                                 .foregroundStyle(msg.role == .user ? palette.accent : palette.green)
+                                            if msg.role == .user, !(msg.imagePreview ?? []).isEmpty || !(msg.images ?? []).isEmpty {
+                                                MessageImageStrip(store: store, previews: msg.imagePreview ?? [], refs: msg.images ?? []) { payload in
+                                                    presentLightbox(payload, in: $lightboxImage)
+                                                }
+                                            }
                                             if !msg.text.isEmpty {
                                                 MarkdownView(text: msg.text)
                                             }
@@ -483,9 +488,7 @@ private struct SubagentTranscriptSheet: View {
                 }
             }
             .background(palette.background)
-            .sheet(item: $lightboxImage) { payload in
-                ImageLightboxSheet(payload: payload)
-            }
+            .imageLightbox(item: $lightboxImage, store: store)
             .navigationTitle(job.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

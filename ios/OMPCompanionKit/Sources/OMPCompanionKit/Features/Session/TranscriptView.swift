@@ -237,9 +237,7 @@ public struct TranscriptView: View {
                 }
             }
         }
-        .sheet(item: $lightboxImage) { payload in
-            ImageLightboxSheet(payload: payload)
-        }
+        .imageLightbox(item: $lightboxImage, store: store)
         .quickLookPreview($pdfPreviewURL)
         .alert("Edit Queued Steer", isPresented: Binding(
             get: { editingSteerMessage != nil },
@@ -390,8 +388,8 @@ public struct TranscriptView: View {
                 get: { activityOpen[key] ?? live },
                 set: { activityOpen[key] = $0 }
             ),
-            onTapImage: { data, title in
-                lightboxImage = LightboxImagePayload(title: title, data: data)
+            onTapImage: { payload in
+                presentLightbox(payload, in: $lightboxImage)
             }
         )
     }
@@ -410,8 +408,8 @@ public struct TranscriptView: View {
                 store: store,
                 sessionCwd: session.cwd,
                 message: msg,
-                onTapImage: { data, title in
-                    lightboxImage = LightboxImagePayload(title: title, data: data)
+                onTapImage: { payload in
+                    presentLightbox(payload, in: $lightboxImage)
                 }
             )
         case .advisor, .advisorUpdate:
@@ -459,24 +457,9 @@ public struct TranscriptView: View {
                 }
             }
 
-            if let previews = msg.imagePreview, !previews.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: OMPSpace.sm) {
-                        ForEach(Array(previews.enumerated()), id: \.offset) { idx, src in
-                            Button {
-                                if let data = ImageAttachmentProcessor.decodeDataURL(src) {
-                                    lightboxImage = LightboxImagePayload(title: "Attachment \(idx + 1)", data: data)
-                                }
-                            } label: {
-                                DataURLImageView(dataURL: src)
-                                    .frame(width: 96, height: 96)
-                                    .clipShape(RoundedRectangle(cornerRadius: OMPRadius.md))
-                                    .overlay(RoundedRectangle(cornerRadius: OMPRadius.md).stroke(palette.border, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("View attachment \(idx + 1)")
-                        }
-                    }
+            if !(msg.imagePreview ?? []).isEmpty || !(msg.images ?? []).isEmpty {
+                MessageImageStrip(store: store, previews: msg.imagePreview ?? [], refs: msg.images ?? []) { payload in
+                    presentLightbox(payload, in: $lightboxImage)
                 }
             } else if msg.hasImage == true {
                 Label("Image attached", systemImage: "photo")
@@ -888,76 +871,6 @@ struct ThinkingTraceCard: View {
         }
         .padding(.horizontal, OMPSpace.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-// MARK: - Fullscreen Image Lightbox Sheet
-
-public struct LightboxImagePayload: Identifiable, Sendable {
-    public let id = UUID()
-    public let title: String
-    public let data: Data
-}
-
-public struct ImageLightboxSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.ompPalette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    public let payload: LightboxImagePayload
-
-    @State private var scale: CGFloat = 1.0
-
-    public init(payload: LightboxImagePayload) {
-        self.payload = payload
-    }
-
-    public var body: some View {
-        NavigationStack {
-            ZStack {
-                Color.black.ignoresSafeArea()
-                PlatformRawImageView(data: payload.data)
-                    .scaleEffect(scale)
-                    .gesture(
-                        MagnifyGesture()
-                            .onChanged { val in
-                                scale = min(5.0, max(1.0, val.magnification))
-                            }
-                            .onEnded { val in
-                                if val.magnification < 1.05 {
-                                    withAnimation(reduceMotion ? nil : .default) { scale = 1.0 }
-                                }
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        withAnimation(reduceMotion ? nil : .default) { scale = scale > 1.2 ? 1.0 : 2.2 }
-                    }
-                    .accessibilityElement()
-                    .accessibilityLabel(payload.title)
-                    .accessibilityAddTraits(.isImage)
-                    .accessibilityAction(named: scale > 1.2 ? "Zoom out" : "Zoom in") {
-                        withAnimation(reduceMotion ? nil : .default) { scale = scale > 1.2 ? 1.0 : 2.2 }
-                    }
-            }
-            .navigationTitle(payload.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                }
-                #if canImport(UIKit)
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        if let img = UIImage(data: payload.data) {
-                            UIPasteboard.general.image = img
-                        }
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                    }
-                    .accessibilityLabel("Copy image")
-                }
-                #endif
-            }
-        }
     }
 }
 

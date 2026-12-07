@@ -952,6 +952,9 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
     public var adv: String?
     public var hasImage: Bool?
     public var imagePreview: [String]?
+    /// The user message's images as the companion stores them (`GET /api/tool-image?id=`), matched to `imagePreview` by
+    /// index; a transcript's prompt has only these. The viewer opens them at full size.
+    public var images: [ToolImageRef]?
     public var steer: SteerState?
     public var entryId: String?
     public var ompAt: Double?
@@ -962,7 +965,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
     public var pdfs: [MessagePdf]?
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, at, startedAt, model, from, adv, hasImage, imagePreview, steer, entryId, ompAt, tool, notes, sourceTimestamp, pdfs
+        case id, role, text, at, startedAt, model, from, adv, hasImage, imagePreview, images, steer, entryId, ompAt, tool, notes, sourceTimestamp, pdfs
     }
 
     public init(
@@ -976,6 +979,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
         adv: String? = nil,
         hasImage: Bool? = nil,
         imagePreview: [String]? = nil,
+        images: [ToolImageRef]? = nil,
         steer: SteerState? = nil,
         entryId: String? = nil,
         ompAt: Double? = nil,
@@ -994,6 +998,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
         self.adv = adv
         self.hasImage = hasImage
         self.imagePreview = imagePreview
+        self.images = images
         self.steer = steer
         self.entryId = entryId
         self.ompAt = ompAt
@@ -1022,6 +1027,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
         } else {
             imagePreview = nil
         }
+        images = c.lossyArray(ToolImageRef.self, forKey: .images)
         steer = c.lenient(SteerState.self, forKey: .steer)
         entryId = c.lenient(String.self, forKey: .entryId)
         ompAt = c.lenient(Double.self, forKey: .ompAt)
@@ -1204,11 +1210,13 @@ public struct QueuedMessage: Codable, Identifiable, Hashable, Sendable {
     public var text: String
     public var hasImage: Bool?
     public var imagePreview: [String]?
+    /// The stored images, matched to `imagePreview` by index (see TranscriptMessage.images).
+    public var images: [ToolImageRef]?
     public var pdfs: [MessagePdf]?
     public var at: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, text, hasImage, imagePreview, pdfs, at
+        case id, text, hasImage, imagePreview, images, pdfs, at
     }
 
     public init(from decoder: Decoder) throws {
@@ -1224,6 +1232,7 @@ public struct QueuedMessage: Codable, Identifiable, Hashable, Sendable {
         } else {
             imagePreview = nil
         }
+        images = c.lossyArray(ToolImageRef.self, forKey: .images)
         at = try c.decodeIfPresent(String.self, forKey: .at)
     }
 }
