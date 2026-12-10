@@ -5006,6 +5006,17 @@
         }
       }
     },
+    "Loading transcript…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transkript yükleniyor…"
+          }
+        }
+      }
+    },
     "Lock App Now": {
       "extractionState": "manual",
       "localizations": {
@@ -6542,6 +6553,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Terminal şurada açıldı: %@"
+          }
+        }
+      }
+    },
+    "Opening session…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturum açılıyor…"
           }
         }
       }
@@ -16699,6 +16721,17 @@
         }
       }
     },
+    "Session Not Loaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oturum Yüklenemedi"
+          }
+        }
+      }
+    },
     "Session history loads once the host is reachable again.": {
       "extractionState": "manual",
       "localizations": {
@@ -17410,6 +17443,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "En çok kullanılan modeller"
+          }
+        }
+      }
+    },
+    "Transcript Not Loaded": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transkript Yüklenemedi"
           }
         }
       }

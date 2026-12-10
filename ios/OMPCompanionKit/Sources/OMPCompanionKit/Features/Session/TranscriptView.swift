@@ -72,6 +72,31 @@ public struct TranscriptView: View {
         session.messages ?? []
     }
 
+    /// The transcript before the first poll for this session brought it: a spinner, or the connection error with Retry.
+    @ViewBuilder
+    private var transcriptLoadingState: some View {
+        switch store.connectionStatus {
+        case .offline(_, let message, _), .error(let message, _):
+            OMPEmptyStateView(
+                systemImage: "exclamationmark.triangle",
+                title: String(localized: "Transcript Not Loaded", bundle: .main),
+                message: message,
+                actionTitle: String(localized: "Retry", bundle: .main)
+            ) {
+                Task { await store.forceSync() }
+            }
+        default:
+            VStack(spacing: OMPSpace.md) {
+                ProgressView()
+                Text("Loading transcript…")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
     private var streamTailSignature: String {
         let last = messages.last
         return "\(messages.count):\(last?.id ?? ""):\(last?.text.count ?? 0):\(last?.tool?.status ?? ""):\(last?.tool?.result?.count ?? 0)"
@@ -93,7 +118,12 @@ public struct TranscriptView: View {
                     // Eager VStack over the newest messages, not a LazyVStack over all of them: the lazy stack guessed the
                     // heights of unrendered rows, so the bottom anchor opened the chat over blank space until a later layout.
                     VStack(alignment: .leading, spacing: density.transcriptSpacing) {
-                        if messages.isEmpty {
+                        if session.messages == nil {
+                            // Not read yet: every poll for the viewed session carries its transcript, so this is the
+                            // first one still on its way, or the PC could not be reached for it.
+                            transcriptLoadingState
+                                .padding(.top, OMPSpace.xxl)
+                        } else if messages.isEmpty {
                             OMPEmptyStateView(
                                 systemImage: "text.bubble",
                                 title: session.draft == true ? String(localized: "Draft Session Ready", bundle: .main) : String(localized: "No Messages Yet", bundle: .main),

@@ -141,8 +141,16 @@ public final class AppStore {
     }
     /// The phone tab or iPad sidebar place. The Activity, History, Workspaces and Settings flags below open it.
     public var section: AppSection {
-        didSet { defaults.set(section.rawValue, forKey: AppSection.defaultsKey) }
+        didSet {
+            defaults.set(section.rawValue, forKey: AppSection.defaultsKey)
+            // Leaving Sessions before its tab showed cancels a detail push still waiting for it.
+            if section != .sessions { pendingCompactDetailPush = false }
+        }
     }
+    /// A session opened from another phone tab: its detail is pushed once the Sessions tab is on screen
+    /// (`presentPendingSessionDetail`). Pushing onto the Sessions NavigationStack in the same update that switches to its
+    /// tab (often while the sheet the session came from is still going away) left an empty screen with only the title.
+    @ObservationIgnored private var pendingCompactDetailPush = false
     /// Compact or comfortable lists, transcript and tool cards; compact unless changed.
     public var density: OMPDensity {
         didSet { defaults.set(density.rawValue, forKey: OMPDensity.defaultsKey) }
@@ -488,6 +496,8 @@ public final class AppStore {
             if activeHost != nil, !isLockedOut {
                 startPolling()
                 await forceSync()
+                // A session opened just before going away: its Sessions tab may have shown while in the background.
+                if section == .sessions { presentPendingSessionDetail() }
                 // Messages written while away go out now if that poll reached the PC (it schedules this too).
                 scheduleOutboxFlush()
                 Task { await probeAllHosts() }
@@ -926,6 +936,7 @@ public final class AppStore {
         selectedSessionID = nil
         selectedNativeSessionFile = nil
         isDetailActiveOnCompact = false
+        pendingCompactDetailPush = false
         selectedSessionTab = .chat
         pendingHideSessionIDs = []
         lastSyncAt = nil
@@ -1020,9 +1031,17 @@ public final class AppStore {
             selectedSessionTab = tab
         }
         if openDetail && sessionID != nil {
-            isDetailActiveOnCompact = true
-            if usesTabNavigation { section = .sessions }
+            if usesTabNavigation && section != .sessions && !isDetailActiveOnCompact {
+                // Another tab: show Sessions first, push its detail once that tab is on screen.
+                section = .sessions
+                pendingCompactDetailPush = true
+            } else {
+                pendingCompactDetailPush = false
+                isDetailActiveOnCompact = true
+                if usesTabNavigation { section = .sessions }
+            }
         } else if sessionID == nil {
+            pendingCompactDetailPush = false
             isDetailActiveOnCompact = false
         }
         lastEtag = nil
@@ -1032,6 +1051,23 @@ public final class AppStore {
                 Task { await refreshCommandsIfNeeded(for: sid) }
             }
         }
+    }
+
+    /// Opens a session a companion call just answered with (resumed from history, taken over from a terminal, a new one).
+    /// Puts it into the list unless a poll already did, so its detail has the header, transcript and composer at once.
+    public func openSession(_ session: SessionSummary, tab: SessionInspectorTab = .chat) async {
+        if !snapshot.sessions.contains(where: { $0.id == session.id }) {
+            integrateSession(session)
+        }
+        await selectSession(session.id, tab: tab, openDetail: true)
+    }
+
+    /// Pushes the detail `selectSession` left waiting for the Sessions tab; called once that tab is on screen.
+    public func presentPendingSessionDetail() {
+        guard pendingCompactDetailPush else { return }
+        pendingCompactDetailPush = false
+        guard section == .sessions, selectedSessionID != nil else { return }
+        isDetailActiveOnCompact = true
     }
 
     public func selectInspectorTab(_ tab: SessionInspectorTab) {

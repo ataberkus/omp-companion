@@ -14,6 +14,8 @@ public struct NativeHistoryView: View {
     @State private var searchText: String = ""
     @State private var scope: HistoryScope = .history
     @State private var previewingItem: NativeSessionSummary?
+    /// The session the preview resumed or took over, opened once the preview sheet has gone (its onDismiss).
+    @State private var resumedSession: ResumedSession?
     /// Claude Code sessions open in a terminal (GET /api/claude-live), refreshed every 2 s while this list shows.
     @State private var liveSessions: [String: ClaudeLive] = [:]
     @State private var liveReady = false
@@ -214,13 +216,23 @@ public struct NativeHistoryView: View {
                 }
             }
             .sheet(item: $previewingItem, onDismiss: {
+                // Opened only now the preview is gone: switching tab and pushing the session while the sheet was still
+                // going away left the phone on an empty screen with just the session's title.
+                if let resumed = resumedSession {
+                    resumedSession = nil
+                    // From another host's reply (the host changed meanwhile): nothing of it to open here.
+                    if resumed.hostID == store.activeHost?.id {
+                        if presentation == .sheet { dismiss() }
+                        // A phone switches to the Sessions tab and pushes it there; the iPad shows it in the detail column.
+                        Task { await store.openSession(resumed.session, tab: .chat) }
+                    }
+                }
                 // Picks up a title, size or pin change made while the preview was open.
                 Task { await store.refreshNativeSessions() }
             }) { item in
                 NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; ompLiveTag = nil; await refreshLive() } }) { resumed in
-                    if presentation == .sheet { dismiss() }
-                    // Opening the session switches a phone to the Sessions tab; the iPad shows it in the detail column.
-                    Task { await store.selectSession(resumed.id, tab: .chat, openDetail: true) }
+                    // The sheet dismisses itself; the session opens in onDismiss above.
+                    resumedSession = ResumedSession(session: resumed, hostID: store.activeHost?.id)
                 }
             }
         }
@@ -535,6 +547,12 @@ public struct NativeHistoryView: View {
     }
 }
 
+/// A session the preview opened in the panel, with the host whose companion answered.
+private struct ResumedSession {
+    let session: SessionSummary
+    let hostID: UUID?
+}
+
 /// An icon and text a little closer together than the system label, for meta lines.
 private struct CompactMetaLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -573,6 +591,8 @@ private struct NativeSessionPreviewSheet: View {
     @State private var launchOptions: SessionLaunchOptions?
     @State private var showLaunchOptions = false
     @State private var isResuming = false
+    /// Resumed or taken over: the sheet is going away and the session opens after it.
+    @State private var hasOpened = false
     @State private var lightboxImage: LightboxImagePayload?
 
     var body: some View {
@@ -841,7 +861,7 @@ private struct NativeSessionPreviewSheet: View {
         .buttonStyle(.borderedProminent)
         .tint(palette.accent)
         .frame(minHeight: 44)
-        .disabled(isTakingOver || live.takeover == "running" || !store.canPerformMutatingActions)
+        .disabled(hasOpened || isTakingOver || live.takeover == "running" || !store.canPerformMutatingActions)
         .accessibilityHint(live.hasNoProcess
             ? String(localized: "Opens the session here", bundle: .main)
             : live.isOmp
@@ -850,7 +870,8 @@ private struct NativeSessionPreviewSheet: View {
     }
 
     private func takeover(when: String) async {
-        guard let client = store.activeClient else { return }
+        guard !hasOpened, !isTakingOver, !isResuming, let client = store.activeClient else { return }
+        let hostID = store.activeHost?.id
         isTakingOver = true
         errorMessage = nil
         defer { isTakingOver = false }
@@ -868,11 +889,14 @@ private struct NativeSessionPreviewSheet: View {
                     : String(localized: "Takes over when OMP finishes its turn in the terminal.", bundle: .main)
                 onLiveChanged()
             } else if let session = r.session {
+                // The host was switched while the takeover ran: its session belongs to the other host's list.
+                guard store.activeHost?.id == hostID else { return }
+                hasOpened = true
                 store.integrateSession(session)
                 store.notificationManager.triggerHaptic(.success)
                 onLiveChanged()
-                dismiss()
                 onResumed(session)
+                dismiss()
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -1126,8 +1150,8 @@ private struct NativeSessionPreviewSheet: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .disabled(isResuming || !store.canPerformMutatingActions)
-                .opacity(isResuming || !store.canPerformMutatingActions ? 0.5 : 1)
+                .disabled(hasOpened || isResuming || !store.canPerformMutatingActions)
+                .opacity(hasOpened || isResuming || !store.canPerformMutatingActions ? 0.5 : 1)
             }
         }
         .padding(.horizontal, OMPSpace.md)
@@ -1173,7 +1197,9 @@ private struct NativeSessionPreviewSheet: View {
     }
 
     private func resumeNow() async {
-        guard let client = store.activeClient else { return }
+        // One resume per preview: a second tap (or Take over) while the first runs or the sheet goes away opens nothing more.
+        guard !hasOpened, !isResuming, !isTakingOver, let client = store.activeClient else { return }
+        let hostID = store.activeHost?.id
         isResuming = true
         errorMessage = nil
         defer { isResuming = false }
@@ -1204,10 +1230,14 @@ private struct NativeSessionPreviewSheet: View {
                     launch: launchOptions?.toDictionary()
                 )
             }
+            // The host was switched while the resume ran: its session belongs to the other host's list.
+            guard store.activeHost?.id == hostID else { return }
+            hasOpened = true
+            // In the list before the sheet goes: the session's detail opens with it, the prompt sent here included.
             store.integrateSession(session)
             store.notificationManager.triggerHaptic(.success)
-            dismiss()
             onResumed(session)
+            dismiss()
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)

@@ -168,19 +168,29 @@ public struct RootContainerView: View {
         NavigationStack {
             DashboardView(store: store)
                 .navigationDestination(isPresented: $store.isDetailActiveOnCompact) {
-                    if let session = store.selectedSession {
-                        SessionDetailView(store: store, session: session)
-                    } else {
-                        OMPEmptyStateView(
-                            systemImage: "bubble.left.and.bubble.right",
-                            title: String(localized: "Session Unavailable", bundle: .main),
-                            message: String(localized: "This session was hidden or closed on the companion host.", bundle: .main)
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.background)
-                        .toolbar(.hidden, for: .tabBar)
+                    Group {
+                        if let session = store.selectedSession {
+                            // One detail per session: its composer text and expanded editor do not carry over to the next.
+                            SessionDetailView(store: store, session: session)
+                                .id(session.id)
+                        } else if store.selectedSessionID != nil {
+                            SessionOpeningView(store: store)
+                        } else {
+                            OMPEmptyStateView(
+                                systemImage: "bubble.left.and.bubble.right",
+                                title: String(localized: "Session Unavailable", bundle: .main),
+                                message: String(localized: "This session was hidden or closed on the companion host.", bundle: .main)
+                            )
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.background)
+                    .toolbar(.hidden, for: .tabBar)
                 }
+        }
+        // A session opened from another tab is pushed now that this tab shows, not in the update that switched to it.
+        .onAppear {
+            Task { @MainActor in store.presentPendingSessionDetail() }
         }
     }
 
@@ -221,6 +231,11 @@ public struct RootContainerView: View {
         } detail: {
             if let session = store.selectedSession {
                 SessionDetailView(store: store, session: session)
+                    .id(session.id)
+            } else if store.selectedSessionID != nil {
+                SessionOpeningView(store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.background)
             } else {
                 OMPEmptyStateView(
                     systemImage: "sparkles.rectangle.stack",
@@ -471,5 +486,55 @@ public struct RootContainerView: View {
         let text = toast.action.map { "\(toast.message). \($0.title)" } ?? toast.message
         UIAccessibility.post(notification: .announcement, argument: text)
         #endif
+    }
+}
+
+/// The selected session before the list holds it (selected before the poll that carries it came back): says it is
+/// opening, or why it could not be read with Retry, rather than an empty screen. A poll that finds the session gone
+/// clears the selection, which shows "Session Unavailable" instead.
+struct SessionOpeningView: View {
+    @Environment(\.ompPalette) private var palette
+    @Bindable var store: AppStore
+    @State private var isRetrying = false
+
+    private var failure: String? {
+        switch store.connectionStatus {
+        case .offline(_, let message, _), .error(let message, _): return message
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            Group {
+                if let failure, !isRetrying {
+                    OMPEmptyStateView(
+                        systemImage: "exclamationmark.triangle",
+                        title: String(localized: "Session Not Loaded", bundle: .main),
+                        message: failure,
+                        actionTitle: String(localized: "Retry", bundle: .main)
+                    ) {
+                        Task {
+                            isRetrying = true
+                            await store.forceSync()
+                            isRetrying = false
+                        }
+                    }
+                } else {
+                    VStack(spacing: OMPSpace.md) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text("Opening session…")
+                            .font(OMPFont.body)
+                            .foregroundStyle(palette.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, OMPSpace.xl)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.top, OMPSpace.xl)
+        }
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
