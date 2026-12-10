@@ -64,7 +64,7 @@ extension DashboardView {
             }
             .buttonStyle(.borderless)
 
-            if let session = item.session, session.resolvedSubagentCount > 0 {
+            if let session = item.session, session.resolvedSubagentCount > 0 || (session.totalCost ?? 0) > 0 {
                 subagentInlineBar(for: session)
                     .padding(.leading, OMPSpace.sm + 16)
             }
@@ -484,7 +484,7 @@ extension DashboardView {
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(isExpanded ? "Collapse subagents" : "Expand subagents")
-            } else {
+            } else if session.resolvedSubagentCount > 0 {
                 Label("\(session.resolvedSubagentCount)", systemImage: "cpu")
                     .font(.caption2.monospaced())
                     .foregroundStyle(palette.cyan)
