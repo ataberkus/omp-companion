@@ -124,6 +124,28 @@ public struct CompanionAPIError: LocalizedError, Sendable {
         }
     }
 
+    /// The same request may succeed if sent again shortly, so a poll that hit it should keep trying rather than report a
+    /// failure: the link is down or coming back (a timeout, a dropped or not yet made connection, Tailscale reconnecting,
+    /// a request cut off by the app being suspended), the companion is restarting, or something in between answered
+    /// 5xx or 429. Auth, other 4xx, decoding and configuration failures are not.
+    public var isTransient: Bool {
+        switch kind {
+        case .tailscaleInactiveOrUnreachable, .companionRestarting, .rateLimited, .serverError, .cancelled:
+            return true
+        case .atsOrTlsMismatch:
+            // A handshake cut short by a reconnect; a real ATS or certificate mismatch fails the same way every time.
+            return transportCode == NSURLErrorSecureConnectionFailed
+        case .unknown:
+            guard let transportCode else { return false }
+            return [
+                NSURLErrorBadServerResponse, NSURLErrorZeroByteResource, NSURLErrorDataNotAllowed,
+                NSURLErrorInternationalRoamingOff, NSURLErrorCallIsActive, NSURLErrorBackgroundSessionWasDisconnected,
+            ].contains(transportCode)
+        default:
+            return false
+        }
+    }
+
     public var errorDescription: String? {
         if let serverMessage, !serverMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return serverMessage
@@ -213,6 +235,10 @@ public enum TailscaleDiagnostic {
                 break
             }
         }
-        return CompanionAPIError(kind: .unknown, serverMessage: error.localizedDescription)
+        return CompanionAPIError(
+            kind: .unknown,
+            serverMessage: error.localizedDescription,
+            transportCode: nsError.domain == NSURLErrorDomain ? nsError.code : nil
+        )
     }
 }

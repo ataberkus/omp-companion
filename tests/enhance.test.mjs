@@ -257,8 +257,8 @@ for (const status of ['review', 'done']) {
   });
 }
 
-test('poll failure stops polling with one error toast', async () => {
-  const d = await boot({ sessions: [idle('a')], routes: { '/enhance': body => { if (body) return { id: 'j', model: 'p/m' }; throw new Error('gone'); } } });
+test('a job the companion no longer has stops polling with one error toast', async () => {
+  const d = await boot({ sessions: [idle('a')], routes: { '/enhance': body => body ? { id: 'j', model: 'p/m' } : { httpStatus: 404, error: 'Enhance not found.' } } });
   await d.type('fix it');
   await d.fire('click', { target: d.act('enhance') });
   await d.runPolls();

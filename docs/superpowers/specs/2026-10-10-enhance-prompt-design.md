@@ -49,9 +49,9 @@ Follows the existing CLI-job pattern (`runCli`, `cliJobs`, `cliProcs`).
   - `path`: a folder from the OMP-history view, validated with `resolveDir`. Used together with `model`/`thinking` from the client. No conversation tail.
   - Exactly one of `session` / `path` is required.
   - `images`: validated with the existing `chatImages()` (same limits as prompts). The body cap is 48 MB, as for `/api/quick-start`.
-- `GET /api/enhance?id=` → `{ id, status: 'running'|'done'|'error'|'cancelled', step, model, mode, text?, error? }`.
+- `GET /api/enhance?id=` → `{ id, status: 'running'|'done'|'error'|'cancelled', step, model, mode, text?, error? }`. A finished job answers every read (a reply lost on the way is read again); 404 only once it is dropped.
 - `POST /api/enhance/stop` with `{ id }` → `{ status }`. Kills the process.
-- Jobs are kept in memory only. At most **3** can run at once (409 beyond that). A finished job is dropped 5 minutes after it finishes. Companion shutdown kills running enhance processes.
+- Jobs are kept in memory only. At most **3** can run at once (409 beyond that). A finished job is dropped 1 hour after it finishes (`ENHANCE_KEEP_MS`), never on being read, so a phone or tab that slept through the end of a 10-minute run still gets the result. Companion shutdown kills running enhance processes.
 - `POST /api/enhance-mode` with any of `{ mode?, tests?, smoke? }` → `{ mode, tests, smoke }`. Saves what *Settings › Enhance* picked (*Mode*, *Write new tests*, *Allow smoke runs*) in `workspace.json`.
 
 ### Modes
@@ -311,7 +311,7 @@ A session created by Enhance is a **draft session** until its first message goes
 ## 5. Frontend (`local-dist/app.js`, `app.css`)
 
 - State: `S.enhance = Map<view, { id, original, model, step, pollTimer }>`.
-- Polls `GET /api/enhance?id=` every 500 ms while the view's job runs. On `done`, applies the result as described in §1.
+- Polls `GET /api/enhance?id=` every 500 ms while the view's job runs. On `done`, applies the result as described in §1. A failed read is the link failing, not the job: no reply, 5xx or 429 is retried every 2 s (the status line says it is reconnecting) until the companion has not answered for 2 minutes of trying; showing the tab again, `online` and a back/forward-cache return read at once with a fresh clock. A 404 says the job is no longer on the companion.
 - The button is rendered by `renderComposer` and the home composer bar. The status line uses the existing `#statusLine`; on the home screen the job never runs, because Enhance moves to the new session first.
 - Leaving a draft session sends nothing: no route change discards. **Discard draft** (`discardDraft` → `discardView`) asks for confirmation, leaves the view and sends `discard`; the next state drops the row.
 - The keyboard shortcut is added to the global keydown handler, next to Ctrl+P.

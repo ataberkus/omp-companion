@@ -1403,20 +1403,48 @@
     Object.assign(job, { id: r.id, model: r.model, mode: r.mode }); refreshComposer();
     pollEnhance(view);
   }
+  // How long the companion may stay unreachable (no reply at all, or a 5xx/429 from a proxy) before a running enhance is
+  // given up on. Only time spent trying counts: a sleeping laptop or a hidden tab coming back starts the clock over.
+  const ENHANCE_UNREACHABLE_MS = 120000;
+  const enhanceTransient = e => !e.auth && (!e.status || e.status >= 500 || e.status === 429);
+  // Polls the view's job until it settles. A failed read is not the enhance failing: the job runs on the PC, so a link
+  // that dropped (Wi-Fi ↔ cellular, a Tailscale reconnect, a suspended tab) is retried, and the result read when it is back.
   async function pollEnhance(view) {
     const job = S.enhance.get(view);
     if (!job?.id) return;
+    clearTimeout(job.timer); job.timer = 0;
+    if (job.polling) { job.again = true; return; }
+    const at = Date.now();
+    if (!job.lastContact || at - (job.lastTry || at) > 10000) job.lastContact = at;
+    job.lastTry = at; job.polling = true; job.again = false;
     let r;
     try { r = await api('/enhance?id=' + encodeURIComponent(job.id)); }
-    catch (e) { if (S.enhance.get(view) === job) { S.enhance.delete(view); refreshComposer(); toast(e.message, 'err'); } return; }
+    catch (e) {
+      job.polling = false; job.lastTry = Date.now();
+      if (S.enhance.get(view) !== job) return;
+      if (enhanceTransient(e) && Date.now() - job.lastContact < ENHANCE_UNREACHABLE_MS) {
+        if (!job.reconnecting) { job.reconnecting = true; refreshComposer(); }
+        job.timer = setTimeout(() => pollEnhance(view), job.again ? 0 : 2000); return;
+      }
+      S.enhance.delete(view);
+      const why = e.status === 404 ? 'This enhance is no longer on the companion (it restarted, or the result was kept too long). Run Enhance again.'
+        : enhanceTransient(e) ? 'Lost contact with the companion while enhancing. Run Enhance again once it is reachable.' : e.message;
+      S.enhanceFail.set(view, why); refreshComposer(); toast(why, 'err'); return;
+    }
+    job.polling = false; job.lastTry = Date.now();
     if (S.enhance.get(view) !== job) return;
-    if (r.status === 'running') { job.step = r.step || ''; if (r.model) job.model = r.model; refreshComposer(); setTimeout(() => pollEnhance(view), 500); return; }
+    job.lastContact = Date.now();
+    if (r.status === 'running') { job.reconnecting = false; job.step = r.step || ''; if (r.model) job.model = r.model; refreshComposer(); job.timer = setTimeout(() => pollEnhance(view), job.again ? 0 : 500); return; }
     S.enhance.delete(view);
     // A failed enhance leaves the draft exactly as it was: say why on it (the status line outlives the toast).
     if (r.status === 'error') S.enhanceFail.set(view, r.error || 'Enhance failed.');
     refreshComposer();
     if (r.status === 'done') applyEnhanced(view, job.original, r.text);
     else if (r.status === 'error') toast(S.enhanceFail.get(view), 'err');
+  }
+  // Back from a hidden tab, sleep or a dropped link: read every running enhance at once, with a fresh reachability clock.
+  function resumeEnhance() {
+    for (const [view, job] of S.enhance) if (job.id) { job.lastContact = Date.now(); pollEnhance(view); }
   }
   function applyEnhanced(view, original, text) {
     S.enhanceFail.delete(view);
@@ -4283,7 +4311,7 @@
       status = `<span class="grow">Plan ready for review. Approval is required before implementation.</span><button class="btn sm primary" data-plan-review="${esc(s.id)}" ${S.planBusy.has(s.id) ? 'disabled' : ''}>Review plan</button>`;
       placeholder = 'Type feedback to keep planning without approving…';
     }
-    if (enhancing) { const m = splitSel(enhancing.model); status = `<span class="grow">Enhancing (${esc(enhanceModeLabel(enhancing.mode))}) with ${esc(modelName(m.sel) || 'OMP')} · ${esc(enhancing.step || 'starting')}…${s?.draft ? ' · Draft kept if you leave' : ''}</span>`; }
+    if (enhancing) { const m = splitSel(enhancing.model); status = `<span class="grow">Enhancing (${esc(enhanceModeLabel(enhancing.mode))}) with ${esc(modelName(m.sel) || 'OMP')} · ${enhancing.reconnecting ? 'reconnecting to the companion, the enhance keeps running there' : esc(enhancing.step || 'starting')}…${s?.draft ? ' · Draft kept if you leave' : ''}</span>`; }
     else if (s?.draft && S.enhanceFail.get(S.view)) status = `<span class="grow wrap">⚠ Enhance failed: ${esc(S.enhanceFail.get(S.view))} · Draft kept until you send or discard it</span>${DISCARD_DRAFT_BTN}`;
     else if (s?.draft) status = `<span class="grow">Draft · kept until you send or discard it</span>${DISCARD_DRAFT_BTN}`;
     if (s?._bash) btns = `<button class="btn danger" data-act="abortBash" title="Stop the shell command">■ Stop command</button>` + btns;
@@ -7641,12 +7669,12 @@
   }
   window.addEventListener('focus', checkAttention);
   // Hidden tabs (and the desktop app in the tray) poll every 8 s (a phone 30 s); catch up at once when shown again.
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) resync(); usagePoll(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { resync(); resumeEnhance(); } usagePoll(); });
   // Wi-Fi ↔ cellular, a Tailscale reconnect, or the page back from the back/forward cache: catch up at once. Gone offline:
   // the dot and the topbar say so now, instead of at the next failed poll; what is on screen stays as it is.
-  addEventListener('online', resync);
+  addEventListener('online', () => { resync(); resumeEnhance(); });
   addEventListener('offline', () => { if (S.token && S.online !== false) { S.online = false; renderList(); update(); } });
-  addEventListener('pageshow', e => { if (e.persisted) resync(); });
+  addEventListener('pageshow', e => { if (e.persisted) { resync(); resumeEnhance(); } });
   // A phone switching apps or a closing tab may never run the 700 ms draft debounce (frozen or gone): save pending drafts
   // now. Drafts the companion has not confirmed (offline, a save under way) are also kept in this tab (backupDrafts), and
   // where the thread was read (saveScroll), for a page the phone discards or reloads meanwhile.

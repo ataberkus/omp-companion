@@ -274,7 +274,9 @@ test('stdin round trip: draft and images reach the enhancer, never argv', async 
   const stdin = await readFile(join(dir, 'stdin.txt'), 'utf8');
   assert.match(stdin, /^<conversation>\nUser: earlier question\n<\/conversation>\n/);
   assert.ok(stdin.endsWith('<draft>\nfix "it" --model=x @evil\nğüşıöç 🚀\n</draft>'));
-  assert.equal((await call('/enhance?id=' + start.body.id)).status, 404); // read once, then dropped
+  const again = await call('/enhance?id=' + start.body.id); // a lost reply is read again, not a 404
+  assert.equal(again.status, 200);
+  assert.equal(again.body.text, job.text);
   assert.deepEqual(await readdir(join(dir, 'enhance')).catch(() => []), []); // images removed
 });
 

@@ -20,6 +20,9 @@ import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
 // companion whose event loop never runs the timer: that path ends with exit 1 and empty stderr, `OMP exited (1)`.
 export const ENHANCE_TIMEOUT_MS=600000;
 const ENHANCE_MAX_TIME_S=Math.ceil(ENHANCE_TIMEOUT_MS/1000)+30;
+// How long a finished enhance stays readable (GET /api/enhance answers it as often as asked): a phone that slept through
+// the end of a 10-minute run, or lost the reply to the read that saw it finish, still gets the result when it is back.
+export const ENHANCE_KEEP_MS=60*60000;
 // Enhance prompt: a one-shot read-only `omp -p` that rewrites a composer draft.
 // An `enhance` role (model[:thinking] in OMP's config.yml modelRoles) wins unless the cached model list shows its model is not
 // available (OMP would fail the run with `Model "@enhance" not found`); otherwise the enhancer runs on the composer's model at
@@ -179,6 +182,8 @@ export function createEnhance(ctx){
   store.drafts[key]={...d,text:job.text,at:Math.max(Date.now(),d.at+1)};
   ctx.scheduleSave([]);
  }
+ // A finished job is dropped ENHANCE_KEEP_MS after it finished, never on being read.
+ function retire(job){setTimeout(()=>{if(enhanceJobs.get(job.id)===job)enhanceJobs.delete(job.id);},ENHANCE_KEEP_MS).unref();}
  async function startEnhance(body){
  // A draft may be only images (as a prompt may): no text, at least one image; chatImages validates them below.
  const imageOnly=typeof body.text==='string'&&!body.text.trim()&&Array.isArray(body.images)&&body.images.length>0;
@@ -237,7 +242,7 @@ export function createEnhance(ctx){
    else Object.assign(job,{status:'error',error:err?.message||relayed||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||failure||`OMP exited (${code}).`});
    landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
-   setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
+   retire(job);
    resolve();};
    child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
   return {id,model:job.model,mode};
@@ -268,7 +273,7 @@ export function createEnhance(ctx){
    else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Claude Code CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Claude Code exited (${code}).`)});
    landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
-   setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
+   retire(job);
    resolve();};
    child.on('error',e=>finish(null,e));child.on('close',code=>finish(code));});
   return {id,model:job.model,mode};
@@ -377,7 +382,7 @@ export function createEnhance(ctx){
     Object.assign(job,{status:'error',error:outcome?.error||(err?.code==='ENOENT'?'Antigravity CLI not found.':err?agyEnhanceError(err.message):'')||(line?agyEnhanceError(line):'')||`Antigravity CLI exited (${code}).`});}
    landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
-   setTimeout(()=>{if(enhanceJobs.get(id)===job)enhanceJobs.delete(id);},5*60000).unref();
+   retire(job);
    resolve();};
    child.on('error',e=>finish(null,e));
    // Grandchildren can hold the pipes open after agy exits; its exit decides.

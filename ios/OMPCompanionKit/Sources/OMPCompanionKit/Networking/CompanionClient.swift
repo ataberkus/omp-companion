@@ -1019,8 +1019,12 @@ public struct CompanionClient: Sendable {
         return try await post("/api/enhance", jsonObject: body)
     }
 
+    /// One read of an enhance job; the companion answers a finished job on every read for an hour after it ends. A thrown
+    /// `CompanionAPIError` with `isTransient` means the link failed, not the job (it keeps running on the PC); `.notFound`
+    /// means the companion no longer has it (restarted, or the result outlived its keep time). A short timeout, so a
+    /// read cut off by a reconnect is retried soon instead of holding the poll for the default 30 s.
     public func pollEnhance(id: String) async throws -> EnhanceStatusResponse {
-        try await get("/api/enhance", query: [URLQueryItem(name: "id", value: id)])
+        try await get("/api/enhance", query: [URLQueryItem(name: "id", value: id)], timeout: 15)
     }
 
     public func stopEnhance(id: String) async throws -> String {

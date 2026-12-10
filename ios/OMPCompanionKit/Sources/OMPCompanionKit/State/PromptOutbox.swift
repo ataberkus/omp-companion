@@ -87,6 +87,36 @@ public struct LocalComposerDraft: Codable, Sendable {
     }
 }
 
+/// An enhance the phone started, kept on the phone (UserDefaults, per host and composer) until it is applied, stopped or
+/// dismissed: reopening Enhance for the same draft, even after the app was ended in the background, reads the job again
+/// or shows the result already read. A session's finished enhance also lands in its host draft (`/api/draft`), as for
+/// the dashboard; this covers New session, which has no host draft yet, and a result read but not yet applied.
+public struct PendingEnhance: Codable, Sendable {
+    public var jobID: String
+    /// The draft that was enhanced (text and image count): the record only applies to that draft.
+    public var originalText: String
+    public var imageCount: Int
+    public var model: String?
+    public var startedAt: Date
+    /// The enhanced text, once read; nil while the job runs on the PC.
+    public var result: String?
+
+    public init(jobID: String, originalText: String, imageCount: Int, model: String?, startedAt: Date = Date(), result: String? = nil) {
+        self.jobID = jobID
+        self.originalText = originalText
+        self.imageCount = imageCount
+        self.model = model
+        self.startedAt = startedAt
+        self.result = result
+    }
+
+    /// A running job the companion can no longer hold (its 10-minute limit plus an hour kept after it ends) or a result
+    /// left unapplied for a day is not offered again.
+    public var isStale: Bool {
+        Date().timeIntervalSince(startedAt) > (result == nil ? 2 * 3600 : 24 * 3600)
+    }
+}
+
 /// The outbox files, one per host: encrypted while the device is locked and never in iCloud or computer backups, like
 /// `OfflineCache`. Writes carry a version so an older one that arrives late never replaces a newer one.
 actor PromptOutboxStorage {

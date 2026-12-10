@@ -241,6 +241,8 @@ public final class AppStore {
     static let themeDefaultsKey = "omp.themePreference.v1"
     /// Prefix of a local composer draft's key, followed by `<hostID>.<sessionID>` (`LocalComposerDraft`).
     static let localDraftDefaultsPrefix = "omp.localDraft.v1."
+    /// Prefix of a composer's enhance kept on the phone, followed by `<hostID>.<scope>` (`PendingEnhance`).
+    static let pendingEnhanceDefaultsPrefix = "omp.enhance.v1."
     static let lastSessionDefaultsPrefix = "omp.last.session."
     static let lastInspectorTabDefaultsKey = "omp.last.inspectorTab"
     static let lastDetailOpenDefaultsKey = "omp.last.detailOpen"
@@ -742,9 +744,11 @@ public final class AppStore {
         try? credentialStore.deleteSecret(for: id)
         await offlineCache.clear(hostID: id)
         await promptOutbox.clear(hostID: id)
-        let draftPrefix = Self.localDraftDefaultsPrefix + id.uuidString + "."
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(draftPrefix) {
-            defaults.removeObject(forKey: key)
+        for prefix in [Self.localDraftDefaultsPrefix, Self.pendingEnhanceDefaultsPrefix] {
+            let hostPrefix = prefix + id.uuidString + "."
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(hostPrefix) {
+                defaults.removeObject(forKey: key)
+            }
         }
         hosts.removeAll { $0.id == id }
         reachabilityByHost.removeValue(forKey: id)
@@ -1671,6 +1675,32 @@ public final class AppStore {
             defaults.removeObject(forKey: key)
         } else if let data = try? JSONEncoder().encode(LocalComposerDraft(text: text)) {
             defaults.set(data, forKey: key)
+        }
+    }
+
+    private func pendingEnhanceKey(scope: String) -> String? {
+        guard let hostID = activeHost?.id else { return nil }
+        return Self.pendingEnhanceDefaultsPrefix + hostID.uuidString + "." + scope
+    }
+
+    /// The enhance this phone started from a composer (`scope`: `session:<id>` or `new-session`) and has not settled yet,
+    /// or whose result it read but nobody applied; stale ones are dropped here.
+    public func pendingEnhance(scope: String) -> PendingEnhance? {
+        guard let key = pendingEnhanceKey(scope: scope), let data = defaults.data(forKey: key) else { return nil }
+        guard let record = try? JSONDecoder().decode(PendingEnhance.self, from: data), !record.isStale else {
+            defaults.removeObject(forKey: key)
+            return nil
+        }
+        return record
+    }
+
+    /// Keeps (or with nil forgets) a composer's enhance on the phone.
+    public func setPendingEnhance(_ record: PendingEnhance?, scope: String) {
+        guard let key = pendingEnhanceKey(scope: scope) else { return }
+        if let record, let data = try? JSONEncoder().encode(record) {
+            defaults.set(data, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
         }
     }
 

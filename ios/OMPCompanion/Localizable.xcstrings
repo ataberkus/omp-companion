@@ -1750,6 +1750,17 @@
         }
       }
     },
+    "Check Again": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden Denetle"
+          }
+        }
+      }
+    },
     "Check Tailscale connectivity and try again.": {
       "extractionState": "manual",
       "localizations": {
@@ -1801,6 +1812,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Güncellemeler denetleniyor…"
+          }
+        }
+      }
+    },
+    "Checking on the enhance…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geliştirmenin durumu denetleniyor…"
           }
         }
       }
@@ -3620,6 +3642,17 @@
         }
       }
     },
+    "Enhance failed.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geliştirme başarısız oldu."
+          }
+        }
+      }
+    },
     "Enhanced Specification": {
       "extractionState": "manual",
       "localizations": {
@@ -4309,6 +4342,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hedef veya /goal argümanları…"
+          }
+        }
+      }
+    },
+    "Ground-checking repository…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Depo inceleniyor…"
           }
         }
       }
@@ -7481,6 +7525,17 @@
         }
       }
     },
+    "Reconnecting… The enhance keeps running on the PC.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden bağlanılıyor… Geliştirme bilgisayarda çalışmaya devam ediyor."
+          }
+        }
+      }
+    },
     "Redacted env keys: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -8445,6 +8500,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "/loop Çalıştır"
+          }
+        }
+      }
+    },
+    "Run Again": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden Çalıştır"
           }
         }
       }
@@ -17337,6 +17403,17 @@
         }
       }
     },
+    "The companion has not answered for 2 minutes. The enhance may still be running on the PC; check again once the connection is back.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Companion 2 dakikadır yanıt vermiyor. Geliştirme bilgisayarda hâlâ çalışıyor olabilir; bağlantı geri gelince yeniden denetleyin."
+          }
+        }
+      }
+    },
     "The host has not reported its OMP CLI tools. Pull to refresh.": {
       "extractionState": "manual",
       "localizations": {
@@ -17388,6 +17465,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Düşünme düzeyi"
+          }
+        }
+      }
+    },
+    "This enhance is no longer on the companion: it restarted, or the result was kept longer than an hour. Run it again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu geliştirme artık companion'da yok: companion yeniden başladı ya da sonuç bir saatten uzun süre saklandı. Yeniden çalıştırın."
           }
         }
       }

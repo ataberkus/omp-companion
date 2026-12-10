@@ -214,6 +214,7 @@ public struct HostDirectoryPickerSheet: View {
 
 public struct PromptEnhanceSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ompPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var store: AppStore
@@ -237,6 +238,20 @@ public struct PromptEnhanceSheet: View {
     @State private var errorMessage: String?
     @State private var pollTask: Task<Void, Never>?
     @State private var showComparison = true
+    /// The current run: a reply or start that belongs to an earlier run (re-run, stopped) is dropped, never shown.
+    @State private var runID = UUID()
+    /// Reads are failing on the link (not the job): the status line says so and polling keeps going.
+    @State private var isReconnecting = false
+    @State private var errorAction: ErrorAction?
+    @State private var isVisible = false
+
+    private enum ErrorAction { case rerun, checkAgain }
+
+    private static let pollInterval: UInt64 = 700_000_000
+    private static let retryInterval: UInt64 = 2_000_000_000
+    /// How long the companion may stay unreachable while the app is in front before a running enhance is reported as
+    /// lost. Only time spent trying counts: the app suspended or the phone asleep starts the clock over on return.
+    private static let unreachableGrace: TimeInterval = 120
 
     public init(
         store: AppStore,
@@ -294,10 +309,27 @@ public struct PromptEnhanceSheet: View {
                                 .font(OMPFont.meta)
                                 .foregroundStyle(palette.red)
                                 .accessibilityHidden(true)
-                            Text(errorMessage)
-                                .font(OMPFont.meta)
-                                .foregroundStyle(palette.red)
-                                .fixedSize(horizontal: false, vertical: true)
+                            VStack(alignment: .leading, spacing: OMPSpace.sm) {
+                                Text(errorMessage)
+                                    .font(OMPFont.meta)
+                                    .foregroundStyle(palette.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let errorAction {
+                                    Button {
+                                        switch errorAction {
+                                        case .rerun: Task { await runEnhance() }
+                                        case .checkAgain: checkAgain()
+                                        }
+                                    } label: {
+                                        Text(errorAction == .rerun ? LocalizedStringKey("Run Again") : LocalizedStringKey("Check Again"))
+                                            .font(OMPFont.rowTitle)
+                                            .lineLimit(1)
+                                            .frame(minHeight: 30)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(errorAction == .rerun && !hasDraftText && images.isEmpty)
+                                }
+                            }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .ompCard(palette, padding: OMPSpace.md, radius: OMPRadius.lg)
@@ -307,10 +339,13 @@ public struct PromptEnhanceSheet: View {
                         HStack(spacing: OMPSpace.sm) {
                             ProgressView()
                             VStack(alignment: .leading, spacing: OMPSpace.xxs) {
-                                Text(statusText)
+                                Text(isReconnecting
+                                     ? String(localized: "Reconnecting… The enhance keeps running on the PC.", bundle: .main)
+                                     : statusText)
                                     .font(OMPFont.rowTitle)
-                                    .foregroundStyle(palette.foreground)
-                                    .lineLimit(2)
+                                    .foregroundStyle(isReconnecting ? palette.muted : palette.foreground)
+                                    .lineLimit(isReconnecting ? 4 : 2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if let enhanceModelName {
                                     Text("Using \(enhanceModelName)")
                                         .font(OMPFont.monoMicro)
@@ -393,7 +428,7 @@ public struct PromptEnhanceSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
                         pollTask?.cancel()
-                        if isRunning { Task { await stopJob() } }
+                        if isRunning { Task { await stopJob() } } else { forgetPending() }
                         dismiss()
                     }
                 }
@@ -401,6 +436,7 @@ public struct PromptEnhanceSheet: View {
                     if let enhancedText {
                         Button("Use Enhanced") {
                             onApply(enhancedText)
+                            forgetPending()
                             store.notificationManager.triggerHaptic(.success)
                             dismiss()
                         }
@@ -432,8 +468,32 @@ public struct PromptEnhanceSheet: View {
                     }
                 }
             }
+            .onAppear {
+                isVisible = true
+                restorePending()
+            }
             .onDisappear {
+                isVisible = false
                 pollTask?.cancel()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                switch phase {
+                case .background:
+                    // Suspension cuts the read off; the job keeps running on the PC and is read again on return.
+                    if isRunning {
+                        pollTask?.cancel()
+                        pollTask = nil
+                    }
+                case .active:
+                    // Back in front: ask at once rather than at the next timer tick, with a fresh reachability clock.
+                    if isRunning, let jobId {
+                        startPolling(jobID: jobId, run: runID, immediately: true)
+                    } else if errorAction == .checkAgain {
+                        checkAgain()
+                    }
+                default:
+                    break
+                }
             }
         }
     }
@@ -483,6 +543,7 @@ public struct PromptEnhanceSheet: View {
         Button {
             if let enhancedText {
                 onApply(enhancedText)
+                forgetPending()
                 store.notificationManager.triggerHaptic(.success)
                 dismiss()
             }
@@ -516,13 +577,58 @@ public struct PromptEnhanceSheet: View {
         }
     }
 
+    /// Where this composer's enhance is kept on the phone (`AppStore.pendingEnhance`).
+    private var enhanceScope: String {
+        sessionId.map { "session:\($0)" } ?? "new-session"
+    }
+
+    /// Forgets the enhance kept for this composer; with a job ID, only when the kept one is that job.
+    private func forgetPending(jobID: String? = nil) {
+        if let jobID, store.pendingEnhance(scope: enhanceScope)?.jobID != jobID { return }
+        store.setPendingEnhance(nil, scope: enhanceScope)
+    }
+
+    /// Reopened for the draft an enhance was started from (the sheet closed, or the app ended in the background
+    /// meanwhile): show the result already read, or read the job again.
+    private func restorePending() {
+        guard jobId == nil, !isRunning, enhancedText == nil,
+              let record = store.pendingEnhance(scope: enhanceScope),
+              record.originalText == originalText, record.imageCount == images.count else { return }
+        jobId = record.jobID
+        enhanceModelName = record.model
+        if let result = record.result {
+            enhancedText = result
+            return
+        }
+        checkAgain()
+    }
+
+    /// Reads the current job again after the sheet gave up on reaching the companion, or on reopening.
+    private func checkAgain() {
+        guard let jobId else { return }
+        errorMessage = nil
+        errorAction = nil
+        isReconnecting = false
+        isRunning = true
+        statusText = String(localized: "Checking on the enhance…", bundle: .main)
+        let run = UUID()
+        runID = run
+        startPolling(jobID: jobId, run: run, immediately: true)
+    }
+
     private func runEnhance() async {
         guard let client = store.activeClient else { return }
+        let run = UUID()
+        runID = run
         pollTask?.cancel()
+        pollTask = nil
+        jobId = nil
         isRunning = true
+        isReconnecting = false
         enhancedText = nil
         errorMessage = nil
-        statusText = "Ground-checking repository…"
+        errorAction = nil
+        statusText = String(localized: "Ground-checking repository…", bundle: .main)
         do {
             let start = try await client.startEnhance(
                 text: originalText,
@@ -534,50 +640,135 @@ public struct PromptEnhanceSheet: View {
                 engine: engine,
                 images: images.map(\.wireImagePart)
             )
+            // Stopped or run again while this start was on its way: the job it made is not wanted.
+            guard run == runID else {
+                _ = try? await client.stopEnhance(id: start.id)
+                return
+            }
             jobId = start.id
             enhanceModelName = start.model
-            pollTask = Task {
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 700_000_000)
-                    guard !Task.isCancelled else { return }
-                    do {
-                        let st = try await client.pollEnhance(id: start.id)
-                        await MainActor.run {
-                            if let step = st.step, !step.isEmpty { statusText = step }
-                            if st.status == "done" {
-                                enhancedText = st.text
-                                isRunning = false
-                                store.notificationManager.triggerHaptic(.success)
-                            } else if st.status == "error" {
-                                errorMessage = st.error ?? "Enhance failed."
-                                isRunning = false
-                                store.notificationManager.triggerHaptic(.error)
-                            } else if st.status == "cancelled" {
-                                statusText = "Cancelled"
-                                isRunning = false
-                            }
-                        }
-                        if st.status != "running" { return }
-                    } catch {
-                        await MainActor.run {
-                            errorMessage = error.localizedDescription
-                            isRunning = false
-                        }
-                        return
-                    }
-                }
-            }
+            store.setPendingEnhance(
+                PendingEnhance(jobID: start.id, originalText: originalText, imageCount: images.count, model: start.model),
+                scope: enhanceScope
+            )
+            // Closed meanwhile: the kept record lets a reopened sheet read the job; nobody watches it now.
+            guard isVisible else { return }
+            startPolling(jobID: start.id, run: run, immediately: false)
         } catch {
+            guard run == runID else { return }
             errorMessage = error.localizedDescription
             isRunning = false
         }
     }
 
-    private func stopJob() async {
-        guard let client = store.activeClient, let jobId else { return }
+    private func startPolling(jobID: String, run: UUID, immediately: Bool) {
         pollTask?.cancel()
-        _ = try? await client.stopEnhance(id: jobId)
+        pollTask = Task { @MainActor in
+            await pollLoop(jobID: jobID, run: run, immediately: immediately)
+        }
+    }
+
+    /// Reads the job until it settles. A failed read is the link failing, not the job (it runs on the PC): transient
+    /// failures are retried while the companion has answered within `unreachableGrace`, with the status line saying so.
+    @MainActor
+    private func pollLoop(jobID: String, run: UUID, immediately: Bool) async {
+        guard let client = store.activeClient else { return }
+        var lastContact = Date()
+        var lastTry: Date?
+        var delay: UInt64 = immediately ? 0 : Self.pollInterval
+        while true {
+            if delay > 0 { try? await Task.sleep(nanoseconds: delay) }
+            guard !Task.isCancelled, run == runID else { return }
+            let began = Date()
+            // Back from a suspension or sleep between reads: that time was not spent trying.
+            if let lastTry, began.timeIntervalSince(lastTry) > 10 { lastContact = began }
+            do {
+                let status = try await client.pollEnhance(id: jobID)
+                lastTry = Date()
+                guard !Task.isCancelled, run == runID else { return }
+                lastContact = Date()
+                isReconnecting = false
+                if settle(status) { return }
+                delay = Self.pollInterval
+            } catch {
+                let now = Date()
+                lastTry = now
+                guard !Task.isCancelled, run == runID else { return }
+                // A read that outlasted its own timeout spanned a suspension: it says nothing about the link now.
+                if now.timeIntervalSince(began) > 30 { lastContact = now }
+                let apiError = error as? CompanionAPIError
+                if apiError?.kind == .notFound {
+                    isRunning = false
+                    isReconnecting = false
+                    jobId = nil
+                    forgetPending(jobID: jobID)
+                    errorMessage = String(
+                        localized: "This enhance is no longer on the companion: it restarted, or the result was kept longer than an hour. Run it again.",
+                        bundle: .main
+                    )
+                    errorAction = .rerun
+                    return
+                }
+                let transient = apiError?.isTransient == true
+                if transient, now.timeIntervalSince(lastContact) < Self.unreachableGrace {
+                    isReconnecting = true
+                    delay = Self.retryInterval
+                    continue
+                }
+                // The job may still be running (or done) on the PC; it stays kept, and Check Again reads it.
+                isRunning = false
+                isReconnecting = false
+                errorMessage = transient
+                    ? String(localized: "The companion has not answered for 2 minutes. The enhance may still be running on the PC; check again once the connection is back.", bundle: .main)
+                    : error.localizedDescription
+                errorAction = .checkAgain
+                store.notificationManager.triggerHaptic(.error)
+                return
+            }
+        }
+    }
+
+    /// Applies a reply; true once the job has settled.
+    @MainActor
+    private func settle(_ status: EnhanceStatusResponse) -> Bool {
+        if let step = status.step, !step.isEmpty { statusText = step }
+        if let model = status.model, !model.isEmpty { enhanceModelName = model }
+        switch status.status {
+        case "done":
+            enhancedText = status.text
+            isRunning = false
+            // Kept until applied or dismissed: a closed sheet or an app ended now still finds the result.
+            if var record = store.pendingEnhance(scope: enhanceScope), record.jobID == status.id {
+                record.result = status.text
+                store.setPendingEnhance(record, scope: enhanceScope)
+            }
+            store.notificationManager.triggerHaptic(.success)
+        case "error":
+            errorMessage = status.error ?? String(localized: "Enhance failed.", bundle: .main)
+            errorAction = .rerun
+            isRunning = false
+            forgetPending(jobID: status.id)
+            store.notificationManager.triggerHaptic(.error)
+        case "cancelled":
+            statusText = String(localized: "Cancelled", bundle: .main)
+            isRunning = false
+            forgetPending(jobID: status.id)
+        default:
+            return false
+        }
+        return true
+    }
+
+    private func stopJob() async {
+        // Any start or read still on its way belongs to the run being stopped.
+        runID = UUID()
+        pollTask?.cancel()
+        pollTask = nil
         isRunning = false
+        isReconnecting = false
+        forgetPending()
+        guard let client = store.activeClient, let jobId else { return }
+        _ = try? await client.stopEnhance(id: jobId)
     }
 }
 

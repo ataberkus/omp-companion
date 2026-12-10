@@ -10,8 +10,9 @@ export function toolRoutes(ctx){
    'GET /api/cli':async({url,json})=>{const q=url.searchParams;if(q.get('revs')!=='1'){json({tools:cliCatalog(),jobs:cliJobs});return;}
     const have=new Set((q.get('have')||'').split(',').filter(Boolean));
     json({...(q.get('catalog')==='0'?{}:{tools:cliCatalog()}),jobs:cliJobs.map(j=>{const rev=cliRev(j);return have.has(j.id+'.'+rev)?{id:j.id,rev,unchanged:true}:{...j,rev};})});return;},
+   // A finished job answers every read until it is dropped (ENHANCE_KEEP_MS): a reply lost on the way (a phone suspended
+   // mid-request, a Tailscale reconnect) is read again, not answered with 404.
    'GET /api/enhance':async({url,json})=>{const job=enhanceJobs.get(url.searchParams.get('id'));if(!job)throw error('Enhance not found.',404);
-    if(job.status!=='running')enhanceJobs.delete(job.id);
     json({id:job.id,status:job.status,step:job.step,model:job.model,mode:job.mode,...(job.status==='done'?{text:job.text}:{}),...(job.error?{error:job.error}:{})});return;},
    'GET /api/spend':async({url,json})=>{try{json(await spend(url.searchParams.get('sync')==='1'));}catch(e){throw error(`Could not read OMP usage stats: ${String(e.stderr||e.message).trim()}`,502);}return;},
    'POST /api/cli':async({body,json})=>{json(await runCli(body),202);return;},
