@@ -378,18 +378,20 @@ public struct TranscriptView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Names the engine running the turn, like the web client's `speaker` (Claude Code, Antigravity CLI or OMP).
+    /// Names the engine running the turn, like the web client's `speaker` (Claude Code, Antigravity CLI, Codex CLI or OMP).
     private var workingLabel: String {
         session.isClaude
             ? String(localized: "Claude Code is working…", bundle: .main)
             : session.isAgy
             ? String(localized: "Antigravity CLI is working…", bundle: .main)
+            : session.isCodex
+            ? String(localized: "Codex CLI is working…", bundle: .main)
             : String(localized: "OMP is working…", bundle: .main)
     }
 
     /// The engine a steer waits on, as the web client's steer label names it.
     private var steerAgent: String {
-        session.isClaude ? "Claude Code" : session.isAgy ? "Antigravity CLI" : "OMP"
+        session.isClaude ? "Claude Code" : session.isAgy ? "Antigravity CLI" : session.isCodex ? "Codex CLI" : "OMP"
     }
 
     /// How that engine reads a steer (the web label's tooltip).
@@ -398,6 +400,8 @@ public struct TranscriptView: View {
             ? String(localized: "Claude Code reads steers at its next tool call, or when its current turn ends.", bundle: .main)
             : session.isAgy
             ? String(localized: "Antigravity CLI takes a steer into the running turn and reads it after its current step. Until it takes it (a permission or question card holds steers back), you can edit or cancel it.", bundle: .main)
+            : session.isCodex
+            ? String(localized: "Codex CLI takes a steer into the running turn and reads it at its next step. Until it takes it (an approval or question card holds steers back), you can edit or cancel it.", bundle: .main)
             : String(localized: "OMP reads steers at the next tool or turn boundary.", bundle: .main)
     }
 

@@ -158,7 +158,7 @@ export function codexRoutes(ctx) {
    const raw = q.get('file') || q.get('id') || '';
    const pv = await ctx.codexTranscript(ctx.isCodexFile?.(raw) ? raw : codexThreadOf(raw), 150);
    const live = ctx.codexLive?.of(pv.id);
-   json(live ? { ...pv, live } : pv);
+   json({ ...pv, engine: 'codex', codexThreadId: pv.id, ...(live ? { live } : {}) });
   },
   'GET /api/codex-live': async ({ tagged }) => {
    tagged(JSON.stringify(ctx.codexLive?.all() || { rev: 0, sessions: {}, taken: {} }));

@@ -28,6 +28,9 @@ public struct QuickStartSheet: View {
     @State private var claudeEffort: String = ""
     @State private var agyModel: String = "gemini-4-carbon"
     @State private var agyEffort: String = ""
+    /// "" is Codex's own default (Settings › Codex CLI, else its config.toml, else its model list's).
+    @State private var codexModel: String = ""
+    @State private var codexEffort: String = ""
     /// The engine last picked here; until there is one, Settings › Default engine decides.
     @AppStorage("omp.newSessionEngine") private var lastEngine: String = ""
 
@@ -54,6 +57,13 @@ public struct QuickStartSheet: View {
 
     private var isClaude: Bool { engine == ClaudeCode.engine }
     private var isAgy: Bool { engine == AntigravityCLI.engine }
+    private var isCodex: Bool { engine == CodexCLI.engine }
+    private var isCli: Bool { isClaude || isAgy || isCodex }
+
+    private var codexAvailableModels: [CodexCLI.Model] {
+        if let m = store.codexStatus?.models, !m.isEmpty { return m }
+        return CodexCLI.defaultModels
+    }
 
     private var agyAvailableModels: [AntigravityCLI.Choice] {
         if let m = store.agyStatus?.models, !m.isEmpty { return m }
@@ -68,7 +78,7 @@ public struct QuickStartSheet: View {
         if copyMode {
             return isClaude
                 ? Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards. Claude Code’s own worktrees are turned off")
-                : isAgy
+                : isAgy || isCodex
                 ? Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards")
                 : Text("Works in a copy of the folder (without node_modules and build output); you apply its changes to the folder afterwards")
         }
@@ -76,6 +86,8 @@ public struct QuickStartSheet: View {
             ? Text("Claude Code also runs only in this worktree; its own worktrees are turned off")
             : isAgy
             ? Text("Antigravity CLI runs only in this worktree")
+            : isCodex
+            ? Text("Codex CLI runs only in this worktree; its sandbox writes there and to the extra folders")
             : Text("Creates an isolated `omp-web/...` branch & working directory")
     }
     private var bigCopyText: String? {
@@ -121,6 +133,7 @@ public struct QuickStartSheet: View {
         case omp
         case claude
         case agy
+        case codex
 
         var id: String { rawValue }
 
@@ -129,6 +142,7 @@ public struct QuickStartSheet: View {
             case .omp: return "OMP"
             case .claude: return String(localized: "Claude Code", bundle: .main)
             case .agy: return String(localized: "Antigravity", bundle: .main)
+            case .codex: return "Codex"
             }
         }
     }
@@ -138,6 +152,7 @@ public struct QuickStartSheet: View {
             get: {
                 if engine == ClaudeCode.engine { return .claude }
                 if engine == AntigravityCLI.engine { return .agy }
+                if engine == CodexCLI.engine { return .codex }
                 return .omp
             },
             set: {
@@ -145,6 +160,7 @@ public struct QuickStartSheet: View {
                 case .omp: engine = "omp"
                 case .claude: engine = ClaudeCode.engine
                 case .agy: engine = AntigravityCLI.engine
+                case .codex: engine = CodexCLI.engine
                 }
             }
         )
@@ -312,7 +328,7 @@ public struct QuickStartSheet: View {
                         .font(OMPFont.body)
                         .frame(minHeight: 44)
 
-                    // The engine: OMP, or Claude Code (the Claude Code CLI on the PC), as on the web's New session.
+                    // The engine: OMP, Claude Code, Antigravity CLI or Codex CLI (each a CLI on the PC), as on the web's New session.
                     OMPSegmentedControl(EngineChoice.allCases, selection: engineChoice, title: { $0.title })
                         .listRowInsets(EdgeInsets(top: OMPSpace.xs, leading: OMPSpace.md, bottom: OMPSpace.xs, trailing: OMPSpace.md))
 
@@ -399,6 +415,51 @@ public struct QuickStartSheet: View {
                         Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
                             .font(OMPFont.body)
                             .tint(palette.accent)
+                    } else if isCodex {
+                        // Not found, too old or signed out: what to do on the PC, and Re-check once it is done.
+                        if let status = store.codexStatus, !status.usable {
+                            VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                                Label {
+                                    Text(verbatim: status.reason?.isEmpty == false ? status.reason! + "." : String(localized: "Codex CLI cannot start a session on the PC right now.", bundle: .main))
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } icon: {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                }
+                                .font(OMPFont.meta)
+                                .foregroundStyle(palette.amber)
+                                Button("Re-check") { Task { await store.recheckCodexStatus() } }
+                                    .font(OMPFont.meta.weight(.semibold))
+                                    .buttonStyle(.bordered)
+                                    .frame(minHeight: 44)
+                            }
+                        }
+
+                        Picker("Model", selection: $codexModel) {
+                            Text(verbatim: CodexCLI.modelLabel("", models: codexAvailableModels, configured: store.codexStatus?.prefs?.model)).tag("")
+                            ForEach(codexAvailableModels) { m in
+                                Text(verbatim: m.label).tag(m.id)
+                            }
+                            if !codexModel.isEmpty, !codexAvailableModels.contains(where: { $0.id == codexModel }) {
+                                Text(verbatim: codexModel).tag(codexModel)
+                            }
+                        }
+                        .font(OMPFont.body)
+
+                        Picker("Effort", selection: $codexEffort) {
+                            if let def = CodexCLI.effort(store.codexStatus?.prefs?.effort) {
+                                Text("Default (\(def))").tag("")
+                            } else {
+                                Text("Default").tag("")
+                            }
+                            ForEach(CodexCLI.modelEfforts(codexModel, models: codexAvailableModels), id: \.self) { level in
+                                Text(verbatim: level).tag(level)
+                            }
+                        }
+                        .font(OMPFont.body)
+
+                        Toggle("Auto-Approve Tool Prompts", isOn: $autoApprove)
+                            .font(OMPFont.body)
+                            .tint(palette.accent)
                     } else {
                         Picker("Model", selection: $selectedModel) {
                             Text("OMP Default").tag("")
@@ -456,7 +517,7 @@ public struct QuickStartSheet: View {
                 Section {
                     ZStack(alignment: .topLeading) {
                         if prompt.isEmpty {
-                            (isClaude ? Text("Describe the task, bug, or feature for Claude Code…") : isAgy ? Text("Describe the task, bug, or feature for Antigravity CLI…") : Text("Describe the task, bug, or feature for OMP…"))
+                            (isClaude ? Text("Describe the task, bug, or feature for Claude Code…") : isAgy ? Text("Describe the task, bug, or feature for Antigravity CLI…") : isCodex ? Text("Describe the task, bug, or feature for Codex…") : Text("Describe the task, bug, or feature for OMP…"))
                                 .font(OMPFont.body)
                                 .foregroundStyle(palette.muted.opacity(0.7))
                                 .padding(.top, 8)
@@ -592,22 +653,28 @@ public struct QuickStartSheet: View {
                 } else if let first = store.visibleProjects.first {
                     folderPath = first.path
                 }
-                if lastEngine == "omp" || lastEngine == ClaudeCode.engine || lastEngine == AntigravityCLI.engine { engine = lastEngine }
+                if lastEngine == "omp" || lastEngine == ClaudeCode.engine || lastEngine == AntigravityCLI.engine || lastEngine == CodexCLI.engine { engine = lastEngine }
             }
             .task {
                 async let c: Void = store.refreshClaudeStatus()
                 async let a: Void = store.refreshAgyStatus()
-                _ = await (c, a)
+                async let x: Void = store.refreshCodexStatus()
+                _ = await (c, a, x)
                 if let prefs = store.claudeStatus?.prefs {
                     if lastEngine.isEmpty {
                         if prefs.defaultEngine == ClaudeCode.engine { engine = ClaudeCode.engine }
                         else if prefs.defaultEngine == AntigravityCLI.engine { engine = AntigravityCLI.engine }
+                        else if prefs.defaultEngine == CodexCLI.engine { engine = CodexCLI.engine }
                     }
                     if let m = prefs.model, !m.isEmpty { claudeModel = m }
                 }
                 if let aPrefs = store.agyStatus?.prefs {
                     if lastEngine.isEmpty, aPrefs.defaultEngine == AntigravityCLI.engine { engine = AntigravityCLI.engine }
                     if let m = aPrefs.model, !m.isEmpty { agyModel = m }
+                }
+                if let xPrefs = store.codexStatus?.prefs {
+                    if lastEngine.isEmpty, xPrefs.defaultEngine == CodexCLI.engine { engine = CodexCLI.engine }
+                    if let m = xPrefs.model, !m.isEmpty, codexModel.isEmpty { codexModel = m }
                 }
             }
             .sheet(isPresented: $showFolderPicker) {
@@ -631,9 +698,9 @@ public struct QuickStartSheet: View {
                     store: store,
                     originalText: prompt,
                     path: folderPath.isEmpty ? nil : folderPath,
-                    model: isAgy ? agyModel : isClaude || selectedModel.isEmpty ? nil : selectedModel,
-                    thinking: isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : isClaude || selectedThinking.isEmpty ? nil : selectedThinking,
-                    engine: isAgy ? AntigravityCLI.engine : nil,
+                    model: isAgy ? agyModel : isCodex ? (codexModel.isEmpty ? nil : codexModel) : isClaude || selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : isCodex ? (codexEffort.isEmpty ? nil : codexEffort) : isClaude || selectedThinking.isEmpty ? nil : selectedThinking,
+                    engine: isAgy ? AntigravityCLI.engine : isCodex ? CodexCLI.engine : nil,
                     images: attachments
                 ) { enhanced in
                     prompt = enhanced
@@ -749,14 +816,14 @@ public struct QuickStartSheet: View {
                 images: attachments.map(\.wireImagePart),
                 preview: previews.isEmpty ? nil : previews,
                 isolate: isolate,
-                model: isClaude ? claudeModel : isAgy ? agyModel : (selectedModel.isEmpty ? nil : selectedModel),
-                thinking: isClaude ? (claudeEffort.isEmpty ? nil : claudeEffort) : isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : (selectedThinking.isEmpty ? nil : selectedThinking),
+                model: isClaude ? claudeModel : isAgy ? agyModel : isCodex ? (codexModel.isEmpty ? nil : codexModel) : (selectedModel.isEmpty ? nil : selectedModel),
+                thinking: isClaude ? (claudeEffort.isEmpty ? nil : claudeEffort) : isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : isCodex ? (codexEffort.isEmpty ? nil : codexEffort) : (selectedThinking.isEmpty ? nil : selectedThinking),
                 autoApprove: autoApprove ? true : nil,
-                fast: !isClaude && !isAgy && fastMode ? true : nil,
-                advisor: !isClaude && !isAgy && advisorEnabled ? true : nil,
+                fast: !isCli && fastMode ? true : nil,
+                advisor: !isCli && advisorEnabled ? true : nil,
                 draft: asDraft,
-                launch: isClaude || isAgy ? nil : launchOptions?.toDictionary(),
-                engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : nil
+                launch: isCli ? nil : launchOptions?.toDictionary(),
+                engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : isCodex ? CodexCLI.engine : nil
             )
             lastEngine = engine
             store.integrateSession(created)

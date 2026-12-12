@@ -356,7 +356,9 @@ export function createCodexHistory(ctx) {
    const c = counts.get(r.file);
    if (!c || c.size !== st.size || c.mtime !== st.mtimeMs) stale.push(r.file);
    const title = (r.title || r.preview || 'Codex CLI session').split('\n')[0].trim().slice(0, 120) || 'Codex CLI session';
-   out.push({ engine: 'codex', codexThreadId: r.id, file: r.file, cwd: r.cwd, title, preview: codexUserVisible(r.preview).slice(0, 2000),
+   // The panel's own session on this thread: the dashboard shows the two as one row.
+   const managedId = store?.sessions?.find(s => s.engine === 'codex' && s.codexThreadId === r.id && !s.hidden)?.id;
+   out.push({ engine: 'codex', id: r.id, codexThreadId: r.id, file: r.file, cwd: r.cwd, title, ...(managedId ? { managedId } : {}), preview: codexUserVisible(r.preview).slice(0, 2000),
     ...(c ? { count: c.count } : {}), ...(r.model ? { model: r.model } : {}), ...(r.branch ? { branch: r.branch } : {}),
     createdAt: iso(r.createdMs), updatedAt: iso(Math.max(r.updatedMs || 0, st.mtimeMs)), size: st.size });
   }

@@ -35,6 +35,7 @@ struct DashboardItem: Identifiable {
 
     var isClaude: Bool { session?.isClaude == true || nativeSummary?.isClaude == true }
     var isAgy: Bool { session?.isAgy == true || nativeSummary?.isAgy == true }
+    var isCodex: Bool { session?.isCodex == true || nativeSummary?.isCodex == true }
 
     func withRowPrefix(_ prefix: String) -> DashboardItem {
         DashboardItem(

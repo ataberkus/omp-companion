@@ -23,8 +23,8 @@ public struct WorkspacesView: View {
         self.store = store
     }
 
-    /// Workspaces lists every engine's folders, so it shows and edits the All engines order; the OMP and Claude Code
-    /// sidebar filters keep their own.
+    /// Workspaces lists every engine's folders, so it shows and edits the All engines order; the OMP, Claude Code,
+    /// Antigravity CLI and Codex CLI sidebar filters keep their own.
     private static let orderEngine = "all"
 
     private var displayedProjects: [WorkspaceProject] {

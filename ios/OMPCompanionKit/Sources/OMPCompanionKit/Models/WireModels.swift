@@ -314,7 +314,7 @@ public struct OrderEdit: Codable, Hashable, Sendable {
     public var n: Int
 }
 
-/// Sidebar layout shared by every device. Each engine filter (`all` / `omp` / `claude` / `agy`) has its own workspace order, so
+/// Sidebar layout shared by every device. Each engine filter (`all` / `omp` / `claude` / `agy` / `codex`) has its own workspace order, so
 /// Recent or a dragged header in one leaves the others alone: `groupOrder` is All engines' (and the single order saved
 /// before orders were per engine); an engine's own order shows `groupOrder` until it is first saved.
 public struct SidebarUI: Codable, Hashable, Sendable {
@@ -322,6 +322,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
     public var groupOrderOmp: [String]?
     public var groupOrderClaude: [String]?
     public var groupOrderAgy: [String]?
+    public var groupOrderCodex: [String]?
     public var collapsed: [String]?
 
     /// The order the engine filter `engine` shows: its own as saved, else All engines'.
@@ -330,6 +331,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         case "omp": return groupOrderOmp ?? groupOrder
         case "claude": return groupOrderClaude ?? groupOrder
         case "agy": return groupOrderAgy ?? groupOrder
+        case "codex": return groupOrderCodex ?? groupOrder
         default: return groupOrder
         }
     }
@@ -340,6 +342,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         case "omp": return groupOrderOmp
         case "claude": return groupOrderClaude
         case "agy": return groupOrderAgy
+        case "codex": return groupOrderCodex
         default: return groupOrder
         }
     }
@@ -349,6 +352,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         case "omp": groupOrderOmp = order
         case "claude": groupOrderClaude = order
         case "agy": groupOrderAgy = order
+        case "codex": groupOrderCodex = order
         default: groupOrder = order
         }
     }
@@ -359,6 +363,7 @@ public struct SidebarUI: Codable, Hashable, Sendable {
         case "omp": return "groupOrderOmp"
         case "claude": return "groupOrderClaude"
         case "agy": return "groupOrderAgy"
+        case "codex": return "groupOrderCodex"
         default: return "groupOrder"
         }
     }
@@ -512,7 +517,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var workStartedAt: String?
     public var workFinishedAt: String?
     public var hidden: Bool?
-    /// "claude" for a Claude Code session, "agy" for Antigravity CLI; nil or "omp" for OMP.
+    /// "claude" for a Claude Code session, "agy" for Antigravity CLI, "codex" for Codex CLI; nil or "omp" for OMP.
     public var engine: String?
     public var claudeModel: String?
     public var claudePermission: String?
@@ -523,7 +528,13 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var agyPermission: String?
     public var agySessionId: String?
     public var _agyMode: String?
-    /// Open in Claude Code / Antigravity CLI / OMP in a terminal as well (read-only here until taken over); conflict: the panel runs it too.
+    /// A Codex CLI session's model ("" or nil: Codex's own default), thread, mode and terminal state.
+    public var codexModel: String?
+    public var codexPermission: String?
+    public var codexThreadId: String?
+    public var _codexMode: String?
+    public var _codexLive: ClaudeLive?
+    /// Open in Claude Code / Antigravity CLI / Codex CLI / OMP in a terminal as well (read-only here until taken over); conflict: the panel runs it too.
     public var _cliLive: ClaudeLive?
 
     public var fast: FastModeState?
@@ -658,7 +669,11 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         agyModel: String? = nil,
         agyPermission: String? = nil,
         agySessionId: String? = nil,
-        _agyMode: String? = nil
+        _agyMode: String? = nil,
+        codexModel: String? = nil,
+        codexPermission: String? = nil,
+        codexThreadId: String? = nil,
+        _codexMode: String? = nil
     ) {
         self.id = id
         self.projectId = projectId
@@ -749,6 +764,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self.agyPermission = agyPermission
         self.agySessionId = agySessionId
         self._agyMode = _agyMode
+        self.codexModel = codexModel
+        self.codexPermission = codexPermission
+        self.codexThreadId = codexThreadId
+        self._codexMode = _codexMode
     }
 
     // Lenient: only `id` is required. An unexpected value in any other field reads as its default instead of failing
@@ -804,7 +823,13 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         agyPermission = c.lenient(String.self, forKey: .agyPermission)
         agySessionId = c.lenient(String.self, forKey: .agySessionId)
         _agyMode = c.lenient(String.self, forKey: ._agyMode)
-        _cliLive = c.lenient(ClaudeLive.self, forKey: ._cliLive)
+        codexModel = c.lenient(String.self, forKey: .codexModel)
+        codexPermission = c.lenient(String.self, forKey: .codexPermission)
+        codexThreadId = c.lenient(String.self, forKey: .codexThreadId)
+        _codexMode = c.lenient(String.self, forKey: ._codexMode)
+        _codexLive = c.lenient(ClaudeLive.self, forKey: ._codexLive)
+        // A Codex CLI session's terminal state comes as `_codexLive` (codex-live.mjs); the app reads both as `_cliLive`.
+        _cliLive = c.lenient(ClaudeLive.self, forKey: ._cliLive) ?? _codexLive
         fast = c.lenient(FastModeState.self, forKey: .fast)
         autoCompaction = c.lenientFlag(forKey: .autoCompaction)
         modes = c.lenient(SessionModes.self, forKey: .modes)
@@ -892,6 +917,9 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
 
     public var isClaude: Bool { engine == ClaudeCode.engine }
     public var isAgy: Bool { engine == AntigravityCLI.engine }
+    public var isCodex: Bool { engine == CodexCLI.engine }
+    /// Claude Code, Antigravity CLI or Codex CLI: an engine the companion drives through its own CLI, without OMP's extras.
+    public var isCliEngine: Bool { isClaude || isAgy || isCodex }
 
     /// The session's cost with its subagents' (the web header's total); nil when neither is known.
     public var totalCost: Double? {
@@ -938,6 +966,28 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         }
         if let m = defaultMode, !m.isEmpty { return m }
         return "acceptEdits"
+    }
+
+    /// A Codex CLI session's model id, or "" for Codex's own default.
+    public var codexModelID: String {
+        if let codexModel { return CodexCLI.stripPrefix(codexModel) }
+        if let model, !model.isEmpty { return CodexCLI.stripPrefix(model) }
+        return ""
+    }
+
+    /// A Codex CLI session's mode (the web's codexMode): what the runner reports, else the one picked, else the session's
+    /// tool approvals, else Settings › Codex CLI, else Auto.
+    public func codexPermissionMode(defaultMode: String? = nil) -> String {
+        if let m = _codexMode, !m.isEmpty { return m }
+        if let m = codexPermission, !m.isEmpty { return m }
+        switch launch?.approvalMode {
+        case "always-ask"?: return "default"
+        case "write"?: return "acceptEdits"
+        case "yolo"?: return "bypassPermissions"
+        default: break
+        }
+        if let m = defaultMode, !m.isEmpty { return m }
+        return CodexCLI.fallbackMode
     }
 }
 
@@ -1821,7 +1871,8 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var parentTitle: String?
     public var managedId: String?
     public var size: Int?
-    /// "claude" for a Claude Code transcript (~/.claude/projects); nil for OMP's own.
+    /// "claude" for a Claude Code transcript (~/.claude/projects), "agy" for Antigravity CLI, "codex" for a Codex CLI
+    /// rollout ($CODEX_HOME/sessions; `id` is its thread id); nil for OMP's own.
     public var engine: String?
     /// Open in Claude Code in a terminal right now (Claude Code rows only).
     public var live: ClaudeLive?
@@ -1853,6 +1904,7 @@ public struct NativeSessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var panelKey: String { "f:\(file)" }
     public var isClaude: Bool { engine == ClaudeCode.engine }
     public var isAgy: Bool { engine == AntigravityCLI.engine }
+    public var isCodex: Bool { engine == CodexCLI.engine }
 }
 
 public struct NativeSessionPreview: Codable, Hashable, Sendable {
@@ -1890,7 +1942,7 @@ public struct NativeSessionPreview: Codable, Hashable, Sendable {
 /// /api/claude-live) or an OMP session file (companion/omp-live.mjs; GET /api/omp-live, `engine` "omp"); `live` on history
 /// rows, `_cliLive` on panel sessions. Read-only here until taken over.
 public struct ClaudeLive: Codable, Hashable, Sendable {
-    /// "omp" for an OMP session; nil for Claude Code.
+    /// "omp" for an OMP session, "agy" for Antigravity CLI, "codex" for Codex CLI; nil for Claude Code.
     public var engine: String?
     /// "busy" while its turn runs, "idle" otherwise.
     public var status: String
@@ -1937,8 +1989,15 @@ public struct ClaudeLive: Codable, Hashable, Sendable {
 
     public var isBusy: Bool { status == "busy" }
     public var isOmp: Bool { engine == "omp" }
-    /// "OMP" or "Claude Code", for the texts that name what runs in the terminal.
-    public var engineName: String { isOmp ? "OMP" : "Claude Code" }
+    /// The engine's name, for the texts that name what runs in the terminal.
+    public var engineName: String {
+        switch engine ?? "" {
+        case "omp": return "OMP"
+        case AntigravityCLI.engine: return "Antigravity CLI"
+        case CodexCLI.engine: return "Codex CLI"
+        default: return "Claude Code"
+        }
+    }
     public var isUncertain: Bool { uncertain == true }
     public var hasNoProcess: Bool { noProcess == true }
     public var takeoverQueued: Bool { takeover == "idle" }

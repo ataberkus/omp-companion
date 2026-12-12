@@ -5,7 +5,7 @@
 // Windows) runs as node plus the package's codex.js, which finds the native binary and its helpers itself.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { exec } from './util.mjs';
@@ -46,8 +46,20 @@ function fallbackDirs(home = os.homedir(), env = process.env) {
   path.join(home, '.npm-global', 'bin'), path.join(home, '.bun', 'bin'), path.join(home, '.volta', 'bin'),
   path.join(home, '.local', 'share', 'pnpm'), path.join(home, 'Library', 'pnpm'),
   '/Applications/Codex.app/Contents/Resources', path.join(home, 'Applications', 'Codex.app', 'Contents', 'Resources'),
-  '/usr/bin', '/snap/bin',
+  '/usr/bin', '/snap/bin', ...nodeManagerDirs(home),
  ];
+}
+// npm's global bin under nvm or fnm, newest Node first: a desktop app started from the Dock or a launcher has no shell to set them.
+function nodeManagerDirs(home) {
+ const out = [];
+ for (const root of [path.join(home, '.nvm', 'versions', 'node'), path.join(home, '.local', 'share', 'fnm', 'node-versions'), path.join(home, 'Library', 'Application Support', 'fnm', 'node-versions')]) {
+  let names = [];
+  try { names = readdirSync(root); } catch { continue; }
+  const num = v => String(v).replace(/^v/, '').split('.').map(n => parseInt(n, 10) || 0);
+  names.sort((a, b) => { const x = num(a), y = num(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return y[i] - x[i]; return 0; });
+  for (const n of names) out.push(path.join(root, n, 'bin'), path.join(root, n, 'installation', 'bin'));
+ }
+ return out;
 }
 function which(name, dirs) { for (const d of dirs) { const f = path.join(d, name); if (isFile(f)) return f; } return null; }
 // An npm shim (codex.cmd) -> node plus the package's codex.js.

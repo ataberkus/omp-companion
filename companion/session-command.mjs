@@ -297,16 +297,19 @@ async function providerUsage(s){
   }
   if(body.type==='set_model'){
    const raw=typeof body.model==='string'?body.model.trim().replace(/^(codex-cli|codex|openai)\//,''):'';
+   // model 'default' goes back to Codex's own default (Settings › Codex CLI, else config.toml, else model/list's).
+   const toDefault=raw==='default';
    // thinking 'default' clears the session's own effort: Settings › Codex CLI › Default effort, else Codex's default.
    const thinking=typeof body.thinking==='string'&&body.thinking?body.thinking:'';
-   if(raw&&!CODEX_MODEL_RE.test(raw))throw error('Invalid Codex model.');
+   if(raw&&!toDefault&&!CODEX_MODEL_RE.test(raw))throw error('Invalid Codex model.');
    if(thinking&&thinking!=='default'&&!THINKING.includes(thinking)&&!CODEX_EFFORTS.includes(thinking))throw error('Invalid effort.');
    const runner=runners.get(s.id),live=runner?.alive&&!runner.stopping;
    // Applies from the next turn: Codex takes model and effort with each turn/start.
-   if(raw){s.codexModel=raw;s.model=raw;s.provider='codex-cli';}
+   if(toDefault){const d=ctx.codexDefaults?.()?.model||'';s.codexModel=d;s.model=d;s.provider='codex-cli';}
+   else if(raw){s.codexModel=raw;s.model=raw;s.provider='codex-cli';}
    if(thinking==='default'){delete s.thinkingChoice;delete s.thinking;}
    else if(thinking){s.thinkingChoice=thinking;s.thinking=thinking;}
-   if(live)await runner.setModel(raw||null,thinking==='default'?'':thinking||undefined).catch(e=>notice(s,'warning',e.message));
+   if(live)await runner.setModel(toDefault?'default':raw||null,thinking==='default'?'':thinking||undefined).catch(e=>notice(s,'warning',e.message));
    await persist(s);return s;
   }
   if(body.type==='compact'){if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for Codex CLI to finish first.');return command(s,{type:'prompt',message:'/compact'});}

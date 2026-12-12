@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What Take over offers for a session a terminal has open (Claude Code or OMP), shared by the history preview and the
+/// What Take over offers for a session a terminal has open (Claude Code, Antigravity CLI, Codex CLI or OMP), shared by the history preview and the
 /// session screen: one choice while the terminal is idle, two while it works; an uncertain OMP match closes only the PID
 /// it names, and one with no process found only opens the session here.
 enum CliTakeover {
@@ -21,9 +21,10 @@ enum CliTakeover {
     /// The dialog's message: what taking over does, with the process to check when the match is uncertain.
     static func message(for live: ClaudeLive) -> String {
         guard live.isOmp else {
+            let name = live.engineName
             return live.isBusy
-                ? String(localized: "Claude Code is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on.", bundle: .main)
-                : String(localized: "Claude Code closes in the terminal and the session continues here.", bundle: .main)
+                ? String(localized: "\(name) is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on.", bundle: .main)
+                : String(localized: "\(name) closes in the terminal and the session continues here.", bundle: .main)
         }
         if live.hasNoProcess {
             return String(localized: "The OMP process that wrote this session could not be found. The session opens here; nothing is closed, so quit omp in the terminal yourself if it still runs.", bundle: .main)
@@ -47,13 +48,14 @@ enum CliTakeover {
                 ? String(localized: "OMP is working on this session in a terminal. Take it over to write here.", bundle: .main)
                 : String(localized: "This session is open in OMP in a terminal. Take it over to write here.", bundle: .main)
         }
+        let name = live.engineName
         return live.isBusy
-            ? String(localized: "Claude Code is working on this session in a terminal. Take it over to write here.", bundle: .main)
-            : String(localized: "This session is open in Claude Code in a terminal. Take it over to write here.", bundle: .main)
+            ? String(localized: "\(name) is working on this session in a terminal. Take it over to write here.", bundle: .main)
+            : String(localized: "This session is open in \(name) in a terminal. Take it over to write here.", bundle: .main)
     }
 }
 
-/// The session screen's composer while a terminal has the session (`_cliLive`, Claude Code or OMP): read-only, with
+/// The session screen's composer while a terminal has the session (`_cliLive`, any engine): read-only, with
 /// Take over (and Cancel takeover while one waits). The host refuses prompts meanwhile (409) as well.
 struct CliLiveComposerLock: View {
     @Environment(\.ompPalette) private var palette
@@ -155,11 +157,12 @@ struct CliLiveComposerLock: View {
             ? String(localized: "Opens the session here", bundle: .main)
             : live.isOmp
                 ? String(localized: "Closes OMP in the terminal and continues the session here", bundle: .main)
-                : String(localized: "Closes Claude Code in the terminal and continues the session here", bundle: .main))
+                : String(localized: "Closes \(live.engineName) in the terminal and continues the session here", bundle: .main))
     }
 
     private var claudeId: String? { session.isClaude ? session.claudeSessionId : nil }
     private var agyId: String? { session.isAgy ? session.agySessionId : nil }
+    private var codexId: String? { session.isCodex ? session.codexThreadId : nil }
 
     private func takeover(when: String) async {
         guard let client = store.activeClient else { return }
@@ -172,6 +175,8 @@ struct CliLiveComposerLock: View {
                 r = try await client.takeover(claudeSessionId: id, when: when)
             } else if let id = agyId {
                 r = try await client.agyTakeover(agySessionId: id, when: when)
+            } else if let id = codexId {
+                r = try await client.codexTakeover(codexThreadId: id, when: when)
             } else {
                 r = try await client.ompTakeover(sessionId: session.id, when: when, pid: live.isUncertain ? live.pid : nil)
             }
@@ -180,6 +185,8 @@ struct CliLiveComposerLock: View {
                     ? String(localized: "Takes over when OMP finishes its turn in the terminal.", bundle: .main)
                     : agyId != nil
                     ? String(localized: "Takes over when Antigravity CLI finishes its turn in the terminal.", bundle: .main)
+                    : codexId != nil
+                    ? String(localized: "Takes over when Codex CLI finishes its turn in the terminal.", bundle: .main)
                     : String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
             } else if let taken = r.session {
                 note = nil
@@ -199,6 +206,8 @@ struct CliLiveComposerLock: View {
                 try await client.cancelTakeover(claudeSessionId: id)
             } else if let id = agyId {
                 try await client.cancelAgyTakeover(agySessionId: id)
+            } else if let id = codexId {
+                try await client.cancelCodexTakeover(codexThreadId: id)
             } else {
                 try await client.cancelOmpTakeover(sessionId: session.id)
             }

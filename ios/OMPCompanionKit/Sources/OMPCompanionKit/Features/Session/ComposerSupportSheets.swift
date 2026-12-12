@@ -224,7 +224,8 @@ public struct PromptEnhanceSheet: View {
     public let path: String?
     public let model: String?
     public let thinking: String?
-    /// The engine for a folder without a session yet ("agy": the Antigravity CLI enhancer); a session brings its own.
+    /// The engine for a folder without a session yet ("agy": the Antigravity CLI enhancer, "codex": Codex CLI's); a session
+    /// brings its own.
     public let engine: String?
     public let images: [PendingImageAttachment]
     public let onApply: (String) -> Void

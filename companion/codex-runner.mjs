@@ -931,7 +931,8 @@ class CodexSession {
  // ── settings ───────────────────────────────────────────────────────────────────────────────────────────────────────
  // Model and level apply from the next turn (turn/start carries them); Codex keeps them for the turns after.
  async setModel(model, effort) {
-  if (model) this._model = model;
+  if (model === 'default') this._model = this.s.codexModel || this._configModel || this._models.find(m => m.isDefault)?.id || '';
+  else if (model) this._model = model;
   if (effort !== undefined) this._effortChoice = effort || '';
   this._effort = codexEffort(this._effortChoice, this._modelInfo()?.efforts) || this._modelInfo()?.defaultEffort || this._effort;
   this._sessionFrame();

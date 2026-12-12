@@ -210,6 +210,8 @@ public struct ComposerView: View {
             ? String(localized: "Message Claude Code (/ commands, @ files)…", bundle: .main)
             : session.isAgy
             ? String(localized: "Message Antigravity CLI (/ commands, @ files)…", bundle: .main)
+            : session.isCodex
+            ? String(localized: "Message Codex (/ commands, @ files)…", bundle: .main)
             : String(localized: "Message OMP (/ commands, @ files)…", bundle: .main)
     }
 
@@ -287,6 +289,10 @@ public struct ComposerView: View {
         // The lock has no editor to fill the screen with: give the transcript back.
         .onChange(of: session._cliLive != nil) { _, locked in
             if locked { isExpanded = false }
+        }
+        // A Codex session's chips list the models and efforts Codex offers (GET /api/codex), read once per connection.
+        .task(id: session.isCodex) {
+            if session.isCodex && store.codexStatus == nil { await store.refreshCodexStatus() }
         }
     }
 
@@ -379,6 +385,8 @@ public struct ComposerView: View {
                                 claudeChips
                             } else if session.isAgy {
                                 agyChips
+                            } else if session.isCodex {
+                                codexChips
                             } else {
                                 Button {
                                     showModelPicker = true
@@ -910,6 +918,110 @@ public struct ComposerView: View {
         }
         .disabled(!store.canPerformMutatingActions)
         .accessibilityLabel("Permission mode: \(ClaudeCode.permissionLabel(mode))")
+
+        Button {
+            let next = session.autoApprove != true
+            Task { await runClaudeCommand { try await $0.setAutoApprove(sessionId: session.id, enabled: next) } }
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: "checkmark.circle")
+                Text("Auto-approve")
+                if session.autoApprove == true {
+                    Text("On")
+                        .foregroundStyle(palette.green)
+                }
+            }
+            .modifier(ComposerChip())
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel(session.autoApprove == true ? "Auto-approve on" : "Auto-approve off")
+    }
+
+    /// A Codex CLI session's chips: model and reasoning effort (each model lists the efforts it takes), mode, Auto-approve.
+    @ViewBuilder
+    private var codexChips: some View {
+        let status = store.codexStatus
+        let models = status?.models?.isEmpty == false ? status!.models! : CodexCLI.defaultModels
+        let model = session.codexModelID
+        let effort = CodexCLI.effort(session.thinkingChoice)
+        let shownEffort = effort ?? CodexCLI.effort(status?.prefs?.effort)
+        let mode = session.codexPermissionMode(defaultMode: status?.prefs?.permissionMode)
+        let full = mode == "bypassPermissions"
+
+        Menu {
+            Section("Model") {
+                Button {
+                    Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: "default", thinking: nil) } }
+                } label: {
+                    let label = CodexCLI.modelLabel("", models: models, configured: status?.prefs?.model)
+                    if model.isEmpty { Label(label, systemImage: "checkmark") } else { Text(verbatim: label) }
+                }
+                ForEach(models) { m in
+                    Button {
+                        Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: m.id, thinking: nil) } }
+                    } label: {
+                        if m.id == model { Label(m.label, systemImage: "checkmark") } else { Text(verbatim: m.label) }
+                    }
+                }
+            }
+            Section("Effort") {
+                Button {
+                    Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: nil, thinking: "default") } }
+                } label: {
+                    if effort == nil { Label("Default", systemImage: "checkmark") } else { Text("Default") }
+                }
+                ForEach(CodexCLI.modelEfforts(model, models: models), id: \.self) { level in
+                    Button {
+                        Task { await runClaudeCommand { try await $0.setModel(sessionId: session.id, model: nil, thinking: level) } }
+                    } label: {
+                        if effort == level { Label(level, systemImage: "checkmark") } else { Text(verbatim: level) }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: "cpu")
+                Text(verbatim: CodexCLI.modelLabel(model, models: models, configured: status?.prefs?.model))
+                    .lineLimit(1)
+                if let shownEffort {
+                    Text(verbatim: shownEffort)
+                        .foregroundStyle(palette.muted)
+                }
+            }
+            .modifier(ComposerChip())
+        }
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Codex model and effort")
+
+        Menu {
+            ForEach(CodexCLI.modes) { m in
+                Button {
+                    Task { await runClaudeCommand { try await $0.setPermissionMode(sessionId: session.id, mode: m.id) } }
+                } label: {
+                    if m.id == mode {
+                        Label { Text(verbatim: m.label); Text(verbatim: m.detail) } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        Text(verbatim: m.label)
+                        Text(verbatim: m.detail)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: OMPSpace.xs) {
+                Image(systemName: full ? "exclamationmark.shield" : mode == "plan" ? "list.bullet.clipboard" : "shield")
+                Text(verbatim: CodexCLI.modeLabel(mode))
+                    .lineLimit(1)
+            }
+            .modifier(ComposerChip(
+                foreground: full ? palette.red : palette.foreground,
+                background: full ? palette.redSoft : palette.raised,
+                stroke: full ? palette.red : palette.border
+            ))
+        }
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Mode: \(CodexCLI.modeLabel(mode))")
+        .accessibilityHint(Text(verbatim: CodexCLI.modeDetail(mode)))
 
         Button {
             let next = session.autoApprove != true

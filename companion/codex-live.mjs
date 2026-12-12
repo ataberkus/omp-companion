@@ -73,7 +73,9 @@ export function createCodexLive(ctx) {
   const r = live.get(id);
   if (!r) return null;
   const t = takeovers.get(id);
-  return { codexThreadId: id, file: r.file, cwd: r.cwd, title: r.title, status: r.status, pid: r.pid, updatedAt: r.updatedAt, ...(t ? { takeover: t.when, ...(t.error ? { takeoverError: t.error } : {}) } : {}) };
+  // The panel's live shape (claude-live.mjs): busy | idle since when, the process, its last write.
+  const busy = r.status === 'working';
+  return { engine: 'codex', codexThreadId: id, file: r.file, cwd: r.cwd, title: r.title, name: r.title, status: busy ? 'busy' : 'idle', since: busy && busySince.has(id) ? new Date(busySince.get(id)).toISOString() : r.updatedAt, lastWrite: r.updatedAt, pid: r.pid, updatedAt: r.updatedAt, ...(t ? { takeover: t.when, ...(t.error ? { takeoverError: t.error } : {}) } : {}) };
  }
 
  // The companion's own codex processes (session runners, lookups) and everything under them.

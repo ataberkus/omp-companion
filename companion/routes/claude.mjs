@@ -132,7 +132,7 @@ export function claudeRoutes(ctx){
    'POST /api/claude/recheck':async({json})=>{recheck();json({...await claudeStatus(),prefs:prefs(),mcp:sessionMcp()});return;},
    'POST /api/claude/prefs':async({body,json})=>{
     const p={...prefs()};
-   if(body.defaultEngine!==undefined){if(!['omp','claude','agy'].includes(body.defaultEngine))throw error('Default engine must be omp, claude or agy.');p.defaultEngine=body.defaultEngine;}
+   if(body.defaultEngine!==undefined){if(!['omp','claude','agy','codex'].includes(body.defaultEngine))throw error('Default engine must be omp, claude, agy or codex.');p.defaultEngine=body.defaultEngine;}
     if(body.model!==undefined){const m=String(body.model||'').trim().replace(/^anthropic\//,'');if(!CLAUDE_MODEL_RE.test(m))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');p.model=m;}
     if(body.permissionMode!==undefined){if(body.permissionMode!==''&&!CLAUDE_PERMISSION_MODES.includes(body.permissionMode))throw error('Unknown permission mode.');p.permissionMode=body.permissionMode;}
     if(body.effort!==undefined){if(body.effort!==''&&!CLAUDE_EFFORTS.includes(body.effort))throw error('Effort must be low, medium, high, xhigh or max.');p.effort=body.effort;}
