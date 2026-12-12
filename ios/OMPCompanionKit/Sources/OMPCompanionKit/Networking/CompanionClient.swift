@@ -479,6 +479,52 @@ public struct CompanionClient: Sendable {
     public func recheckAgy() async throws -> AgyStatus {
         try await post("/api/agy/recheck", jsonObject: [:], timeout: 30)
     }
+
+    /// Resumes a Codex CLI thread (a history row whose engine is "codex") as a panel session; with a message, sends it too.
+    public func resumeCodexSession(
+        threadId: String,
+        file: String? = nil,
+        message: String = "",
+        model: String? = nil,
+        thinking: String? = nil
+    ) async throws -> SessionSummary {
+        var body: [String: Any] = ["codexThreadId": threadId]
+        if let file, !file.isEmpty { body["file"] = file }
+        if !message.isEmpty { body["message"] = message }
+        if let model, !model.isEmpty { body["model"] = model }
+        if let thinking, !thinking.isEmpty { body["thinking"] = thinking }
+        return try await post("/api/codex-sessions/resume", jsonObject: body, timeout: 120)
+    }
+
+    /// The Codex CLI's status (found, version, signed in), its models and Settings › Codex CLI.
+    public func fetchCodexStatus() async throws -> CodexStatus {
+        try await get("/api/codex", timeout: 45)
+    }
+
+    /// Looks for the Codex CLI again (after installing, updating or signing in), without restarting the companion.
+    public func recheckCodex() async throws -> CodexStatus {
+        try await post("/api/codex/recheck", jsonObject: [:], timeout: 45)
+    }
+
+    /// Imports a Codex CLI thread into OMP's own session history (OMP's --from-codex importer); returns the new OMP file.
+    public func importCodexSession(file: String) async throws -> String {
+        struct Resp: Decodable { let file: String }
+        let res: Resp = try await post("/api/codex-sessions/import", jsonObject: ["file": file], timeout: 150)
+        return res.file
+    }
+
+    /// Moves an idle panel session to another engine ("codex", "claude", "agy" or "omp"); the next message starts there from
+    /// a summary of this conversation (Codex threads moved to OMP are imported whole instead).
+    public func continueSession(id: String, in engine: String) async throws {
+        let path: String
+        switch engine {
+        case CodexCLI.engine: path = "/api/sessions/continue-codex"
+        case AntigravityCLI.engine: path = "/api/sessions/continue-agy"
+        case ClaudeCode.engine: path = "/api/sessions/continue-claude"
+        default: path = "/api/sessions/continue-omp"
+        }
+        _ = try await postRaw(path, jsonObject: ["id": id])
+    }
     public func resumeOmpSession(
         file: String,
         message: String = "",
@@ -914,6 +960,24 @@ public struct CompanionClient: Sendable {
     public func cancelAgyTakeover(agySessionId: String) async throws {
         _ = try await postRaw("/api/agy-sessions/takeover/cancel", jsonObject: ["agySessionId": agySessionId])
     }
+
+    public func previewCodexSession(file: String) async throws -> NativeSessionPreview {
+        try await get("/api/codex-sessions/preview", query: [URLQueryItem(name: "file", value: file)], timeout: 30)
+    }
+
+    /// Codex CLI threads open in a terminal on the host, by thread id (polled every 2 s while shown).
+    public func codexLive(etag: String? = nil) async throws -> PollResult<ClaudeLiveResponse> {
+        try await getTagged("/api/codex-live", etag: etag, timeout: 15)
+    }
+
+    /// Closes Codex in the terminal and continues the thread in the panel: `when` "now", or "idle" to wait for its turn.
+    public func codexTakeover(codexThreadId: String, when: String = "now") async throws -> ClaudeTakeoverResult {
+        try await post("/api/codex-sessions/takeover", jsonObject: ["codexThreadId": codexThreadId, "when": when], timeout: 45)
+    }
+
+    public func cancelCodexTakeover(codexThreadId: String) async throws {
+        _ = try await postRaw("/api/codex-sessions/takeover/cancel", jsonObject: ["codexThreadId": codexThreadId])
+    }
     /// Claude Code sessions open in a terminal on the host, by Claude Code session id (polled every 2 s while shown).
     public func claudeLive(etag: String? = nil) async throws -> PollResult<ClaudeLiveResponse> {
         try await getTagged("/api/claude-live", etag: etag, timeout: 15)
@@ -1018,7 +1082,8 @@ public struct CompanionClient: Sendable {
         if let sessionId { body["session"] = sessionId } else if let path { body["path"] = path }
         if let model { body["model"] = model }
         if let thinking { body["thinking"] = thinking }
-        // A folder without a session: "agy" runs the Antigravity CLI enhancer (model and thinking are agy's then).
+        // A folder without a session: "agy" runs the Antigravity CLI enhancer, "codex" the Codex CLI one (model and thinking
+        // are that engine's then).
         if sessionId == nil, let engine { body["engine"] = engine }
         if !images.isEmpty { body["images"] = images }
         return try await post("/api/enhance", jsonObject: body)

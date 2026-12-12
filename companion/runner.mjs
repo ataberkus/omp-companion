@@ -11,6 +11,7 @@ import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, to
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { createClaudeRunner } from './claude-runner.mjs';
 import { createAgyRunner } from './agy-runner.mjs';
+import { createCodexRunner } from './codex-runner.mjs';
 import { isCopy, copyPrompt } from './folder-copy.mjs';
 // What a session resumed after a restart is told: its interrupted turn is in OMP's session file, so it carries on from there.
 const RESTART_PROMPT='Continue where you left off; the companion was restarted.';
@@ -22,6 +23,8 @@ export function createRunner(ctx){
  // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
  const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude,history:{claudeFileFor:id=>ctx.claudeFileFor?.(id),claudeProjectsDir:()=>ctx.claudeProjectsDir?.()}});
  const agyHost=ctx.agyHost||createAgyRunner({lastTodos:id=>ctx.agyLastTodos?.(id)??null});
+ // Codex CLI sessions (engine 'codex') run on codex-runner.mjs: one `codex app-server` per session.
+ const codexHost=ctx.codexHost||createCodexRunner({lastTodos:id=>ctx.codexLastTodos?.(id)??null});
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);
@@ -168,11 +171,65 @@ export function createRunner(ctx){
    return;
   }
  }
+ // Codex CLI frames (codex-runner.mjs).
+ function codexFrame(s,f){
+  if(f.type==='codex_session'){
+   if(f.threadId)s.codexThreadId=f.threadId;
+   if(f.rollout)s.codexRollout=f.rollout;
+   if(f.model){s.codexModel=f.model;s.model=f.model;}
+   s.provider='codex-cli';
+   if(f.effort)s.thinking=f.effort;
+   if(f.permissionMode)s.codexPermission=f.permissionMode;
+   if(f.version)s._codexVersion=f.version;
+   if(Array.isArray(f.commands))commands.set(s.id,slashList(f.commands.map(c=>({...c,source:'codex'}))));
+   scheduleSave(s);return;
+  }
+  // Codex's plan (update_plan). codexTodosSeen: the last plan Codex wrote, which codex-live.mjs compares a terminal's
+  // thread with, so only a newer plan from there replaces the list (and with it a panel edit).
+  if(f.type==='codex_todos'&&Array.isArray(f.phases)){s.todos=f.phases;s.codexTodosSeen=JSON.stringify(f.phases);delete s.codexTodoReminder;scheduleSave(s);return;}
+  if(f.type==='codex_title'&&f.title&&!s.renamed){s.title=String(f.title).slice(0,120);delete s.autoTitle;scheduleSave(s);return;}
+  if(f.type==='codex_mode'&&f.permissionMode){s.codexPermission=f.permissionMode;scheduleSave(s);return;}
+  if(f.type==='codex_context'){if(f.tokens>0)s.contextTokens=f.tokens;if(f.window>0)s.contextWindow=f.window;if(s.contextWindow>0&&s.contextTokens>0)s.contextPercent=Math.min(100,s.contextTokens/s.contextWindow*100);return;}
+  // The 5-hour and weekly windows (codex-cli.mjs codexUsageReport): the Usage panel, and a warning once a window runs low.
+  if(f.type==='codex_rate'&&f.report){
+   s.codexRate={...f.report,at:now()};
+   const ws=(f.report.accounts||[]).flatMap(a=>a.windows||[]),low=ws.find(w=>w.status==='exhausted')||ws.find(w=>w.status==='warning');
+   const key=low?low.id+':'+low.status:'';
+   if(low&&s._codexRateWarned!==key){s._codexRateWarned=key;const left=Math.round(low.amount?.remaining??0);
+    notice(s,'warning',low.status==='exhausted'?`Codex CLI ${low.label} limit reached${low.resetsAt?`; it resets ${new Date(low.resetsAt).toLocaleString()}`:''}.`:`Codex CLI ${low.label} limit: ${left}% left${low.resetsAt?` until ${new Date(low.resetsAt).toLocaleString()}`:''}.`);}
+   else if(!low)delete s._codexRateWarned;
+   scheduleSave(s);return;
+  }
+  if(f.type==='codex_undelivered'){
+   const said=String(f.text||'').trim(),list=s.messages;
+   for(let i=list.length-1;i>=0;i--){const m=list[i];if(m.role!=='user'||m.from)continue;
+    if(m.text.trim()===said||(!said&&((m.hasImage&&m.text==='Image attached')||(m.pdfs?.length&&m.text==='PDF attached')))){m.steer='dropped';break;}}
+   if(f.reason)notice(s,'warning',f.reason);
+   scheduleSave(s);return;
+  }
+  if(f.type==='codex_result'){
+   // The panel has the transcript up to here: a later terminal turn is what syncCodexSession adds.
+   s.codexSyncedAt=now();
+   if(f.threadId)s.codexThreadId=f.threadId;
+   const u=f.usage||{},tokens=Number(f.tokens)||0,cost=Number(f.cost)||0;
+   s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;
+   if(typeof f.costMicros==='number')s.codexCostMicros=f.costMicros;
+   if(f.contextWindow>0)s.contextWindow=f.contextWindow;if(f.contextTokens>0)s.contextTokens=f.contextTokens;
+   s.contextPercent=s.contextWindow>0&&s.contextTokens>0?Math.min(100,s.contextTokens/s.contextWindow*100):undefined;
+   // The turn's cost and tokens on its last reply, and in the Spend ledger under Codex CLI.
+   const last=[...s.messages].reverse().find(m=>m.role==='assistant'||m.role==='user');
+   if(last?.role==='assistant')last.turn={cost,tokens,ms:typeof f.durationMs==='number'?f.durationMs:undefined};
+   s._turnCost=cost;
+   ctx.recordCodexSpend?.(f.model||s.model,cost,u);
+   scheduleSave(s);return;
+  }
+ }
 function event(s,f){
   // /btw side questions stream outside the transcript: kept on the session for the dashboard only (not persisted).
   if(f.type==='btw_record'&&f.record?.id){const r=btwView(f.record);s._btw=[r,...(s._btw||[]).filter(x=>x.id!==r.id)].slice(0,20);return;}
   if(typeof f.type==='string'&&f.type.startsWith('claude_')){claudeFrame(s,f);return;}
   if(typeof f.type==='string'&&f.type.startsWith('agy_')){agyFrame(s,f);return;}
+  if(typeof f.type==='string'&&f.type.startsWith('codex_')){codexFrame(s,f);return;}
   if(f.type==='btw_delta'){const r=s._btw?.find(x=>x.id===f.recordId);if(r&&typeof f.delta==='string'){const t=r.followUps.at(-1)||r;t.answer=(t.answer+f.delta).slice(-100000);}return;}
   s.updatedAt=now();
   const status=s.status;
@@ -359,7 +416,7 @@ function event(s,f){
  // "Log in to <provider>", which runs /login's flow for it. Only providers OMP can sign in to (its login list) get it.
  const AUTH_FAILURE=/No API key found|not (?:logged|signed) in|(?:log|sign) ?in again|re-?(?:login|authenticate)|(?:run|use) \/login|signed out automatically|authentication (?:failed|required|error)|unauthori[sz]ed|\b401\b|invalid[_ ]grant|(?:token|credentials?|login|session) (?:has |have )?(?:expired|been revoked)|expired (?:oauth )?(?:token|credentials?)|refresh token/i;
  function offerLogin(s,message,provider){
-  if(s.engine==='claude'||s.engine==='agy')return;
+  if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex')return;
   const text=String(message||'');if(!AUTH_FAILURE.test(text))return;
   const named=text.match(/No API key found for "?([\w.-]+)"?/i)?.[1]||provider,runner=runners.get(s.id);
   if(!named||!runner?.alive||typeof runner.loginProviders!=='function')return;
@@ -419,7 +476,7 @@ async function start(s){
    const model=sel&&(s.modelSelector||!s.native)?sel:'';
    const pick=[...(model?['--model',model]:[]),...(s.thinkingChoice?['--thinking',s.thinkingChoice]:[]),...launchArgs(isCopy(s)?{...s.launch,appendSystemPrompt:[copyPrompt(s),s.launch?.appendSystemPrompt].filter(Boolean).join('\n\n')}:s.launch,!hasPrompt(s)),...agy];
    const args=s.native?[...(s.sessionFile?['--resume',s.sessionFile]:[]),...pick]:['--session-dir',sessionDir,'--continue',...pick];
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
@@ -430,12 +487,12 @@ async function start(s){
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
    // OMP gave it, or one renamed in a terminal, is the session's own (it was sent back as a user rename on every start).
-  try{await runner.ready;if(s.engine!=='agy'&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
+  try{await runner.ready;if((s.engine!=='agy'&&s.engine!=='codex'||s.engine==='codex'&&s.renamed)&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
    // The advisor the user chose while no OMP ran (a quick-start or resume option): applied before the first prompt, so its
    // first review is on the model it should use. A local command: it asks no model.
-   if(s.engine!=='claude'&&s.engine!=='agy'&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
+   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
    // Per-session toggles live in the OMP session, so a restarted runner gets them back.
-   if(s.engine!=='claude'&&s.engine!=='agy')for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
+   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex')for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
    await refresh(s,runner);return runner;}catch(e){runners.delete(s.id);runner.kill();
     // OMP could not open the session at all. With nothing to keep there is nothing to resume: the path is dropped so the
     // user's next send starts a fresh session instead of failing on the same one forever. A session with turns keeps it,
@@ -453,7 +510,7 @@ async function start(s){
 function titleSession(s,runner){
  if(!s.autoTitle||!runner?.alive)return;
  // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
- if(s.engine==='claude'||s.engine==='agy'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
+ if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
  // /rename names the conversation OMP holds, and OMP admits a prompt before its message joins that conversation (prewalk
  // and other setup run in between): asked at admission, the first prompt's /rename finds nothing to name and answers
  // "Could not generate a session title". So the request waits for the prompt's user message to land (event()).
@@ -477,11 +534,11 @@ function titleSession(s,runner){
   // Likewise a streaming OMP is working whatever s.status says: a run reported aborted or failed can keep going
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
-  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
+  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
   // The header's total adds what the subagents cost (history.mjs refreshSubagentCost).
   ctx.refreshSubagentCost?.(s);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}
-  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
+  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
  // A prompt recorded without OMP's entry ID: sent before the companion bound prompts, or a binding that failed.
  // Slash commands and steers OMP hasn't read are not session entries; nor are collab prompts (custom entries, `from`).
  const unbound=m=>m.role==='user'&&!m.entryId&&!m.ompAt&&!m.steer&&!m.from&&!/^\/\S/.test(m.text);

@@ -24,6 +24,13 @@ public struct NativeHistoryView: View {
     @State private var ompLiveSessions: [String: ClaudeLive] = [:]
     @State private var ompLiveReady = false
     @State private var ompLiveTag: String?
+    /// Antigravity CLI sessions (GET /api/agy-live) and Codex CLI threads (GET /api/codex-live) open in a terminal, by id.
+    @State private var agyLiveSessions: [String: ClaudeLive] = [:]
+    @State private var agyLiveReady = false
+    @State private var agyLiveTag: String?
+    @State private var codexLiveSessions: [String: ClaudeLive] = [:]
+    @State private var codexLiveReady = false
+    @State private var codexLiveTag: String?
 
     public init(store: AppStore) {
         self.store = store
@@ -230,7 +237,7 @@ public struct NativeHistoryView: View {
                 // Picks up a title, size or pin change made while the preview was open.
                 Task { await store.refreshNativeSessions() }
             }) { item in
-                NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; ompLiveTag = nil; await refreshLive() } }) { resumed in
+                NativeSessionPreviewSheet(store: store, summary: item, live: liveOf(item), onLiveChanged: { Task { liveTag = nil; ompLiveTag = nil; agyLiveTag = nil; codexLiveTag = nil; await refreshLive() } }) { resumed in
                     // The sheet dismisses itself; the session opens in onDismiss above.
                     resumedSession = ResumedSession(session: resumed, hostID: store.activeHost?.id)
                 }
@@ -271,9 +278,17 @@ public struct NativeHistoryView: View {
         .listRowSeparator(.hidden)
     }
 
-    /// The terminal state of a row: the live poll once it answered, the list row's own until then. Claude Code rows by
-    /// session id, OMP rows by file (in any case: Windows paths are case-blind).
+    /// The terminal state of a row: the live poll once it answered, the list row's own until then. Claude Code, Antigravity
+    /// CLI and Codex CLI rows by session id, OMP rows by file (in any case: Windows paths are case-blind).
     private func liveOf(_ item: NativeSessionSummary) -> ClaudeLive? {
+        if item.isCodex {
+            guard codexLiveReady else { return item.live }
+            return item.sessionUUID.flatMap { codexLiveSessions[$0.lowercased()] ?? codexLiveSessions[$0] }
+        }
+        if item.isAgy {
+            guard agyLiveReady else { return item.live }
+            return item.sessionUUID.flatMap { agyLiveSessions[$0] }
+        }
         guard item.isClaude else {
             guard ompLiveReady else { return item.live }
             if let exact = ompLiveSessions[item.file] { return exact }
@@ -332,6 +347,32 @@ public struct NativeHistoryView: View {
         } catch {
             // An older companion has no /api/omp-live: OMP rows keep the list's own state.
         }
+        do {
+            switch try await client.agyLive(etag: agyLiveTag) {
+            case .notModified: break
+            case .updated(let value, let etag):
+                let ended = Set(agyLiveSessions.filter { $0.value.isBusy }.keys).filter { value.sessions[$0]?.isBusy != true }
+                agyLiveSessions = value.sessions
+                agyLiveTag = etag
+                agyLiveReady = true
+                if !ended.isEmpty { await store.refreshNativeSessions(force: true) }
+            }
+        } catch {
+            // No Antigravity CLI on the PC, or an older companion: its rows keep the list's own state.
+        }
+        do {
+            switch try await client.codexLive(etag: codexLiveTag) {
+            case .notModified: break
+            case .updated(let value, let etag):
+                let ended = Set(codexLiveSessions.filter { $0.value.isBusy }.keys).filter { value.sessions[$0]?.isBusy != true }
+                codexLiveSessions = value.sessions
+                codexLiveTag = etag
+                codexLiveReady = true
+                if !ended.isEmpty { await store.refreshNativeSessions(force: true) }
+            }
+        } catch {
+            // No Codex CLI on the PC, or an older companion: its rows keep the list's own state.
+        }
     }
 
     /// Opens the preview another screen asked for (`selectedNativeSessionFile`), once the list holds that file.
@@ -354,7 +395,7 @@ public struct NativeHistoryView: View {
     private func historyRow(_ item: NativeSessionSummary, pinned: Bool, managed: [String: SessionSummary]) -> some View {
         let live = liveOf(item)
         let title = rowTitle(item)
-        let hasTags = live != nil || item.isClaude || item.parent != nil || item.managedId != nil
+        let hasTags = live != nil || item.isClaude || item.isAgy || item.isCodex || item.parent != nil || item.managedId != nil
 
         Button {
             previewingItem = item
@@ -456,6 +497,19 @@ public struct NativeHistoryView: View {
                     Label("Copy folder path", systemImage: "doc.on.doc")
                 }
             }
+            if item.isCodex, let thread = item.sessionUUID {
+                Button {
+                    copy(CodexCLI.resumeCommand(cwd: item.cwd, threadId: thread))
+                } label: {
+                    Label("Copy terminal resume command", systemImage: "terminal")
+                }
+                Button {
+                    Task { await importCodex(item) }
+                } label: {
+                    Label("Import into OMP History", systemImage: "square.and.arrow.down")
+                }
+                .disabled(!store.canPerformMutatingActions)
+            }
         } preview: {
             historyContextPreview(item, title: title)
         }
@@ -483,6 +537,8 @@ public struct NativeHistoryView: View {
             OMPTag(String(localized: "Claude Code", bundle: .main), tint: palette.accent)
         } else if item.isAgy {
             OMPTag(String(localized: "Antigravity CLI", bundle: .main), tint: palette.accent)
+        } else if item.isCodex {
+            OMPTag(String(localized: "Codex CLI", bundle: .main), tint: palette.accent)
         }
         if item.parent != nil {
             OMPTag(String(localized: "Fork", bundle: .main), systemImage: "tuningfork", tint: palette.violet)
@@ -531,6 +587,20 @@ public struct NativeHistoryView: View {
         .background(palette.surface)
     }
 
+    /// Imports a Codex thread into OMP's own history (OMP's --from-codex importer), then opens the OMP copy's preview.
+    private func importCodex(_ item: NativeSessionSummary) async {
+        guard let client = store.activeClient else { return }
+        do {
+            let file = try await client.importCodexSession(file: item.file)
+            await store.refreshNativeSessions(force: true)
+            store.notificationManager.triggerHaptic(.success)
+            if let match = store.nativeSessions.first(where: { $0.file == file }) { previewingItem = match }
+        } catch {
+            store.notificationManager.triggerHaptic(.error)
+            store.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
     private func copy(_ value: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = value
@@ -572,7 +642,7 @@ private struct NativeSessionPreviewSheet: View {
     @Bindable var store: AppStore
 
     let summary: NativeSessionSummary
-    /// Open in Claude Code in a terminal: read-only, with Take over in place of Resume.
+    /// Open in a terminal (any engine): read-only, with Take over in place of Resume.
     var live: ClaudeLive? = nil
     var onLiveChanged: () -> Void = {}
     let onResumed: (SessionSummary) -> Void
@@ -656,6 +726,8 @@ private struct NativeSessionPreviewSheet: View {
                 }
             }
             .task(id: summary.file) {
+                // A Codex thread's resume menus list the models and efforts Codex offers.
+                if summary.isCodex, store.codexStatus == nil { await store.refreshCodexStatus() }
                 await loadPreview()
             }
             .task(id: live != nil) {
@@ -691,7 +763,7 @@ private struct NativeSessionPreviewSheet: View {
     }
 
     private var headerTitle: String {
-        preview?.title ?? summary.title ?? (summary.isClaude ? String(localized: "Claude Code session", bundle: .main) : String(localized: "OMP session", bundle: .main))
+        preview?.title ?? summary.title ?? (summary.isClaude ? String(localized: "Claude Code session", bundle: .main) : summary.isAgy ? String(localized: "Antigravity CLI session", bundle: .main) : summary.isCodex ? String(localized: "Codex CLI session", bundle: .main) : String(localized: "OMP session", bundle: .main))
     }
 
     private var headerCard: some View {
@@ -866,7 +938,7 @@ private struct NativeSessionPreviewSheet: View {
             ? String(localized: "Opens the session here", bundle: .main)
             : live.isOmp
                 ? String(localized: "Closes OMP in the terminal and continues the session here", bundle: .main)
-                : String(localized: "Closes Claude Code in the terminal and continues the session here", bundle: .main))
+                : String(localized: "Closes \(live.engineName) in the terminal and continues the session here", bundle: .main))
     }
 
     private func takeover(when: String) async {
@@ -880,12 +952,16 @@ private struct NativeSessionPreviewSheet: View {
                 ? try await client.takeover(file: summary.file, when: when)
                 : summary.isAgy
                 ? try await client.agyTakeover(agySessionId: summary.sessionUUID ?? summary.file, when: when)
+                : summary.isCodex
+                ? try await client.codexTakeover(codexThreadId: summary.sessionUUID ?? summary.file, when: when)
                 : try await client.ompTakeover(file: summary.file, when: when, pid: live?.isUncertain == true ? live?.pid : nil)
             if r.pending {
                 takeoverNote = summary.isClaude
                     ? String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
                     : summary.isAgy
                     ? String(localized: "Takes over when Antigravity CLI finishes its turn in the terminal.", bundle: .main)
+                    : summary.isCodex
+                    ? String(localized: "Takes over when Codex CLI finishes its turn in the terminal.", bundle: .main)
                     : String(localized: "Takes over when OMP finishes its turn in the terminal.", bundle: .main)
                 onLiveChanged()
             } else if let session = r.session {
@@ -911,6 +987,8 @@ private struct NativeSessionPreviewSheet: View {
                 try await client.cancelTakeover(file: summary.file)
             } else if summary.isAgy {
                 try await client.cancelAgyTakeover(agySessionId: summary.sessionUUID ?? summary.file)
+            } else if summary.isCodex {
+                try await client.cancelCodexTakeover(codexThreadId: summary.sessionUUID ?? summary.file)
             } else {
                 try await client.cancelOmpTakeover(file: summary.file)
             }
@@ -982,6 +1060,47 @@ private struct NativeSessionPreviewSheet: View {
         .tint(palette.muted)
         .frame(minHeight: 44)
     }
+    private var codexModelMenu: some View {
+        let models = store.codexStatus?.models?.isEmpty == false ? store.codexStatus!.models! : CodexCLI.defaultModels
+        return Menu {
+            Picker("Model", selection: $selectedModel) {
+                Text("Keep Session Model").tag("")
+                ForEach(models) { m in
+                    Text(verbatim: m.label).tag(m.id)
+                }
+            }
+        } label: {
+            Label(selectedModel.isEmpty ? String(localized: "Model", bundle: .main) : CodexCLI.modelLabel(selectedModel, models: models), systemImage: "cpu")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
+    private var codexEffortMenu: some View {
+        let models = store.codexStatus?.models?.isEmpty == false ? store.codexStatus!.models! : CodexCLI.defaultModels
+        return Menu {
+            Picker("Effort", selection: $selectedThinking) {
+                Text("Default").tag("")
+                ForEach(CodexCLI.modelEfforts(selectedModel.isEmpty ? summary.model : selectedModel, models: models), id: \.self) { level in
+                    Text(verbatim: level).tag(level)
+                }
+            }
+        } label: {
+            Label(selectedThinking.isEmpty ? String(localized: "Effort", bundle: .main) : selectedThinking, systemImage: "brain")
+                .font(OMPFont.meta)
+                .lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .tint(palette.muted)
+        .frame(minHeight: 44)
+    }
+
     private var claudeEffortMenu: some View {
         Menu {
             Picker("Effort", selection: $selectedThinking) {
@@ -1093,6 +1212,19 @@ private struct NativeSessionPreviewSheet: View {
                     agyEffortMenu
                 }
             }
+        } else if summary.isCodex {
+            // A Codex thread resumes on Codex CLI: its own models and efforts, no OMP flags or advisor.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: OMPSpace.sm) {
+                    codexModelMenu
+                    codexEffortMenu
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    codexModelMenu
+                    codexEffortMenu
+                }
+            }
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: OMPSpace.sm) {
@@ -1181,6 +1313,8 @@ private struct NativeSessionPreviewSheet: View {
                 fresh = try await client.previewClaudeSession(file: file)
             } else if summary.isAgy {
                 fresh = try await client.previewAgySession(id: summary.sessionUUID ?? file)
+            } else if summary.isCodex {
+                fresh = try await client.previewCodexSession(file: file)
             } else {
                 fresh = try await client.previewOmpSession(file: file)
             }
@@ -1216,6 +1350,14 @@ private struct NativeSessionPreviewSheet: View {
             } else if summary.isAgy {
                 session = try await client.resumeAgySession(
                     id: summary.sessionUUID ?? summary.file,
+                    message: trimmed,
+                    model: selectedModel.isEmpty ? nil : selectedModel,
+                    thinking: selectedThinking.isEmpty ? nil : selectedThinking
+                )
+            } else if summary.isCodex {
+                session = try await client.resumeCodexSession(
+                    threadId: summary.sessionUUID ?? summary.file,
+                    file: summary.file,
                     message: trimmed,
                     model: selectedModel.isEmpty ? nil : selectedModel,
                     thinking: selectedThinking.isEmpty ? nil : selectedThinking

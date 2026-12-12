@@ -5,13 +5,14 @@ export const MODEL_RE=/^[\w.~@+-]+\/[\w.~@:+\/-]+$/;
 // accepted: brackets would not survive every shell Claude Code hands it to).
 export const CLAUDE_MODEL_RE=/^[\w.:-]{1,80}$/;
 export const CLAUDE_MODELS=['opus','sonnet','haiku'];
-// Options that only OMP reads: a Claude Code or Antigravity CLI session never stores or passes them.
+// Options that only OMP reads: a Claude Code, Antigravity CLI or Codex CLI session never stores or passes them.
 export const OMP_ONLY_LAUNCH=['smol','slow','plan','prewalk','prewalkInto','noLsp','noPty','noSkills','noRules','noExtensions','noTitle','noTools','skills'];
 // Per-session OMP launch flags. Values are passed as `--flag=value`, so a value can never be read as another flag.
 const APPROVAL_MODES=['always-ask','write','yolo'];
 const LAUNCH_BOOLS={prewalk:'--prewalk',planYolo:'--plan-yolo',noTools:'--no-tools',noLsp:'--no-lsp',noPty:'--no-pty',noSkills:'--no-skills',noRules:'--no-rules',noExtensions:'--no-extensions',noTitle:'--no-title'};
 const LAUNCH_MODELS={smol:'--smol',slow:'--slow',plan:'--plan',prewalkInto:'--prewalk-into',planYoloInto:'--plan-yolo-into'};
-// engine 'claude' | 'agy': tool rules (`Bash(git log:*)`) are allowed and OMP-only options are dropped.
+// engine 'claude' | 'agy': tool rules (`Bash(git log:*)`) are allowed and OMP-only options are dropped. engine 'codex':
+// OMP-only options and tool rules are dropped (Codex CLI has no per-tool allow list; its approval mode decides).
 export async function launchOptions(v,{engine}={}){
  if(v===undefined||v===null)return undefined;
  if(typeof v!=='object'||Array.isArray(v))throw error('Invalid launch options.');
@@ -25,7 +26,8 @@ export async function launchOptions(v,{engine}={}){
  if(v.addDirs){const dirs=Array.isArray(v.addDirs)?v.addDirs:String(v.addDirs).split('\n');const out=[];for(const d of dirs.map(x=>String(x).trim()).filter(Boolean).slice(0,10))out.push(await resolveDir(d));if(out.length)o.addDirs=out;}
  for(const k of ['systemPrompt','appendSystemPrompt'])if(typeof v[k]==='string'&&v[k].trim()){if(v[k].length>8000)throw error('System prompts are limited to 8,000 characters here.');o[k]=v[k].trim();}
  else if(v[k]!==undefined&&typeof v[k]!=='string')throw error(`${k} must be text.`);
- if(engine==='claude'||engine==='agy')for(const k of [...OMP_ONLY_LAUNCH,'planYoloInto'])delete o[k];
+ if(engine==='claude'||engine==='agy'||engine==='codex')for(const k of [...OMP_ONLY_LAUNCH,'planYoloInto'])delete o[k];
+ if(engine==='codex')delete o.tools;
  return Object.keys(o).length?o:undefined;
 }
 // `--plan-yolo` forces plan mode at start, so it only applies to a session's first launch.
@@ -91,6 +93,18 @@ export const AGY_EFFORTS=['low','medium','high','xhigh'];
 export const AGY_PERMISSION_MODES=CLAUDE_PERMISSION_MODES;
 export function agyPermissionMode(o,first,mode){
  if(AGY_PERMISSION_MODES.includes(mode))return mode;
+ if(o?.planYolo&&first)return 'plan';
+ return CLAUDE_APPROVAL[o?.approvalMode]||'';
+}
+// Codex CLI (`codex`) models and permission modes. The panel's four modes (shared with Claude Code, so Shift+Tab and the
+// mode menu are the same everywhere) map onto Codex's approval policy and sandbox in codex-runner.mjs: default = Ask
+// (untrusted: anything not known safe asks first), acceptEdits = Auto (on-request in the workspace sandbox, Codex's own
+// default), plan = Plan (plan collaboration mode, read-only sandbox), bypassPermissions = Full access (no sandbox, every
+// approval answered by the companion except what the git guard refuses).
+export const CODEX_MODEL_RE=/^[\w.:\/-]{1,120}$/;
+export const CODEX_PERMISSION_MODES=CLAUDE_PERMISSION_MODES;
+export function codexPermissionMode(o,first,mode){
+ if(CODEX_PERMISSION_MODES.includes(mode))return mode;
  if(o?.planYolo&&first)return 'plan';
  return CLAUDE_APPROVAL[o?.approvalMode]||'';
 }

@@ -98,7 +98,7 @@ export function agyRoutes(ctx) {
   'POST /api/agy/prefs': async ({ body, json }) => {
    const p = { ...(store.agy || {}) };
    if (body.defaultEngine !== undefined) {
-    if (!['omp', 'claude', 'agy'].includes(body.defaultEngine)) throw error('Default engine must be omp, claude or agy.');
+    if (!['omp', 'claude', 'agy', 'codex'].includes(body.defaultEngine)) throw error('Default engine must be omp, claude, agy or codex.');
     store.claude = { ...(store.claude || {}), defaultEngine: body.defaultEngine };
    }
    if (body.model !== undefined) {

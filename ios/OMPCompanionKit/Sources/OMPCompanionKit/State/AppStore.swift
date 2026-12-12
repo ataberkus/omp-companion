@@ -109,6 +109,8 @@ public final class AppStore {
     public private(set) var claudeStatus: ClaudeStatus?
     /// GET /api/agy: the Antigravity CLI (`agy`) and Settings › Antigravity CLI.
     public private(set) var agyStatus: AgyStatus?
+    /// GET /api/codex: the Codex CLI (`codex`), its models and Settings › Codex CLI (nil until read).
+    public private(set) var codexStatus: CodexStatus?
     public private(set) var modelRoles: [String: String] = [:]
     public private(set) var defaultThinking: String?
     public private(set) var thinkingLevels: [String] = ["off", "minimal", "low", "medium", "high", "xhigh"]
@@ -427,7 +429,7 @@ public final class AppStore {
     }
 
     private static func orderEngine(_ engine: String) -> String {
-        engine == "omp" || engine == "claude" || engine == "agy" ? engine : "all"
+        engine == "omp" || engine == "claude" || engine == "agy" || engine == "codex" ? engine : "all"
     }
 
     public var effectiveCollapsed: [String] {
@@ -957,6 +959,7 @@ public final class AppStore {
         availableModels = []
         claudeStatus = nil
         agyStatus = nil
+        codexStatus = nil
         commandsBySession = [:]
         commandsByPath = [:]
         priorDroppedSteerIds = []
@@ -1342,6 +1345,21 @@ public final class AppStore {
         guard let client = activeClient else { return }
         if let status = try? await client.fetchAgyStatus() {
             agyStatus = status
+        }
+    }
+
+    public func refreshCodexStatus() async {
+        guard let client = activeClient else { return }
+        if let status = try? await client.fetchCodexStatus() {
+            codexStatus = status
+        }
+    }
+
+    /// Re-check: the companion looks for the Codex CLI again (installed, updated or signed in since).
+    public func recheckCodexStatus() async {
+        guard let client = activeClient else { return }
+        if let status = try? await client.recheckCodex() {
+            codexStatus = status
         }
     }
 
@@ -1987,7 +2005,7 @@ public final class AppStore {
                 }
             }
             // The other filters' orders as the companion saved them (all of them when no order was sent).
-            for other in ["all", "omp", "claude", "agy"] where groupOrder == nil || other != engine {
+            for other in ["all", "omp", "claude", "agy", "codex"] where groupOrder == nil || other != engine {
                 merged.setOrder(saved.savedOrder(forEngine: other) ?? merged.savedOrder(forEngine: other), forEngine: other)
             }
             if collapsed != nil {

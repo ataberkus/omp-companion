@@ -13,7 +13,7 @@ export function createMessages(ctx){
   try{options.onAttention?.({id:s.id,title:s.title,kind,detail:text});}catch(e){console.error('Attention hook failed:',e.message);}
   const pushKind=kind==='question'?'question':kind==='review'&&(s._planReview||s.planMode?.reviewPending)?'plan':null;
   if(pushKind)ctx.push?.notify({sessionId:s.id,title:s.title,kind:pushKind,detail:text});};
-// Steers the engine (OMP, Claude Code, Antigravity CLI) hasn't read stay at the end of the transcript: the turn's activity
+// Steers the engine (OMP, Claude Code, Antigravity CLI, Codex CLI) hasn't read stay at the end of the transcript: the turn's activity
 // keeps arriving before them, so a steer sent mid-thought doesn't split the live activity group, and its echo moves it to
 // where the engine actually read it.
 const unreadSteer=m=>m.role==='user'&&(m.steer==='pending'||m.steer==='received');

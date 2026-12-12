@@ -17,12 +17,12 @@ export function historyRoutes(ctx){
   if(body.file!=null)return sessionFileParam(body.file);
   const s=typeof body.sessionId==='string'&&store.sessions.find(s=>s.id===body.sessionId);
   if(!s)throw error('file or sessionId is required.',s===false?400:404);
- if(s.engine==='claude'||s.engine==='agy'||!s.sessionFile)throw error('This session has no OMP session file.');
+ if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex'||!s.sessionFile)throw error('This session has no OMP session file.');
   return sessionFileParam(s.sessionFile);
  };
  return {
-  // OMP's session files, then Claude Code's and Antigravity CLI's own: a folder that cannot be read leaves them out.
-  'GET /api/omp-sessions':async r=>{const [omp,claude,agy]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),sessions:[...omp,...claude,...agy]});return;},
+  // OMP's session files, then Claude Code's, Antigravity CLI's and Codex CLI's own: a folder that cannot be read leaves them out.
+  'GET /api/omp-sessions':async r=>{const [omp,claude,agy,codex]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[],ctx.listCodexSessions?ctx.listCodexSessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions:[...omp,...claude,...agy,...codex]});return;},
    // ETag: the file's size and time and its terminal state (omp-live.mjs), so a live preview polls it cheaply (an unchanged
    // one is a 304 without a body).
    'GET /api/omp-sessions/preview':async({req,res,url,send})=>{const file=sessionFileParam(url.searchParams.get('file'));
@@ -60,12 +60,15 @@ export function historyRoutes(ctx){
     const name=pdfName(url.searchParams.get('name')||'').slice(0,300)||'attachment.pdf';
     res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':data.length,'Content-Disposition':`inline; filename="${name.replace(/[^\x20-\x7e]|"/g,'_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});res.end(data);return;},
    // Also a session's current file outside OMP's sessions folder: a collab guest's replica of the host's transcript.
-   // ?session=<id>: a Claude Code session, which has no OMP session file: its subagents (subagentList, kept by
-   // claude-runner.mjs) with their live reasoning, model, level and estimated cost, in the reply's usual shape.
+   // ?session=<id>: a Claude Code or Codex CLI session, which has no OMP session file: its subagents (subagentList, kept by
+   // claude-runner.mjs / codex-runner.mjs) with their live reasoning, model, level and estimated cost, in the reply's usual shape.
    'GET /api/background':async r=>{const {url}=r;
-    if(url.searchParams.has('session')){const id=text(url.searchParams.get('session'),'Session',200),s=store.sessions.find(x=>x.id===id&&x.engine==='claude');if(!s)throw error('Not a Claude Code session.',404);
+    if(url.searchParams.has('session')){const id=text(url.searchParams.get('session'),'Session',200),s=store.sessions.find(x=>x.id===id&&(x.engine==='claude'||x.engine==='codex'));if(!s)throw error('Not a Claude Code or Codex CLI session.',404);
      const agents=(s.subagentList||[]).map(a=>{const p=a.progress||{};return {...a,thinking:subagentThoughts.get(s.id+':'+a.id)?.text||'',model:p.model||'',thinkingLevel:p.effort||'',cost:Number(p.cost)||0,result:p.summary||'',startedAt:p.startedAt||'',...(Number(p.durationMs)?{durationMs:Number(p.durationMs)}:{})};});
-     tagged(r,{dir:'',tasks:[],agents,subagents:[],logs:[],live:runners.has(s.id),engine:'claude'});return;}
+     tagged(r,{dir:'',tasks:[],agents,subagents:[],logs:[],live:runners.has(s.id),engine:s.engine});return;}
+    // A Codex CLI rollout opened from history: Codex keeps its subagents as threads of their own, listed in the panel only
+    // while a session runs them.
+    if(ctx.isCodexFile?.(url.searchParams.get('file'))){tagged(r,{dir:'',tasks:[],agents:[],subagents:[],logs:[],live:false,engine:'codex'});return;}
     // A Claude Code session file opened from history: the subagents its folder (or, for older ones, the file) keeps.
     if(ctx.isClaudeFile?.(url.searchParams.get('file'))){const file=path.resolve(url.searchParams.get('file'));
      const agents=(await claudeSubagentsOnDisk(file)).map(a=>({id:a.id,agent:a.agent,description:a.description,status:a.stopped?'stopped':'completed',sessionFile:a.file,parentToolCallId:a.id,steerable:false,model:a.model,startedAt:a.startedAt,progress:{model:a.model,startedAt:a.startedAt}}));
@@ -84,6 +87,12 @@ export function historyRoutes(ctx){
      if(!d){try{d=await claudeSubagentMessages(file,entry?.id,600,stashImages);}catch(e){throw error(e.message||'Transcript not found.',404);}}
      const p=entry?.progress||{},active=d.active??(!!runner&&/run|start/.test(entry?.status||''));
      tagged(r,{engine:'claude',steerable:false,title:d.title||entry?.description||'',agent:d.agent||entry?.agent||'',cwd:claudeOwner.cwd,model:d.model||p.model||'',thinking:d.effort||p.effort||'',cost:d.cost??(Number(p.cost)||undefined),file,result:d.result||'',active,updatedAt:d.updatedAt,messages:d.messages});return;}
+    // A Codex CLI subagent: its own thread's rollout, read the way the history reads one.
+    if(ctx.isCodexFile?.(claudeAsked)){const file=path.resolve(claudeAsked);
+     const owner=store.sessions.find(s=>s.engine==='codex'&&s.subagentList?.some(a=>a.sessionFile&&samePath(a.sessionFile,file))),entry=owner?.subagentList.find(a=>a.sessionFile&&samePath(a.sessionFile,file));
+     let d;try{d=await ctx.codexTranscript(file,600);}catch(e){throw error(e.message||'Transcript not found.',404);}
+     const p=entry?.progress||{},active=!!owner&&runners.has(owner.id)&&/run|start|pend/.test(entry?.status||'');
+     tagged(r,{engine:'codex',steerable:false,title:entry?.description||d.title,agent:entry?.agent||'subagent',cwd:d.cwd||owner?.cwd||'',model:p.model||d.model||'',thinking:p.effort||d.effort||'',file,result:p.summary||'',active,updatedAt:d.updatedAt,messages:d.messages});return;}
     // A transcript in OMP's sessions folder, or one a running session's subagent roster keeps elsewhere (a collab guest's
     // copy of the host's), brought up to date first.
     let file;try{file=insideSessions(url.searchParams.get('file'),['.jsonl']);}catch(e){const asked=path.resolve(text(url.searchParams.get('file'),'File',4000));

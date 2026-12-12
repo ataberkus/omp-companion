@@ -305,7 +305,8 @@ extension DashboardView {
         switch engineFilter {
         case ClaudeCode.engine: return items.filter(\.isClaude)
         case AntigravityCLI.engine: return items.filter(\.isAgy)
-        case "omp": return items.filter { !$0.isClaude && !$0.isAgy }
+        case CodexCLI.engine: return items.filter(\.isCodex)
+        case "omp": return items.filter { !$0.isClaude && !$0.isAgy && !$0.isCodex }
         default: return items
         }
     }

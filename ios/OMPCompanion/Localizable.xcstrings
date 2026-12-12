@@ -17996,6 +17996,248 @@
           }
         }
       }
+    },
+    "%@ (default)": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (varsayılan)"
+          }
+        }
+      }
+    },
+    "Codex default": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex varsayılanı"
+          }
+        }
+      }
+    },
+    "%@ is working on this session in a terminal. Taking over now closes it there at once and cuts off the step it is on.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bu oturumda bir terminalde çalışıyor. Şimdi devralmak onu orada hemen kapatır ve üzerinde olduğu adımı yarıda keser."
+          }
+        }
+      }
+    },
+    "%@ closes in the terminal and the session continues here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ terminalde kapanır ve oturum burada devam eder."
+          }
+        }
+      }
+    },
+    "%@ is working on this session in a terminal. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ bu oturumda bir terminalde çalışıyor. Buraya yazmak için devralın."
+          }
+        }
+      }
+    },
+    "This session is open in %@ in a terminal. Take it over to write here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu oturum bir terminalde %@ ile açık. Buraya yazmak için devralın."
+          }
+        }
+      }
+    },
+    "Closes %@ in the terminal and continues the session here": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki %@ uygulamasını kapatır ve oturuma burada devam eder"
+          }
+        }
+      }
+    },
+    "Takes over when Codex CLI finishes its turn in the terminal.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI terminaldeki turunu bitirince devralır."
+          }
+        }
+      }
+    },
+    "Message Codex (/ commands, @ files)…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex’e mesaj (/ komutlar, @ dosyalar)…"
+          }
+        }
+      }
+    },
+    "Codex model and effort": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex modeli ve eforu"
+          }
+        }
+      }
+    },
+    "Mode: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mod: %@"
+          }
+        }
+      }
+    },
+    "Codex CLI is working…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI çalışıyor…"
+          }
+        }
+      }
+    },
+    "Codex CLI takes a steer into the running turn and reads it at its next step. Until it takes it (an approval or question card holds steers back), you can edit or cancel it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI yönlendirmeyi çalışan tura alır ve bir sonraki adımında okur. Onu alana kadar (açık bir onay ya da soru kartı yönlendirmeleri bekletir) düzenleyebilir veya iptal edebilirsiniz."
+          }
+        }
+      }
+    },
+    "Codex CLI runs only in this worktree; its sandbox writes there and to the extra folders": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI yalnızca bu çalışma ağacında çalışır; korumalı alanı buraya ve ek klasörlere yazar"
+          }
+        }
+      }
+    },
+    "Codex CLI cannot start a session on the PC right now.": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI şu anda bilgisayarda oturum başlatamıyor."
+          }
+        }
+      }
+    },
+    "Re-check": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Yeniden denetle"
+          }
+        }
+      }
+    },
+    "Describe the task, bug, or feature for Codex…": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex için görevi, hatayı veya özelliği açıklayın…"
+          }
+        }
+      }
+    },
+    "Codex CLI": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI"
+          }
+        }
+      }
+    },
+    "Codex CLI session": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex CLI oturumu"
+          }
+        }
+      }
+    },
+    "Antigravity CLI session": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Antigravity CLI oturumu"
+          }
+        }
+      }
+    },
+    "Copy terminal resume command": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminalde sürdürme komutunu kopyala"
+          }
+        }
+      }
+    },
+    "Import into OMP History": {
+      "extractionState": "manual",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OMP geçmişine aktar"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

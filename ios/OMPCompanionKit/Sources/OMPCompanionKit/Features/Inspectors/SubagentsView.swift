@@ -305,14 +305,15 @@ public struct SubagentsView: View {
 
     private func loadBackground(force: Bool) async {
         guard let client = store.activeClient else { return }
-        // A Claude Code session has no OMP session file: its subagents come by session id.
+        // A Claude Code or Codex CLI session has no OMP session file: its subagents come by session id.
         let file = session.sessionFile ?? ""
-        guard session.isClaude || !file.isEmpty else { return }
+        let bySession = session.isClaude || session.isCodex
+        guard bySession || !file.isEmpty else { return }
         if backgroundData == nil { isLoading = true }
         defer { isLoading = false }
         do {
             let res: PollResult<BackgroundViewResponse>
-            if session.isClaude {
+            if bySession {
                 res = try await client.fetchClaudeBackground(sessionId: session.id, etag: force ? nil : etag)
             } else {
                 res = try await client.fetchBackground(file: file, etag: force ? nil : etag)

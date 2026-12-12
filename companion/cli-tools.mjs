@@ -4,10 +4,12 @@ import { spawn } from 'node:child_process';
 import { now, error, resolveDir } from './util.mjs';
 import { MODEL_RE } from './launch.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
+import { findCodex, codexEnv } from './codex-cli.mjs';
 // OMP CLI commands the Tools page can run. Each action is a fixed argv prefix plus validated fields; nothing runs through a shell.
 // Field types: bool (flag), text, int, select, model, dir, session, list (comma-separated, repeated flag), words (space-separated
-// positional arguments after the others). A tool with bin:'claude' runs the Claude Code CLI instead of omp; endOptions puts
-// `--` before the first positional so a value cannot be read as one of its options.
+// positional arguments after the others). A tool with bin:'claude' runs the Claude Code CLI instead of omp, bin:'codex' the
+// Codex CLI; endOptions puts `--` before the first positional so a value cannot be read as one of its options, a field with
+// dashes puts it right before that field (Codex's `mcp add <name> -- <command>…`), and oneOf names fields one of which is needed.
 const CLI_TOOLS={
  commit:{title:'Commit',description:'Generate a commit message with the commit model and update changelogs.',actions:{
   run:{label:'Commit staged and unstaged changes',args:['commit'],cwd:'required',long:true,confirm:'Commit the changes in this folder?',fields:[
@@ -95,6 +97,20 @@ const CLI_TOOLS={
   mcpRemove:{label:'Remove MCP server',args:['mcp','remove'],cwd:'optional',confirm:'Remove this MCP server from Claude Code?',fields:[
    {name:'scope',type:'select',flag:'--scope',label:'Scope',options:['','local','user','project']},
    {name:'name',type:'text',positional:true,required:true,label:'Server name',pattern:'^[A-Za-z0-9][\\w.-]{0,63}$'}]}}},
+ codex:{title:'Codex CLI',bin:'codex',description:'The OpenAI Codex CLI that Codex CLI sessions run on: version, sign-in, health check, update and MCP servers.',actions:{
+  version:{label:'Version',args:['--version']},
+  login:{label:'Sign-in status',args:['login','status']},
+  doctor:{label:'Doctor',args:['doctor'],long:true},
+  update:{label:'Update',args:['update'],long:true,confirm:'Update the Codex CLI now? Running Codex CLI sessions keep the version they started with.'},
+  mcpList:{label:'MCP servers',args:['mcp','list'],cwd:'optional'},
+  mcpAdd:{label:'Add MCP server',args:['mcp','add'],cwd:'optional',oneOf:['url','command'],fields:[
+   {name:'url',type:'text',flag:'--url',label:'URL (streamable HTTP server)',placeholder:'https://example.com/mcp',max:1000,pattern:'^https?://\\S+$'},
+   {name:'bearer',type:'text',flag:'--bearer-token-env-var',label:'Bearer token variable (HTTP only)',placeholder:'GITHUB_TOKEN',pattern:'^[A-Za-z_][A-Za-z0-9_]{0,63}$'},
+   {name:'env',type:'list',flag:'--env',label:'Environment (KEY=VALUE, comma-separated; stdio only)',max:2000,pattern:'^[A-Za-z_][A-Za-z0-9_]*=[^,]*(,\\s*[A-Za-z_][A-Za-z0-9_]*=[^,]*)*$'},
+   {name:'name',type:'text',positional:true,required:true,label:'Server name',placeholder:'github',pattern:'^[A-Za-z0-9][\\w.-]{0,63}$'},
+   {name:'command',type:'words',dashes:true,label:'Command and arguments (stdio server)',placeholder:'npx -y @modelcontextprotocol/server-github',max:2000}]},
+  mcpRemove:{label:'Remove MCP server',args:['mcp','remove'],cwd:'optional',confirm:'Remove this MCP server from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.',fields:[
+   {name:'name',type:'text',positional:true,required:true,label:'Server name',pattern:'^[A-Za-z0-9][\\w.-]{0,63}$'}]}}},
  tinyModels:{title:'Tiny local models',description:'Small local models for session titles, memory and word completion.',actions:{
   list:{label:'List',args:['tiny-models','list']},
   download:{label:'Download',args:['tiny-models','download'],long:true,fields:[{name:'model',type:'text',positional:true,required:true,label:'Model key (or all)',placeholder:'lfm2.5-230m',pattern:'^[\\w.:-]+$'}]}}},
@@ -110,7 +126,7 @@ const CLI_TOOLS={
   push:{label:'Push',args:['grievances','push'],long:true,confirm:'Send the recorded grievances to the OMP maintainers?'}}},
 };
 // The catalog the dashboard renders: no argv, only what the forms need.
-export const cliCatalog=()=>Object.fromEntries(Object.entries(CLI_TOOLS).map(([id,t])=>[id,{title:t.title,description:t.description,actions:Object.fromEntries(Object.entries(t.actions).map(([a,x])=>[a,{label:x.label,cwd:x.cwd,confirm:x.confirm,confirmIf:x.confirmIf,command:(t.bin==='claude'?'claude ':'omp ')+x.args.join(' '),fields:(x.fields||[]).map(({flag,arg,...f})=>({...f,flag}))}]))}]));
+export const cliCatalog=()=>Object.fromEntries(Object.entries(CLI_TOOLS).map(([id,t])=>[id,{title:t.title,description:t.description,actions:Object.fromEntries(Object.entries(t.actions).map(([a,x])=>[a,{label:x.label,cwd:x.cwd,confirm:x.confirm,confirmIf:x.confirmIf,command:(t.bin||'omp')+' '+x.args.join(' '),fields:(x.fields||[]).map(({flag,arg,...f})=>({...f,flag}))}]))}]));
 export function createCliJobs(ctx){
  const {dataDir,ompExecutable,ompPrefix,sessionFileParam}=ctx;
  // Tools page: each run is a background job the dashboard polls; stdin is closed so a prompt fails instead of hanging.
@@ -136,23 +152,26 @@ export function createCliJobs(ctx){
    else{if(typeof v!=='string'||v.length>(f.max||500)||v.includes('\0')||(f.type!=='textarea'&&/[\r\n]/.test(v)))throw error(`${f.label} is too long or has invalid characters.`);
     if(f.pattern&&!new RegExp(f.pattern).test(v))throw error(`${f.label} has invalid characters.`);out=v;}
    if(f.arg){args.push(out);continue;}
-   if((f.positional||f.type==='words')&&spec.endOptions&&!ended){args.push('--');ended=true;}
+   if(((f.positional||f.type==='words')&&spec.endOptions||f.dashes)&&!ended){args.push('--');ended=true;}
    if(f.type==='words'){args.push(...out.split(/\s+/).filter(Boolean));continue;}
    if(f.positional){if(out.startsWith('-'))throw error(`${f.label} cannot start with "-".`);args.push(out);}
    else if(f.type==='list')for(const x of out.split(',').map(x=>x.trim()).filter(Boolean))args.push(`${f.flag}=${x}`);
    else args.push(`${f.flag}=${out}`);
   }
+  if(spec.oneOf&&!spec.oneOf.some(n=>{const v=values[n];return typeof v==='string'?v.trim():v;}))throw error(`Fill in ${spec.oneOf.map(n=>spec.fields.find(f=>f.name===n)?.label||n).join(' or ')}.`);
+  if(spec.oneOf&&spec.oneOf.filter(n=>{const v=values[n];return typeof v==='string'?v.trim():v;}).length>1)throw error(`Fill in only one of ${spec.oneOf.map(n=>spec.fields.find(f=>f.name===n)?.label||n).join(' and ')}.`);
   const cwd=body.cwd?await resolveDir(body.cwd):spec.cwd==='required'?(()=>{throw error('Pick a folder to run this in.');})():dataDir;
   return {spec,args,cwd,bin:tool.bin||'omp'};
  }
  async function runCli(body){
   const {spec,args,cwd,bin}=await cliArgs(body);
-  const claude=bin==='claude'?findClaude():null;
+  const claude=bin==='claude'?findClaude():null,codex=bin==='codex'?findCodex():null;
   if(bin==='claude'&&!claude)throw error('Claude Code CLI not found. Install it, then press Re-check in Settings.',503);
+  if(bin==='codex'&&!codex)throw error('Codex CLI not found. Install it (npm install -g @openai/codex), then press Re-check in Settings.',503);
   if(cliJobs.filter(j=>j.status==='running').length>=4)throw error('Four commands are already running. Wait for one to finish.',409);
   const job={id:randomUUID(),tool:body.tool,action:body.action,command:bin+' '+args.join(' '),cwd,status:'running',output:'',startedAt:now()};
   cliJobs.unshift(job);cliJobs.splice(30);bumpCliRev(job);
-  const child=claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:claudeEnv()}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
+  const child=codex?spawn(codex.command,[...codex.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:codexEnv()}):claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:claudeEnv()}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
   cliProcs.set(job.id,child);
   const add=b=>{job.output=(job.output+b.toString()).slice(-200000);bumpCliRev(job);};
   child.stdout.on('data',add);child.stderr.on('data',add);

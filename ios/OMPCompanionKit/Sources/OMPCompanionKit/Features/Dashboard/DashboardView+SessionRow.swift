@@ -184,6 +184,8 @@ extension DashboardView {
                 OMPTag("Claude Code", tint: palette.accent)
             } else if item.isAgy {
                 OMPTag("Antigravity CLI", tint: palette.accent)
+            } else if item.isCodex {
+                OMPTag("Codex CLI", tint: palette.accent)
             }
 
             if item.isolated {

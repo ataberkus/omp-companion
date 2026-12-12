@@ -12,6 +12,8 @@ import { IMAGE_EXT, chatImages } from './images.mjs';
 import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompts.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { findAgy, agyEnv } from './agy-cli.mjs';
+import { findCodex, CodexServer, CODEX_ENHANCE_CLIENT } from './codex-cli.mjs';
+import { codexEffort } from './codex-runner.mjs';
 import { AGY_EFFORT_MAP, agyError } from './agy-runner.mjs';
 import { agyToolName, agyPath } from './agy-tools.mjs';
 import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
@@ -206,6 +208,7 @@ export function createEnhance(ctx){
   if(s){s.activeAt=now();ctx.scheduleSave(s);}
   if(s?.engine==='claude')return startClaudeEnhance({s,cwd,draft,images,mode,checks});
   if(s?.engine==='agy'||(!s&&body.engine==='agy'))return startAgyEnhance({s,cwd,draft,images,mode,checks,body});
+  if(s?.engine==='codex'||(!s&&body.engine==='codex'))return startCodexEnhance({s,cwd,draft,images,mode,checks,body});
   const choice=s?null:modelChoice(body);
   let selector=s?(s.modelSelector||(s.provider&&s.model&&s.model!=='OMP default'?`${s.provider}/${s.model}`:'')):choice.selector;
   if(/^anthropic\/(?!claude-)/.test(selector||'')){
@@ -388,6 +391,118 @@ export function createEnhance(ctx){
    // Grandchildren can hold the pipes open after agy exits; its exit decides.
    child.on('exit',code=>{if(!done){exitFallback=setTimeout(()=>{try{child.stdout?.destroy();child.stderr?.destroy();}catch{}void finish(code);},500);exitFallback.unref?.();}});
    child.on('close',code=>finish(code));});
+  return {id,model:job.model,mode};
+ }
+
+ // Codex CLI session (or Codex picked before one exists): one `codex app-server`, one ephemeral thread in Codex's read-only
+ // sandbox with approvals asked for everything untrusted, which this job always declines (writes, network, MCP elicitation,
+ // questions). Each command Codex runs is judged from its parsed actions: read, list and search lookups inside the
+ // repository count against the mode's budget; anything else, or a lookup past it, interrupts the turn and a nudge turn
+ // asks for the prompt with what was found.
+ async function startCodexEnhance({s,cwd,draft,images,mode,checks,body}){
+  if(!findCodex())throw error('Codex CLI not found. Install it (npm install -g @openai/codex), then press Re-check in Settings › Codex CLI.');
+  const model=s?(s.codexModel||(s.provider==='codex-cli'?s.model:'')||''):(typeof body?.model==='string'?body.model.trim().replace(/^(codex-cli|codex)\//,''):'');
+  const choice=s?(s.thinkingChoice||s.thinking||''):(body?.thinking||'');
+  const sysText=await fs.readFile(enhanceSystemFile(mode,checks),'utf8');
+  const id=randomUUID(),dir=path.join(dataDir,'enhance',id);
+  await fs.mkdir(dir,{recursive:true,mode:0o700});
+  const job={id,sessionId:s?.id||null,status:'running',step:'',model:`Codex CLI${model?` · ${model}`:''}`,mode,text:'',error:'',dir};
+  const limit=ENHANCE_MODES[mode].lookups,root=realPath(cwd),judged=new Map();
+  let threadId='',lookups=0,nudges=0,turn=null,outcome=null,exited=null;
+  const server=new CodexServer({cwd,client:CODEX_ENHANCE_CLIENT,title:'OMP Control Room enhance',
+   onNotify:(m,p)=>notify(m,p),
+   // Nothing is approved: the sandbox is read-only and the enhancer only looks.
+   onRequest:(m,p)=>{
+    if(/requestApproval$/.test(m)){if(p?.itemId)judge({id:p.itemId,type:'approval'});return m==='item/permissions/requestApproval'?{permissions:{},scope:'turn'}:{decision:'decline'};}
+    if(m==='execCommandApproval'||m==='applyPatchApproval')return {decision:'denied'};
+    if(m==='item/tool/requestUserInput'){judge({id:'ask',type:'ask'});return {answers:{}};}
+    if(m==='mcpServer/elicitation/request')return {action:'decline',content:null,_meta:null};
+    throw new Error(`Not available while enhancing: ${m}`);
+   },
+   onExit:(code,signal)=>{exited=true;settle({error:server.exitMessage(code,signal)});}});
+  // A stand-in for the child process: stopEnhance and the timeout end the app-server's process tree.
+  const proc={get pid(){return server.pid;},stdin:{end(){}},kill:()=>server.kill(),on(){}};
+  job.child=proc;enhanceJobs.set(id,job);
+  let resolveClosed;job.closed=new Promise(r=>{resolveClosed=r;});
+  const settle=r=>{if(outcome)return;outcome=r;void finish();};
+  const verdict=item=>{
+   if(item.type==='approval')return {allow:false,why:'Enhance guard: nothing is approved here; only read, grep and glob lookups are.'};
+   if(item.type==='ask')return {allow:false,why:'Enhance guard: there is no one to ask here; questions to the user are not available. Decide with what you found and name any assumption in the prompt.'};
+   if(turn?.final)return {allow:false,why:'Enhance guard: no more tools now.'};
+   if(item.type!=='commandExecution')return {allow:false,why:`Enhance guard: ${item.type==='mcpToolCall'?'MCP tools are':item.type==='webSearch'?'web search is':'this tool is'} not available here; only read, grep and glob lookups are.`};
+   const acts=Array.isArray(item.commandActions)?item.commandActions:[];
+   if(!acts.length||acts.some(a=>!['read','listFiles','search'].includes(a?.type)))return {allow:false,why:'Enhance guard: only read, list and search commands are available here.'};
+   if(++lookups>limit)return {allow:false,why:LOOKUPS_SPENT};
+   const base=item.cwd||cwd;
+   for(const a of acts){const t=a.path||'';if(!t)continue;
+    if(ENHANCE_SECRET.test(path.basename(t)))return {allow:false,why:'Enhance guard: .env files are not looked up.'};
+    if(!insideDir(root,realPath(path.resolve(base,t))))return {allow:false,why:OUTSIDE_REPO};}
+   const a=acts[0],rel=p=>p?path.relative(cwd,path.resolve(base,p)).replace(/\\/g,'/')||'.':'';
+   const step=a.type==='read'?'reading '+(rel(a.path)||'a file'):a.type==='search'?`searching "${a.query??''}"`:'listing '+(rel(a.path)||'files');
+   return {allow:true,step:step.length>80?step.slice(0,79)+'…':step};
+  };
+  const judge=item=>{
+   const key=String(item.id||'');
+   if(key&&judged.has(key))return judged.get(key);
+   const v=verdict(item);if(key)judged.set(key,v);
+   if(v.allow)job.step=v.step;
+   else if(turn&&!turn.redirect){turn.redirect=v.why;if(turn.codexId)void server.request('turn/interrupt',{threadId,turnId:turn.codexId},{timeout:10000}).catch(()=>{});}
+   return v;
+  };
+  function notify(m,p){
+   if(p?.threadId&&threadId&&p.threadId!==threadId)return;
+   const t=turn;if(!t)return;
+   if(m==='turn/started'&&p?.turn?.id){t.codexId=p.turn.id;if(t.redirect)void server.request('turn/interrupt',{threadId,turnId:t.codexId},{timeout:10000}).catch(()=>{});return;}
+   if(m==='item/started'||m==='item/completed'){
+    const it=p?.item;if(!it)return;
+    if(['commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','imageGeneration','collabAgentToolCall'].includes(it.type)){t.text='';judge(it.type==='commandExecution'?it:{id:it.id,type:it.type});return;}
+    if(m==='item/completed'&&it.type==='agentMessage'&&typeof it.text==='string')t.text=it.text;
+    return;
+   }
+   if(m==='item/agentMessage/delta'&&typeof p?.delta==='string'){t.text+=p.delta;return;}
+   if(m==='turn/completed')turnEnd(t,p?.turn?.status,p?.turn?.error?.message);
+  }
+  const turnEnd=(t,status,err)=>{
+   if(outcome||turn!==t)return;
+   const out=cleanEnhanced(t.text);
+   if(!t.redirect){
+    if(out&&status==='completed')return settle({text:out});
+    if(status==='failed')return settle({error:`Codex CLI could not enhance this draft: ${err||'the turn failed'}.`});
+   }
+   if(++nudges>AGY_NUDGES)return settle({error:(t.redirect?'Codex CLI kept reaching for tools instead of answering.':'Codex CLI returned no text.')+' Retry, or switch the model or engine.'});
+   runTurn([{type:'text',text:`${t.redirect||'You ended without the rewritten prompt.'}\nDo not run any commands or tools. Reply now with only the rewritten prompt, as your instructions describe, using what you already found.`,text_elements:[]}],true);
+  };
+  let effort=null;
+  const runTurn=(input,final)=>{
+   const t=turn={text:'',final,redirect:'',codexId:''};
+   server.request('turn/start',{threadId,input,approvalPolicy:'untrusted',sandboxPolicy:{type:'readOnly',networkAccess:false},...(model?{model}:{}),...(effort?{effort}:{}),summary:'none'},{timeout:60000})
+    .then(r=>{if(r?.turn?.id&&!t.codexId)t.codexId=r.turn.id;},e=>settle({error:`Codex CLI: ${e.message}`}));
+  };
+  (async()=>{
+   await server.start();
+   let efforts;
+   if(choice){try{const ms=(await server.request('model/list',{limit:100},{timeout:15000}))?.data||[];const m=ms.find(x=>(x.model||x.id)===model)||ms.find(x=>x.isDefault);efforts=(m?.supportedReasoningEfforts||[]).map(e=>String(e?.reasoningEffort??e).toLowerCase());}catch{}}
+   effort=choice?codexEffort(choice,efforts):null;
+   const r=await server.request('thread/start',{cwd,approvalPolicy:'untrusted',sandbox:'read-only',ephemeral:true,serviceName:'omp_control_room_enhance',developerInstructions:sysText,...(model?{model}:{})},{timeout:60000});
+   threadId=r?.thread?.id||'';
+   if(!threadId)throw new Error('Codex CLI did not open a thread.');
+   runTurn([{type:'text',text:enhanceInput(draft,s?.messages??[]),text_elements:[]},...images.map(img=>({type:'image',url:`data:${img.mimeType};base64,${img.data}`}))],false);
+  })().catch(e=>settle({error:`Codex CLI: ${e.message}`}));
+  const timer=setTimeout(()=>{job.timedOut=true;settle({});},ENHANCE_TIMEOUT_MS);timer.unref();
+  let finished=false;
+  async function finish(){
+   if(finished)return;finished=true;clearTimeout(timer);
+   if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
+   else if(job.stopped)job.status='cancelled';
+   else if(outcome?.text)Object.assign(job,{status:'done',text:outcome.text});
+   else Object.assign(job,{status:'error',error:outcome?.error||'Codex CLI returned no text.'});
+   if(!exited)await server.close(1500).catch(()=>{});
+   landResult(job,draft);delete job.child;job.finishedAt=now();
+   await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
+   retire(job);
+   resolveClosed();
+  }
+  proc.kill=()=>{settle({});server.kill();};
   return {id,model:job.model,mode};
  }
  // Resolves once the enhancer process has exited and its image folder is gone.

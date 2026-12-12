@@ -260,6 +260,7 @@ extension DashboardView {
         case "omp": return String(localized: "OMP", bundle: .main)
         case ClaudeCode.engine: return String(localized: "Claude Code", bundle: .main)
         case AntigravityCLI.engine: return String(localized: "Antigravity CLI", bundle: .main)
+        case CodexCLI.engine: return String(localized: "Codex CLI", bundle: .main)
         default: return String(localized: "All engines", bundle: .main)
         }
     }
@@ -279,6 +280,7 @@ extension DashboardView {
                 Text("OMP").tag("omp")
                 Text("Claude Code").tag(ClaudeCode.engine)
                 Text("Antigravity CLI").tag(AntigravityCLI.engine)
+                Text("Codex CLI").tag(CodexCLI.engine)
             } label: {
                 Label("Engine", systemImage: "cpu")
             }

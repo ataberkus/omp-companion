@@ -314,7 +314,7 @@ public struct InteractivePromptCard: View {
         }
     }
 
-    /// An option's label as shown: a "(Recommended)" it carries (Claude Code's and Antigravity's way of marking the
+    /// An option's label as shown: a "(Recommended)" it carries (Claude Code's, Antigravity's and Codex's way of marking the
     /// recommended option) is shown once, as the Recommended tag. The answer still sends the exact label.
     static func displayLabel(_ label: String, recommended: Bool) -> String {
         guard recommended else { return label }

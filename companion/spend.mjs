@@ -35,7 +35,8 @@ async function openStatsDb(file){
  const {DatabaseSync}=await import('node:sqlite');return new DatabaseSync(file,{readOnly:true});
 }
 // Claude Code turns never reach OMP's stats.db: their cost (each result's total_cost_usd difference, claude-runner.mjs) and
-// tokens go to this ledger (dataDir/claude-spend.json) in the same hourly buckets, as model "claude-code/<model>".
+// tokens go to this ledger (dataDir/claude-spend.json) in the same hourly buckets, as model "claude-code/<model>". Codex CLI
+// turns too (Codex's own cost estimate per turn, codex-runner.mjs), as "codex/<model>".
 const ledgerFile=ctx.dataDir&&path.join(ctx.dataDir,'claude-spend.json');
 let ledger,ledgerTimer,ledgerWrite=Promise.resolve();
 async function loadLedger(){
@@ -50,14 +51,16 @@ function saveLedger(){
   ledgerWrite=ledgerWrite.then(async()=>{try{await fs.writeFile(tmp,JSON.stringify({v:1,rows}),{mode:0o600});await fs.rename(tmp,ledgerFile);}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}});},2000);
  ledgerTimer.unref?.();
 }
-async function recordClaudeSpend(model,cost,usage={}){
+async function recordSpend(prefix,fallback,model,cost,usage={}){
  if(!ledgerFile||!(cost>0||usage.input||usage.output))return;
  await loadLedger();
- const at=Math.floor(Date.now()/3600000)*3600000,name='claude-code/'+String(model||'claude').replace(/[\r\n]/g,'').slice(0,80),key=at+'\n'+name;
+ const at=Math.floor(Date.now()/3600000)*3600000,name=prefix+'/'+String(model||fallback).replace(/^codex\//,'').replace(/[\r\n]/g,'').slice(0,80),key=at+'\n'+name;
  const r=ledger.get(key)||{at,model:name,cost:0,input:0,output:0,cacheRead:0,cacheWrite:0};
  r.cost+=Number(cost)||0;for(const k of ['input','output','cacheRead','cacheWrite'])r[k]+=Number(usage[k])||0;
  ledger.set(key,r);saveLedger();
 }
+const recordClaudeSpend=(model,cost,usage)=>recordSpend('claude-code','claude',model,cost,usage);
+const recordCodexSpend=(model,cost,usage)=>recordSpend('codex','codex',model,cost,usage);
 async function claudeRows(){const l=await loadLedger();return l?[...l.values()].map(r=>({at:r.at,model:r.model,cost:r.cost})):[];}
 // Spend per model from OMP's hourly rollups (and the Claude Code ledger); `sync` starts an ingest unless one is already running.
 async function spend(sync){
@@ -72,5 +75,5 @@ async function spend(sync){
  rows.push(...await claudeRows());
  return {rows,syncing:!!statsSync.running,syncError:statsSync.error};
 }
- return {spend,transcriptCost,recordClaudeSpend};
+ return {spend,transcriptCost,recordClaudeSpend,recordCodexSpend};
 }
