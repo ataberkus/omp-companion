@@ -6,9 +6,12 @@ import { exists, now, error, text, samePath, resolveDir } from '../util.mjs';
 import { chatImages } from '../images.mjs';
 import { chatPdfs } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages, cleanTitle } from '../transcript.mjs';
-import { launchOptions, CLAUDE_MODEL_RE, AGY_MODEL_RE } from '../launch.mjs';
+import { launchOptions, CLAUDE_MODEL_RE, AGY_MODEL_RE, CODEX_MODEL_RE } from '../launch.mjs';
 import { CLAUDE_COMMANDS } from '../claude-runner.mjs';
 import { AGY_COMMANDS } from '../agy-runner.mjs';
+import { CODEX_COMMANDS } from '../codex-runner.mjs';
+import { CODEX_EFFORTS } from '../codex-cli.mjs';
+import { THINKING } from '../transcript.mjs';
 // A terminal OMP has this session file open: the panel must not write to it as well.
 export const OMP_TERMINAL_HOLDS='This session is open in OMP in a terminal. Take it over to write here.';
 // Opens an OMP session file in the panel: the panel's visible session on that file first (a hidden one, removed from the
@@ -48,10 +51,22 @@ export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:raw
 }
 export function sessionRoutes(ctx){
  const {command,start,lock,store,commands,refresh,persist,scheduleSave,runners,autoShutdownView,instance,canRestart,canAppUpdate,appVersion,stashImages,unread,readTranscript,discoverCommands,needsBackfill,backfillEntries,fileEntries,syncFromFile,fileMoved,providerUsage,modelChoice,sessionFileParam,ensureProject,refreshBranches,createSession,markOverlaps,transcriptDelta,storeDelta,readDraft,saveDraft}=ctx;
-// A new session's engine (body.engine: 'omp', the default, 'claude', or 'agy').
-const engineParam=body=>{const e=body.engine===undefined||body.engine===null||body.engine===''?'omp':body.engine;if(!['omp','claude','agy'].includes(e))throw error('Engine must be omp, claude or agy.');return e;};
+// A new session's engine (body.engine: 'omp', the default, 'claude', 'agy' or 'codex').
+const engineParam=body=>{const e=body.engine===undefined||body.engine===null||body.engine===''?'omp':body.engine;if(!['omp','claude','agy','codex'].includes(e))throw error('Engine must be omp, claude, agy or codex.');return e;};
 const claudeModelParam=body=>{const d=ctx.claudeDefaults?.()||{};const raw=typeof body.model==='string'?body.model.trim().replace(/^anthropic\//,'').replace(/:(off|minimal|low|medium|high|xhigh|max)$/,''):'';if(raw&&!CLAUDE_MODEL_RE.test(raw))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');return raw||d.model||'sonnet';};
 const agyModelParam=body=>{const d=ctx.agyDefaults?.()||{};const raw=typeof body.model==='string'?body.model.trim().replace(/^antigravity-cli\//,'').replace(/:(off|minimal|low|medium|high|xhigh|max)$/,''):'';if(raw&&!AGY_MODEL_RE.test(raw))throw error('Invalid Antigravity model.');return raw||d.model||'gemini-4-carbon';};
+// '' = Codex's own default model (config.toml, else the account's), which the runner reports once it starts.
+const codexModelParam=body=>{const d=ctx.codexDefaults?.()||{};const raw=typeof body.model==='string'?body.model.trim().replace(/^(codex-cli|codex|openai)\//,'').replace(/:(none|off|minimal|low|medium|high|xhigh|max|ultra|persistent)$/,''):'';if(raw&&!CODEX_MODEL_RE.test(raw))throw error('Invalid Codex model.');return raw||d.model||'';};
+// Codex's efforts (none … ultra) and the panel's levels (off … max) are both understood (codex-runner.mjs codexEffort).
+const codexEffortParam=body=>{const t=typeof body.thinking==='string'?body.thinking.trim():'';if(t&&!CODEX_EFFORTS.includes(t)&&!THINKING.includes(t))throw error('Invalid effort.');return t;};
+function useCodex(s,model,thinking){
+ const d=ctx.codexDefaults?.()||{};
+ s.engine='codex';s.codexModel=model;s.model=model;s.provider='codex-cli';delete s.modelSelector;
+ const effort=thinking||d.effort||'';
+ if(effort){s.thinkingChoice=effort;s.thinking=effort;}
+ if(d.permissionMode&&!s.launch?.approvalMode&&!s.launch?.planYolo)s.codexPermission=d.permissionMode;
+ delete s.advisorChoice;
+}
 function useClaude(s,model,thinking){
  const d=ctx.claudeDefaults?.()||{};
  s.engine='claude';s.claudeModel=model;s.model=model;s.provider='anthropic';delete s.modelSelector;
@@ -94,6 +109,7 @@ function useAgy(s,model,thinking){
     // A Claude Code or Antigravity CLI session gets the turns a terminal added to its transcript since.
     if(s?.engine==='claude'&&s.claudeSessionId&&!runners.get(s.id)?.alive&&ctx.syncClaudeSession)void lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(await ctx.syncClaudeSession(s))scheduleSave(s);}).catch(()=>{});
     if(s?.engine==='agy'&&s.agySessionId&&!runners.get(s.id)?.alive&&ctx.syncAgySession)void lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(await ctx.syncAgySession(s))scheduleSave(s);}).catch(()=>{});
+    if(s?.engine==='codex'&&s.codexThreadId&&!runners.get(s.id)?.alive&&ctx.syncCodexSession)void lock(s.id,async()=>{if(runners.get(s.id)?.alive)return;if(await ctx.syncCodexSession(s))scheduleSave(s);}).catch(()=>{});
     // Its subagents' cost for the header's total, also with no OMP process running (one in a terminal can add subagents).
     if(s&&!runners.get(s.id)?.alive)ctx.refreshSubagentCost?.(s);
     // Image reads saved before their cards showed images get them now (images.mjs backfillImages).
@@ -117,15 +133,17 @@ function useAgy(s,model,thinking){
    'GET /api/usage':async({url,json})=>{
     // A Claude Code history row has no panel session: the account's last Claude windows, then OMP's anthropic report.
     if(!url.searchParams.has('session')&&url.searchParams.get('engine')==='claude'){const m=String(url.searchParams.get('model')||'').replace(/^anthropic\//,'');json({...await providerUsage({engine:'claude',model:CLAUDE_MODEL_RE.test(m)?m:ctx.claudeDefaults?.()?.model||'sonnet'}),updatedAt:now()});return;}
+    if(!url.searchParams.has('session')&&url.searchParams.get('engine')==='codex'){const m=String(url.searchParams.get('model')||'').replace(/^(codex-cli|codex)\//,'');json({...await providerUsage({engine:'codex',model:CODEX_MODEL_RE.test(m)?m:ctx.codexDefaults?.()?.model||''}),updatedAt:now()});return;}
     if(!url.searchParams.has('session')&&url.searchParams.get('engine')==='agy'){const m=String(url.searchParams.get('model')||'').replace(/^antigravity-cli\//,'');json({...await providerUsage({engine:'agy',model:AGY_MODEL_RE.test(m)?m:ctx.agyDefaults?.()?.model||'gemini-4-carbon'}),updatedAt:now()});return;}
     const s=store.sessions.find(s=>s.id===url.searchParams.get('session'));if(!s)throw error('Session not found.',404);
     // Sessions on "OMP default" have no provider until OMP reports its model, as /usage resolves it.
-    if(!s.provider||!s.model)await lock(s.id,async()=>{const runner=await start(s);await refresh(s,runner);await persist(s);});
+    if((!s.provider||!s.model)&&s.engine!=='codex')await lock(s.id,async()=>{const runner=await start(s);await refresh(s,runner);await persist(s);});
     json({...await providerUsage(s),updatedAt:now()});return;
    },
    'GET /api/commands':async({url,json})=>{
     // New session with Claude Code picked: Claude's own commands, without starting either engine.
     if(url.searchParams.has('path')&&url.searchParams.get('engine')==='claude'){json({commands:ctx.slashList(CLAUDE_COMMANDS.map(c=>({...c,source:'claude'}))).filter(c=>c.name!=='btw')});return;}
+    if(url.searchParams.has('path')&&url.searchParams.get('engine')==='codex'){json({commands:ctx.slashList(CODEX_COMMANDS.map(c=>({...c,source:'codex'})))});return;}
     if(url.searchParams.has('path')&&url.searchParams.get('engine')==='agy'){json({commands:ctx.slashList(AGY_COMMANDS.map(c=>({...c,source:'agy'}))).filter(c=>c.name!=='btw')});return;}
     if(url.searchParams.has('path')){json({commands:await discoverCommands(await resolveDir(url.searchParams.get('path')))});return;}
     const s=store.sessions.find(s=>s.id===url.searchParams.get('session'));if(!s)throw error('Session not found.',404);
@@ -140,6 +158,7 @@ function useAgy(s,model,thinking){
     // and the session works in the project folder on its current branch. Neither engine makes a branch or worktree of
     // its own there (claude-runner.mjs CLAUDE_BLOCKED_TOOLS, omp-git-guard.js).
     if(engine==='claude'){const model=claudeModelParam(body),{thinking}=modelChoice({thinking:body.thinking});const s=await createSession(p,{title,isolate:body.isolate===true});useClaude(s,model,thinking);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
+    if(engine==='codex'){const model=codexModelParam(body),thinking=codexEffortParam(body);const s=await createSession(p,{title,isolate:body.isolate===true});useCodex(s,model,thinking);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
     if(engine==='agy'){const model=agyModelParam(body),{thinking}=modelChoice({thinking:body.thinking});const s=await createSession(p,{title,isolate:body.isolate===true});useAgy(s,model,thinking);await persist(s);json(prompt?await lock(s.id,()=>command(s,{type:'prompt',message:prompt})):s,201);return;}
     json(await createSession(p,{title,prompt,isolate:body.isolate===true,model:body.model,provider:body.provider}),201);return;
    },
@@ -149,8 +168,8 @@ function useAgy(s,model,thinking){
    'POST /api/quick-start':async({body,json})=>{
     const dir=await resolveDir(body.path);const images=chatImages(body);chatPdfs(body);const raw=typeof body.prompt==='string'?body.prompt.trim().slice(0,200000):'';const p=await ensureProject(dir);
     const title=(typeof body.title==='string'&&body.title.trim().slice(0,120))||raw.split('\n')[0].slice(0,70)||`New session · ${p.name}`;
-   const engine=engineParam(body),claudeModel=engine==='claude'?claudeModelParam(body):'',agyModel=engine==='agy'?agyModelParam(body):'';
-   const {selector,thinking}=engine==='claude'||engine==='agy'?modelChoice({thinking:body.thinking}):modelChoice(body);const launch=await launchOptions(body.launch,{engine});
+   const engine=engineParam(body),claudeModel=engine==='claude'?claudeModelParam(body):'',agyModel=engine==='agy'?agyModelParam(body):'',codexModel=engine==='codex'?codexModelParam(body):'',codexEffort=engine==='codex'?codexEffortParam(body):'';
+   const {selector,thinking}=engine==='codex'?{selector:'',thinking:''}:engine==='claude'||engine==='agy'?modelChoice({thinking:body.thinking}):modelChoice(body);const launch=await launchOptions(body.launch,{engine});
    if(body.autoApprove!==undefined&&typeof body.autoApprove!=='boolean')throw error('Auto-approve must be true or false.');
    const s=await createSession(p,{title,prompt:'',isolate:body.isolate===true,native:true,selector,thinking,launch,draft:body.draft===true});
    // A title cut from the prompt is a placeholder: OMP's RPC mode never auto-titles, so the first prompt asks it to
@@ -159,9 +178,10 @@ function useAgy(s,model,thinking){
    // Advisor and fast mode are applied by the session's first OMP start (runner.mjs), before its first prompt: opening a
    // session runs no model work, so neither option may start OMP here.
    if(typeof body.advisor==='boolean'){s.advisorChoice=body.advisor?'on':'off';s.advisor={...s.advisor,enabled:body.advisor};}
-   if(body.fast===true&&engine!=='claude'&&engine!=='agy')(s.prefs??={}).fast=true;
+   if(body.fast===true&&engine!=='claude'&&engine!=='agy'&&engine!=='codex')(s.prefs??={}).fast=true;
    if(engine==='claude')useClaude(s,claudeModel,thinking);
    if(engine==='agy')useAgy(s,agyModel,thinking);
+   if(engine==='codex')useCodex(s,codexModel,codexEffort);
     if(body.autoApprove===true)await lock(s.id,()=>command(s,{type:'auto_approve',enabled:true}));
     await persist(s);
     json(images.length||body.pdfs?.length||raw?await lock(s.id,()=>command(s,{type:'prompt',message:raw,images,pdfs:body.pdfs,preview:body.preview},images)):s,201);return;

@@ -200,9 +200,14 @@ export function claudeRoutes(ctx){
     json(submitted?await send(s):s,created?201:200);return;},
    // Imports a Claude Code transcript into OMP's own session history; the dashboard opens the new OMP file.
    'POST /api/claude-sessions/import':async({body,json})=>{json({file:await ctx.importClaude(ctx.claudeFileParam(body.file))},201);return;},
-   // Continue in OMP: the Claude Code session's transcript is imported into OMP, and the panel session switches to OMP on it.
+   // Continue in OMP: the Claude Code (or Codex CLI) session's transcript is imported into OMP, and the panel session switches to OMP on it.
    'POST /api/sessions/continue-omp':async({body,json})=>{
-   const s=findSession(body.id);if(!['claude','agy'].includes(s.engine))throw error('This is already an OMP session.');idle(s);
+   const s=findSession(body.id);if(!['claude','agy','codex'].includes(s.engine))throw error('This is already an OMP session.');idle(s);
+   // Codex CLI: its thread goes through OMP's own --from-codex importer, like a Claude Code transcript.
+   if(s.engine==='codex'){const src=s.codexThreadId?(s.codexRollout&&ctx.isCodexFile?.(s.codexRollout)?s.codexRollout:await ctx.codexFileFor?.(s.codexThreadId)):'';
+    if(!src||!ctx.importCodex)throw error('This session has no Codex CLI thread yet: send it a message first.');
+    const file=await ctx.importCodex(src);
+    json(await lock(s.id,async()=>{await command(s,{type:'engine',engine:'omp'});s.sessionFile=file;s.native=true;delete s.codexThreadId;delete s.codexRollout;await persist(s);return s;}));return;}
    if(s.engine==='agy'){json(await lock(s.id,async()=>{await command(s,{type:'engine',engine:'omp'});delete s.agySessionId;await persist(s);return s;}));return;}
    const src=await ctx.claudeFileFor(s.claudeSessionId);if(!src)throw error('This session has no Claude Code transcript yet: send it a message first.');
    const file=await ctx.importClaude(src);

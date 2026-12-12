@@ -32,7 +32,7 @@ export function createWorkspaces(ctx){
   for(const s of store.sessions)if(s.projectId===p.id&&!s.isolated&&s.branch!==branch){
    // A Claude Code session never changes branches (claude-runner.mjs GIT_GUARD_COMMAND): if the folder's branch changed
    // while one runs, say so once in it, in case the guard was got round or the change was made outside the panel.
-   if((s.engine==='claude'||s.engine==='agy')&&runners.get(s.id)?.alive&&s.branch&&s._branchWarned!==branch){s._branchWarned=branch;const name=s.engine==='claude'?'Claude Code':'Antigravity CLI';append(s,'system',`The project folder’s branch changed from ${s.branch} to ${branch||'a detached HEAD'} while this ${name} session was running. Panel sessions don’t create or switch branches; if you didn’t do this, switch back in a terminal with: git switch ${s.branch}`);scheduleSave(s);}
+   if((s.engine==='claude'||s.engine==='agy'||s.engine==='codex')&&runners.get(s.id)?.alive&&s.branch&&s._branchWarned!==branch){s._branchWarned=branch;const name=s.engine==='claude'?'Claude Code':s.engine==='codex'?'Codex CLI':'Antigravity CLI';append(s,'system',`The project folder’s branch changed from ${s.branch} to ${branch||'a detached HEAD'} while this ${name} session was running. Panel sessions don’t create or switch branches; if you didn’t do this, switch back in a terminal with: git switch ${s.branch}`);scheduleSave(s);}
    s.branch=branch;changed=true;
   }
   return changed;
