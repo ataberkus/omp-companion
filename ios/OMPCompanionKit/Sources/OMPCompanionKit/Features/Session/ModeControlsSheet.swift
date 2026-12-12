@@ -497,7 +497,7 @@ public struct ModeControlsSheet: View {
                     Button {
                         showLoginSheet = true
                     } label: {
-                        Label("OAuth Provider Login", systemImage: "person.badge.key")
+                        Label("Log in to a provider…", systemImage: "person.badge.key")
                     }
                     .disabled(!store.canPerformMutatingActions)
                 } header: {
@@ -1618,7 +1618,7 @@ public struct LoginProvidersSheet: View {
                     SkeletonListPlaceholder(count: 4)
                         .listRowBackground(palette.card)
                 } else if providers.isEmpty {
-                    Text("No OAuth login providers reported by OMP.")
+                    Text("OMP has no providers to log in to.")
                         .font(OMPFont.meta)
                         .foregroundStyle(palette.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1632,7 +1632,7 @@ public struct LoginProvidersSheet: View {
                                     do {
                                         let updated = try await client.startLogin(sessionId: session.id, provider: p.id)
                                         store.integrateSession(updated)
-                                        store.showToast(String(localized: "Started \(p.name) login — check sign-in prompt in chat", bundle: .main))
+                                        store.showToast(String(localized: "Starting \(p.name) login: the sign-in link appears above the chat", bundle: .main))
                                         dismiss()
                                     } catch {
                                         errorMessage = error.localizedDescription
@@ -1640,16 +1640,21 @@ public struct LoginProvidersSheet: View {
                                 }
                             } label: {
                                 HStack(spacing: OMPSpace.sm) {
-                                    Text(p.name)
-                                        .font(OMPFont.body)
-                                        .foregroundStyle(palette.foreground)
-                                        .lineLimit(1)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(p.name)
+                                            .font(OMPFont.body)
+                                            .foregroundStyle(palette.foreground)
+                                            .lineLimit(1)
+                                        Text(!p.available ? "Not available with this OMP build" : p.authenticated ? "Logged in · adds another account" : p.id)
+                                            .font(OMPFont.meta)
+                                            .foregroundStyle(palette.muted)
+                                            .lineLimit(1)
+                                    }
                                     Spacer(minLength: OMPSpace.sm)
                                     if p.authenticated {
-                                        Label("Logged in", systemImage: "checkmark.circle.fill")
-                                            .font(OMPFont.meta)
+                                        Image(systemName: "checkmark.circle.fill")
                                             .foregroundStyle(palette.green)
-                                            .lineLimit(1)
+                                            .accessibilityLabel("Logged in")
                                     }
                                 }
                                 .frame(minHeight: 44)
@@ -1659,6 +1664,10 @@ public struct LoginProvidersSheet: View {
                         }
                     } header: {
                         ModeSheetHeader("Providers")
+                    } footer: {
+                        Text("The sign-in link appears above the chat on every device connected to this companion: open it here, or copy it to sign in elsewhere. With several accounts of one provider, choose which one sessions use in Accounts and quotas.")
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
                     }
                     .listRowBackground(palette.card)
                 }
@@ -1666,7 +1675,7 @@ public struct LoginProvidersSheet: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(palette.background)
-            .navigationTitle("Provider OAuth Login")
+            .navigationTitle("Log in to a provider")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

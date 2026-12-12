@@ -4042,7 +4042,7 @@
     const kept = [...el.querySelectorAll('form')].map(f => [formKey(f), [...f.elements].map(x => [x.value, x.checked])]);
     const html = questions.map(q => `<section class="question" data-question="${esc(q.id)}" aria-label="OMP question">
       ${q.method === 'ask' ? askForm(q) : `<strong>${esc(q.title)}</strong>`}
-      ${q.method === 'select' ? `<div class="question-options">${q.options.map((option, i) => { const on = q.checked?.includes(i); return `<button type="button" data-uichoice="${esc(q.id)}" data-uivalue="${esc(option)}"${on ? ' class="checked" aria-pressed="true"' : ''}><span>${on ? '☑ ' : ''}${esc(option)}</span>${q.optionDetails?.[i]?.description ? `<small>${esc(q.optionDetails[i].description)}</small>` : ''}</button>`; }).join('')}</div>` : ''}
+      ${q.method === 'select' ? `<div class="question-options">${q.options.map((option, i) => { const on = q.checked?.includes(i), off = q.disabled?.includes(i); return `<button type="button" data-uichoice="${esc(q.id)}" data-uivalue="${esc(option)}"${on ? ' class="checked" aria-pressed="true"' : ''}${off ? ' disabled' : ''}><span>${on ? '☑ ' : ''}${esc(option)}</span>${q.optionDetails?.[i]?.description ? `<small>${esc(q.optionDetails[i].description)}</small>` : ''}</button>`; }).join('')}</div>` : ''}
       ${q.method === 'confirm' ? `<p>${esc(q.message)}</p><div class="question-actions"><button type="button" class="btn sm primary" data-uiconfirm="${esc(q.id)}" data-confirmed="true">Yes</button><button type="button" class="btn sm" data-uiconfirm="${esc(q.id)}" data-confirmed="false">No</button></div>` : ''}
       ${q.method === 'input' || q.method === 'editor' ? `<form data-uiform="${esc(q.id)}">${q.method === 'input' ? `<input name="answer" maxlength="20000"${q.secret ? ' type="password" autocomplete="off"' : ''} placeholder="${esc(q.placeholder || 'Your answer')}" aria-label="${esc(q.title)}">` : `<textarea name="answer" maxlength="20000" rows="3" aria-label="${esc(q.title)}">${esc(q.prefill || '')}</textarea>`}<div class="question-actions"><button class="btn sm primary" type="submit">Submit answer</button></div></form>` : ''}
       ${q.method === 'custom' ? customPanel(q) : ''}
@@ -4354,9 +4354,21 @@
   const alertSaid = new Set(); // session id + NUL + alert key already announced
   function renderExtras(s) {
     const el = $('#extras'), mobile = phone(), alerts = [], parts = [];
-    const link = s?._openUrl && S.urlDismissed !== s._openUrl.id ? s._openUrl : null;
+    // /login's flow (s._login, the same for the typed command and the ⋯ menu, on every device): what OMP is doing, then its
+    // link with Open and Copy (finish on another device: copy it there); ✕ cancels the login for everyone. Other sign-in
+    // links (an extension's) only hide here. The desktop app opens links in the system browser (/__desktop/open).
+    const login = s?._login, link = s?._openUrl && (login || S.urlDismissed !== s._openUrl.id) ? s._openUrl : null;
     const safeUrl = link && /^(https?:|mailto:)/i.test(link.url);
-    if (link) { const text = link.instructions || 'OMP needs you to open this link to continue.'; alerts.push({ key: 'link:' + link.id, say: text, cls: 'extra-link', body: `<span class="grow" title="${esc(text)}">${esc(text)}</span>${safeUrl ? `<a class="btn sm primary" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer">Open link</a>` : `<code>${esc(link.url)}</code>`}<button class="btn sm ghost" data-copy-text="${esc(link.url)}">Copy</button><button class="btn sm ghost" data-act="dismissUrl" data-id="${esc(link.id)}" aria-label="Dismiss link">✕</button>` }); }
+    const openLink = !link ? '' : safeUrl ? `<a class="btn sm primary" href="${esc(isDesktop && /^https?:/i.test(link.url) ? '/__desktop/open?url=' + encodeURIComponent(link.url) : link.url)}"${isDesktop ? '' : ' target="_blank" rel="noopener noreferrer"'}>Open link</a>` : `<code>${esc(link.url)}</code>`;
+    const copyLink = link ? `<button class="btn sm ghost" data-copy-text="${esc(link.url)}" title="Copy the link, to sign in on another device">Copy</button>` : '';
+    if (login) {
+      const who = login.name || 'the provider';
+      const text = link ? link.instructions || login.instructions || `Open the link to sign in to ${who}, here or on another device.` : login.message || `Starting ${who} login…`;
+      const progress = login.progress && login.progress !== text ? login.progress : '';
+      alerts.push({ key: 'login:' + (link ? link.id : login.phase || ''), say: [text, progress].filter(Boolean).join('. '), cls: 'extra-link extra-login', body: `${link ? '<span aria-hidden="true">🔑</span>' : '<span class="spinner" aria-hidden="true"></span>'}<span class="grow" title="${esc([text, progress].filter(Boolean).join('\n'))}">${esc(text)}${progress ? `<small class="login-progress">${esc(progress)}</small>` : ''}</span>${openLink}${copyLink}<button class="btn sm ghost" data-act="loginCancel" aria-label="Cancel the ${esc(who)} login" title="Cancel the login">✕</button>` });
+    } else if (link) { const text = link.instructions || 'OMP needs you to open this link to continue.'; alerts.push({ key: 'link:' + link.id, say: text, cls: 'extra-link', body: `<span class="grow" title="${esc(text)}">${esc(text)}</span>${openLink}${copyLink}<button class="btn sm ghost" data-act="dismissUrl" data-id="${esc(link.id)}" aria-label="Dismiss link">✕</button>` }); }
+    // A turn failed because its provider is not signed in (or its sign-in expired): one tap starts that provider's login.
+    if (s?._loginNeeded && !login) { const n = s._loginNeeded; alerts.push({ key: 'loginNeeded:' + n.provider, say: `${n.name} needs you to sign in`, cls: 'extra-link', body: `<span aria-hidden="true">⚠</span><span class="grow" title="${esc(n.name)} is not signed in, or its sign-in expired.">${esc(n.name)} is not signed in, or its sign-in expired.</span><button class="btn sm primary" data-act="loginTo" data-provider="${esc(n.provider)}">Log in to ${esc(n.name)}</button>` }); }
     // /loop: what it repeats and its budget; Stop pauses it (the next prompt resumes it), this turns it off.
     if (s?._loop) alerts.push({ key: 'loop', say: 'Loop: ' + s._loop.description, cls: 'extra-loop', body: `<span aria-hidden="true">↻</span><span class="grow">${esc(s._loop.description)}${s._loop.prompt ? ` · <span class="loop-prompt" title="${esc(s._loop.prompt)}">${esc(s._loop.prompt)}</span>` : ''}${s._loop.state === 'paused' ? ' · send a prompt to resume' : ''}</span><button class="btn sm ghost" data-act="loopOff" title="Turn loop mode off (/loop off)">Stop loop</button>` });
     // Another active session in the same folder (no worktree) edited the same files: one may overwrite the other.
@@ -4859,13 +4871,21 @@
       modal('Session stats', `<dl class="stats">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(String(v ?? ''))}</dd>`).join('')}</dl>`);
     } catch (e) { toast(e.message, 'err'); }
   }
+  // The provider picker: the ⋯ menu's "Log in to a provider…" and /login typed in an OMP session. The list (each provider's
+  // logged-in state read now) opens at once; the login itself is /login's flow, shown above the composer on every device.
   async function openLogin() {
+    const title = 'Log in to a provider';
+    if (!modal(title, '<p class="muted" role="status"><span class="spinner" aria-hidden="true"></span> Reading OMP’s providers…</p>')) return;
+    const dialog = $('#modal');
     try {
       const { providers } = await sessionApi({ type: 'login_providers' });
-      modal('Log in to a provider', providers.length
-        ? `<div class="modal-list">${providers.map(p => `<button data-login="${esc(p.id)}" ${p.available ? '' : 'disabled'}>${esc(p.name)}${p.authenticated ? ' <small>✓ logged in</small>' : ''}</button>`).join('')}</div><p class="muted">A sign-in link appears above the composer once OMP starts the login.</p>`
-        : '<p class="muted">OMP has no OAuth providers to log in to.</p>');
-    } catch (e) { toast(e.message, 'err'); }
+      if ($('#modal') !== dialog) return;
+      const state = p => !p.available ? 'Not available with this OMP build' : p.authenticated ? '✓ Logged in · adds another account' : esc(p.id);
+      dialog.querySelector('.modal-body').innerHTML = providers.length
+        ? `<div class="modal-list login-list">${providers.map(p => `<button data-login="${esc(p.id)}"${p.available ? '' : ' disabled'}${p.authenticated ? ' class="logged-in"' : ''}><span>${esc(p.name)}</span><small>${state(p)}</small></button>`).join('')}</div><p class="muted">The sign-in link appears above the composer, on every device connected to this companion: open it here, or copy it to sign in elsewhere.${providers.some(p => p.authenticated) ? ' Several accounts of one provider? Choose which one sessions use in <button type="button" class="linkish" data-act="accounts">Choose provider accounts…</button>' : ''}</p>`
+        : '<p class="muted">OMP has no providers to log in to.</p>';
+      dialog.querySelector('.modal-body button:not([disabled])')?.focus();
+    } catch (e) { if ($('#modal') === dialog) closeModal(); toast(e.message, 'err'); }
   }
   // Providers with several logged-in OAuth accounts; the choice applies to every session's next message.
   // The dialog opens at once; the list is normally cached by the companion, and only the first read after startup or a login waits on OMP.
@@ -5232,6 +5252,11 @@
       if (!q) { Object.assign(btwState(c.id), { open: true, history: false, topic: '' }); update(); $('#btwForm input')?.focus(); return; }
       if (!await askBtw(c.id, q)) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } }
       return;
+    }
+    // "/login" alone in an OMP session opens the provider picker; /login <provider> goes to the companion as typed.
+    if (!retry && c.kind === 'session' && !attachment.length && /^\/login$/i.test(text)) {
+      const s = S.store?.sessions.find(x => x.id === c.id);
+      if (s && !isClaude(s) && !isAgy(s)) { input.value = ''; drafts.delete(S.view); autosize(input); openLogin(); return; }
     }
     // "!command" runs in the session's shell (OMP's bash RPC); the output joins the conversation context.
     if (c.kind === 'session' && !retry && !attachment.length && /^!\S/.test(text) && !isClaude(S.store?.sessions.find(x => x.id === c.id))) {
@@ -8073,6 +8098,8 @@
     else if (act === 'abortBash') sessionAction({ type: 'abort_bash' });
     else if (act === 'discardDraft') discardDraft(S.view);
     else if (act === 'dismissUrl') { S.urlDismissed = a.dataset.id; update(); }
+    else if (act === 'loginCancel') sessionAction({ type: 'login_cancel' });
+    else if (act === 'loginTo') sessionAction({ type: 'login', provider: a.dataset.provider });
     else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off' });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
     else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
