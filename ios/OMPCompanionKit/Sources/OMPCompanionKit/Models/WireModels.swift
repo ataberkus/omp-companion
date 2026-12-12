@@ -550,6 +550,10 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var _notices: [SessionNotice]?
     public var _retry: RetryState?
     public var _openUrl: OpenUrlPrompt?
+    /// The /login flow in progress (typed `/login`, the session menu, or a failed turn's "Log in to …"), on every client.
+    public var _login: LoginProgress?
+    /// A turn failed because this provider is not signed in, or its sign-in expired: offer its login.
+    public var _loginNeeded: LoginNeeded?
     public var _editorText: EditorTextPrompt?
     public var _rateLimit: RateLimitHint?
     public var _connectionLost: Bool?
@@ -632,6 +636,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         _notices: [SessionNotice]? = nil,
         _retry: RetryState? = nil,
         _openUrl: OpenUrlPrompt? = nil,
+        _login: LoginProgress? = nil,
+        _loginNeeded: LoginNeeded? = nil,
         _editorText: EditorTextPrompt? = nil,
         _rateLimit: RateLimitHint? = nil,
         _connectionLost: Bool? = nil,
@@ -722,6 +728,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self._notices = _notices
         self._retry = _retry
         self._openUrl = _openUrl
+        self._login = _login
+        self._loginNeeded = _loginNeeded
         self._editorText = _editorText
         self._rateLimit = _rateLimit
         self._connectionLost = _connectionLost
@@ -827,6 +835,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         _notices = c.lossyArray(SessionNotice.self, forKey: ._notices)
         _retry = c.lenient(RetryState.self, forKey: ._retry)
         _openUrl = c.lenient(OpenUrlPrompt.self, forKey: ._openUrl)
+        _login = c.lenient(LoginProgress.self, forKey: ._login)
+        _loginNeeded = c.lenient(LoginNeeded.self, forKey: ._loginNeeded)
         _editorText = c.lenient(EditorTextPrompt.self, forKey: ._editorText)
         _rateLimit = c.lenient(RateLimitHint.self, forKey: ._rateLimit)
         _connectionLost = c.lenientFlag(forKey: ._connectionLost)
@@ -1250,6 +1260,8 @@ public struct UIRequest: Codable, Identifiable, Hashable, Sendable {
     public var options: [String]?
     public var optionDetails: [OptionDetail]?
     public var checked: [Int]?
+    /// Options listed but not choosable (the /login picker's unavailable providers).
+    public var disabled: [Int]?
     public var questions: [AskQuestion]?
     public var lines: [String]?
 
@@ -1264,6 +1276,7 @@ public struct UIRequest: Codable, Identifiable, Hashable, Sendable {
         options: [String]? = nil,
         optionDetails: [OptionDetail]? = nil,
         checked: [Int]? = nil,
+        disabled: [Int]? = nil,
         questions: [AskQuestion]? = nil,
         lines: [String]? = nil
     ) {
@@ -1277,6 +1290,7 @@ public struct UIRequest: Codable, Identifiable, Hashable, Sendable {
         self.options = options
         self.optionDetails = optionDetails
         self.checked = checked
+        self.disabled = disabled
         self.questions = questions
         self.lines = lines
     }
@@ -1538,6 +1552,22 @@ public struct OpenUrlPrompt: Codable, Identifiable, Hashable, Sendable {
     public var url: String
     public var title: String?
     public var instructions: String?
+}
+
+/// What /login reports while it runs: `phase` is choosing, starting, waiting or finishing; `progress` is OMP's latest
+/// progress line; `instructions` what the provider says to do with its link.
+public struct LoginProgress: Codable, Hashable, Sendable {
+    public var provider: String?
+    public var name: String?
+    public var phase: String?
+    public var message: String?
+    public var instructions: String?
+    public var progress: String?
+}
+
+public struct LoginNeeded: Codable, Hashable, Sendable {
+    public var provider: String
+    public var name: String
 }
 
 public struct AutoResumeWindow: Codable, Hashable, Sendable {

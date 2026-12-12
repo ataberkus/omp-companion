@@ -498,7 +498,9 @@ public struct SessionDetailView: View {
     private enum SessionBanner: Identifiable {
         case planReview
         case retry(RetryState)
+        case login(LoginProgress, OpenUrlPrompt?)
         case openUrl(OpenUrlPrompt)
+        case loginNeeded(LoginNeeded)
         case overlaps([SessionOverlap])
         case notice(SessionNotice)
 
@@ -506,7 +508,9 @@ public struct SessionDetailView: View {
             switch self {
             case .planReview: return "plan"
             case .retry: return "retry"
+            case .login(let login, let link): return "login:\(link?.id ?? login.phase ?? "")"
             case .openUrl(let prompt): return "url:\(prompt.id)"
+            case .loginNeeded(let needed): return "loginNeeded:\(needed.provider)"
             case .overlaps: return "overlaps"
             case .notice(let notice): return "notice:\(notice.id)"
             }
@@ -527,7 +531,10 @@ public struct SessionDetailView: View {
         var list: [SessionBanner] = []
         if liveSession.hasPlanReviewPending { list.append(.planReview) }
         if let retry = liveSession._retry { list.append(.retry(retry)) }
-        if let prompt = liveSession._openUrl { list.append(.openUrl(prompt)) }
+        // /login (typed, from the menu, or a failed turn's offer): one row for the whole flow, link included.
+        if let login = liveSession._login { list.append(.login(login, liveSession._openUrl)) }
+        else if let prompt = liveSession._openUrl { list.append(.openUrl(prompt)) }
+        if liveSession._login == nil, let needed = liveSession._loginNeeded { list.append(.loginNeeded(needed)) }
         if let overlaps = liveSession._overlaps, !overlaps.isEmpty, overlapKey(overlaps) != dismissedOverlapKey {
             list.append(.overlaps(overlaps))
         }
@@ -635,6 +642,46 @@ public struct SessionDetailView: View {
                 .fixedSize()
             }
 
+        case .login(let login, let link):
+            let who = login.name ?? "the provider"
+            let text = link.map { $0.instructions ?? login.instructions ?? "Open the link to sign in to \(who), here or on another device." }
+                ?? login.message ?? "Starting \(who) login…"
+            bannerShell(background: palette.accentSoft) {
+                if link == nil {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "person.badge.key.fill")
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(text)
+                        .font(OMPFont.meta.weight(.semibold))
+                        .foregroundStyle(palette.foreground)
+                        .lineLimit(1)
+                    if let progress = login.progress, !progress.isEmpty, progress != text {
+                        Text(progress)
+                            .font(OMPFont.micro)
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: 4)
+                if let link { linkButtons(link) }
+                Button {
+                    Task { await cancelLogin() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(OMPFont.micro.weight(.semibold))
+                        .foregroundStyle(palette.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel the \(who) login")
+            }
+
         case .openUrl(let prompt):
             bannerShell(background: palette.accentSoft) {
                 Image(systemName: "person.badge.key.fill")
@@ -644,17 +691,28 @@ public struct SessionDetailView: View {
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                if let url = URL(string: prompt.url) {
-                    Button("Open") {
-                        openURL(url)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(palette.accent)
-                    .foregroundStyle(palette.accentForeground)
-                    .controlSize(.small)
-                    .frame(minHeight: 44)
-                    .fixedSize()
+                linkButtons(prompt)
+            }
+
+        case .loginNeeded(let needed):
+            bannerShell(background: palette.amberSoft) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(palette.amber)
+                    .accessibilityHidden(true)
+                Text("\(needed.name) is not signed in, or its sign-in expired.")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button("Log in to \(needed.name)") {
+                    Task { await startLogin(needed.provider) }
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.accent)
+                .foregroundStyle(palette.accentForeground)
+                .controlSize(.small)
+                .frame(minHeight: 44)
+                .fixedSize()
             }
 
         case .overlaps(let overlaps):
@@ -709,6 +767,53 @@ public struct SessionDetailView: View {
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    /// Open (the system browser) and Copy (to finish signing in on another device) for a sign-in link.
+    @ViewBuilder
+    private func linkButtons(_ prompt: OpenUrlPrompt) -> some View {
+        if let url = URL(string: prompt.url), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+            Button("Open") {
+                openURL(url)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.accent)
+            .foregroundStyle(palette.accentForeground)
+            .controlSize(.small)
+            .frame(minHeight: 44)
+            .fixedSize()
+            .accessibilityLabel("Open the sign-in link in the browser")
+        }
+        Button {
+            UIPasteboard.general.string = prompt.url
+            store.showToast(String(localized: "Sign-in link copied", bundle: .main))
+        } label: {
+            Image(systemName: "doc.on.doc")
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.accent)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Copy the sign-in link, to sign in on another device")
+    }
+
+    private func startLogin(_ provider: String) async {
+        guard let client = store.activeClient else { return }
+        do {
+            store.integrateSession(try await client.startLogin(sessionId: liveSession.id, provider: provider))
+        } catch {
+            store.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func cancelLogin() async {
+        guard let client = store.activeClient else { return }
+        do {
+            store.integrateSession(try await client.cancelLogin(sessionId: liveSession.id))
+        } catch {
+            store.showToast(error.localizedDescription, isError: true)
         }
     }
 

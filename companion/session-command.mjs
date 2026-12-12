@@ -12,8 +12,13 @@ import { THINKING, toolSummary, shellRecord, readSessionHead, treeView, userProm
 import { worktreeChanges, gitLog, gitCommit } from './git.mjs';
 import { launchOptions, agySessionArgs, CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES, claudePermissionMode, AGY_MODEL_RE } from './launch.mjs';
 // Session commands a Claude Code or Antigravity CLI session refuses (OMP-only features), and OMP slash commands it does not send as text.
-const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history'];
+const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history'];
 const OMP_ONLY_SLASH=['goal','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking'];
+// /login and /logout in a Claude Code or Antigravity CLI session: they sign in to OMP's providers, which that engine does
+// not use; its own sign-in is where claude-runner.mjs and agy-cli.mjs send the user.
+const engineSlash=(slash,engine)=>['login','logout'].includes(slash)
+ ?`/${slash} logs in to OMP's providers, which this ${engine==='claude'?'Claude Code':'Antigravity CLI'} session does not use, so it was not sent to the model. ${engine==='claude'?'Claude Code signs in on its own: run "claude" once in a terminal to log in.':'Antigravity CLI signs in on its own: run `agy` once in a terminal to sign in.'} To use /${slash} here, switch the session's engine to OMP.`
+ :`/${slash} is an OMP command; this is ${engine==='claude'?'a Claude Code':'an Antigravity CLI'} session.`;
 import { addAntigravityCliUsage, antigravityCliReports } from './antigravity-usage.mjs';
 import { claudeTodoReminder } from './claude-runner.mjs';
 import { AGY_EFFORTS, AGY_PERMISSION_MODES, agyPermissionMode, agyTodoReminder } from './agy-runner.mjs';
@@ -148,7 +153,7 @@ async function providerUsage(s){
   catch(e){throw error(`Could not read provider usage: ${String(e.stderr||e.message).trim()}`,502);}
  }
  async function command(s,body,checkedImages,queuedId){
-  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','copy_cancel','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
+  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','copy_cancel','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
   // A folder copy still being made (workspaces.mjs startCopy): a message waits for it and is sent once it is ready; what
   // would start the agent in the half-copied folder is refused. Cancel stops the copy and removes the session.
   if(body.type==='copy_cancel')return ctx.cancelCopy(s);
@@ -177,7 +182,7 @@ async function providerUsage(s){
    if(['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.claudeLive?.terminalHolds(s.claudeSessionId))throw error('This session is open in Claude Code in a terminal. Take it over to write here.',409);
    const said=typeof body.message==='string'?body.message.trim():'';
    const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
-   if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(`/${slash} is an OMP command; this is a Claude Code session.`,409);
+   if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(engineSlash(slash,'claude'),409);
    if(body.type==='permission_mode'){
     const modes=CLAUDE_PERMISSION_MODES,current=s._claudeMode||s.claudePermission||claudePermissionMode(s.launch,false)||'default';
     const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
@@ -215,7 +220,7 @@ async function providerUsage(s){
   if(['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.agyLive?.terminalHolds(s.agySessionId))throw error('This session is open in Antigravity CLI in a terminal. Take it over to write here.',409);
   const said=typeof body.message==='string'?body.message.trim():'';
   const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
-  if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(`/${slash} is an OMP command; this is an Antigravity CLI session.`,409);
+  if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(engineSlash(slash,'agy'),409);
   if(body.type==='permission_mode'){
    const modes=AGY_PERMISSION_MODES,current=s._agyMode||s.agyPermission||agyPermissionMode(s.launch,false)||'default';
    const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
@@ -327,7 +332,7 @@ async function providerUsage(s){
    if(body.cancelled===true)reply.cancelled=true;
    else if(q.method==='ask')reply.answers=askAnswers(q,body.answers);
    else if(q.method==='confirm'){if(typeof body.confirmed!=='boolean')throw error('Choose Yes, No, or Cancel.');reply.confirmed=body.confirmed;}
-   else{if(typeof body.value!=='string'||body.value.length>20000)throw error('Answer must be text under 20,000 characters.');if(q.method==='select'&&!q.options.includes(body.value))throw error('Choose one of the listed options.');reply.value=body.value;}
+   else{if(typeof body.value!=='string'||body.value.length>20000)throw error('Answer must be text under 20,000 characters.');if(q.method==='select'&&!q.options.includes(body.value))throw error('Choose one of the listed options.');if(q.method==='select'&&q.disabled?.includes(q.options.indexOf(body.value)))throw error('That option is not available; choose another.');reply.value=body.value;}
    runner.answer(id,reply);s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;
   }
   // Approves OMP's tool-approval prompts as they arrive (approvalPrompt); turning it on also approves the ones already waiting.
@@ -528,13 +533,13 @@ async function providerUsage(s){
     .finally(()=>{delete s._task;void persist(s);});
    await persist(s);return s;
   }
+  // The picker's list, with each provider's logged-in state read when it opens.
   if(body.type==='login_providers'){const runner=await start(s);const r=await runner.loginProviders();return {providers:(Array.isArray(r?.providers)?r.providers:[]).map(p=>({id:String(p.id),name:String(p.name||p.id),available:p.available!==false,authenticated:!!p.authenticated}))};}
-  // OAuth runs until the user finishes in the browser; the link arrives as open_url, pasted codes as input questions.
-  if(body.type==='login'){
-   const id=text(body.provider,'Provider',100);const runner=await start(s);notice(s,'info',`Starting ${id} login…`);
-   runner.login(id).then(()=>{notice(s,'info',`Logged in to ${id}.`);accountsChanged();},e=>notice(s,'error',`Login to ${id} failed: ${e.message}`)).finally(()=>{delete s._openUrl;scheduleSave(s);});
-   return s;
-  }
+  // /login's flow (login-host.mjs), started here as the ⋯ menu's "Log in to a provider…" and a failed turn's "Log in to …":
+  // it runs until the user finishes in the browser, and every client follows it (_login, _openUrl, its dialogs). Its
+  // outcome is a notice and a transcript note (runner.mjs login_end).
+  if(body.type==='login'){const id=text(body.provider,'Provider',100);const runner=await start(s);try{await runner.login(id);}catch(e){throw error(e.message,409);}return s;}
+  if(body.type==='login_cancel'){const runner=runners.get(s.id);if(runner?.alive)await runner.cancelLogin();delete s._login;delete s._openUrl;return s;}
   if(['hide','complete'].includes(body.type)&&s.queuedMessages?.length)throw error('Send or remove queued messages before closing this session.');
   if(body.type==='hide'){if(s.status==='running')throw error('Stop the session before removing it from the panel.');runners.get(s.id)?.kill();s.hidden=true;await persist(s);return s;}
   if(body.type==='complete'){if(!['review','paused','done','error'].includes(s.status))throw error('Stop or finish the session before marking it complete.');s.status='done';cancelResume(s,'session marked complete');activity(s,`Completed ${s.title}`,'done');await persist(s);return s;}
@@ -561,6 +566,15 @@ async function providerUsage(s){
   // OMP built-ins that only its terminal UI runs, and the companion does not host: rejected, never sent as text.
   const slashName=prompting?body.message.match(/^\/([^\s:]+)/)?.[1]:undefined;
   if(slashName&&!['goal','plan','plan-review'].includes(slashName)){await start(s);if(s._unhosted?.includes(slashName))throw error(unhostedMessage(slashName),409);}
+  // OMP's `/login <redirect URL>` (its hint): the address or code goes to the running login's masked paste field, never to
+  // the transcript, a draft or the model. Without a login waiting for one it is refused before anything is stored.
+  const pasted=slashName==='login'?body.message.match(/^\/login\s+(\S*(?::\/\/|[?&#]code=)\S*|\S{48,})\s*$/)?.[1]:undefined;
+  if(pasted){
+   const runner=runners.get(s.id),field=s._login&&runner?.alive?(s.uiRequests||[]).find(q=>q.method==='input'&&q.secret):undefined;
+   if(!field)throw error(s._login?`The ${s._login.name||'login'} is not waiting for an address or code yet. Nothing was sent.`:'That looks like a sign-in code or address, not a provider id. /login alone opens the provider picker; a login asks for codes in a masked field. Nothing was sent.',409);
+   runner.answer(field.id,{value:pasted});s.uiRequests=s.uiRequests.filter(q=>q.id!==field.id);
+   notice(s,'info',`Sent to the ${s._login.name||'login'} login. It was not stored or added to the chat.`);return s;
+  }
   // The message as it goes out: the user's own text, then a line per PDF naming its stored file, which the agent opens
   // with its read tool. The transcript shows the own text and the PDFs as chips (msg.pdfs).
   let shown=prompting?body.message:'',attachedPdfs=[];
@@ -632,7 +646,7 @@ async function providerUsage(s){
     if(result?.failed)throw new Error(`/${slashName} failed; see its output above.`);
    }
    await persist(s);return s;
-  }catch(e){if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);await persist(s);return s;}
+  }catch(e){if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);await persist(s);return s;}
  }
  // Room left in the session's context window, or null when the window is unknown (no runner state yet and the
  // model isn't in the cached model list, e.g. "OMP default"): then only the upload size limits images.

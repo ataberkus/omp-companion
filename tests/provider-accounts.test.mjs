@@ -17,6 +17,8 @@ const accountsOmp = (log, accountsFile) => fakeOmp(() => {
     state: () => ({ todoPhases: [], model }),
     loginProviders: () => ({ providers: [{ id: 'anthropic', name: 'Anthropic', authenticated: true }, { id: 'google', name: 'Google', authenticated: true }, { id: 'openai', name: 'OpenAI', authenticated: false }] }),
     availableModels: () => ({ models: [{ provider: 'anthropic', id: 'claude' }, { provider: 'google', id: 'gemini' }] }),
+    // OMP's login runs in the background and reports its outcome as login_end (login-host.mjs).
+    login(provider) { setImmediate(() => this.emit({ type: 'login_end', provider, name: provider, ok: true, text: `Logged in to ${provider}.` })); return { providerId: provider }; },
     setModel(provider, modelId) { model = { provider, id: modelId }; return model; },
     prompt({ message }) {
       const out = text => this.emit({ type: 'command_output', text });

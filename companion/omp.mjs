@@ -500,6 +500,9 @@ class OmpSession {
    emit: f => this.#emit(f),
    output: t => this.#emit({ type: 'command_output', text: t }),
    notice: (level, text) => this.#emit({ type: 'notice', level, message: text }),
+   /** A dashboard dialog with fields of the host's own (OMP's requestRpcDialog): `request` is the extension_ui_request
+    *  minus type and id, `parse(response)` its answer; options.signal cancels it and withdraws it from every client. */
+   dialog: (request, parse, options) => this.#rt.rpc.requestRpcDialog(this.#pending, f => this.#emit(f), options, undefined, request, parse),
    track: task => this.#track(task),
    publishCommands: () => this.#publishCommands(),
    commandRuntime: signal => this.#commandRuntime(signal),
@@ -861,33 +864,17 @@ class OmpSession {
  switchSession(sessionPath) { return this.#change('switch_session', { sessionPath }, 60000); }
  branch(entryId) { return this.#change('branch', { entryId }, 30000); }
 
- loginProviders() {
-  return this.#serial('get_login_providers', 30000, async () => {
-   const keys = this.#session.modelRegistry.authStorage.keys;
-   return { providers: this.#rt.oauth.getOAuthProviders().map(p => ({ id: p.id, name: p.name, available: p.available, authenticated: keys.source(p.storeCredentialsAs ?? p.id) !== undefined })) };
-  });
+ // Sign-in runs in the /login host (login-host.mjs), the one flow for the typed command and the dashboard's menu.
+ #loginHost() {
+  const h = this.#hosted.find(x => typeof x.start === 'function' && x.names.includes('login'));
+  if (!h) throw new Error('This OMP build has no login the companion can run (see the companion log).');
+  return h;
  }
- /** OAuth login: the browser link arrives as an open_url request, pasted codes as input dialogs. */
- login(providerId) {
-  return this.#serial('login', 0, async () => {
-   const known = this.#rt.oauth.getOAuthProviders().find(p => p.id === providerId);
-   if (!known) throw new Error(`Unknown OAuth provider: ${providerId}`);
-   await this.#session.modelRegistry.authStorage.oauth.login(providerId, {
-    onAuth: info => { this.#emit({ type: 'extension_ui_request', id: randomUUID(), method: 'open_url', url: info.url, launchUrl: info.launchUrl, instructions: info.instructions }); },
-    onProgress: m => this.#ui.notify(m, 'info'),
-    // OMP's RPC host refuses these (no UI of its own); the dashboard asks, a secret in a masked field that is never stored.
-    onPrompt: async p => {
-     const r = await this.#rt.rpc.requestRpcDialog(this.#pending, f => this.#emit(f), { timeout: 600000 }, undefined, { method: 'input', title: p.message, placeholder: p.placeholder, timeout: 600000, ...(p.secret ? { secret: true } : {}) }, r => r.cancelled ? undefined : 'value' in r ? r.value : undefined);
-     if (r === undefined) throw new Error('Login cancelled.');
-     return r;
-    },
-   });
-   await this.#session.modelRegistry.refreshProvider(known.storeCredentialsAs ?? known.id, 'online');
-   // OMP 18.22's RPC login: the scoped model list follows the new credential (no-op without a refresher).
-   await this.#session.refreshScopedModels?.();
-   return { providerId };
-  });
- }
+ loginProviders() { return this.#serial('get_login_providers', 30000, async () => ({ providers: await this.#loginHost().freshProviders() })); }
+ /** Starts an OAuth login and returns once it runs: the link arrives as open_url, progress as login_state and the outcome
+  *  as login_end. Outside the command queue, so prompts go on while the user signs in. */
+ login(providerId) { return this.#call('login', 30000, async () => this.#loginHost().start(providerId)); }
+ cancelLogin() { return this.#call('login_cancel', 30000, async () => ({ cancelled: this.#loginHost().cancel() })); }
 
  btw(question, recordId) { return this.#serial('btw', 60000, async () => plain({ record: await this.#btw.ask(question, recordId) })); }
  btwCancel(recordId) { return this.#call('btw_cancel', 30000, async () => ({ cancelled: this.#btw.cancel(recordId) })); }
