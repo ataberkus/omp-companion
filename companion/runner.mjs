@@ -236,7 +236,7 @@ function event(s,f){
   // Advisor toggles print command_output, which is not progress on the turn itself.
   if(f.type!=='command_output')s.lastActivityAt=now();
   // A run whose last message never ended (abort, crash) must not stream the next thought or reply into the old one.
-  if(f.type==='agent_start'){s._run=(s._run||0)+1;delete s._settled;delete s._interrupt;delete s._titling;delete s._thinkId;delete s._streamId;delete s._retryStopped;cancelResume(s);startWork(s);s.status='running';s.error=undefined;}
+  if(f.type==='agent_start'){s._run=(s._run||0)+1;delete s._settled;delete s._interrupt;delete s._titling;delete s._thinkId;delete s._streamId;delete s._retryStopped;delete s._loginNeeded;cancelResume(s);startWork(s);s.status='running';s.error=undefined;}
   if(f.type==='auto_compaction_start')s._compacting=true;
   if(f.type==='auto_compaction_end'){
    s._compacting=!!f.willRetry;
@@ -281,6 +281,7 @@ function event(s,f){
     if(failure&&s.status!=='paused'&&s.status!=='done'&&!retryStopped(s)){s.status='error';s.error=failure;if(!s._retry)failed(s);}
     // An abort of the retried run ends the saga in its error; the user's Stop (abort drops _retry first) pauses.
     else if(m.stopReason==='aborted'&&!s._interrupt){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s))s.status='paused';}
+    if(m.stopReason==='error')offerLogin(s,m.errorMessage,m.provider);
     const th=thinkingText(m.content);if(th)append(s,'thinking',th.slice(-40000),s._thinkId||randomUUID());const v=contentText(m.content);if(v){const msg=append(s,'assistant',v,s._streamId||randomUUID());if(msg&&m.provider&&m.model)msg.model=`${m.provider}/${m.model}`;}if(m.provider&&m.model){s.provider=m.provider;s.model=m.model;}delete s._streamId;delete s._thinkId;if(m.usage&&!f.mirrored){s.tokens+=(m.usage.totalTokens||((m.usage.input||0)+(m.usage.output||0)));s.cost+=m.usage.cost?.total||0;}}
    // A collab guest's prompt (collab-prompt): on the host, and in guests' sessions mirrored from it. A guest's own prompt,
    // already shown when sent (and forwarded, never run here), is the one it echoes: it takes the author, nothing is added.
@@ -306,7 +307,7 @@ function event(s,f){
    if(f.id&&f.id===s._interrupt)delete s._interrupt;
    // A terminal prompt_result follows the run's last agent_end, so OMP has stopped retrying by now. Its error is the
    // run's own; one message_end already reported stays as shown (an Antigravity CLI failure OMP ended under another reason).
-   if(f.status==='error'){const shown=s.status==='error'&&s.error;s.status='error';s.error=shown||f.error?.message||'OMP reported an error.';if(!shown)failed(s);scheduleResume(s);}
+   if(f.status==='error'){const shown=s.status==='error'&&s.error;s.status='error';s.error=shown||f.error?.message||'OMP reported an error.';if(!shown)failed(s);offerLogin(s,s.error,s.provider);scheduleResume(s);}
    else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing)activity(s,`Stopped ${s.title}`,'paused');}}
    else if(f.status==='completed'&&f.sessionSettled===true)settle(s);
    if(f.status==='error'||f.status==='aborted')finishWork(s);
@@ -339,7 +340,9 @@ function event(s,f){
     if(approval&&s.autoApprove)void autoApprove(s,runners.get(s.id),f.id,approval).catch(e=>notice(s,'error',`Auto-approve failed: ${e.message}`));
     else{
      const q={id:f.id,method:f.method,title:String(f.title||'Question').slice(0,500)};
-     if(f.method==='select'){q.options=Array.isArray(f.options)?f.options.filter(x=>typeof x==='string').slice(0,100):[];q.optionDetails=Array.isArray(f.optionDetails)?f.optionDetails.slice(0,q.options.length).map(x=>({description:String(x?.description||'').slice(0,500)})):[];q.checked=Array.isArray(f.checkedIndices)?f.checkedIndices.filter(i=>Number.isInteger(i)&&i>=0&&i<q.options.length):[];}
+     if(f.method==='select'){q.options=Array.isArray(f.options)?f.options.filter(x=>typeof x==='string').slice(0,100):[];q.optionDetails=Array.isArray(f.optionDetails)?f.optionDetails.slice(0,q.options.length).map(x=>({description:String(x?.description||'').slice(0,500)})):[];q.checked=Array.isArray(f.checkedIndices)?f.checkedIndices.filter(i=>Number.isInteger(i)&&i>=0&&i<q.options.length):[];
+      // Options listed but not choosable (/login's unavailable providers).
+      const off=Array.isArray(f.disabledIndices)?f.disabledIndices.filter(i=>Number.isInteger(i)&&i>=0&&i<q.options.length):[];if(off.length)q.disabled=off;}
      if(f.method==='confirm')q.message=String(f.message||'').slice(0,2000);
      if(f.method==='input'){q.placeholder=String(f.placeholder||'').slice(0,500);if(f.secret===true)q.secret=true;}
      if(f.method==='editor')q.prefill=String(f.prefill||'').slice(0,20000);
@@ -371,6 +374,14 @@ function event(s,f){
   }
   // A hosted command still working after its run returned (/cleanse, /omfg): the dashboard offers Stop for it.
   if(f.type==='command_run'){const key=String(f.key||'').slice(0,80);s._commandRuns??={};if(f.active)s._commandRuns[key]=String(f.label||key).slice(0,200);else delete s._commandRuns[key];}
+  // /login (login-host.mjs, for the typed command and the ⋯ menu alike): its progress for every client, then its outcome.
+  if(f.type==='login_state'){const v=loginView(f.login);if(v)s._login=v;else delete s._login;}
+  if(f.type==='login_end'){
+   delete s._login;delete s._openUrl;
+   const text=String(f.text||'').slice(0,2000);if(text)notice(s,f.ok?'info':f.cancelled?'info':'error',text);
+   if(f.ok){if(s._loginNeeded&&s._loginNeeded.provider===f.provider)delete s._loginNeeded;ctx.accountsChanged?.();}
+  }
+  if(f.type==='accounts_changed')ctx.accountsChanged?.();
   // OMP took the failure over: a lost connection it retries is not resent by the companion as well.
   if(f.type==='auto_retry_start'&&s.status!=='paused'&&s.status!=='done'&&!retryStopped(s)){s.status='running';s.error=undefined;delete s._connectionLost;s._retry={attempt:f.attempt,maxAttempts:f.maxAttempts,delayMs:f.delayMs,error:String(f.errorMessage||'').slice(0,1000),at:now()};}
   if(f.type==='auto_retry_end'){if(f.success)delete s._retry;else retriesStopped(s,f.attempt,f.finalError);}
@@ -387,13 +398,32 @@ function event(s,f){
   // A Claude Code session has no /btw (an OMP side question).
   if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,s.engine==='claude'?slashList(f.commands).filter(c=>c.name!=='btw'):slashList(f.commands));
   // A prompt OMP accepted and then failed (say, the provider rejected it).
-  if(f.type==='prompt_error'&&f.id===s._promptId){s.error=f.error;s.status='error';delete s._interrupt;}
+  if(f.type==='prompt_error'&&f.id===s._promptId){s.error=f.error;s.status='error';delete s._interrupt;offerLogin(s,f.error,s.provider);}
   // Streaming deltas, tool output and the like arrive many times a second: batched lazily unless the status moved.
   // Frames that cannot change the transcript save workspace.json only (updatedAt, lastActivityAt, subagentList; _status,
   // _widgets and uiRequests are not saved), so a parent waiting on its streaming subagents doesn't re-serialize its
   // transcript (megabytes) every 5 s to find it unchanged. A handler here that starts changing s.messages leaves the list.
   if(NEUTRAL.has(f.type)||(f.type==='message_update'&&!['thinking_delta','text_delta'].includes(f.assistantMessageEvent?.type))||(f.type==='extension_ui_request'&&NEUTRAL_UI.has(f.method)))neutral=true;
   scheduleSave(neutral?[]:s,s.status===status);
+ }
+ // What /login reports while it runs (login_state), kept to its known fields: a link's instructions and OMP's progress.
+ function loginView(v){
+  if(!v||typeof v!=='object')return undefined;
+  const str=(x,n)=>typeof x==='string'&&x?x.slice(0,n):undefined;
+  return Object.fromEntries(Object.entries({provider:str(v.provider,100),name:str(v.name,120),phase:str(v.phase,20),message:str(v.message,1000),instructions:str(v.instructions,1000),progress:str(v.progress,500)}).filter(([,x])=>x!==undefined));
+ }
+ // A turn that failed because its provider is not signed in, or its sign-in expired or was revoked: the dashboard offers
+ // "Log in to <provider>", which runs /login's flow for it. Only providers OMP can sign in to (its login list) get it.
+ const AUTH_FAILURE=/No API key found|not (?:logged|signed) in|(?:log|sign) ?in again|re-?(?:login|authenticate)|(?:run|use) \/login|signed out automatically|authentication (?:failed|required|error)|unauthori[sz]ed|\b401\b|invalid[_ ]grant|(?:token|credentials?|login|session) (?:has |have )?(?:expired|been revoked)|expired (?:oauth )?(?:token|credentials?)|refresh token/i;
+ function offerLogin(s,message,provider){
+  if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex')return;
+  const text=String(message||'');if(!AUTH_FAILURE.test(text))return;
+  const named=text.match(/No API key found for "?([\w.-]+)"?/i)?.[1]||provider,runner=runners.get(s.id);
+  if(!named||!runner?.alive||typeof runner.loginProviders!=='function')return;
+  void Promise.resolve(runner.loginProviders()).then(r=>{
+   const p=(Array.isArray(r?.providers)?r.providers:[]).find(p=>p.id===named||p.store===named);
+   if(p&&p.available!==false&&s.status==='error'){s._loginNeeded={provider:String(p.id),name:String(p.name||p.id)};scheduleSave([]);}
+  }).catch(()=>{});
  }
  // OMP's tool-approval dialogs: select('Allow tool: …',['Approve','Deny']) from its tool wrapper and eval preludes, and the
  // computer tool's foreground-control confirm. Prompts listing provider safety checks always go to the user: OMP lets no
@@ -446,7 +476,7 @@ async function start(s){
    const model=sel&&(s.modelSelector||!s.native)?sel:'';
    const pick=[...(model?['--model',model]:[]),...(s.thinkingChoice?['--thinking',s.thinkingChoice]:[]),...launchArgs(isCopy(s)?{...s.launch,appendSystemPrompt:[copyPrompt(s),s.launch?.appendSystemPrompt].filter(Boolean).join('\n\n')}:s.launch,!hasPrompt(s)),...agy];
    const args=s.native?[...(s.sessionFile?['--resume',s.sessionFile]:[]),...pick]:['--session-dir',sessionDir,'--continue',...pick];
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
@@ -590,5 +620,5 @@ async function syncFromFile(s){
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};
- return {start,lock,refresh,autoApprove,reload,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,syncFromFile,fileMoved,retriesStopped};
+ return {start,lock,refresh,autoApprove,reload,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,syncFromFile,fileMoved,retriesStopped,offerLogin};
 }

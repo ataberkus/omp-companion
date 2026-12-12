@@ -74,5 +74,8 @@ class SessionCommands {
    : await this.#logout.logoutCredential(session, provider.id, account.credentialId);
   if (!removed) throw new Error(`Logout skipped: ${account.label} is no longer stored for ${provider.id}.`);
   output(`Logged out ${account.label} from ${provider.id}.${remainingSource ? ` ${provider.id} is still authenticated via ${remainingSource}.` : ''}`);
+  // The companion's provider-account cache, and /login's provider completion (which marks who is logged in), follow.
+  this.#io.emit({ type: 'accounts_changed' });
+  await this.#io.publishCommands();
  }
 }

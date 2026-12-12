@@ -828,6 +828,11 @@ public struct CompanionClient: Sendable {
         try await sessionCommand(sessionId: sessionId, payload: ["type": "login", "provider": provider], lean: true)
     }
 
+    /// Cancels the session's /login flow for every client: its link, code prompts and Stop go away.
+    public func cancelLogin(sessionId: String) async throws -> SessionSummary {
+        try await sessionCommand(sessionId: sessionId, payload: ["type": "login_cancel"], lean: true)
+    }
+
     public func discardDraftSession(sessionId: String) async throws -> Bool {
         struct Resp: Decodable { let discarded: Bool }
         let res: Resp = try await sessionCommand(sessionId: sessionId, payload: ["type": "discard"])

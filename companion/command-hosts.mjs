@@ -37,6 +37,7 @@
 // host that replaces the transcript outside run emits { type: 'session_replaced', note? } so the dashboard reloads it;
 // events of another session it mirrors into this one carry `mirrored: true`.
 import { host as fork } from './session-host.mjs';
+import { host as login } from './login-host.mjs';
 import { host as pause } from './pause-host.mjs';
 import { host as live } from './live-host.mjs';
 import { host as todoEdit } from './todo-host.mjs';
@@ -46,7 +47,7 @@ import { host as collab } from './collab-host.mjs';
 import { tan, omfg, cleanse, seance } from './tui-hosts.mjs';
 
 // collab first: while a guest, its intercept takes the session's input before any other host sees it.
-const HOSTS = [collab, fork, pause, live, todoEdit, modes, loop, tan, omfg, cleanse, seance];
+const HOSTS = [collab, fork, login, pause, live, todoEdit, modes, loop, tan, omfg, cleanse, seance];
 
 export async function loadCommandHosts(env) {
  const loaded = await Promise.all(HOSTS.map(async h => {
@@ -73,8 +74,9 @@ export function builtinEntry(registry, name) {
 const ELSEWHERE = {
  new: 'Use “Start a fresh OMP session (/new)…” in the session’s ⋯ menu', resume: 'Use “Switch to another saved session…” in the session’s ⋯ menu',
  branch: 'Use “Branch from an earlier message…” in the session’s ⋯ menu', rewind: 'Use “Branch from an earlier message…” in the session’s ⋯ menu',
- tree: 'Use “Session tree…” in the session’s ⋯ menu', login: 'Use “Log in to a provider…” in the session’s ⋯ menu',
- setup: 'Use “Log in to a provider…” in the session’s ⋯ menu, or Settings', providers: 'Use “Log in to a provider…” in the session’s ⋯ menu, or Settings',
+ tree: 'Use “Session tree…” in the session’s ⋯ menu',
+ // Provider setup also covers web search providers, which the companion leaves to OMP's settings; sign-in is /login.
+ setup: 'Use /login (or “Log in to a provider…” in the session’s ⋯ menu) to sign in to a provider, and Settings for the rest', providers: 'Use /login (or “Log in to a provider…” in the session’s ⋯ menu) to sign in to a provider, and Settings for the rest',
  settings: 'Use Settings in the sidebar', extensions: 'Use Settings in the sidebar (plugins)', skills: 'Use the Tools page (skills registry)',
  agents: 'Use the Tools page (agents)', hub: 'Use the background tasks panel', subagents: 'Use the background tasks panel', copy: 'Use “Copy last reply” in the session’s ⋯ menu',
  git: 'Use “Commit changes in this folder…” or “Branch & recent commits” in the session’s ⋯ menu', restart: 'Use “Restart companion…” in the session’s ⋯ menu',

@@ -170,7 +170,7 @@ public struct ComposerView: View {
 
             if let subPart {
                 if cmd.name.lowercased() == cmdPart, let subs = cmd.subcommands {
-                    for sub in subs where subPart.isEmpty || sub.name.lowercased().contains(subPart) {
+                    for sub in subs where subPart.isEmpty || sub.name.lowercased().contains(subPart) || (sub.description?.lowercased().contains(subPart) ?? false) {
                         results.append((cmd, sub))
                     }
                 }

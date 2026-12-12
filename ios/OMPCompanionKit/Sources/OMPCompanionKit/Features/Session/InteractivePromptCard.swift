@@ -370,9 +370,11 @@ public struct InteractivePromptCard: View {
     private var selectBody: some View {
         let options = request.options ?? []
         let checkedSet = Set(request.checked ?? [])
+        let disabledSet = Set(request.disabled ?? [])
         VStack(spacing: OMPSpace.xs) {
             ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
                 let isChecked = checkedSet.contains(idx)
+                let isDisabled = disabledSet.contains(idx)
                 let desc = request.optionDetails?.indices.contains(idx) == true ? request.optionDetails?[idx].description : nil
                 Button {
                     Task { await sendAnswer(["value": option]) }
@@ -413,8 +415,9 @@ public struct InteractivePromptCard: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(isChecked ? .isSelected : [])
-                .accessibilityHint("Sends this choice")
-                .disabled(isSubmitting || !store.canPerformMutatingActions)
+                .disabled(isSubmitting || isDisabled || !store.canPerformMutatingActions)
+                .opacity(isDisabled ? 0.5 : 1)
+                .accessibilityHint(isDisabled ? "Not available" : "Sends this choice")
             }
         }
     }
