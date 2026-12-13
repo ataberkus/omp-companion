@@ -603,7 +603,7 @@ async function providerUsage(s){
   }
   if(body.type==='handoff'){
    busy();const runner=await start(s);const instructions=typeof body.instructions==='string'?body.instructions.trim().slice(0,5000):'';s._task='Writing the handoff…';
-   runner.handoff(instructions||undefined).then(async r=>{await reload(s,runner);append(s,'system',`Handed off to a fresh session${r?.savedPath?`. Handoff document: ${r.savedPath}`:''}.`);},e=>append(s,'system',`Handoff failed: ${e.message}`))
+   runner.handoff(instructions||undefined).then(async()=>{await reload(s,runner);append(s,'system','Handed off: a handoff document now stands in for the earlier conversation.');},e=>append(s,'system',`Handoff failed: ${e.message}`))
     .finally(()=>{delete s._task;void persist(s);});
    await persist(s);return s;
   }

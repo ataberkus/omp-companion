@@ -14,11 +14,13 @@ import { fakeOmp } from './fake-omp.mjs';
 async function mirror() {
   let ctx;
   class CollabController { constructor(c) { ctx = c; } resumeAfterGuest() {} autoStart() {} startupComplete() {} }
-  const modules = { 'collab/controller.ts': { CollabController }, 'collab/guest.ts': { COLLAB_GUEST_ALLOWED_COMMANDS: {} }, 'collab/registry.ts': {}, 'session/session-manager.ts': {} };
-  const env = { at: async p => modules[p] ?? {}, pkg: async () => ({}), m: { builtinRegistry: { BUILTIN_SLASH_COMMANDS_INTERNAL: ['collab', 'join', 'leave'].map(name => ({ name, description: name })) }, slashParse: {} } };
+  // Every SDK piece the host loads but this test does not exercise: a module whose members are all no-op functions.
+  const stub = base => new Proxy(base, { get: (o, k) => k in o ? o[k] : k === 'then' ? undefined : () => {} });
+  const modules = { 'collab/controller.ts': { CollabController }, 'collab/guest.ts': { COLLAB_GUEST_ALLOWED_COMMANDS: {} } };
+  const env = { at: async p => stub(modules[p] ?? {}), pkg: async () => stub({}), m: { builtinRegistry: { BUILTIN_SLASH_COMMANDS_INTERNAL: ['collab', 'join', 'leave'].map(name => ({ name, description: name })) }, slashParse: stub({}) } };
   const emitted = [];
   (await host.load(env))({ emit: f => emitted.push(f), plain: v => JSON.parse(JSON.stringify(v)), notice() {}, ui: {} });
-  return { emitted, dispatch: event => ctx.eventController.dispatchSessionEvent(event) };
+  return { emitted, dispatch: event => ctx.eventController.dispatchMainEvent(event) };
 }
 
 test('a collab guest mirrors streamed deltas without their partial message', async t => {

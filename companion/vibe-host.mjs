@@ -7,17 +7,17 @@ import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'vibe, /guided-goal',
- async load({ at, pkg, text, m }) {
-  const [vibe, goalSettings, resolver, utils, core, interview] = await Promise.all([
-   at('vibe/runtime.ts'), at('goals/settings.ts'), at('config/model-resolver.ts'), pkg('@oh-my-pi/pi-utils'), pkg('@oh-my-pi/pi-agent-core'),
-   text('prompts/goals/guided-goal-interview.md'),
+ async load({ at, pkg, m }) {
+  const [vibe, goalSettings, resolver, core, guided] = await Promise.all([
+   at('vibe/runtime.ts'), at('goals/settings.ts'), at('config/model-resolver.ts'), pkg('@oh-my-pi/pi-agent-core'), at('goals/guided-interview.ts'),
   ]);
   const sdk = {
-   // OMP 18.22's TUI names vibe workers' model with its upstream route (provider/id@upstream); older builds lack it.
-   registry: vibe.VibeSessionRegistry.global(), cfgGoalEnabled: goalSettings.cfgGoalEnabled, formatModelString: resolver.formatModelStringWithRouting ?? resolver.formatModelString,
-   render: values => utils.prompt.render(interview, values), AgentBusyError: core.AgentBusyError,
+   // The TUI names vibe workers' model with its upstream route (provider/id@upstream).
+   registry: vibe.VibeSessionRegistry.global(), cfgGoalEnabled: goalSettings.cfgGoalEnabled, formatModelString: resolver.formatModelStringWithRouting,
+   renderInterview: guided.renderGuidedGoalInterview, AgentBusyError: core.AgentBusyError,
    entries: { vibe: builtinEntry(m.builtinRegistry, 'vibe'), guided: builtinEntry(m.builtinRegistry, 'guided-goal') },
   };
+  for (const [name, value] of Object.entries(sdk)) if (value === undefined) throw new Error(`OMP's ${name} for /vibe and /guided-goal was not found`);
   return async io => {
    const h = new ModeCommands(io, sdk);
    await h.reconcile().catch(e => io.notice('error', `Vibe mode could not be restored: ${e instanceof Error ? e.message : e}`));
@@ -55,17 +55,16 @@ class ModeCommands {
   };
  }
  #status() { this.#io.ui.setStatus('vibe', this.#enabled ? 'Vibe mode: you direct worker sessions (/vibe to exit)' : undefined); }
- // InteractiveMode#warnPlanModeBlocks: active and paused plan mode both block (the paused state lives in the plan host).
- #planBlocks() {
-  const plan = this.#io.planMode;
-  if (plan?.paused) throw new Error('Plan mode is paused — run /plan again to fully exit.');
-  if (plan?.enabled || this.#io.session.getPlanModeState()?.enabled) throw new Error('Exit plan mode first.');
+ // The modes /vibe and /guided-goal refuse (InteractiveMode.handleVibeModeCommand, #goalCommandBlocked): plan, then precise.
+ #modeBlocks() {
+  if (this.#io.planMode?.enabled || this.#io.session.getPlanModeState()?.enabled) throw new Error('Exit plan mode first.');
+  if (this.#io.session.getPreciseModeState()?.enabled) throw new Error('Exit precise mode first.');
  }
 
  async #vibe(prompt, images) {
   const s = this.#io.session;
   if (this.#enabled) { await this.#exit(); return { consumed: true }; }
-  this.#planBlocks();
+  this.#modeBlocks();
   const goal = s.getGoalModeState();
   if (goal?.enabled || goal?.goal?.status === 'paused') throw new Error('Exit goal mode first.');
   await this.#enter();
@@ -91,11 +90,12 @@ class ModeCommands {
  }
  #baseTools() { return this.#io.session.hasBuiltInTool('todo') ? ['read', 'todo'] : ['read']; }
 
- // InteractiveMode#exitVibeMode: workers are killed (and journaled) so none outlives the mode that directs them.
+ // InteractiveMode#exitVibeMode: workers are killed (and journaled) so none outlives the mode that directs them; the
+ // queue drain is paused so a queued message does not restart on the still-live vibe tools.
  async #exit() {
   const s = this.#io.session, registry = this.#sdk.registry;
   let killed = 0;
-  await s.runModeExitTeardown(async () => {
+  await s.withQueueDrainPaused(async () => {
    if (s.isStreaming) await s.abort();
    killed = await registry.killAll(this.#parent(), this.#scope);
    await s.deactivateVibeTools(this.#previousTools ?? []);
@@ -134,30 +134,27 @@ class ModeCommands {
   await this.#sdk.registry.suspendScope(this.#scope, this.#io.session.asyncJobManager);
   this.#suspendedForSwitch = true;
  }
- afterSwitch() {
-  this.#io.goal.guide?.(undefined);
-  return this.reconcile();
- }
- // The goal controller reconciles after the switch and may restore the previous session's pre-goal tools over the vibe set.
- afterSessionChange() {
-  if (!this.#enabled) return;
-  this.#io.session.activateVibeTools(this.#baseTools()).catch(e => this.#io.notice('error', `Vibe mode could not restore its tools: ${e.message}`));
- }
+ afterSwitch() { return this.reconcile(); }
 
  // InteractiveMode.handleGuidedGoalCommand: a hidden kickoff has the agent interview the user, then create the goal with
  // the `goal` tool, which turns goal mode on.
  async #guidedGoal(rough, images) {
   const s = this.#io.session, { AgentBusyError } = this.#sdk;
-  this.#planBlocks();
+  // #goalCommandBlocked: plan, vibe, precise, then the setting.
+  if (this.#io.planMode?.enabled || s.getPlanModeState()?.enabled) throw new Error('Exit plan mode first.');
   if (this.#enabled) throw new Error('Exit vibe mode first.');
+  if (s.getPreciseModeState()?.enabled) throw new Error('Exit precise mode first.');
   if (!this.#sdk.cfgGoalEnabled.get(s.settings)) throw new Error('Goal mode is disabled. Enable it in settings (goal.enabled).');
   const goal = s.getGoalModeState();
   if (goal?.enabled) throw new Error('Goal mode is already active. Use /goal to manage it, or /goal drop to start over.');
   if (goal?.goal?.status === 'paused') throw new Error('Resume the current goal first, or drop it before setting a new objective.');
+  // Expose the goal tool so the interview can end with `goal create`; goal mode's exit drops only the tool this added.
   const enabled = s.getEnabledToolNames();
-  this.#io.goal.guide?.(enabled.filter(n => n !== 'goal'));
-  if (!enabled.includes('goal')) await s.setActiveToolsByName([...enabled, 'goal']);
-  const kickoff = this.#sdk.render({ initial: rough || undefined });
+  if (!enabled.includes('goal')) {
+   this.#io.goal.guide?.(true);
+   await s.setActiveToolsByName([...enabled, 'goal']);
+  }
+  const kickoff = this.#sdk.renderInterview(rough);
   const imgs = images?.length ? images : undefined;
   // Queued behind a running turn instead of aborting it.
   if (s.isStreaming) { await s.followUp(kickoff, imgs, { synthetic: true }); return { consumed: true }; }

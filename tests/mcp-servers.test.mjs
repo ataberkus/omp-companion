@@ -66,7 +66,7 @@ test('an unreadable MCP config is a 502 in the OMP read-error style', async t =>
 test('MCP server views never carry secret values', () => {
   assert.equal(maskUrl('https://user:pw@example.com/mcp?key=abc&x=1'), 'https://•••@example.com/mcp?key=•••&x=•••');
   assert.deepEqual(maskArgs(['srv.js', '--api-key', 'k1', '--token=k2', '--port', '80', 'https://h/x?t=k3']), ['srv.js', '--api-key', '•••', '--token=•••', '--port', '80', 'https://h/x?t=•••']);
-  const gates = { isProviderEnabled: () => true, isUserSourceEnabled: () => true };
+  const gates = { isProviderEnabled: () => true };
   const ctx = { denied: new Set(), forced: new Set(), disabledIds: [], projectConfig: true, gates };
   const v = serverView({ name: 'a', command: 'node', env: { GH_TOKEN: 's1' }, headers: { Authorization: 's2' }, _source: { provider: 'native', path: 'p', level: 'user' } }, ctx);
   assert.deepEqual([v.env, v.headers, v.writable, v.state, v.enabled], [['GH_TOKEN'], ['Authorization'], true, 'active', true]);
@@ -74,15 +74,15 @@ test('MCP server views never carry secret values', () => {
 });
 
 test('MCP server state follows OMP: denylist beats allowlist, allowlist beats enabled: false', () => {
-  const gates = { isProviderEnabled: () => true, isUserSourceEnabled: () => true };
+  const gates = { isProviderEnabled: () => true };
   const src = { provider: 'claude', providerName: 'Claude Code', path: 'c.json', level: 'user' };
   const view = (s, o = {}) => serverView({ _source: src, command: 'x', ...s }, { denied: new Set(), forced: new Set(), disabledIds: [], projectConfig: true, gates, ...o });
   assert.equal(view({ name: 'a', enabled: false }).enabled, false);
   assert.equal(view({ name: 'a', enabled: false }, { forced: new Set(['a']) }).enabled, true);
   assert.equal(view({ name: 'a' }, { denied: new Set(['a']), forced: new Set(['a']) }).enabled, false);
   assert.equal(view({ name: 'a' }).writable, false);
-  // Switched on but its source is not loaded: shown as on, but not active.
-  const off = view({ name: 'a' }, { gates: { isProviderEnabled: () => true, isUserSourceEnabled: () => false } });
+  // Switched on but its source is turned off: shown as on, but not active.
+  const off = view({ name: 'a' }, { gates: { isProviderEnabled: () => false } });
   assert.deepEqual([off.enabled, off.state], [true, 'disabled']);
   const proj = serverView({ name: 'p', command: 'x', _source: { provider: 'mcp-json', path: '.mcp.json', level: 'project' } }, { denied: new Set(), forced: new Set(), disabledIds: [], projectConfig: false, gates });
   assert.deepEqual([proj.enabled, proj.state, proj.writable], [true, 'disabled', true]);

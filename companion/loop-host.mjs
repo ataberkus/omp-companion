@@ -1,9 +1,11 @@
 // /loop: OMP runs it only in its terminal UI (interactive-mode.ts handleLoopCommand, setLoopPrompt, pauseLoop,
-// #scheduleLoopAutoSubmit, #runLoopIteration, #passesLoopCondition). The companion keeps the same loop state on OMP's own
-// helpers (modes/loop-limit.ts, modes/loop-condition.ts, loop.mode / loop.conditionTimeoutMs): the loop prompt is /loop's
-// inline prompt or the next prompt the user sends while idle, re-sent 800 ms after each turn once the session is idle,
-// within the count/duration budget and the --while/--until gate. Stop pauses it (the TUI's Esc); /loop again, or
-// /loop off, disables it; a session switch ends it (except the new session loop.mode = reset starts itself).
+// #scheduleLoopAutoSubmit, #loopIteration, #passesLoopCondition; input-controller.ts #capturesLoopPrompt). The companion
+// keeps the same loop state on OMP's own helpers (modes/loop-limit.ts, modes/loop-condition.ts, loop.mode /
+// loop.conditionTimeoutMs): the loop prompt is /loop's inline prompt or the next prompt the user sends while idle and the
+// loop has none, re-sent 800 ms after each turn once the session is idle, within the count/duration budget and the
+// --while/--until gate. While a loop runs, `/loop <prompt>` replaces its prompt and other prompts steer it once. Stop
+// pauses it (the TUI's Esc); a bare /loop, or /loop off, disables it; a session switch ends it (except the new session
+// loop.mode = reset starts itself).
 import { randomUUID } from 'node:crypto';
 import { builtinEntry } from './command-hosts.mjs';
 
@@ -20,8 +22,8 @@ export const host = {
   const base = builtinEntry(m.builtinRegistry, 'loop');
   const entry = {
    ...base,
-   // OMP's text names the terminal's Esc key; the dashboard's Stop does the same.
-   description: base.description.replace(/\S+ suspends the ongoing loop; \/loop again to disable\./, 'Stop pauses the ongoing loop; /loop again or /loop off disables it.'),
+   // OMP's text names the terminal's Esc key; the dashboard's Stop does the same, and /loop off also disables it.
+   description: base.description.replace(/\S+ suspends the ongoing loop\./, 'Stop pauses the ongoing loop.').replace('a bare /loop disables it.', 'a bare /loop or /loop off disables it.'),
    subcommands: [
     { name: 'off', description: 'Disable loop mode' },
     { name: '--while', usage: "'<command>' [prompt]", description: 'Run another iteration while the shell command exits 0' },
@@ -40,15 +42,22 @@ class Loop {
  constructor(io, entry, limits, conditions, cfg) { this.#io = io; this.#entry = entry; this.#limits = limits; this.#conditions = conditions; this.#cfg = cfg; }
  commands() { return [this.#entry]; }
 
- // handleLoopCommand: /loop while enabled disables it; otherwise parse, enable, and hand any inline prompt back as the
- // first iteration (prompted() then records it as the loop prompt).
+ // handleLoopCommand: parse; while enabled `/loop <prompt>` replaces the loop prompt and a bare /loop disables it;
+ // otherwise enable, and hand any inline prompt back as the first iteration (prompted() then records it as the loop prompt).
  run(parsed) {
   const args = parsed.args.trim();
-  // Disabled at the user's input: the TUI's next getUserInput then schedules the goal continuation the loop withheld.
-  if (this.#enabled) { this.#disable(); this.#io.goal?.release?.(); return { consumed: true }; }
-  if (args === 'off') { this.#io.output('Loop mode is off.'); return { consumed: true }; }
+  if (args === 'off') {
+   if (!this.#enabled) { this.#io.output('Loop mode is off.'); return { consumed: true }; }
+   return this.#off();
+  }
   const p = this.#limits.parseLoopArgs(args);
   if (typeof p === 'string') throw new Error(p);
+  if (this.#enabled) {
+   if (!p.prompt) return this.#off();
+   this.#setPrompt(p.prompt);
+   this.#inline = p.prompt;
+   return { prompt: p.prompt };
+  }
   this.#enabled = true; this.#paused = false; this.#prompt = undefined;
   this.#limit = this.#limits.createLoopLimitRuntime(p.limit);
   this.#condition = p.condition;
@@ -62,18 +71,25 @@ class Loop {
   this.#inline = p.prompt;
   return { prompt: p.prompt };
  }
+ // Disabled at the user's input: the TUI's next getUserInput then schedules the goal continuation the loop withheld.
+ #off() { this.#disable(); this.#io.goal?.release?.(); return { consumed: true }; }
 
- // setLoopPrompt: a prompt sent while idle (or /loop's inline prompt, even queued behind a turn) becomes the loop prompt;
- // a message queued during a turn does not, nor does an extension command (a local action that starts no turn).
+ // setLoopPrompt via #capturesLoopPrompt: a prompt sent while idle and the loop has none (fresh, or paused), or /loop's
+ // inline prompt even queued behind a turn, becomes the loop prompt; once captured, other prompts steer it once. An
+ // extension command (a local action that starts no turn) never does.
  prompted(text, { queued }) {
   if (!this.#enabled || typeof text !== 'string') return;
   const inline = text === this.#inline;
   if (inline) this.#inline = undefined;
-  if (queued && !inline) return;
+  if (!inline && (queued || this.#prompt)) return;
   if (text.startsWith('/')) {
    const space = text.indexOf(' ');
    if (this.#io.session.extensionRunner?.getCommand(space === -1 ? text.slice(1) : text.slice(1, space)) !== undefined) return;
   }
+  this.#setPrompt(text);
+ }
+ // setLoopPrompt: a manual prompt supersedes the pending gate, which was checking the previous iteration.
+ #setPrompt(text) {
   this.#abortCondition();
   this.#prompt = text; this.#paused = false;
   this.#sync();
@@ -159,15 +175,15 @@ class Loop {
 
  // #passesLoopCondition.
  async #passes(prompt) {
-  const condition = this.#condition, s = this.#io.session;
+  const condition = this.#condition, s = this.#io.session, manager = s.sessionManager, sessionId = manager.getSessionId();
   const controller = new AbortController();
   this.#abortCondition();
   this.#conditionAbort = controller;
   let verdict;
   try {
    verdict = await this.#conditions.evaluateLoopCondition(condition, {
-    cwd: s.sessionManager.getCwd(), timeoutMs: this.#cfg.cfgLoopConditionTimeoutMs.get(s.settings),
-    signal: controller.signal, sessionId: s.sessionManager.getSessionId(),
+    cwd: manager.getCwd(), timeoutMs: this.#cfg.cfgLoopConditionTimeoutMs.get(s.settings), signal: controller.signal,
+    sessionId, sessionFile: manager.getSessionFile(), isSessionCurrent: () => manager.getSessionId() === sessionId,
    });
   } finally { if (this.#conditionAbort === controller) this.#conditionAbort = undefined; }
   // Stop or /loop can land while the command runs.

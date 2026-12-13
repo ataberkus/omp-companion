@@ -9,10 +9,15 @@ import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'login',
- async load({ pkg, optional, m }) {
-  const [oauth, logout] = await Promise.all([pkg('@oh-my-pi/pi-ai/oauth'), optional('slash-commands/helpers/logout.ts')]);
+ async load({ at, pkg, m }) {
+  const [oauth, logout, terminal] = await Promise.all([pkg('@oh-my-pi/pi-ai/oauth'), at('slash-commands/helpers/logout.ts'), at('cli/oauth-terminal.ts')]);
+  const sdk = {
+   getOAuthProviders: oauth.getOAuthProviders, isLoginListed: oauth.isLoginListed, listLogoutAccounts: logout.listLogoutAccounts,
+   formatLoginIdentity: terminal.formatLoginIdentity, loginFollowUps: terminal.loginFollowUps,
+  };
+  for (const [name, value] of Object.entries(sdk)) if (value === undefined) throw new Error(`OMP's ${name} for /login was not found`);
   const entry = builtinEntry(m.builtinRegistry, 'login');
-  return io => new Login(io, entry, oauth, logout);
+  return io => new Login(io, entry, sdk);
  },
 };
 
@@ -22,11 +27,11 @@ const cancelledError = () => Object.assign(new Error('Login cancelled.'), { canc
 
 class Login {
  names = ['login'];
- #io; #entry; #oauth; #logout;
+ #io; #entry; #sdk;
  // The login in progress (one at a time, as OMP's TUI has one login dialog): { id, provider, abort, view }; provider is
  // undefined while the picker is open.
  #run;
- constructor(io, entry, oauth, logout) { this.#io = io; this.#entry = entry; this.#oauth = oauth; this.#logout = logout; }
+ constructor(io, entry, sdk) { this.#io = io; this.#entry = entry; this.#sdk = sdk; }
 
  // Provider ids complete after `/login ` (web and iOS composers), each with its logged-in state.
  commands() {
@@ -37,13 +42,13 @@ class Login {
 
  /** OMP's sign-in providers as its RPC get_login_providers lists them, with whether each is logged in now. */
  providers() {
-  const auth = this.#io.session.modelRegistry.authStorage, listed = this.#oauth.isLoginListed;
-  return this.#oauth.getOAuthProviders()
-   .filter(p => typeof listed !== 'function' || listed(p, auth.credentials))
+  const auth = this.#io.session.modelRegistry.authStorage;
+  return this.#sdk.getOAuthProviders()
+   .filter(p => this.#sdk.isLoginListed(p, auth.credentials))
    .map(p => ({ id: p.id, name: p.name || p.id, available: p.available !== false, authenticated: auth.keys.source(p.storeCredentialsAs ?? p.id) !== undefined, ...(p.storeCredentialsAs ? { store: p.storeCredentialsAs } : {}) }));
  }
  /** The list after re-reading stored credentials, so a login or logout made elsewhere (a terminal) shows at once. */
- async freshProviders() { await this.#io.session.modelRegistry.authStorage.credentials.reload?.(); return this.providers(); }
+ async freshProviders() { await this.#io.session.modelRegistry.authStorage.credentials.reload(); return this.providers(); }
 
  async run(parsed) {
   const arg = parsed.args.trim();
@@ -149,8 +154,7 @@ class Login {
     else signal.addEventListener('abort', () => reject(cancelledError()), { once: true });
    })]);
    this.#state(run, { phase: 'finishing', message: `Signed in to ${provider.name}; loading its models…`, progress: undefined });
-   if (typeof session.refreshAfterLogin === 'function') await session.refreshAfterLogin(provider.id);
-   else { await session.modelRegistry.refreshProvider(store, 'online'); await session.refreshScopedModels?.(); }
+   await session.refreshAfterLogin(provider.id);
    outcome = { ok: true, text: await this.#success(provider, identity, wasIn, before) };
   } catch (e) {
    const cancelled = signal.aborted || !!e?.cancelled || e?.name === 'LoginCancelledError';
@@ -181,16 +185,16 @@ class Login {
  }
 
  async #accountCount(providerId) {
-  if (!this.#logout?.listLogoutAccounts) return undefined;
-  try { const s = this.#io.session; return (await this.#logout.listLogoutAccounts(s.modelRegistry.authStorage, providerId, s.sessionId)).length; }
+  try { const s = this.#io.session; return (await this.#sdk.listLogoutAccounts(s.modelRegistry.authStorage, providerId, s.sessionId)).length; }
   catch { return undefined; }
  }
+ // The TUI's success line (formatLoginIdentity) and its follow-ups (loginFollowUps: a sign-in that did not grant the
+ // provider, else its login notice; then where to manage its access).
  async #success(provider, identity, wasIn, before) {
   if (identity && identity.type === 'api_key') return `Saved the ${provider.name} API key.`;
-  const base = identity?.email ?? identity?.accountId, org = identity?.orgName ?? identity?.orgId;
-  const who = base ? (org ? `${base} (${org})` : base) : org;
+  const who = this.#sdk.formatLoginIdentity(identity);
   const parts = [`Logged in to ${provider.name}${who ? ` as ${who}` : ''}.`];
-  if (identity?.accessOff) parts.push(`${provider.name} is off: the sign-in did not grant it. Run /login ${provider.id} to turn it on.`);
+  if (identity) parts.push(...this.#sdk.loginFollowUps(provider.id, identity, `/login ${provider.id}`).map(line => line.text));
   const after = await this.#accountCount(provider.id);
   if (wasIn) {
    if (after !== undefined && before !== undefined && after > before) parts.push(`This added another ${provider.name} account.`);

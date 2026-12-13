@@ -607,7 +607,8 @@ async function syncFromFile(s){
   const byTime=new Map();for(const e of entries){const p=entryPrompt(e),t=e.message?.timestamp;if(p&&typeof t==='number')byTime.set(t,byTime.has(t)?null:p.entryId);}
   for(const m of s.messages)if(m.ompAt){const id=byTime.get(m.ompAt);if(id)m.entryId=id;delete m.ompAt;}
  }
- // branch and handoff move OMP to a new session file; show that transcript instead of the old one. The file comes from
+ // branch moves OMP to a new session file, and a handoff compacts the transcript; show the session's current transcript
+ // instead of the old one. The file comes from
  // get_state directly: refresh() swallows errors, and re-importing the old file would keep the replaced thread on screen.
  async function reload(s,runner){
   const file=(await runner.state().catch(e=>{throw error(`OMP switched sessions but could not report its new session file: ${e.message}`);}))?.sessionFile;

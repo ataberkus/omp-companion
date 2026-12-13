@@ -56,20 +56,20 @@ async function loadRuntime(src) {
  const optional = rel => existsSync(path.join(src, rel)) ? at(rel) : null;
  const pkg = spec => import(pathToFileURL(Bun.resolveSync(spec, src)).href);
  const names = Object.keys(RUNTIME_FILES);
- const [modules, oauth, tuiTheme, words, forkPlan, goalSlash, mcpReauth, sessionSettle, restore, mcpManager] = await Promise.all([
+ const [modules, oauth, themeRuntime, forkPlan, goalSlash, mcpReauth, restore, mcpManager] = await Promise.all([
   Promise.all(names.map(name => at(RUNTIME_FILES[name]))),
-  pkg(RUNTIME_PACKAGES.oauth), pkg(RUNTIME_PACKAGES.tuiTheme), pkg(RUNTIME_PACKAGES.words),
+  pkg(RUNTIME_PACKAGES.oauth), pkg(RUNTIME_PACKAGES.themeRuntime),
   // Plan-mode and /goal hosting ship only in some OMP builds; state() reports plan mode only when it does.
   optional('modes/rpc/rpc-plan-mode.ts'), optional('modes/rpc/rpc-goal-slash.ts'),
-  // OMP 18.12.6+: `/mcp reauth` reconnects the server in the running session.
-  optional('mcp/oauth-reauth.ts'),
-  // OMP 18.13+ moved rpc-session-settle's isRpcSessionSettled here as isSessionSettled.
-  optional('session/session-settle.ts'),
-  // OMP 18.22+: `omp --restore` (task/restore.ts) — a session goes on with the subagent turns its last process cut off.
-  optional('task/restore.ts'),
-  optional('mcp/manager.ts'),
+  at('mcp/oauth-reauth.ts'),
+  // `omp --restore` (task/restore.ts): a session goes on with the subagent turns its last process cut off.
+  at('task/restore.ts'),
+  at('mcp/manager.ts'),
  ]);
  const m = Object.fromEntries(names.map((name, i) => [name, modules[i]]));
+ // OMP 19 replaced pi-tui's theme singleton with a theme service (ui/theme/service.ts) and a reactive current theme;
+ // extensions get it through the ExtensionTheme facade (bold, italic, … helpers), as OMP's RPC host gives it.
+ const theme = () => m.renderOutput.extensionTheme(themeRuntime.currentTheme());
  // Builds without OMP's RPC plan mode get the companion's (plan-host.mjs); without its pieces plan mode stays unsupported.
  const plan = forkPlan ?? await loadPlanMode({ at, pkg, text: rel => Bun.file(path.join(src, rel)).text() })
   .catch(e => { console.error(`Plan mode is unavailable with this OMP build: ${e.message}`); return null; });
@@ -88,19 +88,17 @@ async function loadRuntime(src) {
  scopeIrc(m.agentRegistry.AgentRegistry.global(), m.ircBus.IrcBus.global(), m.agentRegistry.MAIN_AGENT_ID);
  await modelRegistry.hydrateCredentialScopedModelCaches();
  modelRegistry.refreshInBackground();
- await tuiTheme.ensureTheme?.();
+ m.themeService.ensureTheme();
  settings.startWatching();
  const commandHosts = await loadCommandHosts({ at, optional, pkg, text: rel => Bun.file(path.join(src, rel)).text(), m });
  // ctx.ui.custom (custom-ui.mjs) draws extension panels and the bash tool's `pty: true` terminal in the dashboard. Without
  // it, custom() resolves undefined as in OMP's RPC host, and bash runs without a PTY as OMP's headless hosts do.
- const custom = await loadCustomUI(pkg).catch(e => { console.error(`Custom extension UI is unavailable with this OMP build: ${e.message}`); return null; });
+ const custom = await loadCustomUI({ at, pkg }).catch(e => { console.error(`Custom extension UI is unavailable with this OMP build: ${e.message}`); return null; });
  if (!custom) process.env.PI_NO_PTY = '1';
  // Settings › MCP servers: OMP's MCP config modules, loaded on first use so a build that moved them still runs sessions.
  let mcp;
  const mcpConfig = () => mcp ??= loadMcpConfig({ at, pkg, settings }).catch(e => { mcp = undefined; throw e; });
- const isSettled = m.settle.isRpcSessionSettled ?? sessionSettle?.isSessionSettled;
- if (!isSettled) throw new Error(`This OMP build has no session settle check (${src}). Update the companion.`);
- return { src, ...m, oauth, tuiTheme, words, plan, ...goal, mcpReauth, isSettled, restore, commandHosts, custom, settings, authStorage, modelRegistry, mcpConfig };
+ return { src, ...m, oauth, theme, plan, ...goal, mcpReauth, isSettled: m.sessionSettle.isSessionSettled, restore, commandHosts, custom, settings, authStorage, modelRegistry, mcpConfig };
 }
 
 // OMP starts a stdio MCP server without its own `cwd` in the process's project folder (getProjectDir), which in this one
@@ -130,7 +128,7 @@ function scopeMcpCwd(MCPManager) {
 // unsupported (state() reports no goalMode) instead of keeping sessions from starting.
 async function companionGoal(at, pkg, goal) {
  try {
-  const [goalSettings, registry, format] = await Promise.all([at('goals/settings.ts'), at('slash-commands/builtin-registry.ts'), pkg('@oh-my-pi/pi-tui/chrome/format')]);
+  const [goalSettings, registry, format] = await Promise.all([at('goals/settings.ts'), at('slash-commands/builtin-registry.ts'), at('modes/view-model/chrome/format.ts')]);
   const goalCommand = registry.BUILTIN_SLASH_COMMAND_DEFS.find(c => c.name === 'goal');
   if (!goalCommand) throw new Error('OMP defines no /goal command');
   return {
@@ -314,10 +312,12 @@ class OmpSession {
   // Hosts can withhold goal continuation (/loop, as the TUI does while loop mode is on); OMP's own controller (fork builds) cannot.
   this.#goal = rt.goalController(session, () => void this.#settle.check(), () => this.#hosted.some(h => h.holdsGoalContinuation?.()));
   const scheduled = rt.settle.watchedScheduledTurnProbe(() => this.#goal.continuationPending, () => this.#settle);
-  // OMP 18.22's hooks: a prompt the cost gate refused reports `cost_cap` (not "aborted"), and one that ended without a
-  // run re-checks settlement. Older builds ignore the extra argument.
+  // OMP's RPC host hooks: a prompt the cost gate refused reports `cost_cap` (not "aborted"); one that ended without a
+  // run re-checks settlement; a follow-up an IRC wake parked off the queue is still queued, not dropped.
   this.#results = new rt.results.RpcPromptResults(session, out, scheduled, {
    costCapRefusal: () => session.costCapRefusal,
+   isQueued: message => session.agent.peekSteeringQueue().includes(message) || session.agent.peekFollowUpQueue().includes(message) || session.heldQueuedMessages.has(message),
+   sessionSettled: () => this.#settle.isSettled(),
    settledWithoutRun: () => void this.#settle.check(),
   });
   this.#settle = new rt.settle.RpcSessionSettleWatcher(session, out, scheduled);
@@ -369,7 +369,7 @@ class OmpSession {
  #uiContext(rt) {
   const { rpc } = rt, pending = this.#pending, out = f => this.#emit(f);
   const fire = request => out({ type: 'extension_ui_request', id: randomUUID(), ...request });
-  const custom = this.#custom = rt.custom ? customUI(rt.custom, () => rt.tuiTheme.theme, out) : null;
+  const custom = this.#custom = rt.custom ? customUI(rt.custom, rt.theme, out) : null;
   // A host may race a dialog against another answerer (a collab host's guests, as OMP's TUI does): its raceUi returns
   // the first answer, the loser cancelled; `local(signal)` shows the dashboard's dialog bound to that signal.
   const raced = (method, args, dialog, local) => {
@@ -384,12 +384,8 @@ class OmpSession {
     if (r.cancelled) { if (r.timedOut) dialog?.onTimeout?.(); return false; }
     return 'confirmed' in r ? r.confirmed : false;
    }),
-   // OMP 18.22's requestRpcInput forwards `secret` (a masked field); older builds' callers never set it.
-   input: (title, placeholder, dialog) => rpc.requestRpcInput ? rpc.requestRpcInput(pending, out, title, placeholder, dialog)
-    : rpc.requestRpcDialog(pending, out, dialog, undefined, { method: 'input', title, placeholder, timeout: dialog?.timeout, ...(dialog?.secret !== undefined ? { secret: dialog.secret } : {}) }, r => {
-     if (r.cancelled) { if (r.timedOut) dialog?.onTimeout?.(); return undefined; }
-     return 'value' in r ? r.value : undefined;
-    }),
+   // requestRpcInput forwards `secret` (a masked field).
+   input: (title, placeholder, dialog) => rpc.requestRpcInput(pending, out, title, placeholder, dialog),
    editor: (title, prefill, dialog, editorOptions) => raced('editor', { title, prefill }, dialog, d => rpc.requestRpcEditor(pending, out, title, prefill, d, editorOptions)),
    notify: (msg, type) => fire({ method: 'notify', message: msg, notifyType: type }),
    setStatus: (key, text) => fire({ method: 'setStatus', statusKey: key, statusText: text }),
@@ -398,13 +394,13 @@ class OmpSession {
    pasteToEditor: text => fire({ method: 'set_editor_text', text }),
    getEditorText: () => '',
    onTerminalInput: () => () => {},
-   // Required by OMP 18.22's ExtensionUIContext; the dashboard redraws its transcript itself and opens no terminal links,
+   // Required by OMP's ExtensionUIContext; the dashboard redraws its transcript itself and opens no terminal links,
    // so these are the no-ops OMP's RPC host has.
    rerenderMessage() {}, refreshTranscript() {}, getLinkClicksAvailable: () => false,
-   setWorkingMessage() {}, setFooter() {}, setHeader() {}, setTitle() {}, addAutocompleteProvider() {}, setToolsExpanded() {}, setEditorComponent() {},
-   getToolsExpanded: () => false, getEditorComponent: () => undefined,
+   setWorkingMessage() {}, setFooter() {}, setHeader() {}, setTitle() {}, addAutocompleteProvider() {}, setToolsExpanded() {},
+   getToolsExpanded: () => false,
    custom: custom ? (factory, options) => custom.show(factory, options) : async () => undefined,
-   get theme() { return rt.tuiTheme.theme; },
+   get theme() { return rt.theme(); },
    getAllThemes: async () => [], getTheme: async () => undefined,
    setTheme: async () => ({ success: false, error: 'Theme switching is not supported in the companion.' }),
   };
@@ -495,7 +491,7 @@ class OmpSession {
   return {
    rt: this.#rt, ui: this.#ui, buses: this.#buses,
    get session() { return self.#session; }, get mcpManager() { return self.#mcp; }, get goal() { return self.#goal; },
-   /** Plan mode as the companion's plan host sees it ({ enabled, paused, … }); undefined when this build has none. */
+   /** Plan mode as the companion's plan host sees it ({ enabled, … }); undefined when this build has none. */
    get planMode() { return self.#plan?.state; },
    emit: f => this.#emit(f),
    output: t => this.#emit({ type: 'command_output', text: t }),
@@ -624,11 +620,11 @@ class OmpSession {
      this.#guard(`/${planSlash[1]}`);
      if (planSlash[1] === 'plan-review') { if (planSlash[2]?.trim()) throw new Error('/plan-review takes no arguments'); await this.#plan.review(); }
      else {
-      // OMP's TUI /plan [prompt]: toggles on → paused → off, and `/plan <prompt>` enters plan mode (from off or paused) and
-      // submits the prompt as the first planning turn; while planning it leaves plan mode. on/off/parallel/iterative are the
-      // RPC host's explicit modes.
+      // OMP's TUI /plan [prompt]: toggles plan mode on and off (OMP 19 has no paused state), and `/plan <prompt>` enters
+      // plan mode and submits the prompt as the first planning turn; while planning it leaves plan mode. on/off/parallel/
+      // iterative are the RPC host's explicit modes.
       const option = planSlash[2]?.trim(), plan = this.#plan, keyword = ['on', 'off', 'parallel', 'iterative'].includes(option);
-      const enable = keyword ? option !== 'off' : !plan.state.enabled && (!plan.state.paused || !!option);
+      const enable = keyword ? option !== 'off' : !plan.state.enabled;
       if (enable || await this.#confirmPlanExit()) {
        await plan.setMode(enable, option === 'parallel' || option === 'iterative' ? option : undefined);
        if (enable && option && !keyword) {
@@ -730,11 +726,9 @@ class OmpSession {
  subagents() { return this.#serial('get_subagents', 30000, async () => plain({ subagents: this.#roster()?.list() ?? this.#subagents.getSubagents() })); }
  /** What `omp --restore` does on start, for a session reopened after a companion restart: every subagent its last run
   *  left mid-turn (parked, not killed) goes on as a background job of this session under its old id, and the session's
-  *  own turn goes on when OMP finds it unfinished. { turn, subagents: ids }; nothing on builds without task/restore.ts. */
+  *  own turn goes on when OMP finds it unfinished. { turn, subagents: ids }. */
  restore() {
-  return this.#serial('restore', 30000, async () => this.#rt.restore
-   ? plain(await this.#rt.restore.restoreSession(this.#session, this.#buses))
-   : { turn: false, subagents: [] });
+  return this.#serial('restore', 30000, async () => plain(await this.#rt.restore.restoreSession(this.#session, this.#buses)));
  }
  // A subagent transcript the roster keeps from elsewhere (a collab guest's copy of the room host's), brought up to date
  // before the dashboard reads it; false when the file is not the roster's. Not serialized: the host's reply may take seconds.
@@ -826,8 +820,10 @@ class OmpSession {
   return this.#serial('handoff', 0, async () => {
    this.#guard('handoff');
    if (this.#session.isStreaming) throw new Error('Cannot hand off while a response is in progress');
-   const r = await this.#session.handoff(customInstructions);
-   return r ? { savedPath: r.savedPath } : null;
+   // OMP 19 made handoff a compaction mode (session.handoff() is gone): the handoff document replaces the history in
+   // this session, as OMP's RPC `handoff` does.
+   await this.#session.compact(customInstructions, { mode: 'handoff' });
+   return null;
   });
  }
 
@@ -945,7 +941,8 @@ class OmpSession {
   return this.#serial('approve_plan', 30000, async () => {
    const run = await this.#needPlan().acceptApproval({ type: 'approve_plan', ...request });
    if (request.action === 'save') {
-    // OMP's TUI "Save and quit": the plan is saved and plan mode left, then a fresh session starts (handleClearCommand).
+    // "Save and quit": the plan is saved (OMP 19's TUI save keeps planning), then a fresh session starts, which leaves
+    // plan mode (handleClearCommand).
     const { savedPath } = await run();
     const changed = await this.#changeNow(this.#accept('new_session', {}));
     const sessionChanged = changed?.cancelled !== true;
