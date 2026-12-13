@@ -52,10 +52,10 @@ public struct ComposerView: View {
     @State private var predictedSuffix: String?
     @State private var predictTask: Task<Void, Never>?
 
-    // Queue editor
-    @State private var isQueueExpanded = false
-    @State private var editingQueuedItem: QueuedMessage?
-    @State private var queuedEditText: String = ""
+    // Queued follow-ups: the sessions whose queue bar lists every message (kept while the app runs, as the web's
+    // queueOpen), and the message open in the reader/editor sheet.
+    @SceneStorage("expandedQueueSessions") private var expandedQueueSessions = ""
+    @State private var queuedSheet: QueuedMessageSheetRequest?
 
     /// Base branch of a session in a hidden workspace, keyed by session ID: the companion does not poll hidden
     /// workspaces' folders, so their sessions ask `worktree_status` once (the web's `S.wtBase`). "" while unknown.
@@ -801,18 +801,10 @@ public struct ComposerView: View {
                 Task { await loadFiles(urls) }
             }
         }
-        .alert("Edit Queued Follow-Up", isPresented: Binding(
-            get: { editingQueuedItem != nil },
-            set: { if !$0 { editingQueuedItem = nil } }
-        )) {
-            TextField("Follow-up message", text: $queuedEditText)
-            Button("Save") {
-                if let item = editingQueuedItem {
-                    Task { await saveEditedFollowUp(item: item, message: queuedEditText) }
-                }
-                editingQueuedItem = nil
-            }
-            Button("Cancel", role: .cancel) { editingQueuedItem = nil }
+        .sheet(item: $queuedSheet) { request in
+            QueuedMessageSheet(store: store, sessionID: session.id, item: request.item, startEditing: request.startEditing)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .task(id: session.id) {
             hasLocalUnpushedEdits = false
@@ -1155,78 +1147,130 @@ public struct ComposerView: View {
 
     // MARK: - Queued Follow-ups Bar
 
+    /// Lists every queued message for this session (the bar's chevron), remembered per session while the app runs.
+    private var isQueueExpanded: Bool {
+        expandedQueueSessions.split(separator: "\n").contains { $0 == session.id }
+    }
+
+    private func toggleQueueExpanded() {
+        var ids = Set(expandedQueueSessions.split(separator: "\n").map(String.init))
+        if ids.contains(session.id) { ids.remove(session.id) } else { ids.insert(session.id) }
+        withAnimation(OMPMotion.standard(reduceMotion)) {
+            expandedQueueSessions = ids.sorted().joined(separator: "\n")
+        }
+        store.notificationManager.triggerHaptic(.selection)
+    }
+
+    /// The bar above the composer: the count, then the next message to go out (or, expanded, all of them). A message's
+    /// preview opens it in full in the reader sheet; one cut short says how long it is.
     @ViewBuilder
     private func queuedMessagesBar(_ items: [QueuedMessage]) -> some View {
+        let expanded = isQueueExpanded && items.count > 1
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: OMPSpace.sm) {
-                Button {
-                    withAnimation(OMPMotion.standard(reduceMotion)) {
-                        isQueueExpanded.toggle()
-                    }
-                } label: {
-                    HStack(spacing: OMPSpace.sm) {
-                        Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                            .font(OMPFont.meta)
-                            .foregroundStyle(palette.amber)
-                        Text(items.count == 1 ? "1 message queued" : "\(items.count) messages queued")
-                            .font(OMPFont.meta.weight(.semibold))
-                            .foregroundStyle(palette.foreground)
-                            .fixedSize()
-                        if !isQueueExpanded, let first = items.first {
-                            Text(queuedPreview(first))
-                                .font(OMPFont.meta)
-                                .foregroundStyle(palette.muted)
-                                .lineLimit(1)
-                        }
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(isQueueExpanded ? "Expanded" : "Collapsed")
-
+                Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.amber)
+                    .accessibilityHidden(true)
+                Text(items.count == 1 ? String(localized: "1 message queued", bundle: .main) : String(localized: "\(items.count) messages queued", bundle: .main))
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .fixedSize()
+                Text(isWorkingForQueue ? String(localized: "Sends when OMP finishes", bundle: .main) : String(localized: "Sends after your next message", bundle: .main))
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+                    .lineLimit(1)
                 Spacer(minLength: 0)
-
                 if items.count > 1 {
                     OMPIconButton(
-                        isQueueExpanded ? "chevron.down" : "chevron.up",
-                        label: isQueueExpanded
+                        expanded ? "chevron.down" : "chevron.up",
+                        label: expanded
                             ? String(localized: "Collapse queued messages", bundle: .main)
                             : String(localized: "Expand queued messages", bundle: .main),
                         tint: palette.muted
                     ) {
-                        withAnimation(OMPMotion.standard(reduceMotion)) { isQueueExpanded.toggle() }
+                        toggleQueueExpanded()
                     }
                 }
             }
+            .frame(minHeight: 44)
 
-            let visibleItems = isQueueExpanded ? items : Array(items.prefix(1))
-            ForEach(visibleItems) { q in
-                HStack(spacing: 0) {
-                    Text(queuedPreview(q))
-                        .font(OMPFont.meta)
-                        .foregroundStyle(palette.foreground)
-                        .lineLimit(isQueueExpanded ? 4 : 1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    OMPIconButton("arrow.up.circle", label: String(localized: "Send queued message now", bundle: .main), tint: palette.accent) {
-                        Task { await sendQueuedNow(q) }
-                    }
-                    OMPIconButton("pencil", label: String(localized: "Edit queued message", bundle: .main), tint: palette.muted) {
-                        queuedEditText = q.text
-                        editingQueuedItem = q
-                    }
-                    OMPIconButton("trash", label: String(localized: "Remove queued message", bundle: .main), tint: palette.red) {
-                        Task { await cancelQueued(q) }
-                    }
+            let visibleItems = expanded ? items : Array(items.prefix(1))
+            // Expanded, a long queue scrolls instead of pushing the composer off the screen.
+            ViewThatFits(in: .vertical) {
+                queuedRows(visibleItems, numbered: expanded)
+                ScrollView {
+                    queuedRows(visibleItems, numbered: expanded)
                 }
-                .disabled(!store.canPerformMutatingActions)
             }
+            .frame(maxHeight: isHeightCompact ? 120 : 260)
         }
         .padding(.leading, OMPSpace.md)
         .padding(.trailing, OMPSpace.xs)
         .background(palette.amberSoft.opacity(0.45))
         .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
+    }
+
+    /// While OMP works a queued message goes when it finishes; otherwise with the user's next message.
+    private var isWorkingForQueue: Bool {
+        session.status == .running || session.status == .queued
+    }
+
+    private func queuedRows(_ items: [QueuedMessage], numbered: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { offset, q in
+                queuedRow(q, number: numbered ? offset + 1 : nil)
+            }
+        }
+    }
+
+    private func queuedRow(_ q: QueuedMessage, number: Int?) -> some View {
+        let lines = q.text.isEmpty ? 0 : q.text.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }
+        let clipped = number == nil ? (lines > 1 || q.text.count > 80) : (lines > 3 || q.text.count > 280)
+        return HStack(alignment: .center, spacing: 0) {
+            Button {
+                queuedSheet = QueuedMessageSheetRequest(item: q, startEditing: false)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                    if let number {
+                        Text("\(number)")
+                            .font(OMPFont.monoMicro)
+                            .foregroundStyle(palette.muted)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(queuedPreview(q))
+                            .font(OMPFont.meta)
+                            .foregroundStyle(q.text.isEmpty ? palette.muted : palette.foreground)
+                            .lineLimit(number == nil ? 1 : 3)
+                            .multilineTextAlignment(.leading)
+                        if clipped {
+                            Text(lines > 1 ? String(localized: "Read all · \(lines) lines", bundle: .main) : String(localized: "Read all", bundle: .main))
+                                .font(OMPFont.micro.weight(.semibold))
+                                .foregroundStyle(palette.accent)
+                        }
+                    }
+                }
+                .padding(.vertical, OMPSpace.xs)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(queuedPreview(q))
+            .accessibilityHint(String(localized: "Opens the full queued message", bundle: .main))
+
+            Group {
+                OMPIconButton("arrow.up.circle", label: String(localized: "Send queued message now", bundle: .main), tint: palette.accent) {
+                    Task { await sendQueuedNow(q) }
+                }
+                OMPIconButton("pencil", label: String(localized: "Edit queued message", bundle: .main), tint: palette.muted) {
+                    queuedSheet = QueuedMessageSheetRequest(item: q, startEditing: true)
+                }
+                OMPIconButton("trash", label: String(localized: "Remove queued message", bundle: .main), tint: palette.red) {
+                    Task { await cancelQueued(q) }
+                }
+            }
+            .disabled(!store.canPerformMutatingActions)
+        }
     }
 
     // MARK: - Autocomplete Popovers
@@ -1775,16 +1819,6 @@ public struct ComposerView: View {
             let updated = try await client.sendFollowUpNow(sessionId: session.id, itemId: item.id)
             store.integrateSession(updated)
             store.notificationManager.triggerHaptic(.lightTap)
-        } catch {
-            store.showToast(error.localizedDescription, isError: true)
-        }
-    }
-
-    private func saveEditedFollowUp(item: QueuedMessage, message: String) async {
-        guard let client = store.activeClient else { return }
-        do {
-            let updated = try await client.editFollowUp(sessionId: session.id, itemId: item.id, message: message)
-            store.integrateSession(updated)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }

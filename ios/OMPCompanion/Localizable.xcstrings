@@ -1,6 +1,59 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%lld / %lld": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "%lld / %lld"}}}},
+    "%lld characters": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "%lld karakter"}}}},
+    "%lld lines": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "%lld satır"}}}},
+    "1 character": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "1 karakter"}}}},
+    "1 line": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "1 satır"}}}},
+    "Attachments stay as they are": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Ekler olduğu gibi kalır"}}}},
+    "Discard": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Vazgeç"}}}},
+    "Discard Changes": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Değişiklikleri At"}}}},
+    "Discard your changes?": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Değişiklikler atılsın mı?"}}}},
+    "Downloading…": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "İndiriliyor…"}}}},
+    "Edit Queued Message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki Mesajı Düzenle"}}}},
+    "Formatted": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Biçimli"}}}},
+    "It has not been sent to OMP.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Henüz OMP'ye gönderilmedi."}}}},
+    "Keep Editing": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Düzenlemeye Devam Et"}}}},
+    "Load That Version": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "O Sürümü Yükle"}}}},
+    "Message %lld of %lld": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Mesaj %lld / %lld"}}}},
+    "Next queued message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki sonraki mesaj"}}}},
+    "No text: this message sends only its PDF.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Metin yok: bu mesaj yalnızca PDF'ini gönderir."}}}},
+    "No text: this message sends only its attachments.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Metin yok: bu mesaj yalnızca eklerini gönderir."}}}},
+    "No text: this message sends only its image.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Metin yok: bu mesaj yalnızca görselini gönderir."}}}},
+    "Not in the queue": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sırada değil"}}}},
+    "Opens the full queued message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki mesajın tamamını açar"}}}},
+    "Previous queued message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki önceki mesaj"}}}},
+    "Queue as New": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Yeni Mesaj Olarak Sıraya Al"}}}},
+    "Queued Message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki Mesaj"}}}},
+    "Queued again. Sends when OMP finishes": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Yeniden sıraya alındı. OMP bitince gönderilir"}}}},
+    "Queued message text": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki mesajın metni"}}}},
+    "Raw": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Ham"}}}},
+    "Read all": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Tamamını oku"}}}},
+    "Read all · %lld lines": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Tamamını oku · %lld satır"}}}},
+    "Redirects the current work with this message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Süren işi bu mesajla yönlendirir"}}}},
+    "Remove this queued message?": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki bu mesaj kaldırılsın mı?"}}}},
+    "Removed from the queue": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradan kaldırıldı"}}}},
+    "Saved": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Kaydedildi"}}}},
+    "Send Now": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Şimdi Gönder"}}}},
+    "Send as New": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Yeni Mesaj Olarak Gönder"}}}},
+    "Sends after your next message": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bir sonraki mesajınla gönderilir"}}}},
+    "Sends this message now": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bu mesajı şimdi gönderir"}}}},
+    "Sends when OMP finishes": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "OMP bitince gönderilir"}}}},
+    "Sent": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Gönderildi"}}}},
+    "Shorten the message to %lld characters or fewer.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Mesajı en fazla %lld karaktere kısalt."}}}},
+    "Show as": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Gösterim"}}}},
+    "Steer Now": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Şimdi Yönlendir"}}}},
+    "The PC is not reachable: you can read this message, and change it once it answers.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bilgisayara ulaşılamıyor: bu mesajı okuyabilirsin; değiştirmek için yanıt vermesini bekle."}}}},
+    "The queue is empty: this message was sent or removed.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıra boş: bu mesaj gönderildi ya da kaldırıldı."}}}},
+    "There is no text to send.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Gönderilecek metin yok."}}}},
+    "This message is no longer queued: it was sent or removed.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bu mesaj artık sırada değil: gönderildi ya da kaldırıldı."}}}},
+    "This message left the queue while you were editing: it was sent or removed. Your text is still here, to send as a new message or copy.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bu mesaj sen düzenlerken sıradan çıktı: gönderildi ya da kaldırıldı. Metnin burada duruyor; yeni mesaj olarak gönderebilir ya da kopyalayabilirsin."}}}},
+    "This message was changed elsewhere while you were editing. Saving replaces that version with yours.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bu mesaj sen düzenlerken başka bir yerde değiştirildi. Kaydedersen o sürümün yerine seninki geçer."}}}},
+    "Write a message, or remove it from the queue instead.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bir mesaj yaz ya da onu sıradan kaldır."}}}},
+    "Your edit to this queued message has not been saved.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Sıradaki bu mesajdaki düzenlemen kaydedilmedi."}}}},
+    "over the %lld limit": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "%lld sınırını aşıyor"}}}},
+    "– / %lld": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "– / %lld"}}}},
     "%@ (%lld%%)": {
       "extractionState": "manual",
       "localizations": {
@@ -3444,17 +3497,6 @@
         }
       }
     },
-    "Edit Queued Follow-Up": {
-      "extractionState": "manual",
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sıradaki Takip Mesajını Düzenle"
-          }
-        }
-      }
-    },
     "Edit Queued Steer": {
       "extractionState": "manual",
       "localizations": {
@@ -4188,17 +4230,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Takip Mesajı Sırası"
-          }
-        }
-      }
-    },
-    "Follow-up message": {
-      "extractionState": "manual",
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Takip mesajı"
           }
         }
       }
