@@ -3,6 +3,7 @@
 // <data dir>/omp-sdk/<version>, and sessions load the newest copy there when it is newer than the shipped one and fits
 // this companion (unfitParts): a copy that does not is never imported, and one that failed to load is set aside for good.
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -13,28 +14,64 @@ const exec = promisify(execFile);
 const PACKAGE = '@oh-my-pi/pi-coding-agent';
 const VERSION = /^\d+\.\d+\.\d+$/;
 
-/** The SDK files (under its src/) companion/omp.mjs imports; a copy missing one cannot run sessions. */
+/** The SDK files (under its src/) companion/omp.mjs imports to start a session; a copy missing one cannot run sessions.
+ *  OMP 19 moved the theme and word completion out of @oh-my-pi/pi-tui into the SDK (ui/theme, modes/view-model). */
 export const RUNTIME_FILES = {
  sdk: 'sdk.ts', settingsMod: 'config/settings.ts', registryMod: 'config/model-registry.ts', configRegistry: 'config/registry.ts',
  main: 'main.ts', cliArgs: 'cli/args.ts', toolSettings: 'tools/settings.ts', authSync: 'session/auth-broker-config.ts',
  discovery: 'discovery/index.ts', discoveryHelpers: 'discovery/helpers.ts', bus: 'utils/event-bus.ts', runtimeInit: 'modes/runtime-init.ts',
  rpc: 'modes/rpc/rpc-mode.ts', btw: 'modes/rpc/rpc-btw.ts', goal: 'modes/rpc/rpc-goal.ts', results: 'modes/rpc/rpc-prompt-results.ts',
- settle: 'modes/rpc/rpc-session-settle.ts', subagents: 'modes/rpc/rpc-subagents.ts', compat: 'modes/rpc/rpc-compat.ts',
+ settle: 'modes/rpc/rpc-session-settle.ts', sessionSettle: 'session/session-settle.ts', subagents: 'modes/rpc/rpc-subagents.ts', compat: 'modes/rpc/rpc-compat.ts',
  builtins: 'slash-commands/acp-builtins.ts', available: 'slash-commands/available-commands.ts', messages: 'session/messages.ts',
  builtinRegistry: 'slash-commands/builtin-registry.ts', slashParse: 'slash-commands/helpers/parse.ts',
  todo: 'tools/todo.ts', tokenRate: 'utils/token-rate.ts', modeSettings: 'modes/settings.ts', predict: 'predict/client.ts',
  sessionMod: 'session/session-manager.ts', agentRegistry: 'registry/agent-registry.ts', agentLifecycle: 'registry/agent-lifecycle.ts', ircBus: 'irc/bus.ts',
+ themeService: 'ui/theme/service.ts', renderOutput: 'ui/extensions/render-output.tsx', words: 'modes/view-model/prompt/word-completion.ts',
 };
 
-/** The packages beside the SDK that companion/omp.mjs imports (by module specifier); a copy where one does not resolve
- *  cannot run sessions. OMP 19 reorganised @oh-my-pi/pi-tui, for one: its copies failed every start on theme. */
-export const RUNTIME_PACKAGES = { oauth: '@oh-my-pi/pi-ai/oauth', tuiTheme: '@oh-my-pi/pi-tui/theme', words: '@oh-my-pi/pi-tui/prompt/word-completion' };
+/** The packages beside the SDK that companion/omp.mjs imports to start a session (by module specifier); a copy where one
+ *  does not resolve cannot run sessions. */
+export const RUNTIME_PACKAGES = { oauth: '@oh-my-pi/pi-ai/oauth', themeRuntime: '@oh-my-pi/pi-tui/theme/runtime' };
+
+/** The SDK files (src/-relative; prompt templates included) and package specifiers the companion's features load beyond
+ *  those: plan mode, /goal, the built-in command hosts (command-hosts.mjs), custom extension UI and the bash PTY,
+ *  Settings › MCP servers, session import and leases. A session starts without them, but with the feature off, so a copy
+ *  lacking one does not fit either: a reorganised OMP is reported before install (unfitParts) instead of when a feature
+ *  fails. Modules only some OMP builds ship (loaded with `optional`) are not listed. Keep in step with the hosts. */
+export const HOST_FILES = [
+ // omp.mjs: /mcp reauth, `omp --restore`, MCP stdio servers in the session's folder; the companion's /goal host.
+ 'mcp/oauth-reauth.ts', 'task/restore.ts', 'mcp/manager.ts', 'goals/settings.ts', 'modes/view-model/chrome/format.ts',
+ // plan-host.mjs
+ 'config/model-resolver.ts', 'config/model-roles.ts', 'internal-urls/local-protocol.ts', 'plan-mode/approved-plan.ts', 'plan-mode/journal.ts',
+ 'plan-mode/model-transition.ts', 'plan-mode/plan-autosave.ts', 'plan-mode/plan-files.ts', 'plan-mode/settings.ts', 'tools/builtin-names.ts',
+ 'tools/path-utils.ts', 'prompts/system/plan-mode-approved.md', 'prompts/system/plan-mode-compact-instructions.md',
+ // login-host.mjs, session-host.mjs, live-host.mjs, loop-host.mjs, vibe-host.mjs
+ 'slash-commands/helpers/logout.ts', 'cli/oauth-terminal.ts', 'modes/rpc/rpc-live.ts', 'live/settings.ts', 'session/power-assertion-backend.ts',
+ 'modes/loop-limit.ts', 'modes/loop-condition.ts', 'vibe/runtime.ts', 'goals/guided-interview.ts',
+ // mcp-config.mjs
+ 'mcp/config-writer.ts', 'extensibility/settings.ts', 'mcp/settings.ts',
+ // custom-ui.mjs (extension panels, the bash `pty: true` terminal)
+ 'config/keybindings/keybindings.ts', 'modes/controllers/extension-ui-blocks.tsx', 'ui/styles/index.ts',
+ // tui-context.mjs, tui-hosts.mjs (/tan, /omfg, /cleanse), collab-host.mjs
+ 'ui/shell/views.ts', 'ui/keys/hints.ts', 'ui/styles/panels/common.ts', 'modes/controllers/tan-command-controller.ts',
+ 'modes/controllers/omfg-controller.ts', 'ui/overlays/panels/cleanse-panel.tsx', 'utils/render-utils.ts', 'utils/text-width.ts',
+ 'cleanse/checkers.ts', 'cleanse/loop.ts', 'cleanse/agent.ts', 'cleanse/balance.ts', 'collab/controller.ts', 'collab/guest.ts',
+ 'collab/registry.ts', 'extensibility/inventory/display-text.ts', 'ui/transcript/figures/qr.ts',
+ 'modes/view-model/overlays/ask-dialog.ts', 'modes/view-model/overlays/hook-editor.ts',
+ // claude-import.mjs, codex-import.mjs, omp-live.mjs
+ 'session/claude-session-store.ts', 'session/codex-session-store.ts', 'session/foreign-session-import.ts', 'session/session-storage.ts',
+];
+export const HOST_PACKAGES = [
+ '@oh-my-pi/pi-agent-core', '@oh-my-pi/pi-agent-core/compaction', '@oh-my-pi/pi-catalog/models', '@oh-my-pi/pi-utils',
+ '@oh-my-pi/pi-tui', '@oh-my-pi/pi-tui/term/paint', '@oh-my-pi/pi-tui/term/render', '@oh-my-pi/pi-tui/testing/memory-terminal',
+ '@oh-my-pi/pi-tui/driver/input/decoder',
+];
 
 /** What a copy's src/ lacks of what the companion imports: missing files, and (under Bun, whose resolver loads sessions)
  *  package specifiers that do not resolve from it. Empty when it fits. Synchronous and cheap: a few dozen stats. */
 export function unfitParts(src) {
- const missing = Object.values(RUNTIME_FILES).filter(f => !existsSync(path.join(src, f)));
- if (process.versions.bun) for (const spec of Object.values(RUNTIME_PACKAGES)) { try { Bun.resolveSync(spec, src); } catch { missing.push(spec); } }
+ const missing = [...Object.values(RUNTIME_FILES), ...HOST_FILES].filter(f => !existsSync(path.join(src, f)));
+ if (process.versions.bun) for (const spec of [...Object.values(RUNTIME_PACKAGES), ...HOST_PACKAGES]) { try { Bun.resolveSync(spec, src); } catch { missing.push(spec); } }
  return missing;
 }
 
@@ -57,8 +94,18 @@ const store = dataDir => path.join(dataDir, 'omp-sdk');
 const srcIn = dir => path.join(dir, 'node_modules', ...PACKAGE.split('/'), 'src');
 
 // A version whose copy does not fit this companion, or failed to load in it, leaves <version>.unfit in the store: newer
-// copies skip it, and syncOmpSdk installs it again only once the companion changed (another app version may fit it).
-const companionId = (() => { let id; return () => id ??= (() => { try { return JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '?'; } catch { return '?'; } })(); })();
+// copies skip it, and syncOmpSdk installs it again only once the companion changed. The companion is its app version and
+// what it imports (the manifests above), so a companion that adapts to a reorganised OMP retries the versions its
+// predecessor set aside even without a version bump.
+const companionId = (() => {
+ let id;
+ return () => id ??= (() => {
+  let version = '?';
+  try { version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version || '?'; } catch {}
+  const imports = createHash('sha256').update(JSON.stringify([RUNTIME_FILES, RUNTIME_PACKAGES, HOST_FILES, HOST_PACKAGES])).digest('hex').slice(0, 12);
+  return `${version}+${imports}`;
+ })();
+})();
 const unfitFile = (dataDir, version) => path.join(store(dataDir), `${version}.unfit`);
 function unfitReason(dataDir, version) {
  try { const note = JSON.parse(readFileSync(unfitFile(dataDir, version), 'utf8')); return note?.companion === companionId() ? String(note.reason || 'unknown') : null; }
@@ -136,8 +183,8 @@ async function sync({ entry, dataDir, prune = () => false, timeout = 20 * 60 * 1
   if (!version) return { status: 'skipped', output: `OMP SDK not updated: unrecognized OMP CLI version "${cli.raw.trim().slice(0, 100)}".` };
   const copy = newerCopies(dataDir)[0], active = versionAt(copy ?? bundledSrc());
   if (active && compareVersions(version, active) <= 0) {
-   if (prune()) await pruneStore(root, copy ? active : undefined);
-   return { status: 'current', version: active };
+   if (prune()) await pruneStore(dataDir, copy ? active : undefined);
+   return { status: 'current', version: active, output: `Sessions run OMP SDK ${active}.` };
   }
   const unfit = unfitReason(dataDir, version);
   if (unfit) return { status: 'skipped', version, output: `OMP SDK ${version} does not fit this companion (${unfit}); sessions keep OMP ${active}. Update the companion.` };
@@ -157,16 +204,19 @@ async function sync({ entry, dataDir, prune = () => false, timeout = 20 * 60 * 1
   }
   await fs.rm(dir, { recursive: true, force: true });
   await fs.rename(tmp, dir);
-  if (prune()) await pruneStore(root, version);
+  if (prune()) await pruneStore(dataDir, version);
   return { status: 'installed', version, output: `Installed OMP SDK ${version} for sessions.` };
  } catch (e) { return { status: 'error', output: `OMP SDK update failed: ${errorTail(e)}` }; }
 }
 
-/** Deletes every entry of the SDK store except `keep` (a version folder) and the notes of versions set aside. */
-async function pruneStore(root, keep) {
+/** Deletes every entry of the SDK store except `keep` (a version folder) and the notes of versions this companion set
+ *  aside (an earlier companion's notes no longer apply). */
+async function pruneStore(dataDir, keep) {
+ const root = store(dataDir);
  let names;
  try { names = await fs.readdir(root); } catch { return; }
- await Promise.all(names.filter(n => n !== keep && !n.endsWith('.unfit')).map(n => fs.rm(path.join(root, n), { recursive: true, force: true }).catch(() => {})));
+ const kept = n => n === keep || (n.endsWith('.unfit') && unfitReason(dataDir, n.slice(0, -'.unfit'.length)));
+ await Promise.all(names.filter(n => !kept(n)).map(n => fs.rm(path.join(root, n), { recursive: true, force: true }).catch(() => {})));
 }
 
 // Bun loads a module graph on its JavaScript thread, file after file: importing OMP's SDK (~8000 files) held the event

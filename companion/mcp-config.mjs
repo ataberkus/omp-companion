@@ -1,8 +1,9 @@
 // OMP's MCP server configs, read and switched with OMP's own discovery and config writer: the code behind its
 // /extensions dashboard and `/mcp enable|disable`. Servers come from OMP's discovery providers: `native`
-// (~/.omp/agent/mcp.json, <project>/.omp/mcp.json), `mcp-json` (a project's mcp.json / .mcp.json) and other tools' configs
-// OMP imports (Claude Code, Cursor, ...). OMP writes only its own two formats; a server from another tool's file is
-// switched through the user-level `disabledServers` / `enabledServers` lists in ~/.omp/agent/mcp.json instead.
+// (~/.omp/agent/mcp.json, <project>/.omp/mcp.json), `mcp-json` (a project's mcp.json / .mcp.json) and the project-level
+// configs of other tools OMP imports (Claude Code, Cursor, ...; OMP 19 reads no other tool's user-level config). OMP
+// writes only its own two formats; a server from another tool's file is switched through the user-level
+// `disabledServers` / `enabledServers` lists in ~/.omp/agent/mcp.json instead.
 // The only per-server setting OMP changes from its UI is on/off, so that is the only one written here.
 
 const WRITABLE = new Set(['native', 'mcp-json']);
@@ -33,7 +34,8 @@ export function maskArgs(args) {
 
 /**
  * One discovered server as the dashboard shows it. `lists` holds the user-level denylist/allowlist and the
- * `disabledExtensions` setting; `gates` OMP's provider switches. State and reason follow OMP's extensions dashboard.
+ * `disabledExtensions` setting; `gates` OMP's provider switch (isProviderEnabled). State and reason follow OMP's
+ * extensions dashboard (state-manager.ts resolveState).
  */
 export function serverView(s, { denied, forced, disabledIds, projectConfig, gates }) {
  const src = s._source || {};
@@ -41,11 +43,9 @@ export function serverView(s, { denied, forced, disabledIds, projectConfig, gate
  const off = denied.has(s.name) ? 'listed in disabledServers in the user mcp.json'
   : disabledIds.includes(`mcp:${s.name}`) ? 'listed in the disabledExtensions setting'
   : s.enabled === false && !forced.has(s.name) ? 'enabled: false in its config' : '';
- const foreignUser = src.level === 'user' && !gates.isUserSourceEnabled(src.provider) && !(src.provider === 'claude-plugins' && src.origin !== undefined && src.origin !== 'claude');
  const [state, reason] = off ? ['disabled', off]
   : s._shadowed ? ['shadowed', 'a higher-priority config defines a server with this name']
   : !gates.isProviderEnabled(src.provider) ? ['disabled', `the ${src.providerName || src.provider} source is turned off in OMP`]
-  : foreignUser ? ['disabled', `user-level ${src.providerName || src.provider} configs are not loaded unless turned on in OMP`]
   : src.level === 'project' && !projectConfig ? ['disabled', 'mcp.enableProjectConfig is off']
   : ['active', ''];
  const v = {
@@ -104,13 +104,15 @@ export async function loadMcpConfig({ at, pkg, settings }) {
    const { items } = await load(cwd, project);
    const s = items.find(x => x.name === name && !x._shadowed);
    if (!s) throw Object.assign(new Error(`MCP server "${name}" is not configured${project ? ' in this project' : ''}.`), { status: 404 });
+   // As OMP's dashboard does: no project path while project MCP config is off, so an ignored project file is never written.
    await writer.setMcpServerEnabled({
-    userPath: utils.getMCPConfigPath('user', cwd), projectPath: utils.getMCPConfigPath('project', cwd),
+    userPath: utils.getMCPConfigPath('user', cwd),
+    projectPath: mcpSettings.cfgMcpEnableProjectConfig.get(settings) ? utils.getMCPConfigPath('project', cwd) : undefined,
     sourcePath: WRITABLE.has(s._source.provider) ? s._source.path : undefined, name, enabled,
    });
    // As OMP's dashboard does: a legacy `mcp:<name>` entry in disabledExtensions would keep the server off.
    const ids = disabledIds();
-   if (enabled && ids.includes(`mcp:${name}`)) { ext.cfgDisabledExtensions.set(settings, ids.filter(id => id !== `mcp:${name}`)); await settings.flush?.(); }
+   if (enabled && ids.includes(`mcp:${name}`)) { ext.cfgDisabledExtensions.set(settings, ids.filter(id => id !== `mcp:${name}`)); await settings.flush(); }
   },
  };
 }

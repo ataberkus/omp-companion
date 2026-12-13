@@ -1,8 +1,9 @@
-// `/goal` for OMP builds that do not ship modes/rpc/rpc-goal-slash.ts (released builds through 18.22.0). Same contract as that
-// module (parseRpcGoalSlash, rpcGoalModeState, rpcGoalCommands, runRpcGoalSlash), run on the RpcGoalController every
-// OMP build ships. That controller lacks what the patched one adds for prompt hosts, so GoalController supplies it:
-// goals auto-continue under goal.continuationModes' "interactive" profile (the shipped controller only reads "rpc"),
-// the host's objective prompt is the goal's first turn, and objective replacement and budget changes re-arm continuation.
+// `/goal` for OMP builds that do not ship modes/rpc/rpc-goal-slash.ts. Same contract as that module (parseRpcGoalSlash,
+// rpcGoalModeState, rpcGoalCommands, runRpcGoalSlash), run on OMP's RpcGoalController. That controller lacks what the
+// patched one adds for prompt hosts, so GoalController supplies it: goals auto-continue under goal.continuationModes'
+// "interactive" profile (the shipped controller only reads "rpc"), the host's objective prompt is the goal's first turn,
+// objective replacement and budget changes re-arm continuation, and the `goal` tool /guided-goal added leaves with the
+// goal (the TUI's #goalToolAddedByMode).
 
 const GOAL_SLASH = /^\/goal(?:\s+([\s\S]*))?$/;
 
@@ -27,9 +28,10 @@ export function goalSlashHost({ cfgGoalEnabled, goalCommand, formatCoarseDuratio
   },
   /** Runs one `/goal` command. Returns the objective the host submits as the goal's first prompt (`/goal <objective>`, `/goal set`). */
   async runRpcGoalSlash(args, session, controller, ui, planMode) {
-   // The TUI's #enterGoalMode also refuses a paused plan session (an active one is refused by the goal controller).
-   const planPaused = () => { if (planMode?.paused) throw new Error('Plan mode is paused — run /plan again to fully exit.'); };
-   if (session.getVibeModeState?.()?.enabled) throw new Error('Exit vibe mode first.');
+   // The TUI's #goalCommandBlocked: plan, vibe, precise, then the setting.
+   if (planMode?.enabled || session.getPlanModeState()?.enabled) throw new Error('Exit plan mode first.');
+   if (session.getVibeModeState()?.enabled) throw new Error('Exit vibe mode first.');
+   if (session.getPreciseModeState()?.enabled) throw new Error('Exit precise mode first.');
    if (!cfgGoalEnabled.get(session.settings)) throw new Error('Goal mode is disabled. Enable it in settings (goal.enabled).');
    const requireUi = () => { if (!ui) throw new Error('This goal command needs a dialog; provide an objective or budget explicitly.'); return ui; };
    const current = () => rpcGoalModeState(session);
@@ -38,17 +40,18 @@ export function goalSlashHost({ cfgGoalEnabled, goalCommand, formatCoarseDuratio
    if (!goalCommand.subcommands?.some(c => c.name === sub)) { rest = args.trim(); sub = undefined; }
    const state = current();
    if (!sub && !rest && state.goal) {
-    const choice = await requireUi().select(`Goal: ${state.goal.objective} (${state.goal.status})`, state.enabled ? ['Show details', 'Adjust budget…', 'Pause', 'Drop'] : ['Resume', 'Show details', 'Drop']);
+    // The TUI's #openGoalMenu.
+    const summary = state.goal.objective.length > 48 ? `${state.goal.objective.slice(0, 47)}…` : state.goal.objective;
+    const choice = await requireUi().select(state.enabled ? `Goal: ${summary} (${state.goal.status})` : `Goal paused: ${summary}`, state.enabled ? ['Show details', 'Adjust budget…', 'Pause', 'Drop'] : ['Resume', 'Show details', 'Adjust budget…', 'Drop']);
     sub = { 'Show details': 'show', 'Adjust budget…': 'budget', Pause: 'pause', Resume: 'resume', Drop: 'drop' }[choice ?? ''];
     if (!sub) return {};
    }
    if (sub === 'set' || !sub) {
     const { goal, enabled } = current();
     if (goal && !enabled) throw new Error('Resume the current goal first, or drop it before setting a new objective.');
-    if (!sub && enabled) throw new Error('Goal mode is already active. Use /goal set to replace it.');
+    if (!sub && enabled) throw new Error('Goal mode is already active. Use /goal to manage it, or /goal drop to start over.');
     const objective = rest || (await requireUi().input('Goal objective'))?.trim();
     if (!objective) return {};
-    planPaused();
     if (current().enabled) await controller.replace(objective);
     else await controller.handle({ op: 'create', objective }, { hostTurn: true });
     return { objective };
@@ -56,11 +59,12 @@ export function goalSlashHost({ cfgGoalEnabled, goalCommand, formatCoarseDuratio
    if (sub !== 'budget' && rest) throw new Error(`/goal ${sub} takes no arguments`);
    switch (sub) {
     case 'show': {
-     const goal = current().goal;
+     // The TUI's #showGoalDetails.
+     const { goal, enabled } = current();
      session.emitNotice('info', goal ? [
       `Objective: ${goal.objective}`,
-      `Status: ${goal.status}`,
-      `Tokens: ${goal.tokensUsed}${goal.tokenBudget === undefined ? ' (no budget)' : ` / ${goal.tokenBudget} (${Math.max(0, goal.tokenBudget - goal.tokensUsed)} left)`}`,
+      `Status: ${goal.status}${enabled ? '' : ' (paused)'}`,
+      `Tokens: ${goal.tokensUsed.toLocaleString()}${goal.tokenBudget === undefined ? ' (no budget)' : ` / ${goal.tokenBudget.toLocaleString()} (${Math.max(0, goal.tokenBudget - goal.tokensUsed).toLocaleString()} left)`}`,
       `Time spent: ${formatCoarseDuration(goal.timeUsedSeconds * 1000)}`,
      ].join('\n') : 'No goal set.', 'goal-mode');
      break;
@@ -70,7 +74,7 @@ export function goalSlashHost({ cfgGoalEnabled, goalCommand, formatCoarseDuratio
      await controller.handle({ op: 'pause' });
      break;
     case 'resume':
-     planPaused();
+     if (current().enabled || current().goal?.status !== 'paused') throw new Error('No paused goal to resume.');
      await controller.handle({ op: 'resume' });
      break;
     case 'drop':
@@ -80,6 +84,7 @@ export function goalSlashHost({ cfgGoalEnabled, goalCommand, formatCoarseDuratio
     case 'budget': {
      const { goal, enabled } = current();
      if (!enabled) throw new Error(goal ? 'Resume the goal before adjusting the budget.' : 'No active goal.');
+     if (goal.status === 'complete') throw new Error('Goal is already complete.');
      const raw = rest || (await requireUi().input('Goal budget (number, `off`, or empty to cancel)', goal?.tokenBudget?.toString()))?.trim();
      if (!raw) break;
      const budget = raw.toLowerCase() === 'off' ? undefined : Number(raw);
@@ -100,9 +105,12 @@ export function goalSlashHost({ cfgGoalEnabled, goalCommand, formatCoarseDuratio
  * entry it reads, and which reports the host's pending objective prompt as an admitted submission so the controller's
  * own continuation never races it. `held()` true withholds continuation, as the TUI's #scheduleGoalContinuation does while
  * loop mode is on: the controller then reads a profile with no continuation mode.
+ * The controller strips at goal exit only a `goal` tool it added itself; the one /guided-goal adds for its interview
+ * (guide(true)) belongs to goal mode too, as the TUI's #goalToolAddedByMode, and leaves when the goal is paused, dropped,
+ * completed, or reconciled away by a session switch (#removeGoalToolPreservingRoster).
  */
 export class GoalController {
- #inner; #session; #cfgGoalEnabled; #hostTurn = false; #guidedTools;
+ #inner; #session; #cfgGoalEnabled; #hostTurn = false; #guidedTool = false;
  constructor(RpcGoalController, session, onContinuationDropped, { cfgGoalEnabled, cfgGoalContinuationModes }, continuationMode = 'interactive', held = () => false) {
   this.#session = session;
   this.#cfgGoalEnabled = cfgGoalEnabled;
@@ -115,13 +123,19 @@ export class GoalController {
    get: (target, key) => {
     if (key === 'settings') return held() ? withheld : settings;
     if (key === 'hasAdmittedSubmission') return this.#hostTurn || target.hasAdmittedSubmission;
-    // A goal the /guided-goal interview creates ends by restoring the tools from before the interview enabled `goal`.
-    if (key === 'getEnabledToolNames' && this.#guidedTools) { const tools = this.#guidedTools; return () => [...tools]; }
     const value = Reflect.get(target, key, target);
     return typeof value === 'function' ? value.bind(target) : value;
    },
   });
-  this.#inner = new RpcGoalController(view, onContinuationDropped);
+  const inner = this.#inner = new RpcGoalController(view, onContinuationDropped);
+  // Every reconcile (the controller's own after a session change too) first clears the source session's goal, as the
+  // TUI's #clearTransientModeState does: the guided `goal` tool leaves with it, before the target's goal re-adds its own.
+  const reconcile = RpcGoalController.prototype.reconcile;
+  inner.reconcile = options => {
+   const goal = session.getGoalModeState();
+   if (!this.#guidedTool || !(goal?.enabled || goal?.goal?.status === 'paused')) return reconcile.call(inner, options);
+   return this.#dropGuidedTool().then(() => reconcile.call(inner, options));
+  };
  }
  get continuationPending() { return this.#inner.continuationPending; }
  stopForHostAbort() { this.#inner.stopForHostAbort(); }
@@ -132,17 +146,31 @@ export class GoalController {
  observe(event) {
   // The host's objective prompt started: from here the session itself reports the turn.
   if (event.type === 'agent_start') this.#hostTurn = false;
+  // A completed goal (mode "exiting" at its turn's end) or a dropped one leaves goal mode.
+  const exits = (event.type === 'agent_end' && this.#session.getGoalModeState()?.mode === 'exiting') || (event.type === 'goal_updated' && event.state?.goal?.status === 'dropped');
   this.#inner.observe(event);
-  if (event.type === 'goal_updated' && event.state) this.#guidedTools = undefined;
+  if (exits && this.#guidedTool) {
+   this.#inner.settled().then(() => this.#dropGuidedTool())
+    .catch(e => this.#session.emitNotice('error', `Goal mode could not remove its goal tool: ${e instanceof Error ? e.message : e}`, 'goal-mode'));
+  }
  }
- /** /guided-goal enabled `goal` for its interview: `previousTools` is the set a goal it creates restores (undefined: none). */
- guide(previousTools) { this.#guidedTools = previousTools; }
+ /** /guided-goal added `goal` to the live roster for its interview (true): goal mode's exit removes it. */
+ guide(added) { this.#guidedTool = added === true; }
+ async #dropGuidedTool() {
+  if (!this.#guidedTool) return;
+  this.#guidedTool = false;
+  const s = this.#session, live = s.getEnabledToolNames();
+  if (live.includes('goal')) await s.setActiveToolsByName(live.filter(name => name !== 'goal'));
+ }
  hostTurnDone() { this.#hostTurn = false; }
  /** `hostTurn`: the host prompts with the objective right after `create`, so the goal must not start its own turn first. */
  async handle(command, { hostTurn = false } = {}) {
   if (hostTurn) this.#hostTurn = true;
-  try { return await this.#inner.handle(command); }
+  let result;
+  try { result = await this.#inner.handle(command); }
   catch (e) { if (hostTurn) this.#hostTurn = false; throw e; }
+  if (command.op === 'pause') await this.#dropGuidedTool();
+  return result;
  }
  /** `/goal set` while a goal runs: replaces its objective; the host prompts with it next. */
  async replace(objective) {

@@ -9,8 +9,9 @@ import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'pause',
- async load({ pkg, m }) {
-  const [{ agentPauseGate }, { formatCoarseDuration }] = await Promise.all([pkg('@oh-my-pi/pi-agent-core'), pkg('@oh-my-pi/pi-tui/chrome/format')]);
+ async load({ at, pkg, m }) {
+  // OMP 19 moved formatCoarseDuration out of @oh-my-pi/pi-tui/chrome/format into the SDK's view model.
+  const [{ agentPauseGate }, { formatCoarseDuration }] = await Promise.all([pkg('@oh-my-pi/pi-agent-core'), at('modes/view-model/chrome/format.ts')]);
   if (typeof agentPauseGate?.pause !== 'function') throw new Error('OMP ships no agentPauseGate');
   const entry = builtinEntry(m.builtinRegistry, 'pause');
   const hold = new PauseHold(agentPauseGate, formatCoarseDuration);

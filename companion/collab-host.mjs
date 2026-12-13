@@ -16,21 +16,22 @@ export const host = {
  name: 'collab, /join, /leave',
  async load(env) {
   const { at, pkg, m } = env;
-  const [kit, controller, guest, registry, utils, display, render, qr, ask, hookEditor, keys] = await Promise.all([
+  const [kit, controller, guest, registry, utils, display, render, width, qr, ask, hookEditor, hints] = await Promise.all([
    loadTuiKit(env), at('collab/controller.ts'), at('collab/guest.ts'), at('collab/registry.ts'), pkg('@oh-my-pi/pi-utils'),
-   pkg('@oh-my-pi/pi-tui/overlays/extensions/display-text'), pkg('@oh-my-pi/pi-tui/render/render-utils'), pkg('@oh-my-pi/pi-tui/chrome/qrcode'),
-   pkg('@oh-my-pi/pi-tui/overlays/ask-dialog'), pkg('@oh-my-pi/pi-tui/overlays/hook-editor'), pkg('@oh-my-pi/pi-tui/app-keybindings'),
+   at('extensibility/inventory/display-text.ts'), at('utils/render-utils.ts'), at('utils/text-width.ts'), at('ui/transcript/figures/qr.ts'),
+   at('modes/view-model/overlays/ask-dialog.ts'), at('modes/view-model/overlays/hook-editor.ts'), at('ui/keys/hints.ts'),
   ]);
   const entries = ['collab', 'join', 'leave'].map(n => builtinEntry(m.builtinRegistry, n));
   const sdk = {
    kit, CollabController: controller.CollabController, CollabGuestLink: guest.CollabGuestLink, guestAllowed: guest.COLLAB_GUEST_ALLOWED_COMMANDS,
    listCollabHosts: registry.listCollabHosts, APP_NAME: utils.APP_NAME, formatAge: utils.formatAge, configRoot: utils.getConfigRootDir,
-   sanitize: display.sanitizeDisplayLine, truncate: render.truncateToWidth, shortenPath: render.shortenPath, LENGTHS: render.TRUNCATE_LENGTHS,
-   parseSubcommand: m.slashParse.parseSubcommand, parseSlashCommand: m.slashParse.parseSlashCommand, errorMessage: m.slashParse.errorMessage,
-   QrCode: qr.QrCode, renderQrText: qr.renderQrText,
+   sanitize: display.sanitizeDisplayLine, truncate: width.truncateToWidth, shortenPath: render.shortenPath, LENGTHS: render.TRUNCATE_LENGTHS,
+   parseSubcommand: m.slashParse.parseSubcommand, parseSlashCommand: m.slashParse.parseSlashCommand, errorMessage: utils.errorMessage,
+   encodeQr: qr.encodeQr, qrHalfBlocks: qr.qrHalfBlocks,
    normalizeQuestions: ask.normalizeDialogQuestions, boundPromptTitle: hookEditor.boundPromptTitle,
-   disambiguate: render.disambiguateDisplayLabels, sanitizeCr: render.sanitizeCarriageReturns, keyHint: keys.formatKeyHint, keyHints: keys.formatKeyHints,
+   disambiguate: render.disambiguateDisplayLabels, sanitizeCr: render.sanitizeCarriageReturns, keyHint: hints.formatKeyHint, keyHints: hints.formatKeyHints,
   };
+  for (const [k, v] of Object.entries(sdk)) if (v === undefined) throw new Error(`this OMP build has no ${k}`);
   return io => new Collab(io, sdk, entries);
  },
 };
@@ -42,11 +43,12 @@ const REFUSED = { model: 'Changing the model', thinking: 'Changing the thinking 
 const ASK_OTHER = 'Other (type your own)', ASK_CHAT = 'Chat about this', ASK_NEXT = 'Next →';
 const wireOptions = options => options.map(o => typeof o === 'string' ? o : o.description ? { label: o.label, description: o.description } : { label: o.label });
 const either = (signal, own) => signal ? AbortSignal.any([signal, own]) : own;
-// OMP's #raceCollabDialog: the dashboard's dialog against the room's writers. A guest settling as unavailable (teardown,
-// relay drop) is not an answer: the dashboard's dialog keeps running and its answer is returned.
+// OMP's #raceCollabDialog: the dashboard's dialog against the room's writers, kept for guests that reconnect. A guest
+// settling as unavailable (teardown, relay drop) is not an answer: the dashboard's dialog keeps running and its answer
+// is returned.
 async function race(host, request, signal, local) {
  const localAbort = new AbortController(), remoteAbort = new AbortController();
- const remote = host.requestGuestUi(request, either(signal, remoteAbort.signal));
+ const remote = host.requestGuestUi(request, either(signal, remoteAbort.signal), { retainOnReconnect: true });
  if (!remote) return local(signal);
  const localWinner = local(either(signal, localAbort.signal)).then(value => ({ source: 'local', value }));
  const remoteWinner = remote.then(r => r.kind === 'answered' ? { source: 'remote', value: r.value } : localWinner);
@@ -54,9 +56,9 @@ async function race(host, request, signal, local) {
  (winner.source === 'remote' ? localAbort : remoteAbort).abort();
  return winner.value;
 }
-// One guest select/editor answer of an ask: answered with a string, cancelled, or no guest to ask.
+// One guest select/editor answer of an ask (OMP's #requestGuestAsk): answered with a string, cancelled, or no guest to ask.
 async function guestString(host, request, signal) {
- const remote = host.requestGuestUi(request, signal);
+ const remote = host.requestGuestUi(request, signal, { retainOnReconnect: true, ask: true });
  if (!remote) return { kind: 'unavailable' };
  const r = await remote;
  if (r.kind === 'unavailable') return r;
@@ -85,34 +87,44 @@ class Collab {
 
  constructor(io, sdk, entries) {
   this.#io = io; this.#sdk = sdk; this.#entries = entries;
-  const self = this, ui = { clear() {}, disposeChildren() {} };
+  const self = this, startHost = () => { if (!this.#hostRunning) { this.#hostRunning = true; io.emit({ type: 'agent_start' }); } };
   this.#ctx = tuiContext(io, sdk.kit, {
    get session() { return self.#session(); },
    collabHost: undefined, collabGuest: undefined,
-   // OMP 18.22's CollabGuestLink claims and releases the process through setCollabGuest (InteractiveMode's setter; the
-   // TUI also re-presents its transcript, which the dashboard reloads itself). Older builds assign collabGuest directly.
+   // CollabGuestLink claims and releases the process through setCollabGuest (InteractiveMode's setter; the TUI also
+   // re-presents its transcript, which the dashboard reloads itself).
    setCollabGuest(guest) { this.collabGuest = guest; },
    get collabController() { return self.#controller; },
    statusLine: {
     setCollabStatus: status => this.#collabStatus(status),
     // Footer repaint and activity meter: the dashboard's status line is set in setCollabStatus, its run state by events.
-    invalidate() {}, markActivityStart() {}, resetActiveTime() {},
+    refresh() {}, markActivityStart() {}, resetActiveTime() {},
     markActivityEnd: () => this.#hostIdle(),
-    getCachedContextBreakdown: () => {
+    // The context numbers the host sends its guests (the TUI's status-line facts).
+    facts: () => {
      const s = io.session, u = s.getContextUsage();
-     return { usedTokens: u?.tokens ?? 0, contextWindow: u?.contextWindow ?? s.model?.contextWindow ?? 0 };
+     const tokens = u?.tokens ?? 0, window = u?.contextWindow ?? s.model?.contextWindow ?? 0;
+     return { context: { tokens, window, percent: window > 0 ? (tokens / window) * 100 : null } };
     },
    },
-   // The host's mirrored session events: the dashboard renders them as it renders this session's own.
-   eventController: { dispatchSessionEvent: async event => this.#mirror(event), resetTranscriptAnchors() {}, takeDisplaceableComponents: () => [] },
-   ensureLoadingAnimation: () => { if (!this.#hostRunning) { this.#hostRunning = true; io.emit({ type: 'agent_start' }); } },
+   // The host's mirrored session events: the dashboard renders them as it renders this session's own. The host's run is
+   // the guest's main run: running starts the dashboard's run, idle settles it.
+   eventController: {
+    dispatchMainEvent: async event => this.#mirror(event),
+    reconcileMainRun: running => { if (running) startHost(); else this.#hostIdle(); },
+    resetMainRun: () => this.#hostIdle(),
+    // Retry and compaction rows: the dashboard shows them from the mirrored events.
+    reconcileHostViewActivity: async () => {},
+    resetTranscriptAnchors() {}, takeDisplaceableComponents: () => [],
+   },
+   ensureWorkingRow: startHost,
    // The dashboard reloads the transcript (and its todos) from the session file whenever the replica replaces it.
    renderInitialMessages: async () => this.#replaced(),
    reloadTodos: async () => {},
    handleResumeSession: async file => { if (await this.#change('switch_session', { sessionPath: file }, () => io.session.switchSession(file))) this.#replaced('The collab session ended; this is your own session again.'); },
-   // Terminal widgets with no dashboard counterpart (spinners, pending-message rows, the subagent badge, editor border).
-   pendingTools: new Map(), statusContainer: ui, pendingMessagesContainer: ui, pendingShellContainer: ui, compactionQueuedMessages: [],
-   loadingAnimation: undefined, autoCompactionLoader: undefined, retryLoader: undefined, streamingComponent: undefined, streamingMessage: undefined,
+   // Terminal rows with no dashboard counterpart (working row, pending-message rows, the subagent badge, editor border).
+   pendingTools: new Map(), compactionQueuedMessages: [],
+   clearWorking: () => false, clearTransientSessionUi() {},
    // The TUI's running-subagent badge follows the guest's mirror of the host's agents: here, the dashboard's roster.
    syncRunningSubagentBadge: () => this.#publishAgents(),
    resetObserverRegistry() {}, updateEditorBorderColor() {}, updatePendingMessagesDisplay() {},
@@ -270,14 +282,14 @@ class Collab {
   this.#statusText = text;
   this.#io.ui.setStatus('collab', text);
  }
- // The TUI's CollabQrCodeComponent for the room's browser link, as plain half-block rows (light modules inked: the
- // dashboard draws light text on dark), shown while hosting. Any link a QR code holds fits the widget (version 40: 94
- // lines with the caption); one longer than a QR code can hold (2331 bytes) has only the status line's link.
+ // OMP's CollabQrCode for the room's browser link, as plain half-block rows (light modules inked: the dashboard draws
+ // light text on dark), shown while hosting. Any link a QR code holds fits the widget (version 40: 94 lines with the
+ // caption); one longer than a QR code can hold (2331 bytes) has only the status line's link.
  #showQr(link) {
   if (link === this.#qrLink) return;
   this.#qrLink = link;
   let rows = [];
-  try { if (link) rows = this.#sdk.renderQrText(this.#sdk.QrCode.encodeText(link, 'M'), true); } catch {}
+  try { if (link) rows = this.#sdk.qrHalfBlocks(this.#sdk.encodeQr(link, 'M'), 'light'); } catch {}
   this.#io.ui.setWidget('collab-qr', rows.length ? [QR_CAPTION, ...rows] : undefined);
  }
 
@@ -373,13 +385,14 @@ class Collab {
   const original = new Map(question.options.map((o, i) => [labels[i], o.label]));
   const title = sdk.sanitizeCr(question.question);
   const base = question.options.map((o, i) => o.description?.trim() ? { label: labels[i], description: sdk.sanitizeCr(o.description.trim()) } : labels[i]);
-  const custom = () => guestString(host, { kind: 'editor', title: sdk.boundPromptTitle('Custom answer: ', title) }, signal);
+  // OMP bounds the title to its terminal's columns; the companion has none (stdout's, 80 when not a terminal).
+  const custom = () => guestString(host, { kind: 'editor', title: sdk.boundPromptTitle('Custom answer: ', title, process.stdout.columns ?? 80) }, signal);
   if (question.multi) {
    while (true) {
     const checkedIndices = question.options.map((o, i) => selected.has(o.label) ? i : -1).filter(i => i >= 0);
-    const answered = selected.size > 0 || customInput !== undefined;
-    const options = [...base, ASK_OTHER, ...(answered ? [ASK_NEXT] : []), ASK_CHAT];
-    const choice = await guestString(host, { kind: 'select', title, options, selectionMarker: 'checkbox', checkedIndices, markableCount: question.options.length, helpText: help('toggle', answered ? 'Next → continue  ' : '') }, signal);
+    // Next is always offered: an empty answer is the guest's to give, as in the local dialog.
+    const options = [...base, ASK_OTHER, ASK_NEXT, ASK_CHAT];
+    const choice = await guestString(host, { kind: 'select', title, options, selectionMarker: 'checkbox', checkedIndices, markableCount: question.options.length, helpText: help('toggle', `${ASK_NEXT} continue  `) }, signal);
     if (choice.kind === 'unavailable') return 'unavailable';
     if (choice.kind === 'cancelled') return undefined;
     if (choice.value === ASK_CHAT) return 'chat';

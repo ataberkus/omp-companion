@@ -18,7 +18,7 @@ export function createSettings(ctx){
   // `omp update` replaced only the CLI: install the matching SDK for sessions, which load OMP once per companion start.
   const sdk=result.status==='done'&&!ompSource?await syncOmpSdk({entry:ompEntry,dataDir}):null;
   if(sdk?.status==='installed')restartWhenIdle();
-  const note=sdk?.status==='installed'?`${sdk.output} ${canRestart?'The companion restarts by itself once no session is working.':'Restart the companion to run new sessions on it.'}`:sdk?.status==='error'?sdk.output:'';
+  const note=sdk?.status==='installed'?`${sdk.output} ${canRestart?'The companion restarts by itself once no session is working.':'Restart the companion to run new sessions on it.'}`:sdk?.output||'';
   ctx.updateState={...result,output:cleanUpdateOutput(result.output,note),startedAt,finishedAt:now()};
   if(result.status==='done'){modelCache=modelRun=undefined;configDefaults=undefined;configPath=undefined;}
  }

@@ -4,7 +4,7 @@
 // /cleanse runs OMP's cleanse pieces in the session's folder: runCleanse itself always works in the process's project
 // directory (getProjectDir), which in the companion is not the session's.
 import { builtinEntry } from './command-hosts.mjs';
-import { fenced, componentLines, loadTuiKit, tuiContext } from './tui-context.mjs';
+import { fenced, loadTuiKit, tuiContext } from './tui-context.mjs';
 
 export const tan = {
  name: 'tan',
@@ -12,13 +12,16 @@ export const tan = {
   const [kit, { TanCommandController }] = await Promise.all([loadTuiKit(env), env.at('modes/controllers/tan-command-controller.ts')]);
   const entries = [builtinEntry(env.m.builtinRegistry, 'tan')];
   return io => {
-   const ctx = tuiContext(io, kit), controller = new TanCommandController(ctx);
+   // The TUI draws a card for the dispatch while its agent is named; the dashboard lists the tan once its job runs.
+   const ctx = tuiContext(io, kit, { dispatchTangent: () => ({ start() {}, [Symbol.dispose]() {} }) });
+   const controller = new TanCommandController(ctx);
    return { names: ['tan'], commands: () => entries, run: parsed => ctx.command(() => controller.start(parsed.args)) };
   };
  },
 };
 
-// OMP 18.22 removed /seance (slash-commands/seance.ts and its registry entry): a build without it has no host, silently.
+// OMP 18.22 removed /seance (slash-commands/seance.ts and its registry entry; 19.x does not ship it either): a build
+// without it has no host, silently.
 export const seance = {
  name: 'seance',
  async load(env) {
@@ -34,27 +37,25 @@ export const seance = {
  },
 };
 
-// The TUI's /omfg panel stays docked after it settles until Esc dismisses it; here the settled panel goes to the chat.
+// The TUI's /omfg panel stays docked after it settles (not saved, cancelled, failed) until Esc dismisses it; here the
+// settled panel goes to the chat. A saved rule closes the panel with a "Saved TTSR rule to …" notice, as in the TUI.
 export const omfg = {
  name: 'omfg',
  async load(env) {
   const [kit, { OmfgController }] = await Promise.all([loadTuiKit(env), env.at('modes/controllers/omfg-controller.ts')]);
   const entries = [builtinEntry(env.m.builtinRegistry, 'omfg')];
   return io => {
-   const ctx = tuiContext(io, kit);
-   ctx.omfgContainer = ctx.widget('omfg');
+   const ctx = tuiContext(io, kit), panel = ctx.docked('omfg');
    const controller = new OmfgController(ctx);
    const stop = () => { ctx.cancelDialogs(); if (controller.hasActiveRequest()) controller.handleEscape(); };
    return {
     names: ['omfg'], commands: () => entries,
     async run(parsed) {
      await ctx.command(() => controller.start(parsed.args));
-     const panel = ctx.omfgContainer.children[0];
-     if (!controller.hasActiveRequest() || !panel) return;
-     ctx.background('omfg', '/omfg', settled(panel, ['markSaved', 'markRejected', 'markAborted', 'markError'], closed => {
-      if (closed()) return;
+     if (!controller.hasActiveRequest() || !panel.occupied()) return;
+     ctx.background('omfg', '/omfg', settled(panel, () => {
       ctx.flush();
-      io.output(fenced(componentLines(panel, kit)));
+      io.output(fenced(panel.lines()));
       controller.handleEscape();
      }));
     },
@@ -65,16 +66,26 @@ export const omfg = {
  },
 };
 
-/** Resolves once `panel` is closed; `onTerminal(closed)` runs after any terminal-state call, once the controller's step is done. */
-function settled(panel, terminal, onTerminal) {
+/**
+ * Resolves once the docked panel is removed; `onSettled` runs once when it shows an ending and is still docked after the
+ * controller's step (a picker cancel marks it ended and dismisses it in the same step). OmfgPanel tones its sheet only
+ * once ended (warning/error), so the root's tone is the ending.
+ */
+function settled(panel, onSettled) {
  return new Promise(resolve => {
-  let isClosed = false;
-  const close = panel.close.bind(panel);
-  panel.close = (...a) => { isClosed = true; const r = close(...a); resolve(); return r; };
-  for (const name of terminal) {
-   const original = panel[name].bind(panel);
-   panel[name] = (...a) => { const r = original(...a); queueMicrotask(() => onTerminal(() => isClosed)); return r; };
-  }
+  let posted = false;
+  const ended = () => panel.occupied() && panel.root()?.props().tone !== undefined;
+  const check = () => {
+   if (!panel.occupied()) { unwatch(); resolve(); return; }
+   if (posted || !ended()) return;
+   queueMicrotask(() => {
+    if (posted || !ended()) return;
+    posted = true;
+    onSettled();
+   });
+  };
+  const unwatch = panel.watch(check);
+  check();
  });
 }
 
@@ -86,29 +97,27 @@ const DEFAULT_MODEL = '@smol', DISPLAY_FILE_LIMIT = 50;
 export const cleanse = {
  name: 'cleanse',
  async load(env) {
-  const { at, pkg } = env;
-  const [kit, panel, board, renderUtils, checkers, loop, agent, balance] = await Promise.all([
-   loadTuiKit(env), pkg('@oh-my-pi/pi-tui/overlays/cleanse-panel'), pkg('@oh-my-pi/pi-tui/apps/cleanse-board'), pkg('@oh-my-pi/pi-tui/render/render-utils'),
+  const { at } = env;
+  const [kit, panel, renderUtils, checkers, loop, agent, balance] = await Promise.all([
+   loadTuiKit(env), at('ui/overlays/panels/cleanse-panel.tsx'), at('utils/render-utils.ts'),
    at('cleanse/checkers.ts'), at('cleanse/loop.ts'), at('cleanse/agent.ts'), at('cleanse/balance.ts'),
   ]);
   const sdk = {
-   CleansePanelComponent: panel.CleansePanelComponent, CleanseBoardModel: board.CleanseBoardModel, shortenPath: renderUtils.shortenPath,
+   CleansePanel: panel.CleansePanel, CleanseRun: panel.CleanseRun, shortenPath: renderUtils.shortenPath,
    discoverCleanseDiagnosticSuite: checkers.discoverCleanseDiagnosticSuite, buildCustomCleanseSuite: checkers.buildCustomCleanseSuite,
    runCleanseLoop: loop.runCleanseLoop, createCleanseAgentRuntime: agent.createCleanseAgentRuntime, groupDiagnosticsByFile: balance.groupDiagnosticsByFile,
   };
   for (const [k, v] of Object.entries(sdk)) if (typeof v !== 'function') throw new Error(`this OMP build has no ${k}`);
   const entries = [builtinEntry(env.m.builtinRegistry, 'cleanse')];
-  return io => new CleanseCommand(io, kit, sdk, entries);
+  return io => new CleanseCommand(io, sdk, entries, tuiContext(io, kit));
  },
 };
 
 class CleanseCommand {
  names = ['cleanse'];
- #io; #kit; #sdk; #entries; #ctx; #active;
- constructor(io, kit, sdk, entries) {
-  this.#io = io; this.#kit = kit; this.#sdk = sdk; this.#entries = entries;
-  this.#ctx = tuiContext(io, kit);
-  this.#ctx.cleanseContainer = this.#ctx.widget('cleanse');
+ #io; #sdk; #entries; #ctx; #active;
+ constructor(io, sdk, entries, ctx) {
+  this.#io = io; this.#sdk = sdk; this.#entries = entries; this.#ctx = ctx;
  }
  commands() { return this.#entries; }
 
@@ -117,18 +126,20 @@ class CleanseCommand {
   const options = parseCleanseArgs(parsed.args);
   if (options.error) throw new Error(options.error);
   const ctx = this.#ctx, sdk = this.#sdk;
-  const run = { panel: new sdk.CleansePanelComponent({ request: options.request, tui: ctx.ui, model: new sdk.CleanseBoardModel() }), abortController: new AbortController(), settled: false };
+  const run = { panel: new sdk.CleanseRun(), abortController: new AbortController(), settled: false };
   this.#active = run;
-  ctx.cleanseContainer.clear();
-  ctx.cleanseContainer.addChild(run.panel);
-  ctx.ui.requestRender();
+  // Its Esc handlers are the run's Stop here (stopRun).
+  ctx.shell.dock.slot('cleanse').set(() => sdk.CleansePanel({ run: run.panel, request: options.request }));
   ctx.background('cleanse', '/cleanse', this.#run(run, options, this.#io.session.sessionManager.getCwd()));
  }
 
  async #run(run, options, cwd) {
   try {
+   // runCleanse closes its board once the loop ends, and OMP 19's CleanseRun freezes on close(), dropping the summary
+   // lines and ending that follow (OMP 18's panel only stopped its live rows): the board's close is the run's #close.
+   const board = new Proxy(run.panel, { get: (t, p) => p === 'close' ? () => {} : typeof t[p] === 'function' ? t[p].bind(t) : t[p] });
    const result = await runCleanse(this.#sdk, cwd, options, {
-    board: run.panel,
+    board,
     print: text => run.panel.log(text),
     printError: text => run.panel.logError(text),
     pickTarget: checkers => this.#pickTarget(checkers),
@@ -146,7 +157,7 @@ class CleanseCommand {
   }
   // Settled: the panel the TUI keeps docked until Esc goes to the chat.
   this.#ctx.flush();
-  this.#io.output(fenced(componentLines(run.panel, this.#kit, { max: 200 })));
+  this.#io.output(fenced(this.#ctx.docked('cleanse').lines({ max: 200 })));
   this.#close(run);
  }
 
@@ -172,8 +183,8 @@ class CleanseCommand {
  #close(run) {
   if (this.#active !== run) return;
   this.#active = undefined;
-  run.panel.dispose();
-  this.#ctx.cleanseContainer.clear();
+  run.panel.close();
+  this.#ctx.shell.dismissDock('cleanse');
   this.#ctx.flush();
  }
 
