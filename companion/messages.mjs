@@ -21,8 +21,12 @@ const place=(s,m)=>{let i=s.messages.length;while(i>0&&unreadSteer(s.messages[i-
 const append=(s,role,value,id=randomUUID())=>{if(!value)return;const existing=s.messages.find(m=>m.id===id);if(existing)existing.text=value.slice(-100000);else{const m={id,role,text:value.slice(-100000),at:now()};if(role==='user')s.messages.push(m);else place(s,m);}s.messages=capMessages(s,s.messages);return s.messages.find(m=>m.id===id);};
  // An engine forgets steers it never read once the turn ends; flag them so the user can resend.
  function dropSteers(s){for(const m of s.messages)if(m.steer==='pending')m.steer='dropped';}
- // Info toasts in the dashboard; warnings and errors also stay in the chat.
- function notice(s,level,message){const text=String(message||'').trim().slice(0,2000);if(!text)return;level=['warning','error'].includes(level)?level:'info';
-  s._notices=[...(s._notices||[]),{id:randomUUID(),level,text,at:now()}].slice(-20);if(level!=='info'){append(s,'system',text);scheduleSave(s,true);}if(level==='error')activity(s,`${s.title}: ${text}`,'error');}
+ // Info toasts in the dashboard; warnings and errors also stay in the chat, with their level (the card's colour), unless
+ // chat is false (a setup problem the session header lists instead, e.g. Codex's config diagnostics). kind tells clients
+ // which details a notice has (codex-config: the session's _codexDiag).
+ function notice(s,level,message,{chat=true,kind}={}){const text=String(message||'').trim().slice(0,2000);if(!text)return;level=['warning','error'].includes(level)?level:'info';
+  s._notices=[...(s._notices||[]),{id:randomUUID(),level,text,at:now(),...(kind?{kind:String(kind)}:{})}].slice(-20);
+  if(level!=='info'&&chat){const m=append(s,'system',text);if(m)m.level=level;scheduleSave(s,true);}
+  if(level==='error')activity(s,`${s.title}: ${text}`,'error');}
  return {append,place,notice,activity,attention,dropSteers};
 }

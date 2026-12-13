@@ -65,7 +65,7 @@ export function createRunner(ctx){
  // Late frames of a run whose retries ended (retriesStopped) leave its error as it is, until the next run starts.
  const retryStopped=s=>!!s._retryStopped&&s.status==='error';
  // The first report of a run's error (s.error): its transcript card, the activity feed and the attention ping, once.
- function failed(s){append(s,'system',s.error);activity(s,`${s.title}: ${s.error}`,'error');attention(s,'error',s.error);}
+ function failed(s){const m=append(s,'system',s.error);if(m)m.level='error';activity(s,`${s.title}: ${s.error}`,'error');attention(s,'error',s.error);}
  // A retry saga that ended without a successful turn (OMP gave up, or the retry was stopped: Stop retrying, or an abort of
  // the retried run the companion did not start) leaves the session in error with the error OMP was retrying, reported
  // once with OMP's note. A session the user stopped (■) or completed keeps its status. A lost connection OMP already
@@ -189,6 +189,8 @@ export function createRunner(ctx){
   if(f.type==='codex_todos'&&Array.isArray(f.phases)){s.todos=f.phases;s.codexTodosSeen=JSON.stringify(f.phases);delete s.codexTodoReminder;scheduleSave(s);return;}
   if(f.type==='codex_title'&&f.title&&!s.renamed){s.title=String(f.title).slice(0,120);delete s.autoTitle;scheduleSave(s);return;}
   if(f.type==='codex_mode'&&f.permissionMode){s.codexPermission=f.permissionMode;scheduleSave(s);return;}
+  // Codex's startup diagnostics (codex-runner.mjs): the header's "Codex config" indicator and its details; none clears it.
+  if(f.type==='codex_diag'){if(f.count>0)s._codexDiag={count:f.count,groups:Array.isArray(f.groups)?f.groups:[],config:String(f.config||''),summary:String(f.summary||''),at:now()};else delete s._codexDiag;return;}
   if(f.type==='codex_context'){if(f.tokens>0)s.contextTokens=f.tokens;if(f.window>0)s.contextWindow=f.window;if(s.contextWindow>0&&s.contextTokens>0)s.contextPercent=Math.min(100,s.contextTokens/s.contextWindow*100);return;}
   // The 5-hour and weekly windows (codex-cli.mjs codexUsageReport): the Usage panel, and a warning once a window runs low.
   if(f.type==='codex_rate'&&f.report){
@@ -363,7 +365,7 @@ function event(s,f){
   let neutral=false;
   if(f.type==='tool_execution_update'){const msg=s.messages.find(m=>m.id==='tool-'+f.toolCallId);const out=contentText(f.partialResult?.content);neutral=true;if(msg?.tool?.status==='running'){if(out){const r=out.length>8000?'…'+out.slice(-8000):out;if(r!==msg.tool.result){msg.tool.result=r;neutral=false;}}const images=toolImages(f.partialResult?.content);if(images.length){msg.tool.images=stashImages(images);neutral=false;}}}
   if(f.type==='extension_error')notice(s,'error',`Extension ${path.basename(String(f.extensionPath||'extension'))} failed${f.event?` in ${f.event}`:''}: ${f.error}`);
-  if(f.type==='notice')notice(s,f.level,f.source?`${f.source}: ${f.message}`:f.message);
+  if(f.type==='notice')notice(s,f.level,f.source?`${f.source}: ${f.message}`:f.message,{chat:f.chat!==false,kind:f.kind});
   // A hosted command replaced the transcript outside a command (a collab room ended or resynced): show it as OMP has it.
   if(f.type==='session_replaced')void lock(s.id,async()=>{const runner=runners.get(s.id);if(!runner?.alive)return;await reload(s,runner);if(f.note)append(s,'system',String(f.note).slice(0,2000));scheduleSave(s);}).catch(e=>notice(s,'error',`Could not reload the session: ${e.message}`));
   if(f.type==='loop_state'){const v=loopView(f.loop);if(v)s._loop=v;else delete s._loop;}
