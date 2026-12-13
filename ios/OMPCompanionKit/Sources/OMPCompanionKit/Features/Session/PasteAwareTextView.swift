@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+        // Prompts are full of paths and identifiers: no spell-check underlines, no autocorrect rewriting them.
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
 
 /// A clipboard item the composer attaches instead of pasting as text.
 enum ClipboardAttachment {
