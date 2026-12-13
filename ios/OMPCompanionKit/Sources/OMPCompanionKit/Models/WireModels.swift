@@ -559,6 +559,9 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var _widgets: [String: [String]]?
     public var _commandRuns: [String: String]?
     public var _notices: [SessionNotice]?
+    /// Codex CLI's startup diagnostics for this session (problems in the user's own config.toml, agent roles, MCP
+    /// servers that Codex started past), grouped; nil when there are none.
+    public var _codexDiag: CodexDiagnostics?
     public var _retry: RetryState?
     public var _openUrl: OpenUrlPrompt?
     /// The /login flow in progress (typed `/login`, the session menu, or a failed turn's "Log in to …"), on every client.
@@ -858,6 +861,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         _widgets = c.lenient([String: [String]].self, forKey: ._widgets)
         _commandRuns = c.lenient([String: String].self, forKey: ._commandRuns)
         _notices = c.lossyArray(SessionNotice.self, forKey: ._notices)
+        _codexDiag = c.lenient(CodexDiagnostics.self, forKey: ._codexDiag)
         _retry = c.lenient(RetryState.self, forKey: ._retry)
         _openUrl = c.lenient(OpenUrlPrompt.self, forKey: ._openUrl)
         _login = c.lenient(LoginProgress.self, forKey: ._login)
@@ -1587,6 +1591,30 @@ public struct SessionNotice: Codable, Identifiable, Hashable, Sendable {
     public var level: String // info | warning | error
     public var text: String
     public var at: String?
+    /// What details the notice has: "codex-config" for Codex's grouped config diagnostics (the session's `_codexDiag`).
+    public var kind: String?
+}
+
+/// Codex CLI's startup diagnostics, as codex-runner.mjs groups them: every agent role with a missing file in one group,
+/// each MCP server that did not start and each config entry Codex ignored its own.
+public struct CodexDiagnostics: Codable, Hashable, Sendable {
+    public var count: Int
+    public var groups: [CodexDiagnosticGroup]?
+    /// The config.toml to fix.
+    public var config: String?
+    public var summary: String?
+    public var at: String?
+}
+
+public struct CodexDiagnosticGroup: Codable, Hashable, Sendable {
+    public var kind: String // roles | mcp | config
+    public var title: String
+    public var detail: String?
+    public var names: [String]?
+    /// The folder the roles' files were expected in.
+    public var path: String?
+    /// The MCP server's name.
+    public var name: String?
 }
 
 public struct RetryState: Codable, Hashable, Sendable {

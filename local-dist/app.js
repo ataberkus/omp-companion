@@ -405,10 +405,13 @@
     const el = document.createElement('div');
     el.className = 'toast ' + kind;
     if (kind === 'err') el.setAttribute('role', 'alert');
+    else if (kind === 'warn') el.setAttribute('role', 'status');
     el.textContent = msg;
+    // A long warning is cut to a few lines (app.css); hover shows it whole, screen readers read it whole.
+    if (kind === 'warn') el.title = msg;
     if (action) { const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = action.label; b.onclick = () => { el.remove(); action.run(); }; el.appendChild(b); }
     $('#toasts').appendChild(el);
-    setTimeout(() => el.remove(), kind === 'err' ? 6000 : action ? 8000 : 3500);
+    setTimeout(() => el.remove(), kind === 'err' ? 6000 : action || kind === 'warn' ? 8000 : 3500);
     return el;
   }
   // start.bat or the desktop app starts the companion again on the same port and token; wait until a new process (new instance id) answers.
@@ -2452,7 +2455,7 @@
       s.tokens ? `<span>${fmtTokens(s.tokens)} tokens${s.cost || s.subagentCost > 0 || s.advisor?.cost > 0 ? ' · ' + sessionCostMeta(s) : ''}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">$${s.advisor.cost.toFixed(2)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
       (cc || ag || cx) && s._turnCost > 0 ? `<span title="Cost of the last turn${cx ? ' (Codex’s own estimate)' : ''}">turn ${usd4(s._turnCost)}</span>` : '',
-      cx ? codexRatePill(s) : '',
+      cx ? codexRatePill(s) + codexDiagPill(s) : '',
       s.fast?.active ? '<span class="pill" title="Fast mode is active">⚡ Fast</span>' : '',
       s.goal?.objective ? `<span class="goal" title="${esc(`Goal (${s.goal.status}): ${s.goal.objective}`)}">🎯 ${esc(s.goal.objective.slice(0, 60))}</span>` : '',
       offlinePill(), autoShutdownPill(),
@@ -3225,8 +3228,17 @@
         else add('act:' + group[0].id, () => cachedPart(groupParts, group, groupCtx(group), () => activityBlock(group, false)));
         continue;
       }
+      // Codex config diagnostics an older companion wrote into the chat one card each: one folded line here.
+      if (m.role === 'system' && !m.level && LEGACY_CODEX_DIAG.test(m.text)) {
+        const group = [];
+        while (i < messages.length && messages[i].role === 'system' && !messages[i].level && LEGACY_CODEX_DIAG.test(messages[i].text)) group.push(messages[i++]);
+        i--;
+        add('cdiag:' + group[0].id, () => `<details class="msg system codex-diag-old" data-key="cdiag:${esc(group[0].id)}"><summary class="bubble">Codex config: ${group.length === 1 ? '1 warning' : group.length + ' warnings'} from this session’s start (Codex ran on past them)</summary><div class="bubble">${group.map(g => `<p>${esc(g.text)}</p>`).join('')}</div></details>`);
+        continue;
+      }
       if (m.role === 'system') {
-        const err = /error|fail|could not|cannot|not running|timed out|exited|unexpectedly/i.test(m.text);
+        // The level the companion gave it; older cards without one are read from their words.
+        const err = m.level ? m.level === 'error' : /error|fail|could not|cannot|not running|timed out|exited|unexpectedly/i.test(m.text);
         add('msg:' + m.id, `<div class="msg system ${err ? 'err' : ''}"><div class="bubble">${esc(m.text)}</div></div>`);
         continue;
       }
@@ -4913,12 +4925,40 @@
     if (card) { card.scrollIntoView({ block: 'nearest' }); card.querySelector('input')?.focus({ preventScroll: true }); }
   }
   // Toast notifications that arrived since this session was last on screen; the first look only records where we are.
+  // Warnings read as warnings (amber), only errors as errors; Codex's config diagnostics offer their details.
   function showNotices(s) {
     const list = s._notices || [], seen = S.noticeSeen.get(s.id);
     S.noticeSeen.set(s.id, list.length ? list[list.length - 1].id : '');
     if (seen === undefined) return;
     const from = list.findIndex(n => n.id === seen) + 1;
-    for (const n of list.slice(from)) toast(n.text, n.level === 'info' ? '' : 'err');
+    for (const n of list.slice(from)) toast(n.text, n.level === 'error' ? 'err' : n.level === 'warning' ? 'warn' : '', n.kind === 'codex-config' ? { label: 'Details', run: () => openCodexDiag(s.id) } : undefined);
+  }
+  // Card texts an older companion wrote for each Codex config diagnostic (before they were grouped and kept out of the chat).
+  const LEGACY_CODEX_DIAG = /^(?:Codex: Ignoring malformed agent role definition|MCP server \S+ did not start)/;
+  // The header's "Codex config: N warnings": Codex's startup diagnostics for this session (codex-runner.mjs), on demand.
+  const codexDiagPill = s => {
+    const d = s._codexDiag;
+    if (!d?.count) return '';
+    return `<button type="button" class="btn-reset pill warn" data-act="codexDiag" aria-haspopup="dialog" title="${esc(d.summary || 'Problems in your Codex config')}">Codex config: ${d.count === 1 ? '1 warning' : d.count + ' warnings'}</button>`;
+  };
+  function codexDiagHtml(d) {
+    const fileRow = (label, p, file) => p ? `<div class="cdiag-file"><span class="muted">${label}</span><code title="${esc(p)}">${esc(p)}</code><span class="cdiag-acts"><button type="button" class="btn sm ghost" data-copy-text="${esc(p)}" aria-label="Copy ${esc(p)}">Copy</button>${file ? `<button type="button" class="btn sm ghost" data-open-file="${esc(p)}" aria-label="Open ${esc(p)}">Open</button>` : ''}</span></div>` : '';
+    const group = g => `<section class="cdiag-group"><h3>${esc(g.title)}</h3>${g.detail ? `<p class="muted">${esc(g.detail)}</p>` : ''}`
+      + (g.names?.length ? `<p class="cdiag-names">${g.names.map(n => `<code>${esc(n)}</code>`).join(' ')}</p>` : '')
+      + (g.kind === 'roles' ? fileRow('Agents folder', g.path, false) : '')
+      + (g.kind === 'mcp' ? `<div class="cdiag-acts"><button type="button" class="btn sm" data-act="codexDiagMcp">Manage Codex MCP servers</button><button type="button" class="btn sm ghost" data-act="codexDiagRemove" data-name="${esc(g.name)}">Remove ${esc(g.name)}</button></div>` : '')
+      + '</section>';
+    return `<div class="cdiag"><p>Codex started without these and keeps running: they come from your own Codex setup, not from this session.</p>${fileRow('Config file', d.config, true)}${(d.groups || []).map(group).join('')}<p class="muted">Changes apply to Codex sessions started after them.</p></div>`;
+  }
+  function openCodexDiag(id) {
+    const s = S.store?.sessions.find(x => x.id === id);
+    if (!s?._codexDiag?.count) { toast('Codex reported no config problems for this session.'); return; }
+    modal(`Codex config: ${s._codexDiag.count === 1 ? '1 warning' : s._codexDiag.count + ' warnings'}`, codexDiagHtml(s._codexDiag));
+  }
+  async function removeCodexMcpFromDiag(name) {
+    if (!confirm(`Remove the MCP server ${name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) return;
+    try { S.codexMcp = await api('/codex/mcp', { action: 'remove', name }, { timeout: 100000 }); closeModal(); toast(`Removed MCP server ${name}. Codex sessions started from now on no longer load it.`); }
+    catch (e) { toast(e.message, 'err'); }
   }
 
   // ---------- /btw side questions ----------
@@ -8551,6 +8591,10 @@
     }
     else if (act === 'usage') { $('#usagePanel') ? closeUsage() : openUsage(a); }
     else if (act === 'permMode') cyclePermission();
+    else if (act === 'codexDiag') openCodexDiag(c.id);
+    // The Codex config details' MCP server: Settings › Codex CLI › MCP servers, or remove it there and then.
+    else if (act === 'codexDiagMcp') { closeModal(); location.hash = '#/settings/codex'; setTimeout(() => document.getElementById('cx-mcp-name')?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }), 400); }
+    else if (act === 'codexDiagRemove') removeCodexMcpFromDiag(a.dataset.name);
     else if (act === 'permSet') { closeMenu(a.closest('.menu')); sessionAction({ type: 'permission_mode', mode: a.dataset.mode }); }
     else if (act === 'continueOmp' || act === 'continueClaude' || act === 'continueAgy' || act === 'continueCodex') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) continueEngine(s, act === 'continueOmp' ? 'omp' : act === 'continueAgy' ? 'agy' : act === 'continueCodex' ? 'codex' : 'claude'); }
     else if (act === 'codexReview') { closeMenu(a.closest('.menu')); sessionAction({ type: 'prompt', message: '/review' }).then(ok => { if (ok) toast('Codex is reviewing the uncommitted changes'); }); }

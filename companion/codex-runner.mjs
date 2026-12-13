@@ -17,7 +17,7 @@
 // - token use, context and the account's rate limits come as notifications; a turn's cost is read from Codex's own usage
 //   estimate (account/usage/read) and goes to Spend as codex/<model>.
 import { randomUUID } from 'node:crypto';
-import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, findCodex, versionBelow, takeCodexConfigNote } from './codex-cli.mjs';
+import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, codexConfigFile, codexDiagnostic, codexDiagGroups, codexDiagSummary, findCodex, versionBelow, takeCodexConfigNote } from './codex-cli.mjs';
 import { codexTool, codexToolResult, codexTodoPhases, codexApprovalTitle, codexUserText, codexStripReminders } from './codex-tools.mjs';
 import { agyElicitQuestions, agyElicitContent, agyAnswerSummary } from './agy-runner.mjs';
 import { guardReason, guardMessage } from './claude-git-guard.mjs';
@@ -31,9 +31,11 @@ const str = v => typeof v === 'string' ? v : '';
 const STOP_GRACE_MS = 6000;
 const SUB_MAX = 40;
 const SUB_RUNNING = /run|start|pend|init/i;
-// Config warnings already shown, by text: one config shared by every session, so one notice per 10 minutes.
-const CONFIG_WARNED = new Map();
-const CONFIG_WARNED_MS = 10 * 60_000;
+// Causes already told in this companion run (codexDiagnostic keys, or a warning's text): every session reads the same
+// config.toml, so a new session, a restart or a resume does not tell them again; the session's header keeps them listed.
+const DIAG_SHOWN = new Set();
+// Codex reports its startup diagnostics as a burst of notifications: they are gathered for this long, then told as one.
+const DIAG_SETTLE_MS = 1500;
 export const CODEX_COMMANDS = [
  { name: 'compact', description: 'Summarize the conversation so far to free context' },
  { name: 'clear', description: 'Start a fresh Codex CLI thread in this panel entry' },
@@ -141,7 +143,8 @@ class CodexSession {
   this._subs = new Map();
   this._rate = null;
   this._abortWaiters = [];
-  this._warned = new Set();
+  this._diag = new Map();
+  this._diagTimer = null;
   this.ready = this._start();
   this.ready.catch(() => {});
  }
@@ -181,6 +184,8 @@ class CodexSession {
   } catch {}
   await this._openThread();
   this._readyFlag = true;
+  // Startup diagnostics as of now (none clears a list an earlier process of this session left).
+  this._diagSoon();
   // A resumed thread whose plan this session never kept: the last one its rollout holds (unless the user cleared it).
   if (!this._todos && !this.s.codexTodosSeen && this.threadId && this._lastTodos) {
    const phases = await Promise.resolve().then(() => this._lastTodos(this.threadId)).catch(() => null);
@@ -450,6 +455,31 @@ class CodexSession {
   this._emit({ type: 'codex_rate', report, reached: (snapshot?.rateLimits || snapshot)?.rateLimitReachedType || null });
  }
 
+ // ── startup diagnostics ────────────────────────────────────────────────────────────────────────────────────────────
+ _diagnose(item) {
+  if (!item) return;
+  this._diag.set(item.key, item);
+  this._diagSoon();
+ }
+ _diagSoon() {
+  clearTimeout(this._diagTimer);
+  this._diagTimer = setTimeout(() => this._diagFlush(), DIAG_SETTLE_MS);
+  this._diagTimer.unref?.();
+ }
+ // The session's list (its header's "Codex config" indicator), and one warning for the causes this companion run has not
+ // told yet: a toast and a phone banner, kept out of the transcript.
+ _diagFlush() {
+  this._diagTimer = null;
+  if (this._closed) return;
+  const items = [...this._diag.values()];
+  const groups = codexDiagGroups(items);
+  this._emit({ type: 'codex_diag', count: items.length, groups, config: codexConfigFile(), summary: codexDiagSummary(groups) });
+  const fresh = items.filter(i => !DIAG_SHOWN.has(i.key));
+  if (!fresh.length) return;
+  for (const i of fresh) DIAG_SHOWN.add(i.key);
+  this._emit({ type: 'notice', level: 'warning', kind: 'codex-config', chat: false, message: codexDiagSummary(codexDiagGroups(fresh)) });
+ }
+
  abort({ wait = true } = {}) {
   this._queue.length = 0;
   this._closePendingUi(true);
@@ -614,26 +644,22 @@ class CodexSession {
    case 'model/rerouted': this._emit({ type: 'notice', level: 'info', message: `Codex answered on ${str(p?.toModel || p?.to || 'another model')}${p?.reason ? ` (${str(p.reason)})` : ''}.` }); return;
    case 'mcpServer/startupStatus/updated': {
     const st = str(p?.status);
-    if (st === 'failed' && !this._warned.has('mcp:' + p.name)) { this._warned.add('mcp:' + p.name); this._emit({ type: 'notice', level: 'warning', message: `MCP server ${str(p.name)} did not start${p.error ? `: ${str(p.error).slice(0, 300)}` : '.'}` }); }
+    if (st === 'failed') this._diagnose(codexDiagnostic(method, p, this._version));
+    else if (st === 'ready' && this._diag.delete('mcp:' + str(p?.name))) this._diagSoon();
     this._mcp ??= {};
     if (p?.name) this._mcp[p.name] = st;
     return;
    }
-   case 'configWarning': {
-    // Codex runs on its defaults: say which file and entry, once per companion for a while (every restart of a session
-    // that failed on it would repeat it otherwise). The thread that then fails reports the same file as its error.
-    const details = str(p?.details);
-    const named = codexConfigError(details, this._version || findCodex()?.version);
-    const text = named ? `Codex is running on its default settings: ${named}` : `Codex: ${str(p?.summary || p?.message || details).slice(0, 500)}${details && p?.summary ? ` ${details.slice(0, 300)}` : ''}`;
-    const at = CONFIG_WARNED.get(text);
-    if (at && Date.now() - at < CONFIG_WARNED_MS) return;
-    CONFIG_WARNED.set(text, Date.now());
-    this._emit({ type: 'notice', level: 'warning', message: text });
-    return;
-   }
-   case 'warning': case 'deprecationNotice': case 'guardianWarning': case 'windows/worldWritableWarning': {
-    const text = str(p?.summary || p?.message || p?.details || '');
-    if (text && !this._warned.has(text)) { this._warned.add(text); this._emit({ type: 'notice', level: 'warning', message: `Codex: ${text.slice(0, 500)}` }); }
+   // The user's own setup (config.toml, an agent role's file, a deprecated key): Codex runs on past it, so it is a
+   // warning, gathered with the rest of the startup's into one (the thread that fails on a config reports its error).
+   case 'configWarning': case 'deprecationNotice': this._diagnose(codexDiagnostic(method, p, this._version || findCodex()?.version)); return;
+   case 'warning': case 'guardianWarning': case 'windows/worldWritableWarning': {
+    const d = codexDiagnostic(method, p, this._version);
+    if (d) { this._diagnose(d); return; }
+    const text = str(p?.summary || p?.message || p?.details || '').replace(/\s+/g, ' ').trim();
+    if (!text || DIAG_SHOWN.has('text:' + text)) return;
+    DIAG_SHOWN.add('text:' + text);
+    this._emit({ type: 'notice', level: 'warning', message: `Codex: ${text.slice(0, 500)}` });
     return;
    }
    case 'serverRequest/resolved': {

@@ -257,6 +257,73 @@ export function codexConfigError(message, version) {
  return `${who} cannot load its configuration (${codexConfigFile()}): ${clip(why.replace(/\.$/, '') || 'invalid configuration')}. ${fix}`;
 }
 
+// Startup diagnostics: problems in the user's own Codex setup that Codex starts past (an agent role whose file is
+// missing, an MCP server that did not start, a config entry it ignored). One record per cause, keyed by what it names
+// (the role, the server) rather than by its text, so causes group and dedupe whatever language the OS error is in.
+// null for a notification that is not one.
+const clip = (t, n) => t.length > n ? t.slice(0, n - 1) + '…' : t;
+// The OS error a path failed with, as a short reason; Codex prints the localized text before "(os error N)".
+function osReason(text) {
+ const t = String(text || '').trim(), code = /\(os error (\d+)\)/i.exec(t)?.[1];
+ if (code === '2') return 'file not found';
+ if (code === '3') return 'folder not found';
+ if (code === '5' || code === '13') return 'access denied';
+ return clip(t.replace(/\.$/, ''), 120);
+}
+// Why an MCP server did not start, in a few words instead of Codex's chained error.
+export function codexMcpReason(error) {
+ const t = String(error || '').replace(/\s+/g, ' ').trim();
+ if (!t) return '';
+ if (/connection closed|broken pipe|unexpected eof|initialize response/i.test(t)) return 'it exited or closed the connection while starting';
+ if (/timed? ?out|deadline/i.test(t)) return 'it did not answer in time';
+ if (/\(os error 2\)|not found|no such file|cannot find|ENOENT/i.test(t)) return 'its command was not found';
+ if (/\(os error (?:5|13)\)|permission denied|access (?:is )?denied/i.test(t)) return 'its command could not be run (access denied)';
+ if (/\b401\b|unauthori[sz]ed|authenticat/i.test(t)) return 'it needs signing in (codex mcp login)';
+ const parts = [...new Set(t.split(/:\s+/).map(x => x.trim()).filter(x => x && !/^MCP (?:client for|startup failed)/i.test(x)))];
+ return clip(parts.at(-1) || t, 120);
+}
+export function codexDiagnostic(method, p, version) {
+ const s = v => typeof v === 'string' ? v : '';
+ if (method === 'mcpServer/startupStatus/updated') {
+  const name = s(p?.name);
+  return s(p?.status) === 'failed' && name ? { key: 'mcp:' + name, kind: 'mcp', name, reason: codexMcpReason(p?.error) } : null;
+ }
+ const summary = s(p?.summary || p?.message), details = s(p?.details);
+ const full = [summary, details].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+ if (!full) return null;
+ const role = /agents\.([\w.-]+?)\.config_file\b.*?\bat\s+((?:[A-Za-z]:)?[^:]+?)(?::\s*(.*))?$/i.exec(full);
+ if (role) return { key: 'role:' + role[1], kind: 'role', name: role[1], file: role[2].trim(), reason: osReason(role[3]) };
+ const bad = /agent role definition:?\s*agents\.([\w-]+)\.?(.*)$/i.exec(full);
+ if (bad) return { key: 'role-bad:' + bad[1], kind: 'role-bad', name: bad[1], reason: osReason(bad[2]) };
+ if (method !== 'configWarning' && method !== 'deprecationNotice') return null;
+ const named = method === 'configWarning' ? codexConfigError(details, version) : null;
+ const text = named ? `Codex is running on its default settings: ${named}` : clip(`${summary || details}${details && summary ? ` ${details}` : ''}`, 500);
+ return { key: 'config:' + text, kind: 'config', text };
+}
+const nameList = (names, max = 5) => names.length <= max ? names.join(', ') : `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+// The diagnostics grouped for reading: every missing role file in one group, each MCP server and config entry its own.
+export function codexDiagGroups(items) {
+ const groups = [], of = k => items.filter(i => i.kind === k);
+ const roles = of('role'), bad = of('role-bad');
+ if (roles.length) {
+  const dirs = [...new Set(roles.map(r => path.dirname(r.file)))];
+  const reasons = [...new Set(roles.map(r => r.reason).filter(Boolean))];
+  groups.push({ kind: 'roles', title: roles.length === 1 ? '1 agent role in config.toml points to a missing file' : `${roles.length} agent roles in config.toml point to missing files`, names: roles.map(r => r.name), path: dirs.length === 1 ? dirs[0] : '', detail: `${dirs.length === 1 ? `Expected in ${dirs[0]}` : `Expected in ${dirs.join(', ')}`}${reasons.length === 1 ? ` (${reasons[0]})` : ''}. Add the files, or remove the [agents.…] entries from config.toml.` });
+ }
+ if (bad.length) groups.push({ kind: 'roles', title: bad.length === 1 ? '1 agent role in config.toml is malformed' : `${bad.length} agent roles in config.toml are malformed`, names: bad.map(r => r.name), detail: bad[0].reason ? `First: ${bad[0].reason}` : '' });
+ for (const m of of('mcp')) groups.push({ kind: 'mcp', title: `MCP server ${m.name} did not start`, name: m.name, detail: m.reason });
+ for (const c of of('config')) groups.push({ kind: 'config', title: c.text });
+ return groups;
+}
+// One compact line for a toast or a phone banner: a long list of roles or servers stays one sentence.
+export function codexDiagSummary(groups) {
+ const mcp = groups.filter(g => g.kind === 'mcp');
+ const parts = groups.filter(g => g.kind !== 'mcp').map(g => g.names?.length ? `${g.title} (${nameList(g.names)})` : g.title);
+ if (mcp.length === 1) parts.push(`${mcp[0].title}${mcp[0].detail ? ` (${mcp[0].detail})` : ''}`);
+ else if (mcp.length) parts.push(`${mcp.length} MCP servers did not start (${nameList(mcp.map(g => g.name))})`);
+ return parts.length ? `Codex config: ${parts.join('; ')}. Codex runs without them. Fix in ${codexConfigFile()}.` : '';
+}
+
 // Signed in? `codex login status` ("Logged in using ChatGPT" / "Logged in using an API key" / "Not logged in", exit 1),
 // with account/read's account (plan, email) when the app-server answers.
 export async function codexLoginState() {

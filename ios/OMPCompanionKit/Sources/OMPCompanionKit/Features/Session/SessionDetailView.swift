@@ -36,6 +36,9 @@ public struct SessionDetailView: View {
     @State private var overlapFilesShown = false
     /// The overlap warning the user dismissed (its `overlapKey`); a change in who or which files brings it back.
     @State private var dismissedOverlapKey: String?
+    /// The Codex config warning the user dismissed (its `codexDiagKey`); a new list of problems brings it back.
+    @State private var dismissedCodexDiagKey: String?
+    @State private var showCodexDiagSheet = false
     /// The composer grown into a full-height editor; the transcript stays alive behind it, only folded away.
     @State private var composerExpanded = false
     /// The detail column's size, for the side-by-side inspector and the caps that keep the transcript on screen.
@@ -188,6 +191,9 @@ public struct SessionDetailView: View {
         }
         .sheet(isPresented: $showFormulaSizeSheet) {
             FormulaSizeSheet()
+        }
+        .sheet(isPresented: $showCodexDiagSheet) {
+            CodexDiagnosticsSheet(diagnostics: liveSession._codexDiag)
         }
         .alert("Rename Session", isPresented: $showRenameAlert) {
             TextField("Title", text: $renameDraft)
@@ -503,6 +509,7 @@ public struct SessionDetailView: View {
         case loginNeeded(LoginNeeded)
         case overlaps([SessionOverlap])
         case notice(SessionNotice)
+        case codexConfig(CodexDiagnostics)
 
         var id: String {
             switch self {
@@ -513,6 +520,7 @@ public struct SessionDetailView: View {
             case .loginNeeded(let needed): return "loginNeeded:\(needed.provider)"
             case .overlaps: return "overlaps"
             case .notice(let notice): return "notice:\(notice.id)"
+            case .codexConfig: return "codexConfig"
             }
         }
 
@@ -527,6 +535,11 @@ public struct SessionDetailView: View {
         overlaps.map { "\($0.id)|\($0.count ?? 0)|\(($0.files ?? []).joined(separator: ","))" }.joined(separator: "\n")
     }
 
+    /// Identifies a Codex config warning by what it lists, so a dismissed one returns when the problems change.
+    private func codexDiagKey(_ diag: CodexDiagnostics) -> String {
+        "\(diag.count)|\(diag.summary ?? "")"
+    }
+
     private var activeBanners: [SessionBanner] {
         var list: [SessionBanner] = []
         if liveSession.hasPlanReviewPending { list.append(.planReview) }
@@ -538,8 +551,12 @@ public struct SessionDetailView: View {
         if let overlaps = liveSession._overlaps, !overlaps.isEmpty, overlapKey(overlaps) != dismissedOverlapKey {
             list.append(.overlaps(overlaps))
         }
+        // Codex's config problems: one row for all of them, its details on demand; their notice is the same news.
+        let codexDiag = liveSession._codexDiag.flatMap { $0.count > 0 && codexDiagKey($0) != dismissedCodexDiagKey ? $0 : nil }
+        if let codexDiag { list.append(.codexConfig(codexDiag)) }
         // Newest notice first, at most two.
-        list.append(contentsOf: (liveSession._notices ?? []).suffix(2).reversed().map { SessionBanner.notice($0) })
+        let notices = (liveSession._notices ?? []).filter { codexDiag == nil || $0.kind != "codex-config" }
+        list.append(contentsOf: notices.suffix(2).reversed().map { SessionBanner.notice($0) })
         return list
     }
 
@@ -757,8 +774,8 @@ public struct SessionDetailView: View {
             }
 
         case .notice(let notice):
-            bannerShell(background: notice.level == "error" ? palette.redSoft : palette.raised) {
-                Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : "info.circle.fill")
+            bannerShell(background: notice.level == "error" ? palette.redSoft : (notice.level == "warning" ? palette.amberSoft.opacity(0.6) : palette.raised)) {
+                Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : (notice.level == "warning" ? "exclamationmark.triangle.fill" : "info.circle.fill"))
                     .font(OMPFont.meta)
                     .foregroundStyle(notice.level == "error" ? palette.red : (notice.level == "warning" ? palette.amber : palette.accent))
                 Text(notice.text)
@@ -766,6 +783,43 @@ public struct SessionDetailView: View {
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("\(notice.level == "error" ? "Error" : notice.level == "warning" ? "Warning" : "Notice"): \(notice.text)"))
+
+        case .codexConfig(let diag):
+            bannerShell(background: palette.amberSoft.opacity(0.6)) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.amber)
+                Text(diag.count == 1 ? "Codex config: 1 warning" : "Codex config: \(diag.count) warnings")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Button {
+                    showCodexDiagSheet = true
+                } label: {
+                    Text("Details")
+                        .font(OMPFont.meta.weight(.semibold))
+                        .foregroundStyle(palette.amber)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel("Show what is wrong in the Codex config")
+                Button {
+                    dismissedCodexDiagKey = codexDiagKey(diag)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(OMPFont.micro.weight(.semibold))
+                        .foregroundStyle(palette.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss the Codex config warning until its problems change")
             }
         }
     }
@@ -1152,6 +1206,106 @@ private struct SessionWorkClock: View {
                 .lineLimit(1)
                 .fixedSize()
                 .accessibilityLabel(Text("Working for \(SidebarLayoutHelper.formatDurationMs(ms))"))
+        }
+    }
+}
+
+/// What the header's "Codex config" warning lists: problems in the user's own Codex setup that Codex started past,
+/// grouped (every agent role with a missing file together), with the files to fix ready to copy.
+private struct CodexDiagnosticsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.ompPalette) private var palette
+    let diagnostics: CodexDiagnostics?
+    @State private var copied: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: OMPSpace.md) {
+                    Text("Codex started without these and keeps running: they come from your own Codex setup, not from this session.")
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.foreground)
+                    if let config = diagnostics?.config, !config.isEmpty {
+                        pathRow(label: "Config file", path: config)
+                    }
+                    ForEach(Array((diagnostics?.groups ?? []).enumerated()), id: \.offset) { _, group in
+                        groupCard(group)
+                    }
+                    Text("Changes apply to Codex sessions started after them.")
+                        .font(OMPFont.micro)
+                        .foregroundStyle(palette.muted)
+                }
+                .padding()
+            }
+            .background(palette.background)
+            .navigationTitle(diagnostics.map { $0.count == 1 ? "Codex config: 1 warning" : "Codex config: \($0.count) warnings" } ?? "Codex config")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private func groupCard(_ group: CodexDiagnosticGroup) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            Label(group.title, systemImage: "exclamationmark.triangle.fill")
+                .font(OMPFont.meta.weight(.semibold))
+                .foregroundStyle(palette.amber)
+            if let detail = group.detail, !detail.isEmpty {
+                Text(detail)
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+                    .textSelection(.enabled)
+            }
+            if let names = group.names, !names.isEmpty {
+                Text(names.joined(separator: ", "))
+                    .font(OMPFont.monoMicro)
+                    .foregroundStyle(palette.foreground)
+                    .textSelection(.enabled)
+            }
+            if group.kind == "roles", let path = group.path, !path.isEmpty {
+                pathRow(label: "Agents folder", path: path)
+            }
+            if group.kind == "mcp" {
+                Text("Fix or remove it on the PC: Settings › Codex CLI › MCP servers.")
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(OMPSpace.sm)
+        .background(palette.amberSoft.opacity(0.35), in: RoundedRectangle(cornerRadius: OMPRadius.lg))
+    }
+
+    private func pathRow(label: String, path: String) -> some View {
+        HStack(spacing: OMPSpace.sm) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(OMPFont.micro)
+                    .foregroundStyle(palette.muted)
+                Text(path)
+                    .font(OMPFont.monoMicro)
+                    .foregroundStyle(palette.foreground)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Button {
+                UIPasteboard.general.string = path
+                copied = path
+            } label: {
+                Image(systemName: copied == path ? "checkmark" : "doc.on.doc")
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Copy \(label.lowercased()) path")
         }
     }
 }
