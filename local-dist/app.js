@@ -1362,9 +1362,9 @@
   // The one picked in Settings › Enhance is S.store.enhanceMode; the Write new tests / Allow smoke runs settings
   // (S.store.enhanceTests / enhanceSmoke) apply to every mode.
   const ENHANCE_MODES = [
-    ['fast', 'Fast', 'Lean prompt: the request, what the agent can\'t work without, and every place the change must reach (sibling screens, platforms, native folders). Up to 6 lookups.'],
-    ['full', 'Full spec', 'Everything in Fast plus a complete brief: the surfaces it touches, what a complete solution must get right, and a few added features the best products of the kind have. Says what and where, leaves the how to the agent. Up to 9 lookups.'],
-    ['max', 'Best-in-class', 'Every place Full spec names, plus the features the best products of its kind have that you didn\'t think of, one line each, and a goal to aim for. No build plan: the agent designs and builds it. Up to 12 lookups.'],
+    ['fast', 'Fast', 'Minimal repair: only what the task is likely to fail without, and every place the change must reach (sibling screens, platforms, native folders). No added features. Up to 6 lookups.'],
+    ['full', 'Full spec', 'Everything in Fast plus the complete core experience: the surfaces it reaches, the non-obvious required behaviour, and added features for open product work. Says what and where, leaves the how to the agent. Up to 9 lookups.'],
+    ['max', 'Best-in-class', 'Full spec\'s required outcomes plus, for an open product, a coherent feature set with a standout benefit; a bounded task gets extra care instead of extras. No build plan: the agent designs and builds it. Up to 12 lookups.'],
   ];
   const enhanceModeLabel = mode => (ENHANCE_MODES.find(m => m[0] === mode) || ENHANCE_MODES[1])[1];
   // The composer's lasting enhance control: Undo restores the pre-enhance draft, Redo puts the result back, and an offer

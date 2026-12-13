@@ -2653,9 +2653,9 @@ public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var subtitle: String {
         switch self {
-        case .fast: return "The request, its must-haves and every place it must reach"
-        case .full: return "Fast plus a complete spec and added features"
-        case .max: return "Full spec plus the best-in-class feature set"
+        case .fast: return "Only the essential gaps, in every place it must reach"
+        case .full: return "Fast plus the complete core flow and added features"
+        case .max: return "Full spec plus a distinctive feature set where scope allows"
         }
     }
 }

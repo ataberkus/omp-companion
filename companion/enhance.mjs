@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { exists, now, error, text, contentText, resolveDir, antigravityFailure, antigravityDenial } from './util.mjs';
 import { IMAGE_EXT, chatImages } from './images.mjs';
-import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompts.mjs';
+import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, ENHANCE_KEEP, ENHANCE_APPEND, enhanceMode } from './enhance-prompts.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { findAgy, agyEnv } from './agy-cli.mjs';
 import { findCodex, CodexServer, CODEX_ENHANCE_CLIENT } from './codex-cli.mjs';
@@ -160,9 +160,24 @@ export function stderrReason(stderr){
  const line=String(stderr||'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||'';
  return line.length>400?line.slice(0,399)+'…':line;
 }
-// Unwraps a prompt the model fenced as a whole (```markdown … ```), not one that merely starts with a code block.
-export function cleanEnhanced(text){
- const t=String(text||'').trim(),lines=t.split('\n'),open=lines[0].match(/^(`{3,}|~{3,})\s*([^`]*)$/);
+// Unwraps a prompt the model fenced as a whole (```markdown … ```), not one that merely starts with a code block, and
+// resolves the answers that refer to `draft` (as prompt-enhancer's cleanEnhanced does): ENHANCE_KEEP is the draft as
+// written, ENHANCE_APPEND on its own first line the draft with the lines after it appended; the marker alone (a truncated
+// addition) is no text.
+export function cleanEnhanced(text,draft=''){
+ const t=String(text||'').trim();
+ if(t&&t===draft.trim())return draft;
+ const result=unwrapEnhanced(t);
+ if(result===ENHANCE_KEEP)return draft;
+ if(result===ENHANCE_APPEND)return '';
+ if(result.startsWith(`${ENHANCE_APPEND}\n`)||result.startsWith(`${ENHANCE_APPEND}\r\n`)){
+  const addition=result.slice(ENHANCE_APPEND.length).trim();
+  return draft?`${draft}\n\n${addition}`:addition;
+ }
+ return result;
+}
+function unwrapEnhanced(t){
+ const lines=t.split('\n'),open=lines[0].match(/^(`{3,}|~{3,})\s*([^`]*)$/);
  if(!open)return t;
  const closes=l=>new RegExp(`^\\${open[1][0]}{${open[1].length},}\\s*$`).test(l.trim()),end=lines.findIndex((l,i)=>i>0&&closes(l));
  const wraps=end===-1||end===lines.length-1||/^(markdown|md)$/i.test(open[2].trim())&&closes(lines.at(-1));
@@ -241,7 +256,7 @@ export function createEnhance(ctx){
    else if(f.type==='message_end'&&f.message?.role==='assistant'){relayed=antigravityFailure(f.message)||'';answer=relayed?'':contentText(f.message.content);}});
   const timer=setTimeout(()=>{job.timedOut=true;child.kill();},ENHANCE_TIMEOUT_MS);timer.unref();
   job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);
-   const out=cleanEnhanced(answer);
+   const out=cleanEnhanced(answer,draft);
    if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
    else if(job.stopped)job.status='cancelled';
    else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
@@ -275,7 +290,7 @@ export function createEnhance(ctx){
    else if(f.type==='result'){if(f.subtype==='success'&&!f.is_error)answer=String(f.result||'');else failure=String(f.result||f.errors?.join?.('; ')||f.subtype||'').trim();}});
   const timer=setTimeout(()=>{job.timedOut=true;child.kill();},ENHANCE_TIMEOUT_MS);timer.unref();
   job.closed=new Promise(resolve=>{let done=false;const finish=async(code,err)=>{if(done)return;done=true;clearTimeout(timer);
-   const out=cleanEnhanced(answer);
+   const out=cleanEnhanced(answer,draft);
    if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
    else if(job.stopped)job.status='cancelled';
    else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
@@ -337,7 +352,7 @@ export function createEnhance(ctx){
   };
   const turnEnd=(t,stop)=>{
    if(outcome||turn!==t)return;
-   const out=cleanEnhanced(t.text);
+   const out=cleanEnhanced(t.text,draft);
    if(!t.redirect){
     if(out&&(!stop||stop==='end_turn'))return settle({text:out});
     if(stop==='max_tokens'||stop==='max_turn_requests')return settle({error:'Antigravity CLI stopped at its output limit before the prompt was complete.'+AGY_RETRY});
@@ -475,7 +490,7 @@ export function createEnhance(ctx){
   }
   const turnEnd=(t,status,err)=>{
    if(outcome||turn!==t)return;
-   const out=cleanEnhanced(t.text);
+   const out=cleanEnhanced(t.text,draft);
    if(!t.redirect){
     if(out&&status==='completed')return settle({text:out});
     if(status==='failed')return settle({error:`Codex CLI could not enhance this draft: ${err||'the turn failed'}.`});
