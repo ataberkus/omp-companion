@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { exists, now, error, samePath, resolveDir } from './util.mjs';
-import { importMessages } from './transcript.mjs';
-import { git, gitRun, currentBranch, addWorktree, removeWorktree, addFolderCopy, removeFolderCopy } from './git.mjs';
+import { exists, now, error, samePath, resolveDir, within } from './util.mjs';
+import { importMessages, readSessionHead } from './transcript.mjs';
+import { git, gitRun, gitPids, currentBranch, addWorktree, removeWorktree, addFolderCopy, removeFolderCopy } from './git.mjs';
+import { releaseProcesses } from './release.mjs';
 import { isCopy, copyStatus, applyToFolder, undoApply, refreshFromFolder, estimateCopy, manifestFile, fmtBytes, shortList, COPY_EXCLUDES } from './folder-copy.mjs';
 import { openWithOs } from './system.mjs';
 // Project colours: hues spread around the wheel at one lightness/chroma, readable on dark and light surfaces.
@@ -17,6 +18,8 @@ export function createWorkspaces(ctx){
  // Defined by modules created after this one: called through ctx once they exist.
  const listNativeSessions=(...args)=>ctx.listNativeSessions(...args);
  async function ensureProject(dir,name){
+  // A deleted session's folder Windows still held, waiting to be removed (deleteWorktree): nothing may work in it.
+  if(store.sessions.some(s=>s.removePending&&within(dir,s.cwd)))throw error('This folder belonged to a deleted session and is being removed.',410);
   let p=store.projects.find(p=>samePath(p.path,dir));if(p)return p;
   const branch=await currentBranch(dir);
   // The least-used colour, first in palette order on ties, so neighbours in the sidebar rarely share one.
@@ -154,12 +157,16 @@ export function createWorkspaces(ctx){
   if(!s.draft||sent(s))return {discarded:false};
   if(await draftSent(s))return {discarded:false};
   await Promise.allSettled([...enhanceJobs.values()].filter(j=>j.sessionId===s.id).map(stopEnhance));
-  await stopRunner(s);
+  // A worktree or folder copy is let go of by everything the companion runs there; a draft in the project folder only
+  // stops its agent (processes elsewhere that name the project folder are not the draft's).
+  if(s.isolated)await releaseFolder(s).catch(e=>console.error(`Could not end what runs in ${s.cwd}:`,e.message));
+  else await stopRunner(s);
   // rmdir (not rm -r) only succeeds on an empty folder, so OMP's other sessions for the same cwd are never touched.
   if(s.sessionFile){await fs.rm(s.sessionFile,{force:true}).catch(()=>{});await fs.rmdir(path.dirname(s.sessionFile)).catch(()=>{});}
   let removed=true;
-  const root=store.projects.find(p=>p.id===s.projectId)?.path;
-  if(isCopy(s)){
+  const root=store.projects.find(p=>p.id===s.projectId)?.path,why=s.isolated?unsafe(s):'';
+  if(why)console.error(`Not removing the draft's folder ${s.cwd}: ${why}.`);
+  else if(isCopy(s)){
    const job=copyJobs.get(s.id);if(job){job.ac.abort();await job.done;}
    removed=await removeFolderCopy(s,dataDir);if(!removed)console.error(`Could not remove draft folder copy ${s.cwd}; will retry on next start.`);
   }
@@ -169,8 +176,40 @@ export function createWorkspaces(ctx){
   s.hidden=true;s.discarding=true;dropDraft('session:'+s.id);
   await persist(s);return {discarded:true};
  }
- // Stops the session's OMP and waits until it has let go, so Windows releases its working directory.
+ // Stops the session's agent and waits until it has let go.
  async function stopRunner(s){await runners.get(s.id)?.kill();}
+ // Stops the session's agent and ends everything the companion runs for its folder (s.cwd), waiting until all of it has
+ // exited, so Windows lets go of the folder: the agent with its processes (Claude Code, Codex or Antigravity CLI and the
+ // commands they ran; OMP's shells, background jobs and pty runs, which outlive the OMP session), the language servers OMP
+ // runs there, Tools page commands running there, and git reads of it. Only for a session's own worktree or folder copy:
+ // any process of the companion whose command line names the folder is ended too, which in a project folder would hit
+ // other work.
+ async function releaseFolder(s){
+  const dir=s.cwd,omp=ctx.omp;
+  // A start under way registers its runner only once it has read the session file: waited for, so it is stopped too.
+  await ctx.launches?.get(s.id)?.catch(()=>{});
+  const runner=runners.get(s.id),ids=new Set();
+  if(omp?.loaded){
+   if(runner?.ompSessionId)ids.add(runner.ompSessionId);
+   const head=s.sessionFile?await readSessionHead(s.sessionFile).catch(()=>null):null;if(head?.id)ids.add(head.id);
+  }
+  const cli=()=>(ctx.cliJobs||[]).filter(j=>j.status==='running'&&within(j.cwd,dir));
+  const roots=async()=>[runner?.pid,...(omp?.loaded?await omp.heldPids([...ids]):[]),...cli().map(j=>ctx.cliProcs?.get(j.id)?.pid),...gitPids(dir)].filter(pid=>Number.isInteger(pid)&&pid>0);
+  await releaseProcesses(dir,{roots,watch:!!runner||!!omp?.loaded,stop:async()=>{
+   await runner?.kill();
+   for(const j of cli()){j.stopped=true;ctx.bumpCliRev?.(j);ctx.cliProcs?.get(j.id)?.kill();}
+   if(omp?.loaded)await omp.stopLsp(dir);
+  }});
+ }
+ // Why removing s.cwd could harm something else, '' when it cannot: it must be a session's own worktree or folder copy,
+ // and no project folder and no other session's folder may be it or inside it.
+ function unsafe(s){
+  if(!s.isolated||!(isCopy(s)||s.branch?.startsWith('omp-web/')))return 'it is not a session worktree or folder copy';
+  if(!s.cwd||!path.isAbsolute(s.cwd))return 'it is not an absolute path';
+  const p=store.projects.find(p=>within(p.path,s.cwd));if(p)return `the project ${p.name} is in it`;
+  const o=store.sessions.find(x=>x!==s&&!x.worktreeRemoved&&within(x.cwd,s.cwd));if(o)return `the session ${o.title} works in it`;
+  return '';
+ }
  const worktreeRoot=s=>{const root=store.projects.find(p=>p.id===s.projectId)?.path;if(!s.isolated||!root||!(isCopy(s)||s.branch?.startsWith('omp-web/')))throw error('Only sessions in their own worktree or folder copy can be finished this way.',409);return root;};
  // What finishing an isolated session would do: the branch checked out in the project folder is the merge target.
  // When git cannot read the project folder or the worktree (moved repository, pruned record, lost .git), the unreadable
@@ -200,7 +239,7 @@ export function createWorkspaces(ctx){
   if(!['merge','squash','rebase','push','delete'].includes(action))throw error('Choose merge, squash, rebase, push or delete.');
   if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for OMP to finish first.');
   // Deleting needs only the project folder and the branch name, so an unreadable repository or worktree cannot block it.
-  if(action==='delete'){await deleteWorktree(s,worktreeRoot(s));return {action,deleted:true};}
+  if(action==='delete')return {action,...await deleteWorktree(s,worktreeRoot(s))};
   let st=await worktreeStatus(s);const {root,branch,base}=st;
   if(st.rootDirty===null)throw error(st.problem,409);
   if(['merge','squash','rebase'].includes(action)&&!base)throw error(`${root} is not on a branch (detached HEAD). Check out the branch to merge into first.`,409);
@@ -245,28 +284,71 @@ export function createWorkspaces(ctx){
   if(s.copying)throw error('Wait for the folder copy to finish.',409);
   if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for OMP to finish first.');
   const root=worktreeRoot(s);
-  if(action==='delete'){await deleteWorktree(s,root);return {action,deleted:true};}
+  if(action==='delete')return {action,...await deleteWorktree(s,root)};
   const st=await copyStatus(s,{root,dataDir,light:true});
   if(st.problem)throw error(st.problem,409);
   let result;
   if(action==='apply'||action==='apply-delete'){
    result=await applyToFolder(s,{root,dataDir,paths:pathList(paths,'paths'),overwrite:pathList(overwrite,'overwrite')||[]});
    if(result.applied)activity(s,`Applied ${result.applied} ${result.applied===1?'change':'changes'} to ${root}`,'update');
-   if(action==='apply-delete'&&!result.failed.length){await deleteWorktree(s,root);return {action,result,deleted:true};}
+   if(action==='apply-delete'&&!result.failed.length)return {action,result,...await deleteWorktree(s,root)};
   }
   else if(action==='undo-apply'){result=await undoApply(s,{root,dataDir});activity(s,`Undid the last apply to ${root} (${result.restored} ${result.restored===1?'file':'files'})`,'update');}
   else{result=await refreshFromFolder(s,{root,dataDir,skip:[dataDir]});activity(s,`Refreshed the copy from ${root}: ${result.pulled} ${result.pulled===1?'file':'files'} pulled`,'update');}
   await persist(s);return {action,result,...await worktreeStatus(s)};
  }
- // Stops the session's OMP, removes its worktree folder and omp-web/ branch (a folder copy: the copy, its manifest and apply
- // backups; nothing runs in the project folder), and takes the session off the panel; its OMP transcript stays in history.
- // Callers have checked it is idle and isolated (finishWorktree, the Tools page's storage cleanup).
+ // Deletes an isolated session's worktree folder and then its omp-web/ branch (a folder copy: the copy, its manifest and
+ // apply backups; nothing runs in the project folder); its OMP transcript stays in history. The session leaves the panel
+ // at once and is never shown or used again (hidden, worktreeRemoved: no command, start or reopen reaches it), then
+ // everything the companion runs in the folder is ended (releaseFolder). A folder Windows still holds after that is
+ // recorded (removePending) and removed in the background, the branch only once the folder is gone, as long as the
+ // companion runs and again from its next start (retryRemovals). Resolves {deleted: true}, with pending: true while
+ // the folder is still there. Callers have checked it is idle and isolated (finishWorktree, finishCopy, the Tools page's
+ // storage cleanup).
  async function deleteWorktree(s,root){
-  await stopRunner(s);
-  if(isCopy(s)){if(!await removeFolderCopy(s,dataDir))throw error('Windows still holds the folder copy. Close programs using it and try again.',409);}
-  else if(!await removeWorktree(s,root))throw error('Windows still holds the worktree folder. Close programs using it and try again.',409);
-  s.hidden=true;s.status='done';s.worktreeRemoved=now();dropDraft('session:'+s.id);
-  activity(s,isCopy(s)?`Deleted the folder copy of ${s.copyOf||root}`:`Deleted worktree and branch ${s.branch}`,'done');await persist(s);
+  const why=unsafe(s);if(why)throw error(`${s.cwd} is not deleted: ${why}.`,409);
+  const what=isCopy(s)?`the folder copy of ${s.copyOf||root}`:`worktree and branch ${s.branch}`;
+  s.hidden=true;s.status='done';s.worktreeRemoved=now();s.removePending={root};dropDraft('session:'+s.id);
+  removing.add(s.id);let removed=false;
+  try{
+   await persist(s);
+   await releaseFolder(s).catch(e=>console.error(`Could not end what runs in ${s.cwd}:`,e.message));
+   removed=await finishRemoval(s);
+   if(removed)activity(s,`Deleted ${what}`,'done');
+   else{activity(s,`Deleted ${what}; Windows still holds the folder, so it is removed once Windows lets go of it`,'done');console.error(`Windows still holds ${s.cwd}; removing it in the background.`);}
+   await persist(s);
+  }finally{removing.delete(s.id);}
+  if(!removed)retryRemovals(true);
+  return removed?{deleted:true}:{deleted:true,pending:true};
+ }
+ // One try at a pending removal (deleteWorktree); true once the folder is gone, and for a worktree its branch deleted.
+ // A folder that has become unsafe to remove (unsafe) is left alone for good.
+ async function finishRemoval(s,{attempts}={}){
+  const why=unsafe(s);
+  if(why){console.error(`Not removing ${s.cwd} of a deleted session: ${why}.`);delete s.removePending;await persist(s);return false;}
+  const removed=isCopy(s)?await removeFolderCopy(s,dataDir,{attempts}):await removeWorktree(s,s.removePending.root,{attempts});
+  if(removed){delete s.removePending;await persist(s);}
+  return removed;
+ }
+ // Pending removals (removePending), tried again in the background: after 2 s, then twice as long each round up to once a
+ // minute. Startup calls it for the ones the last run left; reset restarts the short waits after a new one.
+ const removing=new Set(),RETRY_FIRST=2000,RETRY_MAX=60000;let retryTimer=null,retryRound=null,retryDelay=RETRY_FIRST;
+ function retryRemovals(reset=false){
+  if(reset){retryDelay=RETRY_FIRST;clearTimeout(retryTimer);retryTimer=null;}
+  if(ctx.closing||retryTimer||retryRound||!store.sessions.some(s=>s.removePending))return;
+  retryTimer=setTimeout(()=>{
+   retryTimer=null;if(ctx.closing)return;
+   retryRound=(async()=>{
+    for(const s of store.sessions.filter(x=>x.removePending&&!removing.has(x.id))){
+     if(ctx.closing)return;
+     removing.add(s.id);
+     try{if(await finishRemoval(s,{attempts:3}))console.log(`Removed ${s.cwd}, which Windows held when its session was deleted.`);}
+     catch(e){console.error(`Could not remove ${s.cwd}:`,e.message);}
+     finally{removing.delete(s.id);}
+    }
+   })().finally(()=>{retryRound=null;retryDelay=Math.min(retryDelay*2,RETRY_MAX);retryRemovals();});
+  },retryDelay);
+  retryTimer.unref?.();
  }
  // Files edited (edit/write tool records) by two active sessions that share a folder rather than separate worktrees.
  // Set as _overlaps on both sessions before each /api/state reply. A transcript nothing has read yet contributes the
@@ -347,5 +429,5 @@ export function createWorkspaces(ctx){
   });
   return {path:dir,files:files.slice(0,cap),truncated:truncated||files.length>cap};
  }
- return {sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
+ return {sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,retryRemovals,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
 }

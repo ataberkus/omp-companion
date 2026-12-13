@@ -172,6 +172,9 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
   // (hidden, `discarding`) has its removal finished.
   for(const s of store.sessions.filter(x=>x.draft)){if(ctx.closing)return;await (s.discarding?ctx.discardDraft(s):ctx.draftSent(s)).catch(e=>console.error('Draft check failed:',e.message));}
   if(ctx.closing)return;
+  // Worktrees and folder copies of deleted sessions that Windows still held when the last run stopped (workspaces.mjs
+  // deleteWorktree): removed in the background from now on.
+  ctx.retryRemovals(true);
   // An automatic resume (rate limit, lost connection) saved before a restart: re-armed; one already due fires right away.
   for(const s of store.sessions)if(s.rateLimitResume||s.connectionResume)armResume(s);
   // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().

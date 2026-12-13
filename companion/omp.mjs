@@ -98,7 +98,7 @@ async function loadRuntime(src) {
  // Settings › MCP servers: OMP's MCP config modules, loaded on first use so a build that moved them still runs sessions.
  let mcp;
  const mcpConfig = () => mcp ??= loadMcpConfig({ at, pkg, settings }).catch(e => { mcp = undefined; throw e; });
- return { src, ...m, oauth, theme, plan, ...goal, mcpReauth, isSettled: m.sessionSettle.isSessionSettled, restore, commandHosts, custom, settings, authStorage, modelRegistry, mcpConfig };
+ return { src, ...m, oauth, theme, plan, ...goal, mcpReauth, isSettled: m.sessionSettle.isSessionSettled, restore, commandHosts, custom, settings, authStorage, modelRegistry, mcpConfig, optional };
 }
 
 // OMP starts a stdio MCP server without its own `cwd` in the process's project folder (getProjectDir), which in this one
@@ -183,7 +183,29 @@ export function ompHost(entry, { dataDir } = {}) {
   async mcpServers(scopes) { return (await (await load()).mcpConfig()).list(scopes); },
   /** Turns one MCP server on or off in OMP's config: { cwd, project, name, enabled }. */
   async setMcpEnabled(options) { return (await (await load()).mcpConfig()).setEnabled(options); },
+  /** PIDs of the processes the OMP shells of these OMP session ids still hold (background jobs included: a stopped
+   *  session's shells are kept while one runs). Empty when OMP is not loaded in this process. */
+  async heldPids(ids) {
+   const shells = await part('exec/bash-executor.ts');
+   if (typeof shells?.heldShellProcesses !== 'function') return [];
+   return ids.flatMap(id => { try { return shells.heldShellProcesses(id).map(p => p.pid); } catch { return []; } });
+  },
+  /** Stops OMP's language servers working in dir (every session shares them, and they outlive the session that started
+   *  them) and waits until they have exited. */
+  async stopLsp(dir) {
+   const lsp = await part('lsp/client.ts');
+   if (typeof lsp?.shutdownStaleClients !== 'function') return;
+   await lsp.shutdownStaleClients(dir, []).catch(e => console.error(`Could not stop the language servers in ${dir}: ${e.message}`));
+  },
+  /** Whether OMP is loaded (or loading) in this process: only then can it have started processes. */
+  get loaded() { return !!loaded; },
  };
+ // One of OMP's modules, from the copy this process loaded; null when none is loaded (nothing of it runs) or it lacks the file.
+ async function part(rel) {
+  if (!loaded) return null;
+  const rt = await loaded.catch(() => null);
+  return await rt?.optional(rel)?.catch(() => null) ?? null;
+ }
 }
 
 // Ghost-text query like OMP's TUI editor: only at the end of a line.
@@ -226,6 +248,8 @@ class OmpSession {
  }
  /** Settles once the session is disposed and onExit has run. */
  get closed() { return this.#closed; }
+ /** OMP's id for the session it has open now (its shells are keyed by it); undefined until it is open. */
+ get ompSessionId() { return this.#opened ? this.#session.sessionManager?.getSessionId?.() : undefined; }
 
  #emit(frame) { if (this.#disposing && frame.type !== 'notice') return; try { this.#onEvent(frame); } catch (e) { console.error('Companion event handler failed:', e); } }
  #exit(error) {

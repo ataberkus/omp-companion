@@ -204,9 +204,10 @@ export async function addFolderCopy(root,dir,branch,{manifest,skip=[],signal,onP
   throw error(`Could not copy ${root}: ${String(e.message).replace(/\.?$/,'.')}`,409);
  }
 }
-// Removes a session's copy, its manifest and its apply backups; false when Windows still holds the folder.
-export async function removeFolderCopy(s,dataDir){
- if(!await discardFolder(s.cwd))return false;
+// Removes a session's copy, its manifest and its apply backups; false when Windows still holds the folder (attempts:
+// git.mjs discardFolder).
+export async function removeFolderCopy(s,dataDir,{attempts}={}){
+ if(!await discardFolder(s.cwd,{attempts}))return false;
  await fs.rm(manifestFile(dataDir,s.id),{force:true}).catch(()=>{});
  await fs.rm(backupsDir(dataDir,s.id),{recursive:true,force:true}).catch(()=>{});
  return true;

@@ -3,15 +3,25 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { exec, error } from './util.mjs';
+import { exec, error, within } from './util.mjs';
 // A folder copy is the isolation for folders git cannot make a worktree of; its git work is in folder-copy.mjs.
 export { addFolderCopy, removeFolderCopy } from './folder-copy.mjs';
 // Every run sets core.longPaths for that run only (the user's config is untouched): without it Git for Windows cannot
 // open paths past 260 characters, such as Gradle build/ output deep in a worktree, and `git clean` fails on them.
 const BASE=['-c','core.longPaths=true'];
-export async function git(cwd,args){return (await exec('git',['-C',cwd,...BASE,...args],{timeout:15000,maxBuffer:1024*1024,windowsHide:true})).stdout.trim();}
+// Git runs in progress, so a folder about to be deleted can end the ones working in it (gitPids): `git -C` makes the
+// folder git's working directory, which on Windows keeps it from being renamed away.
+const running=new Set();
+function run(cwd,args,opts){
+ const p=exec('git',['-C',cwd,...BASE,...args],{windowsHide:true,...opts}),r={cwd,child:p.child};
+ running.add(r);const done=()=>running.delete(r);p.then(done,done);
+ return p;
+}
+// PIDs of the git runs working in dir or a folder inside it.
+export const gitPids=dir=>[...running].filter(r=>within(r.cwd,dir)).map(r=>r.child?.pid).filter(Boolean);
+export async function git(cwd,args){return (await run(cwd,args,{timeout:15000,maxBuffer:1024*1024})).stdout.trim();}
 // Git runs for the Changes working-tree view and worktree finishing: errors carry git's own stderr.
-export async function gitRun(cwd,args,{timeout=30000,maxBuffer=16*1024*1024,env}={}){try{return (await exec('git',['-C',cwd,...BASE,...args],{timeout,maxBuffer,windowsHide:true,...(env?{env:{...process.env,...env}}:{})})).stdout;}catch(e){throw error(String(e.stderr||e.message).trim().split('\n').slice(-6).join('\n')||'git failed.',e.killed?504:400);}}
+export async function gitRun(cwd,args,{timeout=30000,maxBuffer=16*1024*1024,env}={}){try{return (await run(cwd,args,{timeout,maxBuffer,...(env?{env:{...process.env,...env}}:{})})).stdout;}catch(e){throw error(String(e.stderr||e.message).trim().split('\n').slice(-6).join('\n')||'git failed.',e.killed?504:400);}}
 // `git diff` output in OMP's line-numbered diff format (" N|ctx" old N, "-N|old", "+N|new"; blank lines between hunks),
 // so the dashboard renders it with the same diff view as edit-tool records. Paths are as git prints them (b/ side).
 const unquoteGitPath=p=>/^".*"$/.test(p)?p.slice(1,-1).replace(/\\(["\\])/g,'$1').replace(/\\t/g,'\t').replace(/\\n/g,'\n'):p;
@@ -97,29 +107,31 @@ export async function addWorktree(root,wt,b){
   throw error(e.status===504?`git worktree add did not finish within ${WORKTREE_TIMEOUT/60000} minutes.`:`git worktree add failed: ${e.message.replace(/\.?$/,'.')}`);
  }
 }
-// Removes an isolated session's worktree folder and its omp-web/ branch; false when Windows still holds the folder.
-export async function removeWorktree(s,root){
- if(!await removeWorktreeFolder(s.cwd,root))return false;
+// Removes an isolated session's worktree folder and then its omp-web/ branch; false when Windows still holds the folder
+// (the branch stays until the folder is gone). attempts: see discardFolder.
+export async function removeWorktree(s,root,{attempts}={}){
+ if(!await removeWorktreeFolder(s.cwd,root,{attempts}))return false;
  await git(root,['branch','-D',s.branch]).catch(()=>{});return true;
 }
 // Removes a worktree folder of the repository at root (git's record too), leaving every branch; false when Windows still holds it.
-export async function removeWorktreeFolder(dir,root){
- if(!await discardFolder(dir))return false;
+export async function removeWorktreeFolder(dir,root,{attempts}={}){
+ if(!await discardFolder(dir,{attempts}))return false;
  await git(root,['worktree','prune']).catch(()=>{});return true;
 }
 // Deleting a worktree in place took minutes: git deletes file by file, 25k files of node_modules took it 29 s on Windows
 // and a Rust target/ far longer, past the dashboard's 150 s wait, so the page reported a timeout while the delete went on.
 // The folder is instead renamed into .deleting/ beside it, which is instant on one volume and fails, as deleting would,
 // while a process still holds a file in it; its files are then deleted by a separate process that outlives the companion
-// (purgeDeleted finishes what one left on the next start). False when Windows still holds the folder.
+// (purgeDeleted finishes what one left on the next start). False when Windows still holds the folder after `attempts`
+// tries (20 by default, about 10 s in all).
 const DELETING='.deleting';
-export async function discardFolder(dir){
+export async function discardFolder(dir,{attempts=20}={}){
  const bin=path.join(path.dirname(dir),DELETING);
  await fs.mkdir(bin,{recursive:true}).catch(()=>{});
  const to=path.join(bin,`${path.basename(dir)}-${Date.now().toString(36)}`);
  for(let i=0;;i++){
   try{await fs.rename(dir,to);break;}
-  catch(e){if(e.code==='ENOENT'&&!await fs.stat(dir).then(()=>true,()=>false))return true;if(i===19)return false;await new Promise(r=>setTimeout(r,50*(i+1)));}
+  catch(e){if(e.code==='ENOENT'&&!await fs.stat(dir).then(()=>true,()=>false))return true;if(i>=attempts-1)return false;await new Promise(r=>setTimeout(r,50*(i+1)));}
  }
  purge(to);return true;
 }

@@ -21,7 +21,8 @@ export const OMP_TERMINAL_HOLDS='This session is open in OMP in a terminal. Take
 export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:rawLaunch,takeover}={}){
  const {store,lock,command,persist,runners,syncFromFile,ensureProject,createSession,modelChoice,stashImages}=ctx;
  const note=takeover?`Taken over from OMP in a terminal${takeover.pid?` (PID ${takeover.pid})`:''}.${takeover.cut?' A tool call that was still running there was cut off.':''}`:'';
- const onFile=store.sessions.filter(s=>s.sessionFile&&samePath(s.sessionFile,file)),existing=onFile.find(s=>!s.hidden)||onFile[0];
+ // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
+ const onFile=store.sessions.filter(s=>s.sessionFile&&!s.worktreeRemoved&&samePath(s.sessionFile,file)),existing=onFile.find(s=>!s.hidden)||onFile[0];
  if(existing){
   existing.hidden=false;
   await lock(existing.id,()=>syncFromFile(existing)).catch(()=>{});
@@ -204,7 +205,7 @@ function useAgy(s,model,thinking){
    // Commands answer with the session; one whose transcript nothing has read yet gets it read for the reply only (deferTranscript).
    // ?lean=1 (the dashboard, whose polls carry the transcript) leaves out the transcript and /btw answers and reads nothing:
    // every prompt sent got the whole transcript back (600 messages: ~0.7-0.9 MB gzipped) before the dashboard polled.
-   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s)throw error('Session not found.',404);ctx.noteActive(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
+   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved)throw error('Session not found.',404);ctx.noteActive(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
     json(r!==s?r:url.searchParams.get('lean')==='1'?{...s,messages:undefined,_btw:undefined}:unread(s)?{...s,messages:readTranscript(s)}:r);return;}
    },
  };
