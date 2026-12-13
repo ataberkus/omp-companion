@@ -302,7 +302,8 @@
     txPrev: new Map(), // session → its transcript as last merged, for the sessions viewed just before (see mergeTx)
     sx: null, // the session summaries and other store fields as last merged: { epoch, rev, top, order, sessions } (see mergeStore)
     previews: new Map(), home: { roots: null, recent: null, listing: null, filter: '', isolate: false, prompt: '' },
-    attachments: [], editQueue: null, queueOpen: null, view: '', lastSig: '', nativeAt: 0,
+    // queueOpen: the session views whose queue box lists every queued message (kept for this browser tab's session).
+    attachments: [], queueOpen: (() => { try { return new Set(JSON.parse(sessionStorage.getItem('omp-queue-open') || '[]')); } catch { return new Set(); } })(), view: '', lastSig: '', nativeAt: 0,
     models: null, picker: null, nativeChoice: new Map(), nativeAdv: new Map(), expandAll: false,
     bg: new Map(), subs: new Map(), subParent: new Map(), sideOpen: true, sideTab: 'plan', finishedOpen: false, sideCounts: null, ompUpdate: { status: 'idle' },
     noticeSeen: new Map(), cmds: new Map(), cmdsLoading: new Set(), slash: null,
@@ -4420,36 +4421,56 @@
   let panelResizeTimer;
   window.addEventListener('resize', () => { clearTimeout(panelResizeTimer); panelResizeTimer = setTimeout(sizePanels, 200); });
 
+  // A queued message's size, counted without splitting a huge prompt into an array of lines.
+  function qStats(text = '') {
+    let lines = text ? 1 : 0;
+    for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) lines++;
+    return { lines, chars: text.length };
+  }
+  const qCount = (n, one, many) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+  const qWhen = s => ['running', 'queued'].includes(s?.status) ? 'Sends when OMP finishes' : 'Sends after your next message';
+  const qAttachText = q => q.hasImage && q.pdfs?.length ? 'Image and PDF attached' : q.hasImage ? 'Image attached' : q.pdfs?.length ? 'PDF attached' : '';
+  // The companion's limit for a queued message's text (edit_follow_up / follow_up in companion/session-command.mjs).
+  const QUEUE_MAX = 200000;
+  const MOD_KEY = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘' : 'Ctrl';
+  const qIcon = d => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const Q_SEND = qIcon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'), Q_EDIT = qIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>');
+  const Q_PREV = qIcon('<path d="m15 18-6-6 6-6"/>'), Q_NEXT = qIcon('<path d="m9 18 6-6-6-6"/>');
+  // A queued message's images: each opens in the lightbox with the others (the .queued-image group).
+  const queuedImages = (q, big) => q.hasImage && q.imagePreview?.length ? `<div class="queued-image${big ? ' qv-images' : ''}">${[].concat(q.imagePreview).map((src, i, all) => `<button type="button" class="btn-reset" data-lightbox aria-label="View queued image${all.length > 1 ? ' ' + (i + 1) : ''} full size"${fullAttrs(q.images?.[i])}><img src="${esc(src)}" decoding="async" alt="Queued image${all.length > 1 ? ' ' + (i + 1) : ''}"></button>`).join('')}</div>` : '';
+  const saveQueueOpen = () => { try { sessionStorage.setItem('omp-queue-open', JSON.stringify([...S.queueOpen])); } catch {} };
+
   function renderQueue(s) {
     const el = $('#queued'), items = s?.queuedMessages || [];
+    syncQueueView();
     el.hidden = !items.length;
     if (!items.length) { setIfChanged(el, ''); return; }
     const waiting = !['running', 'queued'].includes(s.status);
-    const when = waiting ? 'Sends after your next message' : 'Sends when OMP finishes';
-    const editingAny = S.editQueue?.view === S.view && items.some(q => q.id === S.editQueue.id);
-    const open = editingAny || (S.queueOpen === S.view && items.length > 1);
+    const when = qWhen(s);
+    const open = S.queueOpen.has(S.view) && items.length > 1;
     const count = `${items.length} ${items.length === 1 ? 'message' : 'messages'} queued`;
-    const toggle = items.length > 1 ? `<button class="btn sm ghost queued-toggle" data-qtoggle aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Show all'} queued messages" title="${open ? 'Collapse' : 'Show all'}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}"/></svg></button>` : '';
-    // Collapsed: one row like a chat app's queue: the count, the next message to go out, and its actions.
+    const toggle = items.length > 1 ? `<button class="btn sm ghost queued-toggle" data-qtoggle aria-expanded="${open}" aria-label="${open ? 'Collapse' : 'Show all'} queued messages" title="${open ? 'Collapse' : 'Show all'}">${qIcon(`<path d="${open ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'}"/>`)}</button>` : '';
+    // Collapsed: one row like a chat app's queue: the count, the next message to go out, and its actions. The preview
+    // opens the message in full; a message of several lines says how long it is, so the cut-off is visible.
     if (!open) {
-      const q = items[0];
+      const q = items[0], { lines } = qStats(q.text);
+      const first = (q.text || '').slice(0, 300).replace(/\s+/g, ' ').trim();
       el.classList.add('compact');
-      setIfChanged(el, `<div class="queued-row" title="${esc(when)}"><strong>${count}</strong><span class="queued-preview">${q.hasImage ? '<span class="queued-tag">[Image]</span> ' : ''}${q.pdfs?.length ? '<span class="queued-tag">[PDF]</span> ' : ''}${esc(q.text)}</span>${queuedActions(q, waiting)}${toggle}</div>`);
+      setIfChanged(el, `<div class="queued-row" title="${esc(when)}"><strong>${count}</strong><button type="button" class="btn-reset queued-preview" data-qview="${esc(q.id)}" aria-label="Read the queued message in full${lines > 1 ? `, ${qCount(lines, 'line', 'lines')}` : ''}" title="Read the full message">${q.hasImage ? '<span class="queued-tag">[Image]</span>' : ''}${q.pdfs?.length ? '<span class="queued-tag">[PDF]</span>' : ''}<span class="queued-first${first ? '' : ' muted'}">${esc(first || qAttachText(q))}</span>${lines > 1 ? `<span class="queued-lines">${qCount(lines, 'line', 'lines')}</span>` : ''}</button>${queuedActions(q, waiting)}${toggle}</div>`);
       return;
     }
     el.classList.remove('compact');
     setIfChanged(el, `<div class="queued-head"><strong>${count}</strong><span>${when}</span>${toggle}</div>`
       + items.map((q, i) => {
-        const editing = S.editQueue?.view === S.view && S.editQueue.id === q.id;
+        const { lines, chars } = qStats(q.text), clipped = lines > 3 || chars > 280;
         return `<div class="queued-item"><span class="queued-number">${i + 1}</span><div class="queued-content">
-          ${editing ? `<textarea data-qinput="${esc(q.id)}" rows="3" aria-label="Edit queued message">${esc(q.text)}</textarea>
-            <div class="queued-edit-actions"><button class="btn sm primary" data-qsave="${esc(q.id)}">Save</button><button class="btn sm ghost" data-qclose>Cancel</button></div>`
-          : `<div class="queued-text">${esc(q.text || (q.hasImage ? 'Image attached' : q.pdfs?.length ? 'PDF attached' : ''))}</div>${q.hasImage ? `<div class="queued-image">${[].concat(q.imagePreview || []).map((src, i) => `<button type="button" class="btn-reset" data-lightbox aria-label="View queued image full size"${fullAttrs(q.images?.[i])}><img src="${esc(src)}" decoding="async" alt="Queued image"></button>`).join('')}<span>Image attached</span></div>` : ''}${pdfChips(q.pdfs, true)}`}</div>
+          <button type="button" class="btn-reset queued-text" data-qview="${esc(q.id)}" aria-label="Read queued message ${i + 1} in full${clipped ? `, ${qCount(lines, 'line', 'lines')}` : ''}" title="Read the full message"><span class="queued-clip${q.text ? '' : ' muted'}">${esc(q.text ? q.text.slice(0, 1200) : qAttachText(q))}</span>${clipped ? `<span class="queued-more">Read all · ${qCount(lines, 'line', 'lines')}</span>` : ''}</button>
+          ${queuedImages(q)}${pdfChips(q.pdfs, true)}</div>
           ${queuedActions(q, waiting)}</div>`;
       }).join(''));
   }
   function queuedActions(q, waiting) {
-    return `<div class="queued-actions"><button class="btn sm ghost" data-qsend="${esc(q.id)}" aria-label="${waiting ? 'Send now' : 'Steer now'}" title="${waiting ? 'Send now' : 'Steer now: redirect the current work with this message'}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button><button class="btn sm ghost" data-qedit="${esc(q.id)}" aria-label="Edit queued message" title="Edit queued message"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg></button><button class="btn sm ghost" data-qremove="${esc(q.id)}" aria-label="Remove queued message" title="Remove queued message">✕</button></div>`;
+    return `<div class="queued-actions"><button class="btn sm ghost" data-qsend="${esc(q.id)}" aria-label="${waiting ? 'Send now' : 'Steer now'}" title="${waiting ? 'Send now' : 'Steer now: redirect the current work with this message'}">${Q_SEND}</button><button class="btn sm ghost" data-qedit="${esc(q.id)}" aria-label="Edit queued message" title="Edit queued message">${Q_EDIT}</button><button class="btn sm ghost" data-qremove="${esc(q.id)}" aria-label="Remove queued message" title="Remove queued message">✕</button></div>`;
   }
   async function steerCommand(type, id, message) {
     const c = current();
@@ -4464,15 +4485,212 @@
     btn.disabled = true;
     steerCommand('edit_steer', S.editSteer.id, message);
   }
-  async function queuedAction(type, id, message) {
+  // A queue command for session `sid` (the current one by default); true when the companion took it.
+  async function queuedAction(type, id, message, sid = current().kind === 'session' ? current().id : '') {
+    if (!sid) return false;
+    let ok = true;
+    try { await api(`/sessions/${encodeURIComponent(sid)}/command?lean=1`, { type, id, ...(type === 'edit_follow_up' ? { message } : {}) }); }
+    catch (e) { ok = false; toast(e.message, 'err'); }
+    await refresh();
+    return ok;
+  }
+
+  // ---------- queued message viewer ----------
+  // A queued message read in full (formatted as in the chat, or its raw text) and edited in a large editor: a dialog
+  // over the composer, a full-screen sheet on a phone, so the queue box above the composer stays one row or a short
+  // list. Its state is the dialog's _qv; every poll renders it again (renderQueue → syncQueueView) without touching the
+  // editor, so a message sent, removed or changed elsewhere meanwhile keeps what the user typed and says what happened.
+  const qvItems = qv => S.store?.sessions.find(x => x.id === qv.sid)?.queuedMessages || [];
+  const qvDraft = dialog => dialog.querySelector('[data-qvinput]')?.value;
+  const qvFocus = dialog => (dialog.querySelector('[data-qvinput]') || dialog.querySelector('.qv-read'))?.focus({ preventScroll: true });
+  const QV_DISCARD = 'Discard your unsaved changes to this queued message?';
+  function qvDirty(dialog) {
+    const qv = dialog._qv, draft = qvDraft(dialog);
+    if (qv?.mode !== 'edit' || draft == null) return false;
+    return qvItems(qv).some(q => q.id === qv.id) ? draft !== qv.base : !!draft.trim();
+  }
+  function syncQueueView() { const d = $('#modal'); if (d?._qv) renderQueueView(d); }
+  function openQueueView(id, edit) {
     const c = current();
     if (c.kind !== 'session') return;
-    try {
-      await api(`/sessions/${c.id}/command?lean=1`, { type, id, ...(type === 'edit_follow_up' ? { message } : {}) });
-      S.editQueue = null;
-      await refresh();
-    } catch (e) { toast(e.message, 'err'); await refresh(); }
+    const q = S.store?.sessions.find(x => x.id === c.id)?.queuedMessages?.find(x => x.id === id);
+    if (!q) return;
+    const dialog = modal('Queued message', '<div class="qv"><div class="qv-bar"></div><div class="qv-note" role="status" aria-live="polite" hidden></div><div class="qv-main"></div><div class="qv-foot"></div></div>');
+    if (!dialog) return;
+    dialog.classList.add('queue-modal');
+    // raw: null follows the message (a very long one starts as plain text, which renders at once); busy: the request
+    // in flight ('save', 'send', 'remove', 'requeue'); md: the last formatted text, so polls don't parse it again.
+    dialog._qv = { sid: c.id, id, last: q, mode: 'read', raw: null, base: '', busy: '', md: { key: null, html: '' } };
+    dialog._beforeClose = () => !qvDirty(dialog) || confirm(QV_DISCARD);
+    if (edit) qvEdit(dialog);
+    else { renderQueueView(dialog); qvFocus(dialog); }
   }
+  function renderQueueView(dialog) {
+    const qv = dialog._qv, s = S.store?.sessions.find(x => x.id === qv.sid), items = s?.queuedMessages || [];
+    const i = items.findIndex(q => q.id === qv.id), gone = i < 0, q = gone ? qv.last : items[i];
+    qv.last = q;
+    const [bar, note, main, foot] = dialog.querySelector('.qv').children;
+    const editing = qv.mode === 'edit', text = q.text || '', draft = editing ? qvDraft(dialog) ?? text : text;
+    const n = items.length, waiting = !['running', 'queued'].includes(s?.status), busy = qv.busy ? ' disabled aria-busy="true"' : '';
+    const raw = qv.raw ?? text.length > 100000;
+    dialog.classList.toggle('qv-editing', editing);
+    // Where it stands in the queue; ← → (and the arrows here) go through the queue, wrapping at its ends.
+    const pos = gone ? (n ? `– / ${n}` : '') : n > 1 ? `${i + 1} / ${n}` : '';
+    const nav = !editing && (gone ? n > 0 : n > 1)
+      ? `<div class="qv-nav" role="group" aria-label="Queued messages"><button type="button" class="btn ghost" data-qvnav="-1" aria-label="Previous queued message" title="Previous (←)">${Q_PREV}</button><span class="qv-pos" aria-live="polite">${pos}</span><button type="button" class="btn ghost" data-qvnav="1" aria-label="Next queued message" title="Next (→)">${Q_NEXT}</button></div>`
+      : pos ? `<span class="qv-pos">${pos}</span>` : '';
+    const { lines, chars } = qStats(draft), over = chars > QUEUE_MAX;
+    const size = draft ? `<span class="${over ? 'qv-over' : ''}">${qCount(lines, 'line', 'lines')} · ${qCount(chars, 'character', 'characters')}${over ? ` · limit ${QUEUE_MAX.toLocaleString('en-US')}` : ''}</span>` : '';
+    const meta = `<span class="qv-meta">${size}${gone ? '' : `<span>${esc(qWhen(s))}</span>`}</span>`;
+    const seg = !editing && text ? `<div class="qv-seg" role="group" aria-label="Show the message as"><button type="button" class="btn sm${raw ? ' ghost' : ''}" data-qvraw="0" aria-pressed="${!raw}">Formatted</button><button type="button" class="btn sm${raw ? '' : ' ghost'}" data-qvraw="1" aria-pressed="${raw}">Raw</button></div>` : '';
+    setIfChanged(bar, nav + meta + seg);
+    // What happened to the message meanwhile (never while this dialog's own request settles).
+    let msg = '', reload = false;
+    if (qv.busy) msg = '';
+    else if (gone) msg = editing ? 'This message left the queue while you were editing: it was sent or removed. Your text is still here, to send as a new message or copy.' : n ? 'This message is no longer queued: it was sent or removed.' : 'The queue is empty: this message was sent or removed.';
+    else if (editing && text !== qv.base) { msg = 'This message was changed elsewhere while you were editing. Saving replaces that version with yours.'; reload = true; }
+    setIfChanged(note, msg ? `<p>${esc(msg)}</p>${reload ? '<button type="button" class="btn sm" data-qvreload>Load that version</button>' : ''}` : '');
+    note.hidden = !msg;
+    if (editing) { const ta = main.querySelector('[data-qvinput]'); if (ta) ta.readOnly = !!qv.busy; }
+    else {
+      let body;
+      if (!text) body = `<p class="qv-empty">No text: this message sends only its ${q.hasImage && q.pdfs?.length ? 'attachments' : q.hasImage ? 'image' : 'PDF'}.</p>`;
+      else if (raw) body = `<pre class="qv-raw">${esc(text)}</pre>`;
+      else { if (qv.md.key !== text) qv.md = { key: text, html: md(text, true) }; body = `<div class="md qv-md">${qv.md.html}</div>`; }
+      setIfChanged(main, `<div class="qv-read" tabindex="0" role="document" aria-label="Message text">${body}${queuedImages(q, true)}${pdfChips(q.pdfs, true)}</div>`);
+    }
+    const keys = `<span class="qv-keys"><kbd>${MOD_KEY}</kbd> <kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel</span>`;
+    setIfChanged(foot, editing
+      ? keys + (gone
+        ? `<button type="button" class="btn ghost" data-qvcancel${busy}>Discard</button><button type="button" class="btn" data-qvcopy>Copy</button><button type="button" class="btn primary" data-qvrequeue${busy}>${qv.busy === 'requeue' ? 'Sending…' : waiting ? 'Send as new message' : 'Queue as new message'}</button>`
+        : `<button type="button" class="btn ghost" data-qvcancel${busy}>Cancel</button><button type="button" class="btn primary" data-qvsave${busy}>${qv.busy === 'save' ? 'Saving…' : 'Save'}</button>`)
+      : gone
+        ? `<button type="button" class="btn" data-qvcopy>Copy</button><button type="button" class="btn primary" data-modal-close>Close</button>`
+        : `<button type="button" class="btn ghost danger qv-remove" data-qvremove${busy}>${qv.busy === 'remove' ? 'Removing…' : 'Remove'}</button><button type="button" class="btn" data-qvcopy>Copy</button><button type="button" class="btn" data-qvedit title="Edit (E)"${busy}>${Q_EDIT}Edit</button><button type="button" class="btn primary" data-qvsend${busy} title="${waiting ? 'Send it now' : 'Steer now: redirect the current work with this message'}">${Q_SEND}${qv.busy === 'send' ? 'Sending…' : waiting ? 'Send now' : 'Steer now'}</button>`);
+  }
+  function qvEdit(dialog) {
+    const qv = dialog._qv, q = qvItems(qv).find(x => x.id === qv.id);
+    if (!q) { renderQueueView(dialog); return; }
+    const attach = q.hasImage || q.pdfs?.length;
+    qv.mode = 'edit'; qv.base = q.text || '';
+    const main = dialog.querySelector('.qv-main');
+    main._html = null;
+    setIfChanged(main, `<textarea class="qv-input" data-qvinput spellcheck="true" aria-label="Edit queued message" placeholder="${attach ? 'No text: only the attachments are sent' : 'Write the message'}">${esc(qv.base)}</textarea>${attach ? `<div class="qv-attach"><span>Attachments stay as they are</span>${queuedImages(q, true)}${pdfChips(q.pdfs, true)}</div>` : ''}`);
+    const ta = main.querySelector('[data-qvinput]');
+    let frame = 0;
+    ta.addEventListener('input', () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (dialog.isConnected) renderQueueView(dialog); }); });
+    renderQueueView(dialog);
+    ta.focus({ preventScroll: true }); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
+  }
+  function qvCancel(dialog) {
+    if (dialog._qv.busy || (qvDirty(dialog) && !confirm(QV_DISCARD))) return;
+    dialog._qv.mode = 'read';
+    renderQueueView(dialog); qvFocus(dialog);
+  }
+  function qvReload(dialog) {
+    if (qvDirty(dialog) && !confirm('Replace your text with the version changed elsewhere?')) return;
+    qvEdit(dialog);
+  }
+  function qvStep(dialog, d) {
+    const qv = dialog._qv, items = qvItems(qv);
+    if (qv.mode === 'edit' || !items.length) return;
+    const i = items.findIndex(q => q.id === qv.id);
+    if (i >= 0 && items.length < 2) return;
+    // The rendering replaces the text (and the position between the arrows): focus stays on the arrow used, else the text.
+    const was = document.activeElement?.dataset?.qvnav;
+    qv.id = items[i < 0 ? (d > 0 ? 0 : items.length - 1) : (i + d + items.length) % items.length].id;
+    renderQueueView(dialog);
+    const r = dialog.querySelector('.qv-read'); if (r) r.scrollTop = 0;
+    (was ? dialog.querySelector(`[data-qvnav="${was}"]`) : r)?.focus({ preventScroll: true });
+  }
+  async function qvSave(dialog) {
+    const qv = dialog._qv, draft = qvDraft(dialog), q = qvItems(qv).find(x => x.id === qv.id);
+    if (draft == null || qv.busy) return;
+    if (!q) { toast('This message is no longer queued. Send it as a new message, or copy it.', 'err'); return; }
+    if (!draft.trim() && !(q.hasImage || q.pdfs?.length)) { toast('Write a message, or remove it from the queue instead.', 'err'); return; }
+    if (draft.length > QUEUE_MAX) { toast(`Shorten the message to ${QUEUE_MAX.toLocaleString('en-US')} characters or fewer.`, 'err'); return; }
+    if (draft === (q.text || '')) { qv.mode = 'read'; renderQueueView(dialog); qvFocus(dialog); return; }
+    qv.busy = 'save'; renderQueueView(dialog);
+    const ok = await queuedAction('edit_follow_up', qv.id, draft, qv.sid);
+    qv.busy = '';
+    if (!dialog.isConnected) return;
+    if (ok) { qv.mode = 'read'; toast('Saved'); }
+    renderQueueView(dialog); qvFocus(dialog);
+  }
+  async function qvSend(dialog) {
+    const qv = dialog._qv;
+    if (qv.busy) return;
+    qv.busy = 'send'; renderQueueView(dialog);
+    const ok = await queuedAction('send_follow_up', qv.id, undefined, qv.sid);
+    qv.busy = '';
+    if (!dialog.isConnected) return;
+    if (ok) closeModal(); else renderQueueView(dialog);
+  }
+  async function qvRemove(dialog) {
+    const qv = dialog._qv;
+    if (qv.busy || !confirm('Remove this queued message? It has not been sent to OMP.')) return;
+    const at = qvItems(qv).findIndex(q => q.id === qv.id);
+    qv.busy = 'remove'; renderQueueView(dialog);
+    const ok = await queuedAction('cancel_follow_up', qv.id, undefined, qv.sid);
+    qv.busy = '';
+    if (!dialog.isConnected) return;
+    const rest = qvItems(qv);
+    if (ok && !rest.length) { closeModal(); toast('Removed from the queue'); return; }
+    if (ok) { qv.id = rest[Math.max(0, Math.min(at, rest.length - 1))].id; toast('Removed from the queue'); }
+    renderQueueView(dialog); qvFocus(dialog);
+  }
+  // The edited message left the queue meanwhile: its text goes again as a new message (queued while OMP works).
+  async function qvRequeue(dialog) {
+    const qv = dialog._qv, draft = qvDraft(dialog) ?? '';
+    if (qv.busy) return;
+    if (!draft.trim()) { toast('There is no text to send.', 'err'); return; }
+    if (draft.length > QUEUE_MAX) { toast(`Shorten the message to ${QUEUE_MAX.toLocaleString('en-US')} characters or fewer.`, 'err'); return; }
+    const s = S.store?.sessions.find(x => x.id === qv.sid), live = ['running', 'queued'].includes(s?.status);
+    qv.busy = 'requeue'; renderQueueView(dialog);
+    try {
+      await api(`/sessions/${encodeURIComponent(qv.sid)}/command?lean=1`, { type: 'follow_up', message: draft });
+      qv.busy = ''; qv.mode = 'read';
+      if (dialog.isConnected) closeModal();
+      toast(live ? 'Queued again. Sends when OMP finishes' : 'Sent');
+    } catch (e) {
+      qv.busy = ''; toast(e.message, 'err');
+      if (dialog.isConnected) renderQueueView(dialog);
+    }
+    refresh();
+  }
+  function queueViewClick(b) {
+    const dialog = b.closest('#modal'), d = b.dataset;
+    if (!dialog?._qv || b.disabled) return;
+    if (d.qvnav) qvStep(dialog, +d.qvnav);
+    else if (d.qvraw) { dialog._qv.raw = d.qvraw === '1'; renderQueueView(dialog); dialog.querySelector(`[data-qvraw="${d.qvraw}"]`)?.focus(); }
+    else if ('qvedit' in d) qvEdit(dialog);
+    else if ('qvsend' in d) qvSend(dialog);
+    else if ('qvremove' in d) qvRemove(dialog);
+    else if ('qvcopy' in d) copy(qvDraft(dialog) ?? dialog._qv.last.text ?? '', 'Message copied');
+    else if ('qvsave' in d) qvSave(dialog);
+    else if ('qvcancel' in d) qvCancel(dialog);
+    else if ('qvrequeue' in d) qvRequeue(dialog);
+    else if ('qvreload' in d) qvReload(dialog);
+  }
+  // Keys while it is open: in the editor Ctrl/⌘+Enter (or +S) saves and Esc cancels; reading, Esc closes, ← → go
+  // through the queue and E edits. Ahead of the app's own keys (a capture listener), which a dialog keeps off anyway.
+  document.addEventListener('keydown', e => {
+    const dialog = $('#modal'), qv = dialog?._qv;
+    if (!qv || e.isComposing || e.keyCode === 229 || $('#lightbox') || S.picker) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (qv.mode === 'edit') {
+      if ((mod && e.key === 'Enter') || (mod && !e.shiftKey && !e.altKey && keyIs(e, 's'))) qvSave(dialog);
+      else if (e.key === 'Escape') qvCancel(dialog);
+      else return;
+    } else if (e.key === 'Escape') closeModal();
+    else if (mod || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || '')) return;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') qvStep(dialog, e.key === 'ArrowLeft' ? -1 : 1);
+    else if (keyIs(e, 'e') && !e.shiftKey && qvItems(qv).some(q => q.id === qv.id)) qvEdit(dialog);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
+  // Leaving the page with an unsaved edit asks first, as closing the dialog does.
+  addEventListener('beforeunload', e => { const d = $('#modal'); if (d?._qv && qvDirty(d)) { e.preventDefault(); e.returnValue = ''; } });
 
   const editorApplied = new Map(); // session id → last applied set_editor_text id
   function renderComposer(s, native) {
@@ -4944,7 +5162,8 @@
   function modal(title, body) {
     // Opened from a ⋯ menu: the item is hidden once the menu closes, so return focus to the menu's trigger.
     const returnFocus = document.activeElement?.closest?.('.menu')?.querySelector('[data-act="menu"]') || document.activeElement;
-    if (!closeModal()) { toast('Wait for the current dialog to finish.', 'err'); return null; }
+    // A dialog that refuses to close (a plan review submitting, an unsaved edit the user keeps) stays.
+    if (!closeModal()) { if ($('#modal')?._planOwner) toast('Wait for the current dialog to finish.', 'err'); return null; }
     const el = document.createElement('div');
     el.id = 'modal'; el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', title);
     el._returnFocus = returnFocus;
@@ -4953,7 +5172,7 @@
     (el.querySelector('.modal-body textarea, .modal-body button:not([disabled])') || el.querySelector('[data-modal-close]')).focus();
     return el;
   }
-  const closeModal = () => { const el = $('#modal'); if (el?._planOwner && S.planBusy.has(el._planOwner)) return false; const focus = el?._returnFocus; el?.remove(); if (focus?.isConnected && focus.offsetParent !== null) focus.focus(); else if (el) $('#input')?.focus(); return true; };
+  const closeModal = () => { const el = $('#modal'); if (el?._planOwner && S.planBusy.has(el._planOwner)) return false; if (el?._beforeClose && !el._beforeClose()) return false; const focus = el?._returnFocus; el?.remove(); if (focus?.isConnected && focus.offsetParent !== null) focus.focus(); else if (el) $('#input')?.focus(); return true; };
   // ?lean=1 (here and on the other session commands whose reply is the session): the reply leaves out the transcript and
   // /btw answers, which the poll that follows brings as changes; callers read only the session's other fields, if any.
   // Replies that are not the session (branch_messages, stats, tree, ...) are the same either way.
@@ -8085,6 +8304,8 @@
       return;
     }
     if (t.closest('#modal')) {
+      const qd = t.closest('[data-qvnav],[data-qvraw],[data-qvedit],[data-qvsend],[data-qvremove],[data-qvcopy],[data-qvsave],[data-qvcancel],[data-qvrequeue],[data-qvreload]');
+      if (qd) { queueViewClick(qd); return; }
       const mc = t.closest('[data-copy]');
       if (mc) { copyBlock(mc); return; }
       // The backdrop only dismisses a dialog with nothing typed into it.
@@ -8139,15 +8360,12 @@
     const steerSave = t.closest('[data-steersave]');
     if (steerSave) { saveSteer(steerSave); return; }
     if (t.closest('[data-steerclose]')) { S.editSteer = null; S.lastSig = ''; update(); return; }
-    const qedit = t.closest('[data-qedit]');
-    if (qedit) { S.editQueue = { view: S.view, id: qedit.dataset.qedit }; renderQueue(S.store.sessions.find(s => s.id === current().id)); $('#queued textarea')?.focus(); return; }
-    if (t.closest('[data-qtoggle]')) { S.queueOpen = S.queueOpen === S.view ? null : S.view; renderQueue(S.store.sessions.find(s => s.id === current().id)); return; }
-    const qclose = t.closest('[data-qclose]');
-    if (qclose) { S.editQueue = null; renderQueue(S.store.sessions.find(s => s.id === current().id)); return; }
-    const qsave = t.closest('[data-qsave]');
+    // A queued message's preview opens it in full; its pencil opens it straight in the editor.
+    const qview = t.closest('[data-qview]'), qedit = t.closest('[data-qedit]');
+    if (qview || qedit) { openQueueView(qview ? qview.dataset.qview : qedit.dataset.qedit, !!qedit); return; }
+    if (t.closest('[data-qtoggle]')) { S.queueOpen.has(S.view) ? S.queueOpen.delete(S.view) : S.queueOpen.add(S.view); saveQueueOpen(); renderQueue(S.store.sessions.find(s => s.id === current().id)); return; }
     const qsend = t.closest('[data-qsend]');
     if (qsend) { qsend.disabled = true; queuedAction('send_follow_up', qsend.dataset.qsend); return; }
-    if (qsave) { queuedAction('edit_follow_up', qsave.dataset.qsave, $('#queued textarea')?.value); return; }
     const qremove = t.closest('[data-qremove]');
     if (qremove) { if (confirm('Remove this queued message? It has not been sent to OMP.')) queuedAction('cancel_follow_up', qremove.dataset.qremove); return; }
     const ld = t.closest('[data-desc], .set-desc.long');
