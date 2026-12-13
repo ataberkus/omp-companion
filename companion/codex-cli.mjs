@@ -3,9 +3,9 @@
 // JSON object per line over stdio). Nothing runs through a shell. The desktop app starts without the shell's PATH
 // (macOS: launchd's bare one), so the usual install folders are searched too; an npm install (codex.js, or codex.cmd on
 // Windows) runs as node plus the package's codex.js, which finds the native binary and its helpers itself.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { exec } from './util.mjs';
@@ -40,6 +40,7 @@ function fallbackDirs(home = os.homedir(), env = process.env) {
   env.ProgramFiles && path.join(env.ProgramFiles, 'Codex'),
   path.join(home, '.bun', 'bin'), path.join(home, 'scoop', 'shims'),
   env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'pnpm'),
+  ...desktopAppDirs(env),
  ].filter(Boolean);
  return [
   path.join(home, '.codex', 'bin'), path.join(home, '.local', 'bin'), '/opt/homebrew/bin', '/usr/local/bin',
@@ -62,6 +63,17 @@ function nodeManagerDirs(home) {
  return out;
 }
 function which(name, dirs) { for (const d of dirs) { const f = path.join(d, name); if (isFile(f)) return f; } return null; }
+// The Codex desktop app (Windows) keeps its own, usually newer, codex.exe in %LOCALAPPDATA%\OpenAI\Codex\bin\<build>\.
+function desktopAppDirs(env) {
+ if (!env.LOCALAPPDATA) return [];
+ const root = path.join(env.LOCALAPPDATA, 'OpenAI', 'Codex', 'bin');
+ try { return readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => path.join(root, d.name)); } catch { return []; }
+}
+const parseVersion = out => (String(out).match(/(\d+\.\d+\.\d+(?:[-.][\w.]+)?)/) || [])[1] || null;
+// `codex --version` of one candidate, synchronously (findCodex is sync and cached); null when it does not answer.
+function candidateVersion(bin) {
+ try { return parseVersion(execFileSync(bin.command, [...bin.prefix, '--version'], { timeout: 10000, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: codexEnv() })); } catch { return null; }
+}
 // An npm shim (codex.cmd) -> node plus the package's codex.js.
 function resolveShim(cmd, dirs) {
  const dir = path.dirname(cmd);
@@ -74,8 +86,11 @@ function resolveShim(cmd, dirs) {
 }
 
 let cached;
-// The codex to run: { command, prefix, path, kind } or null. CODEX_BIN / PI_CODEX_PATH points at a specific one.
-// Cached; recheckCodex() looks again.
+// The codex to run: { command, prefix, path, kind, version? } or null. CODEX_BIN / PI_CODEX_PATH points at a specific one.
+// Every codex shares one config.toml (and whatever files it names, such as a model_catalog_json written for the Codex
+// desktop app), and an older codex refuses keys and values newer ones added ("unknown variant `audio`"), failing every
+// thread. So with several installed (an old npm global beside the desktop app's own), the newest one runs; on a tie,
+// or when versions cannot be read, the first found (PATH order). Cached; recheckCodex() looks again.
 export function findCodex({ env = process.env, home = os.homedir() } = {}) {
  if (cached !== undefined) return cached;
  const pathDirs = String(env.PATH || env.Path || '').split(path.delimiter).filter(Boolean);
@@ -93,11 +108,24 @@ export function findCodex({ env = process.env, home = os.homedir() } = {}) {
   return { command: f, prefix: [], path: f, kind: 'exe' };
  };
  const explicit = env.CODEX_BIN || env.PI_CODEX_PATH;
- let found = explicit ? pick(path.resolve(explicit)) : null;
+ if (explicit) { const found = pick(path.resolve(explicit)); if (found) return (cached = found); }
  const names = win ? ['codex.exe', 'codex.cmd'] : ['codex'];
- for (const d of dirs) { if (found) break; for (const n of names) { found = pick(path.join(d, n)); if (found) break; } }
- cached = found;
- return cached;
+ const found = [], seen = new Set();
+ for (const d of dirs) for (const n of names) {
+  const c = pick(path.join(d, n));
+  if (!c) continue;
+  let key = c.path;
+  try { key = realpathSync(c.path); } catch {}
+  key = win ? key.toLowerCase() : key;
+  if (!seen.has(key)) { seen.add(key); found.push(c); }
+ }
+ if (found.length < 2) return (cached = found[0] || null);
+ let best = null;
+ for (const c of found) {
+  c.version = candidateVersion(c);
+  if (c.version && (!best?.version || versionBelow(best.version, c.version.replace(/[-+].*$/, '')))) best = c;
+ }
+ return (cached = best || found[0]);
 }
 export function recheckCodex() { cached = undefined; versionCache = undefined; modelsCache = undefined; closeUtility(); return findCodex(); }
 
@@ -110,7 +138,11 @@ export function codexEnv(extra = {}) {
  for (const [k, v] of Object.entries(process.env)) if (!FOREIGN_CODEX_ENV.test(k)) env[k] = v;
  return { ...env, NO_COLOR: '1', FORCE_COLOR: '0', ...extra };
 }
-const run = (bin, args, opts = {}) => exec(bin.command, [...bin.prefix, ...args], { timeout: 20000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...opts, env: codexEnv(opts.env) });
+// One-off commands read the same config as the app-server: the catalog check settles first (not for `--version`).
+const run = async (bin, args, { config = true, ...opts } = {}) => {
+ if (config) await ensureCodexConfig();
+ return exec(bin.command, [...bin.prefix, ...(config ? codexConfigArgs() : []), ...args], { timeout: 20000, maxBuffer: 8 * 1024 * 1024, windowsHide: true, ...opts, env: codexEnv(opts.env) });
+};
 export const runCodex = async (args, opts) => { const bin = findCodex(); if (!bin) throw Object.assign(new Error('Codex CLI not found. Install it (npm install -g @openai/codex), then press Re-check.'), { status: 409 }); return run(bin, args, opts); };
 
 // "0.177.3" < "0.180.0"
@@ -124,13 +156,105 @@ let versionCache;
 export async function codexVersion() {
  const bin = findCodex();
  if (!bin) return null;
+ if (bin.version) return bin.version;
  if (versionCache?.path === bin.path) return versionCache.version;
  try {
-  const { stdout } = await run(bin, ['--version']);
+  const { stdout } = await run(bin, ['--version'], { config: false });
   const version = (String(stdout).match(/(\d+\.\d+\.\d+(?:[-.][\w.]+)?)/) || [])[1] || String(stdout).trim().split(/\s+/).pop() || null;
   versionCache = { path: bin.path, version };
   return version;
  } catch { return null; }
+}
+
+// ── a model_catalog_json this codex cannot parse ────────────────────────────────────────────────────────────────────
+// config.toml's model_catalog_json is often written by other tools (a local router merging providers' model lists) for
+// a newer codex: one value an older codex does not know (an `audio` input modality) fails its whole config, and with it
+// every thread. CodexServer checks the catalog once per codex and catalog version; when this codex refuses entries, it
+// and every later codex the companion starts read a copy without them (`-c model_catalog_json=<copy>`), and the user
+// is told once. The user's config.toml and catalog are never written.
+let catalogFix = null; // { key, args, note, noted }
+const catalogCopies = new Map(); // copy path -> the user's catalog it was made from
+function userCatalog() {
+ try {
+  const v = parseTomlLoose(readFileSync(codexConfigFile(), 'utf8')).model_catalog_json;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const file = path.resolve(codexHome(), v);
+  return { file, mtime: statSync(file).mtimeMs };
+ } catch { return null; }
+}
+function catalogKey(bin) { const c = bin && userCatalog(); return c ? `${bin.path}|${c.file}|${c.mtime}` : null; }
+// The overrides every codex the companion starts gets (app-server, one-off commands): [] unless a copy is in use.
+export function codexConfigArgs() { const key = catalogKey(findCodex()); return key && catalogFix?.key === key ? catalogFix.args : []; }
+// What the workaround changed, for Settings; '' when none is in use.
+export function codexConfigNote() { return codexConfigArgs().length ? catalogFix.note : ''; }
+// The same note, once per catalog version, for a session's notice.
+export function takeCodexConfigNote() { if (!codexConfigArgs().length || catalogFix.noted) return ''; catalogFix.noted = true; return catalogFix.note; }
+// Settles the catalog check before a one-off command (cli-tools, `codex mcp …`) that cannot retry itself.
+export async function ensureCodexConfig() {
+ const key = catalogKey(findCodex());
+ if (!key || catalogFix?.key === key) return;
+ await codexRpc('config/read', { includeLayers: false }, { timeout: 30000 }).catch(() => {});
+}
+// "failed to parse model_catalog_json path `F` as JSON: unknown variant `audio`, expected `text` or `image` at line L
+// column C": the entry's key is the nearest one before L:C; every value under that key that is not one of the expected
+// ones goes (from arrays), or the model holding it does (a single value). null when nothing could be removed.
+function sanitizeCatalog(message, original, version) {
+ const m = /failed to parse model_catalog_json path `([^`]+)` as JSON: unknown variant `([^`]*)`, expected (.+?) at line (\d+) column (\d+)/i.exec(String(message || '').replace(/\s+/g, ' '));
+ if (!m) return null;
+ const [, file, variant, expectedText, line, column] = m;
+ const ok = new Set([...expectedText.matchAll(/`([^`]*)`/g)].map(x => x[1]));
+ if (!ok.size) return null;
+ let text, json;
+ try { text = readFileSync(file, 'utf8'); json = JSON.parse(text); } catch { return null; }
+ const lines = text.split('\n');
+ const offset = lines.slice(0, Number(line) - 1).reduce((n, l) => n + l.length + 1, 0) + Number(column) - 1;
+ const key = [...text.slice(0, offset).matchAll(/"((?:[^"\\]|\\.)+)"\s*:/g)].at(-1)?.[1];
+ if (!key) return null;
+ const removed = new Set();
+ let dropped = 0;
+ const prune = node => {
+  if (Array.isArray(node)) { for (let i = node.length - 1; i >= 0; i--) if (prune(node[i])) { node.splice(i, 1); dropped++; } return false; }
+  if (!node || typeof node !== 'object') return false;
+  for (const [k, v] of Object.entries(node)) {
+   if (k === key && Array.isArray(v)) node[k] = v.filter(x => { const keep = typeof x !== 'string' || ok.has(x); if (!keep) removed.add(x); return keep; });
+   else if (k === key && typeof v === 'string' && !ok.has(v)) { removed.add(v); return true; }
+   else if (v && typeof v === 'object' && prune(v)) return true;
+  }
+  return false;
+ };
+ prune(json);
+ if (!removed.size) return null;
+ const from = catalogCopies.get(path.resolve(file)) || original || file;
+ const dir = path.join(os.tmpdir(), 'omp-control-room-codex');
+ const out = JSON.stringify(json, null, 2);
+ const copy = path.join(dir, `catalog-${digest(out)}.json`);
+ try { mkdirSync(dir, { recursive: true }); writeFileSync(copy, out); } catch { return null; }
+ catalogCopies.set(path.resolve(copy), from);
+ return { copy, file: from, key, values: [...removed], dropped, variant };
+}
+function catalogNote(fixes, version) {
+ if (!fixes.length) return '';
+ const parts = fixes.map(f => `${f.values.map(v => `\`${v}\``).join(', ')} in ${f.key}${f.dropped ? ` (${f.dropped} model${f.dropped === 1 ? '' : 's'} left out)` : ''}`);
+ return `Codex CLI${version ? ` ${version}` : ''} cannot read ${parts.join('; ')} from ${fixes[0].file} (model_catalog_json in ${codexConfigFile()}), so the companion runs it with a copy without those entries; your file is unchanged. Update Codex CLI to use them.`;
+}
+
+// Codex's own config loader failing a request ("failed to load configuration: failed to parse model_catalog_json path
+// `…` as JSON: unknown variant `audio`, …"). Codex starts on defaults (configWarning) when the user's config.toml, or a
+// file it names, does not load, but every thread/start and thread/resume loads it again and fails. The text names the
+// file and the reason, and the codex that refused it; null when the message is not a config failure.
+export function codexConfigError(message, version) {
+ let msg = String(message || '').replace(/\s+/g, ' ').trim();
+ // A copy the companion made reads as the user's own file it came from (its line numbers are the copy's: dropped).
+ for (const [copy, from] of catalogCopies) if (msg.includes(copy)) msg = msg.split(copy).join(from).replace(/ at line \d+ column \d+/i, '');
+ if (!/failed to (?:load configuration|resolve feature override precedence)|failed to parse \w+ path `/i.test(msg)) return null;
+ const who = `Codex CLI${version ? ` ${version}` : ''}`;
+ const clip = t => t.length > 300 ? t.slice(0, 299) + '…' : t;
+ // An unknown key or value is usually written for a newer codex; anything else (bad TOML or JSON) is the file itself.
+ const fix = /unknown (?:variant|field)/i.test(msg) ? 'Update Codex CLI or fix that file.' : 'Fix that file.';
+ const named = /failed to parse (\w+) path `([^`]+)`(?: as \w+)?:\s*(.+)$/i.exec(msg);
+ if (named) return `${who} cannot read ${named[2]} (${named[1]} in ${codexConfigFile()}): ${clip(named[3].replace(/\.$/, ''))}. ${fix}`;
+ const why = msg.replace(/^(?:Codex CLI:\s*)?(?:failed to (?:load configuration|resolve feature override precedence):\s*)+/i, '');
+ return `${who} cannot load its configuration (${codexConfigFile()}): ${clip(why.replace(/\.$/, '') || 'invalid configuration')}. ${fix}`;
 }
 
 // Signed in? `codex login status` ("Logged in using ChatGPT" / "Logged in using an API key" / "Not logged in", exit 1),
@@ -236,9 +360,12 @@ export async function codexStatus() {
  if (!bin) return { found: false, path: '', version: null, login: { loggedIn: false }, home: codexHome(), reason: 'Codex CLI not found. Install it (npm install -g @openai/codex), then press Re-check' };
  const [version, login] = await Promise.all([codexVersion(), codexLoginState()]);
  const outdated = !!version && versionBelow(version, CODEX_MIN_VERSION);
+ // A config this codex cannot load (even with the catalog workaround) fails every thread: a config problem, named as one.
+ const configError = outdated ? '' : await codexRpc('config/read', { includeLayers: false }, { timeout: 15000 }).then(() => '', e => codexConfigError(e.message, version) || '');
  const reason = outdated ? `Codex CLI ${version} is too old for the companion (needs ${CODEX_MIN_VERSION} or newer). Update it (codex update), then press Re-check`
+  : configError ? `${configError.replace(/\.$/, '')}, then press Re-check`
   : login.loggedIn === false ? 'Codex CLI is not signed in. Run `codex login` in a terminal, then press Re-check' : '';
- return { found: true, path: bin.path, kind: bin.kind, version, outdated, minVersion: CODEX_MIN_VERSION, login, home: codexHome(), reason };
+ return { found: true, path: bin.path, kind: bin.kind, version, outdated, minVersion: CODEX_MIN_VERSION, login, home: codexHome(), reason, configError, configNote: codexConfigNote() };
 }
 
 // ── JSON-RPC over `codex app-server` ────────────────────────────────────────────────────────────────────────────────
@@ -252,14 +379,16 @@ export class CodexServer {
   this.alive = false;
   this.stderr = '';
  }
- async start() {
+ async start() { return this._start(0, null, []); }
+ async _start(attempt, tryArgs, notes) {
   const bin = findCodex();
   if (!bin) throw Object.assign(new Error('Codex CLI not found. Install it (npm install -g @openai/codex), then press Re-check.'), { code: 'codex-missing' });
   const o = this.opts;
-  const child = spawn(bin.command, [...bin.prefix, 'app-server'], { cwd: o.cwd || os.homedir(), env: codexEnv(o.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: !win });
+  const child = spawn(bin.command, [...bin.prefix, ...(tryArgs || codexConfigArgs()), 'app-server'], { cwd: o.cwd || os.homedir(), env: codexEnv(o.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: !win });
   this.child = child;
   this.pid = child.pid;
   this.alive = true;
+  this.stderr = '';
   let buf = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', d => {
@@ -270,26 +399,55 @@ export class CodexServer {
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', d => { this.stderr = (this.stderr + d).slice(-8000); o.onStderr?.(d); });
   child.stdin.on('error', () => {});
+  // A process replaced while the catalog check retries ends quietly: its owner only hears of the one that stays.
+  let replaced = false;
+  // Notifications before the catalog check settles (a configWarning about the very catalog being worked around) wait,
+  // and are dropped when this process is replaced.
+  this._held = [];
   const exited = new Promise(res => {
    child.on('error', e => { this.spawnError = e; });
    child.on('exit', (code, signal) => {
+    if (this.child !== child) { res(); return; }
     this.alive = false;
     const err = Object.assign(new Error(this.exitMessage(code, signal)), { code: 'codex-exit' });
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(err); }
     this.pending.clear();
     res();
-    o.onExit?.(code, signal, this.stderr);
+    if (!replaced) o.onExit?.(code, signal, this.stderr);
    });
   });
   this.exited = exited;
   try {
    this.init = await this.request('initialize', { clientInfo: { name: o.client, title: o.title, version: o.version }, capabilities: { experimentalApi: true, requestAttestation: false } }, { timeout: 30000 });
   } catch (e) {
+   this._held = null;
    this.kill();
    if (this.spawnError) throw Object.assign(new Error(`Could not start Codex CLI: ${this.spawnError.message}`), { code: 'codex-missing' });
    throw e;
   }
   this.notify('initialized');
+  // The running codex's version, for messages that judge it (codexError's "too old").
+  if (!bin.version) bin.version = (String(this.init?.userAgent || '').match(/\d+\.\d+\.\d+/) || [])[0] || undefined;
+  // The user's model_catalog_json, checked once per codex and catalog version: when this codex cannot parse it, the
+  // process is replaced by one reading a copy without the entries it refused (the user's file stays as it is).
+  const key = catalogKey(bin);
+  if (key && catalogFix?.key !== key) {
+   const err = await this.request('config/read', { includeLayers: false }, { timeout: 15000 }).then(() => null, e => e);
+   const version = (String(this.init?.userAgent || '').match(/\d+\.\d+\.\d+/) || [])[0] || bin.version || '';
+   const fix = err && attempt < 4 ? sanitizeCatalog(err.message, notes[0]?.file, version) : null;
+   if (fix) {
+    replaced = true;
+    this._held = null;
+    try { this.child.stdin.end(); } catch {}
+    this.kill();
+    await exited;
+    return this._start(attempt + 1, ['-c', `model_catalog_json=${JSON.stringify(fix.copy)}`], [...notes, fix]);
+   }
+   if (catalogKey(bin) === key) catalogFix = { key, args: tryArgs || [], note: catalogNote(notes, version), noted: false };
+  }
+  const held = this._held || [];
+  this._held = null;
+  for (const [m, p] of held) { try { this.opts.onNotify?.(m, p); } catch (e) { console.error('[codex] notification', m, e); } }
   return this.init;
  }
  exitMessage(code, signal) {
@@ -315,7 +473,10 @@ export class CodexServer {
    Promise.resolve().then(() => this.opts.onRequest(m.method, m.params || {}, m.id)).then(r => { if (r !== undefined) this.respond(m.id, r); }, e => this.respondError(m.id, e?.message || 'Failed.'));
    return;
   }
-  if (m.method) { try { this.opts.onNotify?.(m.method, m.params || {}); } catch (e) { console.error('[codex] notification', m.method, e); } }
+  if (m.method) {
+   if (this._held) { this._held.push([m.method, m.params || {}]); return; }
+   try { this.opts.onNotify?.(m.method, m.params || {}); } catch (e) { console.error('[codex] notification', m.method, e); }
+  }
  }
  _send(o) { if (!this.alive) return false; try { this.child.stdin.write(JSON.stringify(o) + '\n'); return true; } catch { return false; } }
  request(method, params, { timeout = 120000 } = {}) {
@@ -393,13 +554,13 @@ export async function readCodexConfig() {
  let config = null, invalid = '';
  if (findCodex()) {
   try { config = (await codexRpc('config/read', { includeLayers: false }, { timeout: 15000 }))?.config || null; }
-  catch (e) { invalid = String(e.message || e).slice(0, 400); }
+  catch (e) { invalid = codexConfigError(e.message, findCodex()?.version) || `Codex could not read its configuration: ${String(e.message || e).slice(0, 400)}`; }
  }
  const user = parseTomlLoose(text);
  const values = Object.fromEntries(Object.keys(CODEX_CONFIG_KEYS).map(k => [k, getPath(user, k)]).filter(([, v]) => v !== undefined));
  const effective = config ? Object.fromEntries(Object.keys(CODEX_CONFIG_KEYS).map(k => [k, getPath(config, k)]).filter(([, v]) => v !== undefined && v !== null)) : {};
  const mcp = config?.mcp_servers && typeof config.mcp_servers === 'object' ? Object.keys(config.mcp_servers) : Object.keys(user.mcp_servers || {});
- return { file, exists, text, base: digest(text), values, effective, mcpServers: mcp, invalid, keys: Object.keys(CODEX_CONFIG_KEYS) };
+ return { file, exists, text, base: digest(text), values, effective, mcpServers: mcp, invalid, note: codexConfigNote(), keys: Object.keys(CODEX_CONFIG_KEYS) };
 }
 // Set (or with null, remove) keys in config.toml through codex's own writer, which keeps comments and formatting. The
 // file must still be what `base` describes (409 otherwise); a copy of it is kept as config.toml.omp-backup first.

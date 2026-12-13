@@ -2370,7 +2370,7 @@
       row('mcp', 'MCP servers', mcp, `<button class="btn sm" data-act="codexMcp" ${S.codexMcp?.loading || !c.found ? 'disabled' : ''}>${S.codexMcp?.loading ? 'Checking…' : 'Check servers'}</button>`, 'mcp servers codex mcp list add remove', { text: mcpNames }),
     ].join('');
     const cfgRows = c.found ? CODEX_CFG.map(cfgRow).join('') : '';
-    const cfgHead = cfgRows ? `<h3 class="set-sub">config.toml <small class="muted"><code class="ellipsis" title="${esc(cfg.file || '')}">${esc(cfg.file || '')}</code>${cfg.exists === false ? ' · not created yet' : ''} · shared with <code>codex</code> in a terminal; each change keeps a copy as config.toml.omp-backup</small></h3>${cfg.invalid ? `<div class="msg err" role="alert">Codex could not read its configuration: ${esc(cfg.invalid)}</div>` : ''}` : '';
+    const cfgHead = cfgRows ? `<h3 class="set-sub">config.toml <small class="muted"><code class="ellipsis" title="${esc(cfg.file || '')}">${esc(cfg.file || '')}</code>${cfg.exists === false ? ' · not created yet' : ''} · shared with <code>codex</code> in a terminal; each change keeps a copy as config.toml.omp-backup</small></h3>${cfg.invalid ? `<div class="msg err" role="alert">${esc(cfg.invalid)}</div>` : ''}${cfg.note ? `<p class="muted">${esc(cfg.note)}</p>` : ''}` : '';
     if (!rows && !cfgRows) return '';
     return `<section class="set-group" id="sg-codex"><h2>Codex CLI <small>fourth engine · <code>codex</code> CLI</small></h2>${rows}${cfgHead}${cfgRows}</section>`;
   }

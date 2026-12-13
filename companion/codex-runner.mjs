@@ -17,7 +17,7 @@
 // - token use, context and the account's rate limits come as notifications; a turn's cost is read from Codex's own usage
 //   estimate (account/usage/read) and goes to Spend as codex/<model>.
 import { randomUUID } from 'node:crypto';
-import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport } from './codex-cli.mjs';
+import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, findCodex, versionBelow, takeCodexConfigNote } from './codex-cli.mjs';
 import { codexTool, codexToolResult, codexTodoPhases, codexApprovalTitle, codexUserText, codexStripReminders } from './codex-tools.mjs';
 import { agyElicitQuestions, agyElicitContent, agyAnswerSummary } from './agy-runner.mjs';
 import { guardReason, guardMessage } from './claude-git-guard.mjs';
@@ -31,6 +31,9 @@ const str = v => typeof v === 'string' ? v : '';
 const STOP_GRACE_MS = 6000;
 const SUB_MAX = 40;
 const SUB_RUNNING = /run|start|pend|init/i;
+// Config warnings already shown, by text: one config shared by every session, so one notice per 10 minutes.
+const CONFIG_WARNED = new Map();
+const CONFIG_WARNED_MS = 10 * 60_000;
 export const CODEX_COMMANDS = [
  { name: 'compact', description: 'Summarize the conversation so far to free context' },
  { name: 'clear', description: 'Start a fresh Codex CLI thread in this panel entry' },
@@ -82,14 +85,24 @@ export function codexTodoReminder(phases) {
   : '<system-reminder>\nThe user cleared the plan in the panel.\n</system-reminder>\n\n';
 }
 
-// A failure as the user should read it: sign-in, quota and an outdated CLI named plainly.
-export function codexError(text, info) {
+// A failure as the user should read it: a config file this codex cannot load, sign-in, quota and an outdated CLI named
+// plainly. A config failure comes first: its "unknown variant" is the user's file, not the companion's protocol. "Too
+// old" needs evidence: a method or subcommand this codex lacks, or a version below CODEX_MIN_VERSION (an unknown variant
+// from a codex known to be new enough is shown as it is).
+export function codexError(text, info, version) {
  const msg = str(text).trim();
+ const ver = version || findCodex()?.version || '';
+ const config = codexConfigError(msg, ver);
+ if (config) return config;
  const code = typeof info === 'string' ? info : info && typeof info === 'object' ? Object.keys(info)[0] : '';
  if (/unauthorized|not logged in|authentication required|401|login/i.test(msg) || /unauthorized/i.test(code)) return 'Codex CLI is not signed in (or its login expired). Run `codex login` in a terminal, then send again.';
  if (/usageLimitExceeded/i.test(code) || /usage limit|rate limit|429|quota/i.test(msg)) return `Codex usage limit reached${msg ? `: ${msg.slice(0, 300)}` : '.'}`;
  if (/contextWindowExceeded/i.test(code) || /context window/i.test(msg)) return 'The conversation no longer fits the model’s context window. Run /compact, or /clear to start fresh.';
- if (/unknown variant|method not found|unrecognized/i.test(msg)) return `This Codex CLI is too old for the companion (needs ${CODEX_MIN_VERSION} or newer). Update it (codex update), then send again.`;
+ const missingApi = /method not found|unrecognized subcommand|unexpected argument 'app-server'/i.test(msg);
+ const below = !ver || versionBelow(ver, CODEX_MIN_VERSION);
+ if (missingApi && !below) return `This Codex CLI (${ver}) lacks something the companion uses (${msg.slice(0, 200)}). Update it (codex update), then send again.`;
+ if (below && (missingApi || /unknown variant|unrecognized/i.test(msg)))
+  return `This Codex CLI${ver ? ` (${ver})` : ''} is too old for the companion (needs ${CODEX_MIN_VERSION} or newer). Update it (codex update), then send again.`;
  if (!msg) return 'Codex CLI failed.';
  return msg.length > 600 ? msg.slice(0, 600) + '…' : msg;
 }
@@ -153,6 +166,9 @@ class CodexSession {
   }
   const ua = str(server.init?.userAgent);
   this._version = (ua.match(/(\d+\.\d+\.\d+)/) || [])[1] || '';
+  // The catalog workaround (codex-cli.mjs) in use: said once, here, where the user is.
+  const note = takeCodexConfigNote();
+  if (note) this._emit({ type: 'notice', level: 'warning', message: note });
   // The user's own sandbox network setting (config.toml), kept by the workspace sandbox the panel's modes set.
   try {
    const cfg = await server.request('config/read', { includeLayers: false, cwd: this.cwd }, { timeout: 15000 });
@@ -203,13 +219,13 @@ class CodexSession {
    try { r = await this.server.request('thread/resume', { threadId: this.threadId, ...common, excludeTurns: true }, { timeout: 60000 }); }
    catch (e) {
     // A thread Codex no longer has (never written: no message was sent before a restart; or deleted): a new one.
-    if (!/not found|no rollout|unknown thread|does not exist|no such/i.test(e.message)) throw error(codexError(e.message));
+    if (!/not found|no rollout|unknown thread|does not exist|no such/i.test(e.message)) throw error(codexError(e.message, null, this._version));
     if (this.s.messages?.some(m => m.role === 'assistant')) this._emit({ type: 'notice', level: 'warning', message: `Codex no longer has thread ${this.threadId}; this session continues in a new one. Its earlier turns stay in this panel.` });
     this.threadId = '';
     this.rollout = '';
    }
   }
-  if (!this.threadId) r = await this.server.request('thread/start', { ...common, serviceName: 'OMP Control Room' }, { timeout: 60000 }).catch(e => { throw error(codexError(e.message)); });
+  if (!this.threadId) r = await this.server.request('thread/start', { ...common, serviceName: 'OMP Control Room' }, { timeout: 60000 }).catch(e => { throw error(codexError(e.message, null, this._version)); });
   const t = r?.thread || {};
   if (t.id) this.threadId = t.id;
   if (t.path) this.rollout = t.path;
@@ -603,7 +619,19 @@ class CodexSession {
     if (p?.name) this._mcp[p.name] = st;
     return;
    }
-   case 'configWarning': case 'warning': case 'deprecationNotice': case 'guardianWarning': case 'windows/worldWritableWarning': {
+   case 'configWarning': {
+    // Codex runs on its defaults: say which file and entry, once per companion for a while (every restart of a session
+    // that failed on it would repeat it otherwise). The thread that then fails reports the same file as its error.
+    const details = str(p?.details);
+    const named = codexConfigError(details, this._version || findCodex()?.version);
+    const text = named ? `Codex is running on its default settings: ${named}` : `Codex: ${str(p?.summary || p?.message || details).slice(0, 500)}${details && p?.summary ? ` ${details.slice(0, 300)}` : ''}`;
+    const at = CONFIG_WARNED.get(text);
+    if (at && Date.now() - at < CONFIG_WARNED_MS) return;
+    CONFIG_WARNED.set(text, Date.now());
+    this._emit({ type: 'notice', level: 'warning', message: text });
+    return;
+   }
+   case 'warning': case 'deprecationNotice': case 'guardianWarning': case 'windows/worldWritableWarning': {
     const text = str(p?.summary || p?.message || p?.details || '');
     if (text && !this._warned.has(text)) { this._warned.add(text); this._emit({ type: 'notice', level: 'warning', message: `Codex: ${text.slice(0, 500)}` }); }
     return;
