@@ -1,9 +1,6 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
-        // Prompts are full of paths and identifiers: no spell-check underlines, no autocorrect rewriting them.
-        view.autocorrectionType = .no
-        view.spellCheckingType = .no
 
 /// A clipboard item the composer attaches instead of pasting as text.
 enum ClipboardAttachment {
@@ -84,6 +81,9 @@ private struct PasteAwareTextViewRepresentable: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
+        // Prompts are full of paths and identifiers: no spell-check underlines, no autocorrect rewriting them.
+        view.autocorrectionType = .no
+        view.spellCheckingType = .no
         // Always scrolling, sized by `sizeThatFits`: switching a UITextView between scrolling and non-scrolling layout
         // right after its text was replaced (Enhance's Replace Draft takes a one-line draft past `maxLines` at once)
         // left TextKit showing the previous text while `text` held the new one.

@@ -1,7 +1,6 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
-                            .autocorrectionDisabled()
 
 #if canImport(UIKit)
 import UIKit
@@ -529,6 +528,7 @@ public struct QuickStartSheet: View {
                             .font(OMPFont.body)
                             .frame(minHeight: promptMinHeight, maxHeight: 240)
                             .scrollContentBackground(.hidden)
+                            .autocorrectionDisabled()
                             .accessibilityLabel("Initial prompt")
                     }
 

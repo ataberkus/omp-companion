@@ -1,7 +1,6 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
-                .autocorrectionDisabled()
 
 #if canImport(UIKit)
 import UIKit
