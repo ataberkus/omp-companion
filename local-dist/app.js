@@ -333,6 +333,11 @@
   // status strip above it (omp-hidden-plugins, a JSON array of extension keys). Per device, like the other omp- keys.
   S.compactComposer = true; S.hiddenPlugins = new Set();
   try { S.compactComposer = localStorage.getItem('omp-compact-composer') !== '0'; const h = JSON.parse(localStorage.getItem('omp-hidden-plugins') || '[]'); if (Array.isArray(h)) S.hiddenPlugins = new Set(h.map(String)); } catch {}
+  // Prompt boxes (composer, New session prompt, steer/queued edits, handoff, …) skip the browser's spell check: prompts
+  // are full of paths and identifiers it underlines as errors. omp-spellcheck '1' turns it back on, per device.
+  S.spellcheck = false;
+  try { S.spellcheck = localStorage.getItem('omp-spellcheck') === '1'; } catch {}
+  const spell = () => ` data-prompt spellcheck="${S.spellcheck}"`;
   // OMP_WEB_NO_TOKEN: the companion embeds the token in the page, so nothing asks for it.
   const metaToken = document.querySelector('meta[name="omp-token"]')?.content || '';
   S.token = metaToken;
@@ -671,6 +676,12 @@
     if (save && current().kind === 'settings') renderSettings();
     return d;
   }
+  function setSpellcheck(on) {
+    S.spellcheck = !!on;
+    try { localStorage.setItem('omp-spellcheck', S.spellcheck ? '1' : '0'); } catch {}
+    document.querySelectorAll('textarea[data-prompt]').forEach(t => { t.spellcheck = S.spellcheck; });
+    if (current().kind === 'settings') renderSettings();
+  }
   // Desktop: the sidebar folds away and comes back with ☰, its ⟨ button or the palette. Remembered on this device.
   const sideCollapsed = () => !!document.documentElement?.classList?.contains('side-collapsed');
   function setSideCollapsed(on) {
@@ -920,7 +931,7 @@
         <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
         <div class="composer">
           <div class="ghost" id="ghost" aria-hidden="true" hidden></div>
-          <textarea id="input" rows="1" aria-label="Message OMP" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"></textarea>
+          <textarea id="input" rows="1" aria-label="Message OMP" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()}></textarea>
           <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,video/*" multiple hidden>
           <div class="attach-preview" id="imagePreview" hidden></div>
           <div class="composer-bar"><button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span><span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
@@ -3252,7 +3263,7 @@
         // PDFs as chips that open the stored file; one with no stored details (an older message) gets the label instead.
         const docs = m.pdfs?.length ? pdfChips(m.pdfs, true) : user && m.text === 'PDF attached' ? '<span class="msg-image-label">PDF attached</span>' : '';
         const own = (m.hasImage && m.text === 'Image attached') || (user && m.text === 'PDF attached') ? '' : md(m.text, user);
-        const body = editing ? `<div class="bubble steer-edit"><textarea data-steerinput rows="3" aria-label="Edit steer">${esc(S.editSteer.text)}</textarea><div class="queued-edit-actions"><button class="btn sm ghost" data-steerclose>Discard</button><button class="btn sm primary" data-steersave="${esc(m.id)}">Save ↵</button></div></div>`
+        const body = editing ? `<div class="bubble steer-edit"><textarea data-steerinput rows="3" aria-label="Edit steer"${spell()}>${esc(S.editSteer.text)}</textarea><div class="queued-edit-actions"><button class="btn sm ghost" data-steerclose>Discard</button><button class="btn sm primary" data-steersave="${esc(m.id)}">Save ↵</button></div></div>`
           : `<div class="bubble md">${own}${image}${docs}</div>`;
         return `<div class="msg ${user ? 'user' : 'assistant'}${m.steer ? ' steer-' + esc(m.steer) : ''}" data-key="msg:${esc(m.id)}"><div class="who">${user ? (m.from ? `<span title="Sent from a collab session">${esc(m.from)}</span>` : 'You') : esc(opts.speaker || 'OMP')}${!user && m.model ? `<span class="who-model">${esc(modelName(m.model))}</span>` : ''}${steer}${history}${!user ? turnMeta(m.turn) : ''}<time>${esc(clock(m.at))}</time></div>
         ${body}</div>`;
@@ -3561,7 +3572,7 @@
     return {
       sig: list.map(n => n.id + n.text).join('\u0001') + (open ? `|${open.side}${open.line}${open.id || ''}` : ''),
       rows: (side, line, cols) => list.filter(n => n.side === side && n.line === line).map(n => open?.id === n.id ? '' : `<tr class="d-note"><td colspan="${cols}"><div class="note"><span class="note-who">Comment · line ${line}${side === 'o' ? ' (removed)' : ''}</span><div class="note-text">${esc(n.text)}</div><span class="note-acts"><button class="btn sm ghost" data-note-edit="${esc(n.id)}">Edit</button><button class="btn sm ghost" data-note-del="${esc(n.id)}">Delete</button></span></div></td></tr>`).join('')
-        + (open && open.side === side && open.line === line ? `<tr class="d-note"><td colspan="${cols}"><form class="note-form" data-noteform><textarea name="note" rows="3" maxlength="20000" aria-label="Comment on line ${line}" placeholder="Comment on line ${line}${side === 'o' ? ' (removed)' : ''}">${esc(open.text || '')}</textarea><div class="question-actions"><button class="btn sm primary" type="submit">${open.id ? 'Save comment' : 'Add comment'}</button><button class="btn sm ghost" type="button" data-note-cancel>Cancel</button></div></form></td></tr>` : ''),
+        + (open && open.side === side && open.line === line ? `<tr class="d-note"><td colspan="${cols}"><form class="note-form" data-noteform><textarea name="note" rows="3" maxlength="20000" aria-label="Comment on line ${line}" placeholder="Comment on line ${line}${side === 'o' ? ' (removed)' : ''}"${spell()}>${esc(open.text || '')}</textarea><div class="question-actions"><button class="btn sm primary" type="submit">${open.id ? 'Save comment' : 'Add comment'}</button><button class="btn sm ghost" type="button" data-note-cancel>Cancel</button></div></form></td></tr>` : ''),
     };
   }
   function renderChanges(c) {
@@ -4271,7 +4282,7 @@
       ${q.method === 'ask' ? askForm(q) : `<strong>${esc(q.title)}</strong>`}
       ${q.method === 'select' ? `<div class="question-options">${q.options.map((option, i) => { const on = q.checked?.includes(i), off = q.disabled?.includes(i); return `<button type="button" data-uichoice="${esc(q.id)}" data-uivalue="${esc(option)}"${on ? ' class="checked" aria-pressed="true"' : ''}${off ? ' disabled' : ''}><span>${on ? '☑ ' : ''}${esc(option)}</span>${q.optionDetails?.[i]?.description ? `<small>${esc(q.optionDetails[i].description)}</small>` : ''}</button>`; }).join('')}</div>` : ''}
       ${q.method === 'confirm' ? `<p>${esc(q.message)}</p><div class="question-actions"><button type="button" class="btn sm primary" data-uiconfirm="${esc(q.id)}" data-confirmed="true">Yes</button><button type="button" class="btn sm" data-uiconfirm="${esc(q.id)}" data-confirmed="false">No</button></div>` : ''}
-      ${q.method === 'input' || q.method === 'editor' ? `<form data-uiform="${esc(q.id)}">${q.method === 'input' ? `<input name="answer" maxlength="20000"${q.secret ? ' type="password" autocomplete="off"' : ''} placeholder="${esc(q.placeholder || 'Your answer')}" aria-label="${esc(q.title)}">` : `<textarea name="answer" maxlength="20000" rows="3" aria-label="${esc(q.title)}">${esc(q.prefill || '')}</textarea>`}<div class="question-actions"><button class="btn sm primary" type="submit">Submit answer</button></div></form>` : ''}
+      ${q.method === 'input' || q.method === 'editor' ? `<form data-uiform="${esc(q.id)}">${q.method === 'input' ? `<input name="answer" maxlength="20000"${q.secret ? ' type="password" autocomplete="off"' : ''} placeholder="${esc(q.placeholder || 'Your answer')}" aria-label="${esc(q.title)}">` : `<textarea name="answer" maxlength="20000" rows="3" aria-label="${esc(q.title)}"${spell()}>${esc(q.prefill || '')}</textarea>`}<div class="question-actions"><button class="btn sm primary" type="submit">Submit answer</button></div></form>` : ''}
       ${q.method === 'custom' ? customPanel(q) : ''}
       <button type="button" class="btn sm ghost question-cancel" data-uicancel="${esc(q.id)}">${q.method === 'custom' ? 'Close panel' : 'Cancel question'}</button>
     </section>`).join('');
@@ -4442,7 +4453,7 @@
       + items.map((q, i) => {
         const editing = S.editQueue?.view === S.view && S.editQueue.id === q.id;
         return `<div class="queued-item"><span class="queued-number">${i + 1}</span><div class="queued-content">
-          ${editing ? `<textarea data-qinput="${esc(q.id)}" rows="3" aria-label="Edit queued message">${esc(q.text)}</textarea>
+          ${editing ? `<textarea data-qinput="${esc(q.id)}" rows="3" aria-label="Edit queued message"${spell()}>${esc(q.text)}</textarea>
             <div class="queued-edit-actions"><button class="btn sm primary" data-qsave="${esc(q.id)}">Save</button><button class="btn sm ghost" data-qclose>Cancel</button></div>`
           : `<div class="queued-text">${esc(q.text || (q.hasImage ? 'Image attached' : q.pdfs?.length ? 'PDF attached' : ''))}</div>${q.hasImage ? `<div class="queued-image">${[].concat(q.imagePreview || []).map((src, i) => `<button type="button" class="btn-reset" data-lightbox aria-label="View queued image full size"${fullAttrs(q.images?.[i])}><img src="${esc(src)}" decoding="async" alt="Queued image"></button>`).join('')}<span>Image attached</span></div>` : ''}${pdfChips(q.pdfs, true)}`}</div>
           ${queuedActions(q, waiting)}</div>`;
@@ -4736,7 +4747,7 @@
     catch (e) { toast(e.message, 'err'); }
     loadBg(bgFile(), true);
   }
-  const openSubSteer = id => modal('Steer subagent', `<form data-substeer-form="${esc(id)}"><p class="muted">Sent to subagent <code>${esc(id)}</code> at its next step. The parent session keeps running.</p><textarea name="message" rows="3" maxlength="20000" required placeholder="What should it do differently?"></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Steer</button></div></form>`);
+  const openSubSteer = id => modal('Steer subagent', `<form data-substeer-form="${esc(id)}"><p class="muted">Sent to subagent <code>${esc(id)}</code> at its next step. The parent session keeps running.</p><textarea name="message" rows="3" maxlength="20000" required placeholder="What should it do differently?"${spell()}></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Steer</button></div></form>`);
   // ---------- open files in the editor (on the companion's computer) ----------
   function openFile(path, line) {
     const c = current(), sid = c.kind === 'session' ? c.id : c.kind === 'changes' && c.parent.startsWith('s:') ? c.parent.slice(2) : '';
@@ -4994,7 +5005,7 @@
       const key = id + ':' + proposal.id;
       if (S.planSubmitted.has(key)) throw new Error('This proposal has already been submitted. Wait for the next plan.');
       const returnFocus = document.activeElement;
-      modal(proposal.title || 'Review native plan', `<div class="plan-review-intro"><p>Read the plan before choosing how to continue. Closing this review does not approve or implement it.</p><p class="muted plan-review-path">${esc(proposal.planFilePath || '')}</p></div><article class="md plan-review-content" tabindex="0" aria-label="Proposed plan">${md(proposal.content || '')}</article><form data-plan-approval><fieldset><legend>Execution context</legend><label class="plan-context"><input type="radio" name="action" value="preserve" required><span><strong>Keep context</strong><small>Implement with the current conversation intact.</small></span></label><label class="plan-context"><input type="radio" name="action" value="fresh"><span><strong>Fresh context</strong><small>Start implementation in a fresh context with the plan.</small></span></label><label class="plan-context"><input type="radio" name="action" value="compact"><span><strong>Compact context</strong><small>Summarize the conversation before implementation.</small></span></label><label class="plan-context"><input type="radio" name="action" value="refine"><span><strong>Request refinement</strong><small>Stay in read-only planning and revise the plan using your feedback.</small></span></label><label class="plan-context"><input type="radio" name="action" value="save"><span><strong>Save and quit</strong><small>Save the plan to a project file without implementing it, leave plan mode and start a fresh session.</small></span></label></fieldset><label class="plan-feedback">Feedback <span class="muted">(required for refinement)</span><textarea name="feedback" rows="3" maxlength="20000" placeholder="What should change or guide implementation?"></textarea></label><label class="plan-feedback">Save to <span class="muted">(Save and quit; path in the project folder)</span><input name="savePath" maxlength="1000" placeholder="Default: TITLE_PLAN.md"></label><div class="plan-model"><span>Execution model</span><button class="model-chip" type="button" data-plan-model>OMP default ▾</button></div><p class="plan-review-error" role="alert" hidden></p><div class="question-actions"><button class="btn" type="button" data-modal-close>Review later</button><button class="btn primary" type="submit">Confirm selected action</button></div></form>`);
+      modal(proposal.title || 'Review native plan', `<div class="plan-review-intro"><p>Read the plan before choosing how to continue. Closing this review does not approve or implement it.</p><p class="muted plan-review-path">${esc(proposal.planFilePath || '')}</p></div><article class="md plan-review-content" tabindex="0" aria-label="Proposed plan">${md(proposal.content || '')}</article><form data-plan-approval><fieldset><legend>Execution context</legend><label class="plan-context"><input type="radio" name="action" value="preserve" required><span><strong>Keep context</strong><small>Implement with the current conversation intact.</small></span></label><label class="plan-context"><input type="radio" name="action" value="fresh"><span><strong>Fresh context</strong><small>Start implementation in a fresh context with the plan.</small></span></label><label class="plan-context"><input type="radio" name="action" value="compact"><span><strong>Compact context</strong><small>Summarize the conversation before implementation.</small></span></label><label class="plan-context"><input type="radio" name="action" value="refine"><span><strong>Request refinement</strong><small>Stay in read-only planning and revise the plan using your feedback.</small></span></label><label class="plan-context"><input type="radio" name="action" value="save"><span><strong>Save and quit</strong><small>Save the plan to a project file without implementing it, leave plan mode and start a fresh session.</small></span></label></fieldset><label class="plan-feedback">Feedback <span class="muted">(required for refinement)</span><textarea name="feedback" rows="3" maxlength="20000" placeholder="What should change or guide implementation?"${spell()}></textarea></label><label class="plan-feedback">Save to <span class="muted">(Save and quit; path in the project folder)</span><input name="savePath" maxlength="1000" placeholder="Default: TITLE_PLAN.md"></label><div class="plan-model"><span>Execution model</span><button class="model-chip" type="button" data-plan-model>OMP default ▾</button></div><p class="plan-review-error" role="alert" hidden></p><div class="question-actions"><button class="btn" type="button" data-modal-close>Review later</button><button class="btn primary" type="submit">Confirm selected action</button></div></form>`);
       if ($('#modal')?._planOwner) return; // modal() refused: another plan review is still submitting
       const dialog = $('#modal'), form = dialog.querySelector('[data-plan-approval]');
       dialog.classList.add('plan-review-modal');
@@ -5074,7 +5085,7 @@
     } catch (e) { toast(e.message, 'err'); }
   }
   const regenerate = () => sessionAction({ type: 'regenerate' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; toast('Sent your last message again'); } });
-  const openHandoff = () => modal('Hand off to a fresh session', `<form data-handoff><p class="muted">OMP writes a summary of this session, then continues in a fresh context that starts from that summary.</p><textarea name="instructions" rows="3" maxlength="5000" placeholder="Optional: what the handoff should focus on"></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Hand off</button></div></form>`);
+  const openHandoff = () => modal('Hand off to a fresh session', `<form data-handoff><p class="muted">OMP writes a summary of this session, then continues in a fresh context that starts from that summary.</p><textarea name="instructions" rows="3" maxlength="5000" placeholder="Optional: what the handoff should focus on"${spell()}></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Hand off</button></div></form>`);
   async function exportHtml() {
     try {
       toast('Exporting…');
@@ -5562,7 +5573,7 @@
   }
 
   // ---------- session tools: compact, tree, new/switch session, cycling, launch options ----------
-  const openCompact = () => modal('Compact context', `<form data-compact><p class="muted">OMP summarises the conversation so far and continues from the summary, freeing context space.</p><textarea name="instructions" rows="3" maxlength="5000" placeholder="Optional: what the summary should keep or focus on"></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Compact now</button></div></form>`);
+  const openCompact = () => modal('Compact context', `<form data-compact><p class="muted">OMP summarises the conversation so far and continues from the summary, freeing context space.</p><textarea name="instructions" rows="3" maxlength="5000" placeholder="Optional: what the summary should keep or focus on"${spell()}></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Compact now</button></div></form>`);
   const TREE_ICON = { user: '›', assistant: '◆', compaction: '⇣', branch: '⑂' };
   async function openTree() {
     try {
@@ -5631,8 +5642,8 @@
       <label class="span2">Extra workspace folders<textarea name="addDirs" rows="2" placeholder="${cx ? 'One absolute path per line; Codex may write there too' : 'One absolute path per line'}" spellcheck="false">${esc((o.addDirs || []).join('\n'))}</textarea></label>
       ${cli ? '' : `${model('smol', 'Smol model (fast tasks)')}${model('slow', 'Slow model (deep reasoning)')}${model('plan', 'Plan model')}${model('prewalkInto', 'Prewalk target model')}${model('planYoloInto', 'Plan YOLO execution model')}`}
       ${cx ? '' : `<fieldset class="span2"><legend>Switches</legend>${(cli ? [['planYolo', 'Plan first: start in plan mode, then approve the plan to implement (first launch only)']] : LAUNCH_FLAGS).map(([k, label]) => `<label class="check"><input type="checkbox" name="${k}" ${o[k] ? 'checked' : ''}> ${esc(label)}</label>`).join('')}</fieldset>`}
-      <label class="span2">Append to system prompt<textarea name="appendSystemPrompt" rows="2" maxlength="8000" placeholder="Extra instructions added to ${engLabel}'s system prompt">${esc(o.appendSystemPrompt || '')}</textarea></label>
-      <label class="span2">Replace system prompt<textarea name="systemPrompt" rows="2" maxlength="8000" placeholder="Leave empty to keep ${engLabel}'s coding-assistant prompt">${esc(o.systemPrompt || '')}</textarea></label>
+      <label class="span2">Append to system prompt<textarea name="appendSystemPrompt" rows="2" maxlength="8000" placeholder="Extra instructions added to ${engLabel}'s system prompt"${spell()}>${esc(o.appendSystemPrompt || '')}</textarea></label>
+      <label class="span2">Replace system prompt<textarea name="systemPrompt" rows="2" maxlength="8000" placeholder="Leave empty to keep ${engLabel}'s coding-assistant prompt"${spell()}>${esc(o.systemPrompt || '')}</textarea></label>
       <div class="question-actions span2">${launchCount(o) ? '<button class="btn sm ghost" type="button" data-launch-clear>Clear all</button>' : ''}<button class="btn sm primary" type="submit">${ctx === 'home' ? 'Use for next session' : `Save and restart ${engLabel}`}</button></div></form>`);
     $('#modal')?.classList.add('wide-modal');
   }
@@ -7195,6 +7206,8 @@
         <div class="set-ctl"><select data-editor aria-labelledby="dash-editor-name">${EDITOR_LABELS.map(([v, t]) => `<option value="${v}" ${v === ed ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>` : '',
       rowShown('dashboard Density compact comfortable rows spacing layout this device', density() !== 'compact') ? `<div class="set-row ${density() !== 'compact' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-density-name">Density${density() !== 'compact' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">How tightly session rows, bars and settings rows are spaced. Saved on this device.</div>${density() !== 'compact' ? '<div class="set-def">Default: <code>Compact</code></div>' : ''}</div>
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-density-name">${['compact', 'comfortable'].map(d => `<button type="button" data-density="${d}" class="${density() === d ? 'on' : ''}" aria-pressed="${density() === d}">${d === 'compact' ? 'Compact' : 'Comfortable'}</button>`).join('')}</span></div></div>` : '',
+      rowShown('dashboard Spell check prompts composer red underlines squiggles typing this device', S.spellcheck) ? `<div class="set-row ${S.spellcheck ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-spell-name">Spell check in prompts${S.spellcheck ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Browser spell-check underlines in the composer, the New session prompt and the steer, queued-message and handoff boxes. Off by default: prompts are full of paths and identifiers it marks as errors. Saved on this device.</div>${S.spellcheck ? '<div class="set-def">Default: <code>Off</code></div>' : ''}</div>
+        <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-spell-name">${[false, true].map(on => `<button type="button" data-spellcheck="${on}" class="${S.spellcheck === on ? 'on' : ''}" aria-pressed="${S.spellcheck === on}">${on ? 'On' : 'Off'}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
         <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div>` : '',
     ].join('');
@@ -7596,7 +7609,7 @@
           <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
           <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,video/*" multiple hidden>
           <div class="attach-preview" id="imagePreview"${stripHtml ? '' : ' hidden'}>${stripHtml}</div>
-          <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash" placeholder="What should ${engLabel} do in ${esc(base(l.path))}? Type / for commands${cli ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
+          <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()} placeholder="What should ${engLabel} do in ${esc(base(l.path))}? Type / for commands${cli ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
           <div class="composer-bar">
             ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : ag ? agyModelChip(h.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', h.agyEffort) : cx ? codexModelChip(h.codexModel || S.codex?.prefs?.model || '', h.codexEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
             <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button>
@@ -8245,6 +8258,8 @@
     if (ef) { setEngineFilter(ef.dataset.engineFilter); return; }
     const dn = t.closest('button[data-density]');
     if (dn) { setDensity(dn.dataset.density); return; }
+    const sp = t.closest('button[data-spellcheck]');
+    if (sp) { setSpellcheck(sp.dataset.spellcheck === 'true'); return; }
     const ep = t.closest('[data-engine-pick]');
     if (ep) { if (!ep.disabled) pickEngine(ep.dataset.enginePick); return; }
     const tl = t.closest('[data-tool]');
