@@ -13,7 +13,7 @@ import { ENHANCE_MODES, ENHANCE_LOOKUP_ENV, enhanceMode } from './enhance-prompt
 import { findClaude, claudeEnv } from './claude-cli.mjs';
 import { findAgy, agyEnv } from './agy-cli.mjs';
 import { findCodex, CodexServer, CODEX_ENHANCE_CLIENT } from './codex-cli.mjs';
-import { codexEffort } from './codex-runner.mjs';
+import { codexEffort, codexError } from './codex-runner.mjs';
 import { AGY_EFFORT_MAP, agyError } from './agy-runner.mjs';
 import { agyToolName, agyPath } from './agy-tools.mjs';
 import { EFFORT, hookCommand, withRuntimePath } from './claude-runner.mjs';
@@ -154,6 +154,12 @@ export function stepLabel(toolName,args,cwd){
  else s=String(toolName||'working');
  return s.length>80?s.slice(0,79)+'…':s;
 }
+// The reason a CLI printed on stderr before it gave up: the first line that is not a warning (a config or MCP problem it
+// went on without, e.g. `warning: …`), ANSI colours stripped, clipped so the composer's status line and toast stay short.
+export function stderrReason(stderr){
+ const line=String(stderr||'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||'';
+ return line.length>400?line.slice(0,399)+'…':line;
+}
 // Unwraps a prompt the model fenced as a whole (```markdown … ```), not one that merely starts with a code block.
 export function cleanEnhanced(text){
  const t=String(text||'').trim(),lines=t.split('\n'),open=lines[0].match(/^(`{3,}|~{3,})\s*([^`]*)$/);
@@ -242,7 +248,7 @@ export function createEnhance(ctx){
    else if(code===0&&!err)Object.assign(job,{status:'error',error:relayed||failure||'The enhancer returned no text.'});
    // OMP prints the error first and a "Run `omp …`" hint after it; skip warnings (e.g. MCP connect failures). A run that
    // died with nothing on stderr (a provider that never answered) reports the reason its frames carried, not the code.
-   else Object.assign(job,{status:'error',error:err?.message||relayed||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l))||failure||`OMP exited (${code}).`});
+   else Object.assign(job,{status:'error',error:err?.message||relayed||stderrReason(stderr)||failure||`OMP exited (${code}).`});
    landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    retire(job);
@@ -273,7 +279,7 @@ export function createEnhance(ctx){
    if(job.timedOut)Object.assign(job,{status:'error',error:'Enhance timed out.'});
    else if(job.stopped)job.status='cancelled';
    else if(code===0&&!err&&out)Object.assign(job,{status:'done',text:out});
-   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Claude Code CLI not found.':err?.message)||failure||stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(Boolean)||(code===0?'The enhancer returned no text.':`Claude Code exited (${code}).`)});
+   else Object.assign(job,{status:'error',error:(err?.code==='ENOENT'?'Claude Code CLI not found.':err?.message)||failure||stderrReason(stderr)||(code===0?'The enhancer returned no text.':`Claude Code exited (${code}).`)});
    landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
    retire(job);
@@ -381,7 +387,7 @@ export function createEnhance(ctx){
    else if(job.stopped)job.status='cancelled';
    else if(rel)Object.assign(job,{status:'error',error:rel});
    else if(outcome?.text)Object.assign(job,{status:'done',text:outcome.text});
-   else{const line=stderr.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').split(/\r?\n/).map(l=>l.trim()).find(l=>l&&!/^warning:/i.test(l));
+   else{const line=stderrReason(stderr);
     Object.assign(job,{status:'error',error:outcome?.error||(err?.code==='ENOENT'?'Antigravity CLI not found.':err?agyEnhanceError(err.message):'')||(line?agyEnhanceError(line):'')||`Antigravity CLI exited (${code}).`});}
    landResult(job,draft);delete job.child;job.finishedAt=now();
    await fs.rm(dir,{recursive:true,force:true}).catch(()=>{});
@@ -419,9 +425,14 @@ export function createEnhance(ctx){
     if(m==='mcpServer/elicitation/request')return {action:'decline',content:null,_meta:null};
     throw new Error(`Not available while enhancing: ${m}`);
    },
-   onExit:(code,signal)=>{exited=true;settle({error:server.exitMessage(code,signal)});}});
+   onExit:(code,signal)=>{exited=true;settle({error:codexFail(server.exitMessage(code,signal))});}});
   // A stand-in for the child process: stopEnhance and the timeout end the app-server's process tree.
   const proc={get pid(){return server.pid;},stdin:{end(){}},kill:()=>server.kill(),on(){}};
+  // The chat session's reading of a Codex failure (codexError: a config file it cannot load named with why, a real
+  // "too old" only on evidence); its own process-exit text stays as it is.
+  const codexFail=msg=>{const m=String(msg||'').trim();if(/^(Codex CLI stopped|This Codex CLI has no app-server)/.test(m))return m;
+   const t=codexError(m,null,(String(server.init?.userAgent||'').match(/\d+\.\d+\.\d+/)||[])[0]);
+   return /^(Codex|This Codex|The conversation)\b/.test(t)?t:`Codex CLI: ${t}`;};
   job.child=proc;enhanceJobs.set(id,job);
   let resolveClosed;job.closed=new Promise(r=>{resolveClosed=r;});
   const settle=r=>{if(outcome)return;outcome=r;void finish();};
@@ -476,7 +487,7 @@ export function createEnhance(ctx){
   const runTurn=(input,final)=>{
    const t=turn={text:'',final,redirect:'',codexId:''};
    server.request('turn/start',{threadId,input,approvalPolicy:'untrusted',sandboxPolicy:{type:'readOnly',networkAccess:false},...(model?{model}:{}),...(effort?{effort}:{}),summary:'none'},{timeout:60000})
-    .then(r=>{if(r?.turn?.id&&!t.codexId)t.codexId=r.turn.id;},e=>settle({error:`Codex CLI: ${e.message}`}));
+    .then(r=>{if(r?.turn?.id&&!t.codexId)t.codexId=r.turn.id;},e=>settle({error:codexFail(e.message)}));
   };
   (async()=>{
    await server.start();
@@ -487,7 +498,7 @@ export function createEnhance(ctx){
    threadId=r?.thread?.id||'';
    if(!threadId)throw new Error('Codex CLI did not open a thread.');
    runTurn([{type:'text',text:enhanceInput(draft,s?.messages??[]),text_elements:[]},...images.map(img=>({type:'image',url:`data:${img.mimeType};base64,${img.data}`}))],false);
-  })().catch(e=>settle({error:`Codex CLI: ${e.message}`}));
+  })().catch(e=>settle({error:codexFail(e.message)}));
   const timer=setTimeout(()=>{job.timedOut=true;settle({});},ENHANCE_TIMEOUT_MS);timer.unref();
   let finished=false;
   async function finish(){

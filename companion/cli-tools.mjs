@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { now, error, resolveDir } from './util.mjs';
 import { MODEL_RE } from './launch.mjs';
 import { findClaude, claudeEnv } from './claude-cli.mjs';
-import { findCodex, codexEnv } from './codex-cli.mjs';
+import { findCodex, codexEnv, codexConfigArgs, ensureCodexConfig } from './codex-cli.mjs';
 // OMP CLI commands the Tools page can run. Each action is a fixed argv prefix plus validated fields; nothing runs through a shell.
 // Field types: bool (flag), text, int, select, model, dir, session, list (comma-separated, repeated flag), words (space-separated
 // positional arguments after the others). A tool with bin:'claude' runs the Claude Code CLI instead of omp, bin:'codex' the
@@ -169,9 +169,11 @@ export function createCliJobs(ctx){
   if(bin==='claude'&&!claude)throw error('Claude Code CLI not found. Install it, then press Re-check in Settings.',503);
   if(bin==='codex'&&!codex)throw error('Codex CLI not found. Install it (npm install -g @openai/codex), then press Re-check in Settings.',503);
   if(cliJobs.filter(j=>j.status==='running').length>=4)throw error('Four commands are already running. Wait for one to finish.',409);
+  // A codex reads the same config here as in sessions: a model catalog it cannot parse is worked around the same way.
+  if(codex)await ensureCodexConfig();
   const job={id:randomUUID(),tool:body.tool,action:body.action,command:bin+' '+args.join(' '),cwd,status:'running',output:'',startedAt:now()};
   cliJobs.unshift(job);cliJobs.splice(30);bumpCliRev(job);
-  const child=codex?spawn(codex.command,[...codex.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:codexEnv()}):claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:claudeEnv()}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
+  const child=codex?spawn(codex.command,[...codex.prefix,...codexConfigArgs(),...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:codexEnv()}):claude?spawn(claude.command,[...claude.prefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:claudeEnv()}):spawn(ompExecutable,[...ompPrefix,...args],{cwd,stdio:['ignore','pipe','pipe'],windowsHide:true,env:{...process.env,NO_COLOR:'1',FORCE_COLOR:'0'}});
   cliProcs.set(job.id,child);
   const add=b=>{job.output=(job.output+b.toString()).slice(-200000);bumpCliRev(job);};
   child.stdout.on('data',add);child.stderr.on('data',add);
