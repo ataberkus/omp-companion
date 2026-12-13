@@ -101,8 +101,9 @@ export function createHistory(ctx){
   files.sort((a,b)=>b.mtime-a.mtime||(a.file<b.file?-1:a.file>b.file?1:0));
   // Panel sessions by file, built once: matching each file against every session cost files × sessions path resolutions.
   // A hidden session (one the panel dropped) gives way to a visible one on the same file, which the dashboard merges the
-  // row into; otherwise the file showed twice, as the visible panel session and as a history row.
-  const managed=new Map();for(const s of store.sessions)if(s.sessionFile){const k=pathKey(s.sessionFile),had=managed.get(k);if(!had||(had.hidden&&!s.hidden))managed.set(k,s);}
+  // row into; otherwise the file showed twice, as the visible panel session and as a history row. One deleted with its
+  // worktree or folder copy is no panel session any more: its file is a plain history row.
+  const managed=new Map();for(const s of store.sessions)if(s.sessionFile&&!s.worktreeRemoved){const k=pathKey(s.sessionFile),had=managed.get(k);if(!had||(had.hidden&&!s.hidden))managed.set(k,s);}
   // Files by path key, for fork parents: OMP's header spells the parent's path its own way.
   const byKey=new Map(files.map(f=>[pathKey(f.file),f.file])),shown=head=>head.title||cleanTitle(head.preview).slice(0,80)||'Untitled session';
   const one=async f=>{

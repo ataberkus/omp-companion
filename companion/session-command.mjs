@@ -177,6 +177,9 @@ async function providerUsage(s){
  }
  async function command(s,body,checkedImages,queuedId){
   const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','copy_cancel','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
+  // A session deleted with its worktree or folder copy (workspaces.mjs deleteWorktree) is never used again, also while
+  // Windows still holds its folder.
+  if(s.worktreeRemoved)throw error('Session not found.',404);
   // A folder copy still being made (workspaces.mjs startCopy): a message waits for it and is sent once it is ready; what
   // would start the agent in the half-copied folder is refused. Cancel stops the copy and removes the session.
   if(body.type==='copy_cancel')return ctx.cancelCopy(s);

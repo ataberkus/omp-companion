@@ -98,15 +98,15 @@ export function createStorage(ctx){
  }
  // A worktree folder no listed session works in: one under <dataDir>/worktrees no session points to (kind 'unknown'), or
  // one whose session had its worktree removed while Windows held the folder (kind 'removed'). null when it is gone, in
- // use, being created, or not one of those.
- const removedOwner=dir=>store.sessions.find(s=>s.worktreeRemoved&&s.isolated&&(isCopy(s)||s.branch?.startsWith('omp-web/'))&&samePath(s.cwd,dir));
+ // use, being created, being removed in the background (workspaces.mjs deleteWorktree), or not one of those.
+ const removedOwner=dir=>store.sessions.find(s=>s.worktreeRemoved&&!s.removePending&&s.isolated&&(isCopy(s)||s.branch?.startsWith('omp-web/'))&&samePath(s.cwd,dir));
  async function orphanInfo(dir){
   dir=path.resolve(dir);
   if(!samePath(path.dirname(dir),worktreesDir)&&!removedOwner(dir))return null;
   if(!await fs.stat(dir).then(st=>st.isDirectory(),()=>false))return null;
   if([...ctx.creatingWorktrees].some(w=>samePath(w,dir)))return null;
   const owners=store.sessions.filter(s=>samePath(s.cwd,dir));
-  if(owners.some(s=>!s.worktreeRemoved))return null;
+  if(owners.some(s=>!s.worktreeRemoved||s.removePending))return null;
   const s=owners[0],repo=await folderRepo(dir);
   const root=(s&&store.projects.find(p=>p.id===s.projectId)?.path)||repo.root;
   const dirty=repo.registered?await gitRun(dir,['status','--porcelain'],{timeout:15000}).then(o=>o.split('\n').filter(Boolean).length,()=>null):null;
@@ -114,7 +114,7 @@ export function createStorage(ctx){
  }
  const orphanDirs=async()=>{
   const under=(await fs.readdir(worktreesDir,{withFileTypes:true}).catch(()=>[])).filter(e=>e.isDirectory()&&e.name!=='.deleting').map(e=>path.join(worktreesDir,e.name));
-  return [...under,...store.sessions.filter(s=>s.worktreeRemoved&&!under.some(d=>samePath(d,s.cwd))).map(s=>s.cwd)];
+  return [...under,...store.sessions.filter(s=>s.worktreeRemoved&&!s.removePending&&!under.some(d=>samePath(d,s.cwd))).map(s=>s.cwd)];
  };
  function start(kind,total,work){
   if(job)throw error(`Wait for the current ${job.kind==='scan'?'scan':'cleanup'} to finish.`,409);

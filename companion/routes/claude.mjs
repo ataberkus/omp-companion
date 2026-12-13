@@ -91,7 +91,8 @@ export async function openClaudeInPanel(ctx,file,{model:asked,thinking='',takeov
  const {store,lock,persist,ensureProject,createSession}=ctx;
  const row=await ctx.claudePreview(file);
  const note=takeover?`Taken over from Claude Code in a terminal${takeover.pid?` (PID ${takeover.pid})`:''}.${takeover.cut?' A tool call that was still running there was cut off.':''}`:'';
- const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id);
+ // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
+ const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.worktreeRemoved);
  if(existing){
   existing.hidden=false;
   if(!ctx.runners?.get(existing.id)?.alive)await lock(existing.id,()=>ctx.syncClaudeSession?.(existing)).catch(()=>{});

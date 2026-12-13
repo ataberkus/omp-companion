@@ -8,6 +8,8 @@ import { promisify } from 'node:util';
 export const exec=promisify(execFile);
 export const now=()=>new Date().toISOString();
 export const error=(message,status=400)=>Object.assign(new Error(message),{status});
+// Whether p is dir or a path inside it (case-insensitively on Windows, as path.relative compares there).
+export const within=(p,dir)=>{if(!p||!dir)return false;const r=path.relative(path.resolve(dir),path.resolve(p));return r===''||(!r.startsWith('..')&&!path.isAbsolute(r));};
 export function text(value,name,max=10000){if(typeof value!=='string'||!value.trim()||value.length>max)throw error(`${name} is required (maximum ${max} characters).`);return value.trim();}
 export function contentText(content){if(typeof content==='string')return content;return Array.isArray(content)?content.filter(c=>c?.type==='text').map(c=>c.text).join('\n'):'';}
 // OMP's antigravity-cli provider relays the Antigravity CLI's own request failures ("⚠ API error (attempt N): RESOURCE_EXHAUSTED

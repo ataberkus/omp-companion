@@ -30,8 +30,9 @@ const takeoverNote = t => `Taken over from Codex CLI in a terminal${t.pid ? ` (P
 export async function openCodexInPanel(ctx, idOrFile, { model: asked, thinking = '', takeover } = {}) {
  const id = codexThreadOf(idOrFile);
  const { store, ensureProject, createSession, persist } = ctx;
+ // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
  const existing = store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id && !s.hidden) ||
-  store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id);
+  store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id && !s.worktreeRemoved);
  if (existing) {
   existing.hidden = false;
   if (asked && CODEX_MODEL_RE.test(asked)) { existing.codexModel = asked; existing.model = asked; }

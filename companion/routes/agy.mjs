@@ -25,8 +25,9 @@ function agyIdOf(raw) {
 export async function openAgyInPanel(ctx, idOrFile, { model: asked, thinking = '', takeover } = {}) {
  const id = agyIdOf(idOrFile);
  const { store, ensureProject, createSession, persist } = ctx;
+ // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
  const existing = store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id && !s.hidden) ||
-  store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id);
+  store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id && !s.worktreeRemoved);
  if (existing) {
   existing.hidden = false;
   if (asked && AGY_MODEL_RE.test(asked)) { existing.agyModel = asked; existing.model = asked; }
