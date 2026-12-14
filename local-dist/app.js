@@ -2147,19 +2147,25 @@
       if (same(key, viewedCliId()) && current().kind === 'native') location.hash = '#/s/' + x.id;
     }
   }
+  // Per engine, the sequence of the newest request answered: an answer that arrives after a newer one (a poll still on its
+  // way while a takeover re-polled) is older than what is shown and must not lock or unlock the composer again.
+  const liveShown = {};
+  let liveSeq = 0;
   // GET /api/claude-live and /api/omp-live with their ETags, at most every 1.8 s; resolves whether anything changed (null:
   // not due yet).
   function pollLive() {
     if (!S.token || Date.now() - S.liveAt < 1800) return null;
     S.liveAt = Date.now();
-    const one = (path, tagKey, stateKey, readyKey, pfx) => api(path, undefined, { etag: S[tagKey], timeout: 10000 }).then(d => {
+    const one = (path, tagKey, stateKey, readyKey, pfx) => { const seq = ++liveSeq; return api(path, undefined, { etag: S[tagKey], timeout: 10000 }).then(d => {
+      if (seq < (liveShown[stateKey] || 0)) return false;
+      liveShown[stateKey] = seq;
       if (!d) return false;
       const next = { rev: d.rev || 0, sessions: d.sessions || {}, taken: d.taken || {} }, prev = S[stateKey];
       // An answer without an ETag (an older companion, a proxy) can repeat itself: only a change renders.
       if (S[readyKey] && JSON.stringify(next) === JSON.stringify(prev)) return false;
       S[stateKey] = next; S[readyKey] = true;
       onLive(prev, next, pfx); return true;
-    }, () => false);
+    }, () => false); };
     return Promise.all([one('/claude-live', 'liveTag', 'live', 'liveReady', ''), one('/agy-live', 'agyLiveTag', 'agyLive', 'agyLiveReady', 'a:'), one('/codex-live', 'codexLiveTag', 'codexLive', 'codexLiveReady', 'x:'), one('/omp-live', 'ompLiveTag', 'ompLive', 'ompLiveReady', 'o:')]).then(r => r.some(Boolean));
   }
   // The viewed history row while a terminal has it (and once more after): its transcript again, a 304 while the file and
@@ -4833,14 +4839,15 @@
     // links (an extension's) only hide here. The desktop app opens links in the system browser (/__desktop/open).
     const login = s?._login, link = s?._openUrl && (login || S.urlDismissed !== s._openUrl.id) ? s._openUrl : null;
     const safeUrl = link && /^(https?:|mailto:)/i.test(link.url);
-    const openLink = !link ? '' : safeUrl ? `<a class="btn sm primary" href="${esc(isDesktop && /^https?:/i.test(link.url) ? '/__desktop/open?url=' + encodeURIComponent(link.url) : link.url)}"${isDesktop ? '' : ' target="_blank" rel="noopener noreferrer"'}>Open link</a>` : `<code>${esc(link.url)}</code>`;
+    // linkBtn, not openLink: the overlap alert below calls the file opener openLink(), which a same-named string here hid.
+    const linkBtn = !link ? '' : safeUrl ? `<a class="btn sm primary" href="${esc(isDesktop && /^https?:/i.test(link.url) ? '/__desktop/open?url=' + encodeURIComponent(link.url) : link.url)}"${isDesktop ? '' : ' target="_blank" rel="noopener noreferrer"'}>Open link</a>` : `<code>${esc(link.url)}</code>`;
     const copyLink = link ? `<button class="btn sm ghost" data-copy-text="${esc(link.url)}" title="Copy the link, to sign in on another device">Copy</button>` : '';
     if (login) {
       const who = login.name || 'the provider';
       const text = link ? link.instructions || login.instructions || `Open the link to sign in to ${who}, here or on another device.` : login.message || `Starting ${who} login…`;
       const progress = login.progress && login.progress !== text ? login.progress : '';
-      alerts.push({ key: 'login:' + (link ? link.id : login.phase || ''), say: [text, progress].filter(Boolean).join('. '), cls: 'extra-link extra-login', body: `${link ? '<span aria-hidden="true">🔑</span>' : '<span class="spinner" aria-hidden="true"></span>'}<span class="grow" title="${esc([text, progress].filter(Boolean).join('\n'))}">${esc(text)}${progress ? `<small class="login-progress">${esc(progress)}</small>` : ''}</span>${openLink}${copyLink}<button class="btn sm ghost" data-act="loginCancel" aria-label="Cancel the ${esc(who)} login" title="Cancel the login">✕</button>` });
-    } else if (link) { const text = link.instructions || 'OMP needs you to open this link to continue.'; alerts.push({ key: 'link:' + link.id, say: text, cls: 'extra-link', body: `<span class="grow" title="${esc(text)}">${esc(text)}</span>${openLink}${copyLink}<button class="btn sm ghost" data-act="dismissUrl" data-id="${esc(link.id)}" aria-label="Dismiss link">✕</button>` }); }
+      alerts.push({ key: 'login:' + (link ? link.id : login.phase || ''), say: [text, progress].filter(Boolean).join('. '), cls: 'extra-link extra-login', body: `${link ? '<span aria-hidden="true">🔑</span>' : '<span class="spinner" aria-hidden="true"></span>'}<span class="grow" title="${esc([text, progress].filter(Boolean).join('\n'))}">${esc(text)}${progress ? `<small class="login-progress">${esc(progress)}</small>` : ''}</span>${linkBtn}${copyLink}<button class="btn sm ghost" data-act="loginCancel" aria-label="Cancel the ${esc(who)} login" title="Cancel the login">✕</button>` });
+    } else if (link) { const text = link.instructions || 'OMP needs you to open this link to continue.'; alerts.push({ key: 'link:' + link.id, say: text, cls: 'extra-link', body: `<span class="grow" title="${esc(text)}">${esc(text)}</span>${linkBtn}${copyLink}<button class="btn sm ghost" data-act="dismissUrl" data-id="${esc(link.id)}" aria-label="Dismiss link">✕</button>` }); }
     // A turn failed because its provider is not signed in (or its sign-in expired): one tap starts that provider's login.
     if (s?._loginNeeded && !login) { const n = s._loginNeeded; alerts.push({ key: 'loginNeeded:' + n.provider, say: `${n.name} needs you to sign in`, cls: 'extra-link', body: `<span aria-hidden="true">⚠</span><span class="grow" title="${esc(n.name)} is not signed in, or its sign-in expired.">${esc(n.name)} is not signed in, or its sign-in expired.</span><button class="btn sm primary" data-act="loginTo" data-provider="${esc(n.provider)}">Log in to ${esc(n.name)}</button>` }); }
     // /loop: what it repeats and its budget; Stop pauses it (the next prompt resumes it), this turns it off.
