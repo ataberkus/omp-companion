@@ -639,6 +639,8 @@ public struct SpendChartsView: View {
     }
 
     private func formatUSD(_ value: Double) -> String {
+        // A fraction of a cent still reads as a cost, never as $0.0000.
+        if value > 0 && value < 0.0001 { return "<$0.0001" }
         if value > 0 && value < 1 {
             return String(format: "$%.4f", value)
         }
@@ -647,6 +649,7 @@ public struct SpendChartsView: View {
 
     private func formatCompactUSD(_ value: Double) -> String {
         if value == 0 { return "$0" }
+        if value < 0.01 { return formatUSD(value) }
         if value < 1 { return String(format: "$%.2f", value) }
         return String(format: "$%.0f", value)
     }

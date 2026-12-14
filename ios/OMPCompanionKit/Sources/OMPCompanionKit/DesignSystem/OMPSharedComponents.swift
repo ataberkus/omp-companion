@@ -366,6 +366,8 @@ public enum CompanionFormatters {
 
     public static func formatCost(_ cost: Double?) -> String {
         guard let cost, cost > 0 else { return "$0.00" }
+        // A fraction of a cent still reads as a cost, never as $0.0000.
+        if cost < 0.0001 { return "<$0.0001" }
         if cost < 0.01 { return String(format: "$%.4f", cost) }
         return String(format: "$%.2f", cost)
     }

@@ -1671,7 +1671,8 @@
   const claudeMode = s => s._claudeMode || s.claudePermission || { 'always-ask': 'default', write: 'acceptEdits', yolo: 'bypassPermissions' }[s.launch?.approvalMode] || S.claude?.prefs?.permissionMode || 'default';
   const CLAUDE_MODEL_RE = /^[\w.:-]{1,80}$/;
   const claudeModelLabel = m => ({ opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' })[m] || String(m || 'Sonnet').replace(/^anthropic\//, '');
-  const usd4 = n => '$' + n.toFixed(n > 0 && n < 1 ? 4 : 2);
+  // Dollars: four decimals under $1, so a reported cost of a fraction of a cent never reads as $0.00.
+  const usd4 = n => n > 0 && n < 0.0001 ? '<$0.0001' : '$' + n.toFixed(n > 0 && n < 1 ? 4 : 2);
   const AGY_MODES = [['default', 'Ask before edits'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan (read-only)'], ['bypassPermissions', 'Bypass permissions']];
   const agyModeLabel = m => (AGY_MODES.find(x => x[0] === m) || [m, 'Accept edits'])[1];
   const agyMode = s => s._agyMode || s.agyPermission || { 'always-ask': 'default', write: 'acceptEdits', yolo: 'bypassPermissions' }[s.launch?.approvalMode] || S.agy?.prefs?.permissionMode || 'acceptEdits';
@@ -1937,7 +1938,7 @@
     return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
   }
   // A turn's cost, tokens and time (claude-runner.mjs result frames), under a Claude Code reply.
-  const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${t.cost > 0 ? usd4(t.cost) + ' · ' : ''}${fmtTokens(t.tokens || 0)} tokens${t.ms ? ' · ' + (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''}</span>` : '';
+  const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${[t.cost > 0 ? usd4(t.cost) : '', t.tokens > 0 ? fmtTokens(t.tokens) + ' tokens' : '', t.ms ? (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''].filter(Boolean).join(' · ')}</span>` : '';
   const claudeRow = n => n?.engine === 'claude';
   const agyRow = n => n?.engine === 'agy';
   // ---------- Sessions open in a terminal: Claude Code (GET /api/claude-live; companion/claude-live.mjs) and OMP (GET
@@ -2436,9 +2437,9 @@
   // The session's cost with what its subagents cost (subagentCost, companion/history.mjs: their transcripts, nested ones
   // included). Claude Code sessions have none: their turn cost already covers their subagents.
   function sessionCostMeta(s) {
-    const own = s.cost || 0, subs = s.subagentCost > 0 ? s.subagentCost : 0;
-    const tip = subs ? `Session cost: $${own.toFixed(2)} for this session + $${subs.toFixed(2)} for its subagents` : 'Session cost';
-    return `<span title="${esc(tip)}">$${(own + subs).toFixed(2)}</span>`;
+    const own = s.cost > 0 ? s.cost : 0, subs = s.subagentCost > 0 ? s.subagentCost : 0;
+    const tip = subs ? `Session cost: ${usd4(own)} for this session + ${usd4(subs)} for its subagents` : 'Session cost';
+    return `<span title="${esc(tip)}">${usd4(own + subs)}</span>`;
   }
   function renderTopbarSession(s) {
     const p = projectOf(s), cc = isClaude(s), ag = isAgy(s), cx = isCodex(s), live = cliLiveOfSession(s);
@@ -2452,7 +2453,8 @@
       : ag ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Antigravity model and effort"><span aria-hidden="true">◆</span> ${esc(agyModelLabelFull(s.agyModel || s.model, s.thinkingChoice))}</button>`
       : cx ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Codex model and reasoning effort"><span aria-hidden="true">◆</span> ${esc(codexModelLabelFull(s.codexModel || s.model, s.thinkingChoice))}</button><button type="button" class="btn-reset pill${codexMode(s) === 'bypassPermissions' ? ' error' : ''}" data-act="permMode" title="${esc((CODEX_MODES.find(x => x[0] === codexMode(s)) || [])[2] || '')} · Shift+Tab cycles">${esc(codexModeLabel(codexMode(s)))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
-      s.tokens ? `<span>${fmtTokens(s.tokens)} tokens${s.cost || s.subagentCost > 0 || s.advisor?.cost > 0 ? ' · ' + sessionCostMeta(s) : ''}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">$${s.advisor.cost.toFixed(2)}</span>` : ''}</span>` : '',
+      // A cost shows with or without a token count: some engines report what a turn cost but not its tokens.
+      s.tokens || s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? `<span>${[s.tokens ? fmtTokens(s.tokens) + ' tokens' : '', s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? sessionCostMeta(s) : ''].filter(Boolean).join(' · ')}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">${usd4(s.advisor.cost)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
       (cc || ag || cx) && s._turnCost > 0 ? `<span title="Cost of the last turn${cx ? ' (Codex’s own estimate)' : ''}">turn ${usd4(s._turnCost)}</span>` : '',
       cx ? codexRatePill(s) + codexDiagPill(s) : '',
@@ -3838,7 +3840,7 @@
     const output = j.output || j.summary || '';
     return `<div class="job ${esc(j.status)}" data-key="job:${esc(j.id)}">
       <div class="job-top"><span class="dot ${running ? 'running' : j.status === 'error' ? 'error' : j.status === 'stale' ? 'paused' : 'done'}"></span><b title="${esc(j.id)}">${esc(j.type === 'bash' ? (j.title || j.id) : j.id)}</b><span class="dur">${esc(time)}</span>${j.transcript ? `<button class="btn sm ghost job-watch" data-sub="${esc(j.transcript)}" aria-label="${running ? 'Watch' : 'Open'} subagent" title="${running ? 'Watch' : 'Open'} subagent transcript">${running ? 'Watch' : 'Open'} →</button>` : ''}</div>
-      <div class="job-sub">${esc(kind)}${j.model ? ' · ' + esc(modelLabel(j.model, j.thinking)) : ''}${j.cost ? ' · ' + (j.costEstimated ? '≈' : '') + '$' + j.cost.toFixed(j.cost < 0.01 ? 4 : 2) : ''}${j.status === 'stale' ? ' · no longer tracked' : j.status === 'cancelled' ? ' · cancelled' : j.status === 'error' ? ' · failed' : ''}</div>
+      <div class="job-sub">${esc(kind)}${j.model ? ' · ' + esc(modelLabel(j.model, j.thinking)) : ''}${j.cost > 0 ? ' · ' + (j.costEstimated ? '≈' : '') + usd4(j.cost) : ''}${j.status === 'stale' ? ' · no longer tracked' : j.status === 'cancelled' ? ' · cancelled' : j.status === 'error' ? ' · failed' : ''}</div>
       ${desc ? `<div class="job-desc" title="${esc(desc.slice(0, 600))}">${esc(desc.slice(0, 220))}</div>` : ''}
       ${liveLine ? `<div class="job-live" title="${esc(liveLine)}">${esc(liveLine)}</div>` : ''}
       ${running && j.type !== 'bash' && j.live?.id && current().kind === 'session' ? (j.live.steerable === false
@@ -6189,12 +6191,12 @@
   function spendModelRows() {
     const words = S.spend.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const shown = words.length ? spendModels.filter(([k]) => words.every(w => k.toLowerCase().includes(w))) : spendModels;
-    return shown.map(([k, v]) => `<tr><td class="model">${esc(k)}</td><td class="num">${usd(v.today)}</td><td class="num">${usd(v.month)}</td><td class="num">${usd(v.all)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${words.length ? 'No model matches your search.' : 'No usage recorded yet.'}</td></tr>`;
+    return shown.map(([k, v]) => `<tr><td class="model">${esc(k)}</td><td class="num">${usd4(v.today)}</td><td class="num">${usd4(v.month)}</td><td class="num">${usd4(v.all)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${words.length ? 'No model matches your search.' : 'No usage recorded yet.'}</td></tr>`;
   }
   let spendPoll;
   function buildSpend() {
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>Spend</h1><div class="meta"><span>Dollar cost per model, from OMP's usage stats and Claude Code sessions run here.</span></div></div>
+      <div class="title-block"><h1>Spend</h1><div class="meta"><span>Dollar cost per model, from OMP's usage stats and the Claude Code, Codex CLI and Antigravity CLI sessions run here.</span></div></div>
       <div class="actions"><button class="btn sm ghost" data-act="spendReload" title="Sync OMP usage stats again" aria-label="Reload spend">↻ <span class="lbl">Reload</span></button></div></div>
       <div class="settings"><div class="set-main" id="spend"></div></div>`;
     renderSpend(); loadSpend();
@@ -6208,7 +6210,6 @@
     renderSpend();
     if (S.spend.syncing) spendPoll = setTimeout(() => { if (current().kind === 'spend') loadSpend(false); }, 3000);
   }
-  const usd = n => '$' + n.toFixed(n > 0 && n < 1 ? 4 : 2);
   function renderSpend() {
     const el = $('#spend');
     if (!el) return;
@@ -6232,12 +6233,14 @@
     const cl = zero(); for (const [k, v] of models) if (k.startsWith('claude-code/')) for (const p of ['today', 'month', 'all']) cl[p] += v[p];
     // Codex CLI turns (codex/<model>): Codex's own per-thread cost estimate, summed as one engine.
     const cxs = zero(); for (const [k, v] of models) if (k.startsWith('codex/')) for (const p of ['today', 'month', 'all']) cxs[p] += v[p];
-    keepFocus(el, () => { el.innerHTML = `${note}<div class="spend-cards">${[['Today', total.today], [monthName, total.month], ['All time', total.all]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${usd(v)}</b></div>`).join('')}</div>${cl.all > 0 ? `<p class="sub">Claude Code: ${usd(cl.today)} today · ${usd(cl.month)} this month · ${usd(cl.all)} all time</p>` : ''}${cxs.all > 0 ? `<p class="sub" title="Codex’s own cost estimate of its turns; a ChatGPT plan bills by its 5-hour and weekly limits instead">Codex CLI: ${usd(cxs.today)} today · ${usd(cxs.month)} this month · ${usd(cxs.all)} all time</p>` : ''}
+    // Antigravity CLI turns (agy/<model>): the cost Antigravity reports, when it reports one, summed as one engine.
+    const ags = zero(); for (const [k, v] of models) if (k.startsWith('agy/')) for (const p of ['today', 'month', 'all']) ags[p] += v[p];
+    keepFocus(el, () => { el.innerHTML = `${note}<div class="spend-cards">${[['Today', total.today], [monthName, total.month], ['All time', total.all]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${usd4(v)}</b></div>`).join('')}</div>${cl.all > 0 ? `<p class="sub">Claude Code: ${usd4(cl.today)} today · ${usd4(cl.month)} this month · ${usd4(cl.all)} all time</p>` : ''}${cxs.all > 0 ? `<p class="sub" title="Codex’s own cost estimate of its turns; a ChatGPT plan bills by its 5-hour and weekly limits instead">Codex CLI: ${usd4(cxs.today)} today · ${usd4(cxs.month)} this month · ${usd4(cxs.all)} all time</p>` : ''}${ags.all > 0 ? `<p class="sub">Antigravity CLI: ${usd4(ags.today)} today · ${usd4(ags.month)} this month · ${usd4(ags.all)} all time</p>` : ''}
       <section class="set-group"><h2>By model</h2>${sorted.length > 6 ? `<div class="spend-tools"><input type="search" id="spendQ" class="set-search" placeholder="Filter models" aria-label="Filter models" autocomplete="off" spellcheck="false" value="${esc(S.spend.q)}"></div>` : ''}<div class="md"><div class="table-wrap"><table><thead><tr><th>Model</th><th class="num">Today</th><th class="num">This month</th><th class="num">All time</th></tr></thead><tbody id="spendModels">
         ${spendModelRows()}
       </tbody></table></div></div></section>
       <section class="set-group"><h2>${esc(monthName)} by day</h2><div class="md"><div class="table-wrap"><table><thead><tr><th>Day</th><th class="num">Total</th><th>Models</th></tr></thead><tbody>
-        ${[...days].sort((a, b) => b[0].localeCompare(a[0])).map(([d, x]) => `<tr><td>${esc(new Date(d + 'T12:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td class="num"><b>${usd([...x.values()].reduce((a, b) => a + b, 0))}</b></td><td class="muted model">${[...x].sort(byCost).map(([m, c]) => `${esc(m)} ${usd(c)}`).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No spend this month.</td></tr>'}
+        ${[...days].sort((a, b) => b[0].localeCompare(a[0])).map(([d, x]) => `<tr><td>${esc(new Date(d + 'T12:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td class="num"><b>${usd4([...x.values()].reduce((a, b) => a + b, 0))}</b></td><td class="muted model">${[...x].sort(byCost).map(([m, c]) => `${esc(m)} ${usd4(c)}`).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No spend this month.</td></tr>'}
       </tbody></table></div></div></section>`; });
   }
 

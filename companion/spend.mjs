@@ -34,9 +34,10 @@ async function openStatsDb(file){
  if(process.versions.bun){const {Database}=await import('bun:sqlite');return new Database(file,{readonly:true});}
  const {DatabaseSync}=await import('node:sqlite');return new DatabaseSync(file,{readOnly:true});
 }
-// Claude Code turns never reach OMP's stats.db: their cost (each result's total_cost_usd difference, claude-runner.mjs) and
-// tokens go to this ledger (dataDir/claude-spend.json) in the same hourly buckets, as model "claude-code/<model>". Codex CLI
-// turns too (Codex's own cost estimate per turn, codex-runner.mjs), as "codex/<model>".
+// Claude Code turns never reach OMP's stats.db: their cost (claude-runner.mjs: each model's costUSD difference in a result's
+// modelUsage, charged to that model) and tokens go to this ledger (dataDir/claude-spend.json) in the same hourly buckets, as
+// model "claude-code/<model>". Codex CLI turns too (Codex's own cost estimate per turn, codex-runner.mjs), as
+// "codex/<model>", and Antigravity CLI turns (the cost agy reports, when it reports one, agy-runner.mjs), as "agy/<model>".
 const ledgerFile=ctx.dataDir&&path.join(ctx.dataDir,'claude-spend.json');
 let ledger,ledgerTimer,ledgerWrite=Promise.resolve();
 async function loadLedger(){
@@ -61,6 +62,7 @@ async function recordSpend(prefix,fallback,model,cost,usage={}){
 }
 const recordClaudeSpend=(model,cost,usage)=>recordSpend('claude-code','claude',model,cost,usage);
 const recordCodexSpend=(model,cost,usage)=>recordSpend('codex','codex',model,cost,usage);
+const recordAgySpend=(model,cost,usage)=>recordSpend('agy','agy',model,cost,usage);
 async function claudeRows(){const l=await loadLedger();return l?[...l.values()].map(r=>({at:r.at,model:r.model,cost:r.cost})):[];}
 // Spend per model from OMP's hourly rollups (and the Claude Code ledger); `sync` starts an ingest unless one is already running.
 async function spend(sync){
@@ -75,5 +77,5 @@ async function spend(sync){
  rows.push(...await claudeRows());
  return {rows,syncing:!!statsSync.running,syncError:statsSync.error};
 }
- return {spend,transcriptCost,recordClaudeSpend,recordCodexSpend};
+ return {spend,transcriptCost,recordClaudeSpend,recordCodexSpend,recordAgySpend};
 }

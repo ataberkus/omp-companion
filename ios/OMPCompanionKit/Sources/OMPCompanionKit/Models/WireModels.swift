@@ -3013,6 +3013,25 @@ public struct SpendRow: Codable, Hashable, Identifiable, Sendable {
     public var at: String
     public var model: String
     public var cost: Double
+
+    private enum CodingKeys: String, CodingKey { case at, model, cost }
+
+    public init(at: String, model: String, cost: Double) {
+        self.at = at
+        self.model = model
+        self.cost = cost
+    }
+
+    /// `at` is the hour bucket in epoch milliseconds, a JSON number (OMP's stats.db and the companion's ledger); a string is
+    /// read as is.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        if let ms = try? c.decode(Int64.self, forKey: .at) { at = String(ms) }
+        else if let ms = try? c.decode(Double.self, forKey: .at) { at = String(Int64(ms)) }
+        else { at = try c.decode(String.self, forKey: .at) }
+        model = try c.decode(String.self, forKey: .model)
+        cost = c.lenient(Double.self, forKey: .cost) ?? 0
+    }
 }
 
 public struct CliPollResponse: Codable, Hashable, Sendable {

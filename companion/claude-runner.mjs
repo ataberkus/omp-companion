@@ -236,6 +236,19 @@ function usageOf(u){
  return {input:Number(u.input_tokens)||0,output:Number(u.output_tokens)||0,cacheRead:Number(u.cache_read_input_tokens)||0,
   cacheWrite5m:Number.isFinite(w5)||Number.isFinite(w1)?w5||0:Number(u.cache_creation_input_tokens)||0,cacheWrite1h:w1||0};
 }
+// What each model cost so far by a result's modelUsage: Claude Code's running totals for its process, or for the whole session
+// when a --resume restored them (it does when this session was the last one its project saved on a clean exit).
+const COST_KEYS=['cost','input','output','cacheRead','cacheWrite'];
+function modelCosts(modelUsage){
+ const out={};
+ for(const [model,u] of Object.entries(modelUsage&&typeof modelUsage==='object'?modelUsage:{}))if(model)
+  out[model]={cost:Number(u?.costUSD)||0,input:Number(u?.inputTokens)||0,output:Number(u?.outputTokens)||0,cacheRead:Number(u?.cacheReadInputTokens)||0,cacheWrite:Number(u?.cacheCreationInputTokens)||0};
+ return out;
+}
+// Whether a new process's first totals carry on from `seen` (the session's totals the companion saw last): every model it
+// counted is there with at least as much spent and used. A fresh process only has the models of its own first turn, and
+// matches only after outdoing the whole earlier session on every count.
+const carriesOn=(seen,total,models)=>total>=(Number(seen.total)||0)&&Object.keys(seen.models||{}).length>0&&Object.entries(seen.models).every(([m,b])=>models[m]&&COST_KEYS.every(k=>models[m][k]>=(Number(b?.[k])||0)));
 // Claude Code's headless mode has no way to message a subagent: it answers send_task_message with "Unsupported control
 // request subtype" (checked against Claude Code 2.1.332). Stop works (stop_task).
 export const CLAUDE_STEER_UNSUPPORTED='Claude Code cannot send a message to a subagent: its headless mode has no way to reach one (send_task_message is unsupported). Stop the subagent, or tell the main conversation what to change.';
@@ -268,7 +281,8 @@ const CLAUDE_DESCRIPTIONS=Object.fromEntries(CLAUDE_COMMANDS.map(c=>[c.name,c.de
 class ClaudeSession {
  alive=true;stopping=false;startedAt=Date.now();commands=[];account=undefined;
  model;permissionMode;sessionId;ready;
- #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;
+ // #costBase/#modelBase: the totals this process reported last (#result charges the difference); #costFirst: none yet.
+ #s;#cwd;#first;#onEvent;#onExit;#proc;#buf='';#stderr='';#turn=null;#ask=null;#controls=new Map();#costBase=0;#modelBase={};#costFirst=true;
  #respawning=false;#needsRestart=false;#extraTools=[];#dropExtra=false;#quietLocal=0;#contextTokens;#contextWindow;#todos;#rate;
  #exitWaiters=[];#abortWaiters=[];#killing=false;#toolNames=new Map();#editInputs=new Map();
  // Claude's questions to the user (AskUserQuestion through can_use_tool, #hostRequest) waiting on their card: card id to
@@ -490,7 +504,7 @@ class ClaudeSession {
    let child;
    try{child=spawn(bin.command,[...bin.prefix,...this.#args()],{cwd:this.#cwd,env,stdio:['pipe','pipe','pipe'],windowsHide:true});}
    catch(e){this.alive=false;return reject(new Error('Could not start Claude Code: '+e.message));}
-   this.#proc=child;this.#buf='';this.#stderr='';this.#costBase=0;this.#lifecycle=false;
+   this.#proc=child;this.#buf='';this.#stderr='';this.#costBase=0;this.#modelBase={};this.#costFirst=true;this.#lifecycle=false;
    child.once('spawn',()=>resolve());
    child.once('error',e=>{const why=e.code==='ENOENT'?NOT_FOUND:'Could not start Claude Code: '+e.message;reject(new Error(why));this.#exit(child,null,null,new Error(why));});
    child.stdout.setEncoding('utf8').on('data',d=>{if(this.#proc!==child)return;this.#buf+=d;let i;while((i=this.#buf.indexOf('\n'))>=0){const line=this.#buf.slice(0,i);this.#buf=this.#buf.slice(i+1);this.#line(line);}if(this.#buf.length>MAX_LINE)this.#buf='';});
@@ -914,15 +928,27 @@ class ClaudeSession {
   this.#undelivered(d,'Claude Code did not take this message (it reported it '+j.state+'), so it was not delivered. Send it again.');
  }
  #result(j){
-  // total_cost_usd adds up over the process's life: a turn costs the difference from the last result.
-  const total=Number(j.total_cost_usd)||0,cost=Math.max(0,total-this.#costBase);this.#costBase=Math.max(this.#costBase,total);
+  // Claude Code's totals add up over the process's life (or the session's, when --resume restored them): a turn costs the
+  // difference from the last result, charged per model by modelUsage, so after a model switch each model is charged its own
+  // share. A model whose total went down started over (/clear): all it reports is new.
+  if(j.session_id)this.sessionId=j.session_id;
+  const total=Number(j.total_cost_usd)||0,models=modelCosts(j.modelUsage);
+  if(this.#costFirst){this.#costFirst=false;const seen=this.#s.claudeCost;
+   if(seen?.sessionId&&seen.sessionId===this.sessionId&&carriesOn(seen,total,models)){this.#costBase=Number(seen.total)||0;this.#modelBase=seen.models;}}
+  const charges=[];
+  for(const [model,now] of Object.entries(models)){const was=this.#modelBase[model],fresh=!was||now.cost<(Number(was.cost)||0);
+   const d={};for(const k of COST_KEYS)d[k]=fresh?now[k]:Math.max(0,now[k]-(Number(was[k])||0));
+   if(d.cost>0||d.input||d.output||d.cacheRead||d.cacheWrite)charges.push({model,cost:d.cost,usage:{input:d.input,output:d.output,cacheRead:d.cacheRead,cacheWrite:d.cacheWrite}});}
+  const cost=charges.length?charges.reduce((a,c)=>a+c.cost,0):total<this.#costBase?total:total-this.#costBase;
+  this.#costBase=total;
+  const hasModels=Object.keys(models).length>0;if(hasModels)this.#modelBase=models;
   const u=j.usage||{};
   const win=Object.values(j.modelUsage&&typeof j.modelUsage==='object'?j.modelUsage:{}).map(x=>Number(x?.contextWindow)||0).reduce((a,b)=>Math.max(a,b),0);if(win)this.#contextWindow=win;
   // Subagent cost estimates for models this result priced (learnPrices).
   const priced=new Set([...UNIT_PRICE.keys()]);learnPrices(j.modelUsage);
   for(const r of this.#subs.values())if(r.model&&UNIT_PRICE.has(r.model)&&(!priced.has(r.model)||SUB_RUNNING.test(r.status)||r.endedAt>=Date.now()-60000))this.#subEmit(r);
-  if(j.session_id)this.sessionId=j.session_id;
-  this.#emit({type:'claude_result',cost,model:this.model,usage:{input:u.input_tokens||0,output:u.output_tokens||0,cacheRead:u.cache_read_input_tokens||0,cacheWrite:u.cache_creation_input_tokens||0},contextTokens:this.#contextTokens,contextWindow:this.#contextWindow,durationMs:j.duration_ms,turns:j.num_turns,sessionId:this.sessionId});
+  // costState: the totals a later process of this session carries on from, when Claude Code restores them (#costFirst).
+  this.#emit({type:'claude_result',cost,model:this.model,charges,...(hasModels&&this.sessionId?{costState:{sessionId:this.sessionId,total,models}}:{}),usage:{input:u.input_tokens||0,output:u.output_tokens||0,cacheRead:u.cache_read_input_tokens||0,cacheWrite:u.cache_creation_input_tokens||0},contextTokens:this.#contextTokens,contextWindow:this.#contextWindow,durationMs:j.duration_ms,turns:j.num_turns,sessionId:this.sessionId});
   const turn=this.#turn;
   if(!turn)return;
   // The open messages this result answers: those it names (user_message_uuids: the message its turn ran for and every
