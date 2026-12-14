@@ -66,6 +66,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
                 next.enhanceMode = top.enhanceMode
                 next.enhanceTests = top.enhanceTests
                 next.enhanceSmoke = top.enhanceSmoke
+                next.enhanceVideoReview = top.enhanceVideoReview
                 next.accountChoices = top.accountChoices
                 next.instance = top.instance
                 next.canRestart = top.canRestart
@@ -117,6 +118,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
             if let enhanceMode = poll.enhanceMode { next.enhanceMode = enhanceMode }
             if let enhanceTests = poll.enhanceTests { next.enhanceTests = enhanceTests }
             if let enhanceSmoke = poll.enhanceSmoke { next.enhanceSmoke = enhanceSmoke }
+            if let enhanceVideoReview = poll.enhanceVideoReview { next.enhanceVideoReview = enhanceVideoReview }
             if let accountChoices = poll.accountChoices { next.accountChoices = accountChoices }
             if let activity = poll.activity { next.activity = activity }
             if let instance = poll.instance { next.instance = instance }

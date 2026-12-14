@@ -112,6 +112,8 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
     /// Settings › Enhance: the enhanced prompt asks for new tests / allows smoke runs (both off by default, every mode).
     public var enhanceTests: Bool?
     public var enhanceSmoke: Bool?
+    /// Settings › Enhance › Preview before render: Video mode only (off by default).
+    public var enhanceVideoReview: Bool?
     public var accountChoices: [String: String]?
     public var activity: [ActivityItem]?
     public var instance: String?
@@ -132,6 +134,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         enhanceMode: String? = nil,
         enhanceTests: Bool? = nil,
         enhanceSmoke: Bool? = nil,
+        enhanceVideoReview: Bool? = nil,
         accountChoices: [String: String]? = nil,
         activity: [ActivityItem]? = nil,
         instance: String? = nil,
@@ -150,6 +153,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         self.enhanceMode = enhanceMode
         self.enhanceTests = enhanceTests
         self.enhanceSmoke = enhanceSmoke
+        self.enhanceVideoReview = enhanceVideoReview
         self.accountChoices = accountChoices
         self.activity = activity
         self.instance = instance
@@ -171,6 +175,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         enhanceMode = c.lenient(String.self, forKey: .enhanceMode)
         enhanceTests = c.lenientFlag(forKey: .enhanceTests)
         enhanceSmoke = c.lenientFlag(forKey: .enhanceSmoke)
+        enhanceVideoReview = c.lenientFlag(forKey: .enhanceVideoReview)
         accountChoices = c.lenient([String: String].self, forKey: .accountChoices)
         activity = c.lossyArray(ActivityItem.self, forKey: .activity)
         instance = c.lenient(String.self, forKey: .instance)
@@ -196,6 +201,7 @@ public struct StatePollResponse: Codable, Sendable {
     public var enhanceMode: String?
     public var enhanceTests: Bool?
     public var enhanceSmoke: Bool?
+    public var enhanceVideoReview: Bool?
     public var accountChoices: [String: String]?
     public var activity: [ActivityItem]?
     public var instance: String?
@@ -221,6 +227,7 @@ public struct StatePollResponse: Codable, Sendable {
         enhanceMode = c.lenient(String.self, forKey: .enhanceMode)
         enhanceTests = c.lenientFlag(forKey: .enhanceTests)
         enhanceSmoke = c.lenientFlag(forKey: .enhanceSmoke)
+        enhanceVideoReview = c.lenientFlag(forKey: .enhanceVideoReview)
         accountChoices = c.lenient([String: String].self, forKey: .accountChoices)
         activity = c.lossyArray(ActivityItem.self, forKey: .activity)
         instance = c.lenient(String.self, forKey: .instance)
@@ -241,6 +248,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
     public var enhanceMode: String?
     public var enhanceTests: Bool?
     public var enhanceSmoke: Bool?
+    public var enhanceVideoReview: Bool?
     public var accountChoices: [String: String]?
     public var instance: String?
     public var canRestart: Bool?
@@ -259,6 +267,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
         enhanceMode = c.lenient(String.self, forKey: .enhanceMode)
         enhanceTests = c.lenientFlag(forKey: .enhanceTests)
         enhanceSmoke = c.lenientFlag(forKey: .enhanceSmoke)
+        enhanceVideoReview = c.lenientFlag(forKey: .enhanceVideoReview)
         accountChoices = c.lenient([String: String].self, forKey: .accountChoices)
         instance = c.lenient(String.self, forKey: .instance)
         canRestart = c.lenientFlag(forKey: .canRestart)
@@ -2633,13 +2642,20 @@ public struct DraftSaveResponse: Codable, Hashable, Sendable {
     public var pdfs: [String]?
 }
 
-/// The companion's enhance modes, a ladder: each holds everything of the one before it. Writing new tests and smoke
-/// runs are separate settings (`enhanceTests`, `enhanceSmoke`) shared by every mode. An old companion's `notest` mode
-/// is `full` with tests off: `EnhanceMode(rawValue:) ?? .full` reads it as `.full`.
+/// The companion's enhance modes (`ENHANCE_MODES` in companion/enhance-prompts.mjs). fast, full and max are a ladder for
+/// software work, each holding everything of the one before it; video, design, game, polish and 3d each focus on one kind
+/// of work. Writing new tests and smoke runs are separate settings (`enhanceTests`, `enhanceSmoke`) shared by every mode;
+/// `enhanceVideoReview` changes only video. An old companion's `notest` mode is `full` with tests off:
+/// `EnhanceMode(rawValue:) ?? .full` reads it as `.full`.
 public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case fast
     case full
     case max
+    case video
+    case design
+    case game
+    case polish
+    case threeD = "3d"
 
     public var id: String { rawValue }
 
@@ -2648,6 +2664,11 @@ public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .fast: return String(localized: "Fast", bundle: .main)
         case .full: return String(localized: "Full spec", bundle: .main)
         case .max: return String(localized: "Max", bundle: .main)
+        case .video: return String(localized: "Video", bundle: .main)
+        case .design: return String(localized: "Design", bundle: .main)
+        case .game: return String(localized: "Game", bundle: .main)
+        case .polish: return String(localized: "Polish", bundle: .main)
+        case .threeD: return String(localized: "3D", bundle: .main)
         }
     }
 
@@ -2656,6 +2677,11 @@ public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .fast: return "Only the essential gaps, in every place it must reach"
         case .full: return "Fast plus the complete core flow and added features"
         case .max: return "Full spec plus a distinctive feature set where scope allows"
+        case .video: return "A creative brief for code-driven video: art direction, motion and timing"
+        case .design: return "A UI/UX brief: art direction, hierarchy and responsive interactions"
+        case .game: return "A playable core loop, responsive controls and fair difficulty"
+        case .polish: return "The most important friction in existing work, keeping its identity"
+        case .threeD: return "Geometry, scale, materials, lighting and camera for a 3D asset or scene"
         }
     }
 }

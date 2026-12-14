@@ -65,6 +65,8 @@ export async function openStore(ctx){
  // Enhance settings every mode shares (Settings › Enhance): the agent adds new tests; it may run the app once to look at it.
  store.enhanceTests=store.enhanceTests===true;
  store.enhanceSmoke=store.enhanceSmoke===true;
+ // Video mode only: the agent previews the riskiest shot before the final render.
+ store.enhanceVideoReview=store.enhanceVideoReview===true;
  // OAuth account the user chose per provider (provider id → OMP's account label); applied to sessions with /session pin.
  store.accountChoices=Object.fromEntries(Object.entries(store.accountChoices&&typeof store.accountChoices==='object'?store.accountChoices:{}).filter(([k,v])=>k&&typeof v==='string'&&v));
  // Where "Open in editor" opens files (Settings › Open in editor).

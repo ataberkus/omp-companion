@@ -539,6 +539,19 @@ public struct SettingsAdminView: View {
             .disabled(!store.canPerformMutatingActions)
             .ompFormRow(palette, density: density)
 
+            Toggle(isOn: Binding(
+                get: { store.snapshot.enhanceVideoReview ?? false },
+                set: { next in Task { await store.setHostEnhanceChecks(videoReview: next) } }
+            )) {
+                AdminRowText(
+                    title: "Preview before render",
+                    detail: "Video mode only: the agent previews the riskiest shot before the final render. Takes extra time."
+                )
+            }
+            .tint(palette.accent)
+            .disabled(!store.canPerformMutatingActions)
+            .ompFormRow(palette, density: density)
+
             if let adv = store.advisorConfig {
                 let model = adv.model.isEmpty ? String(localized: "Not set", bundle: .main) : adv.model
                 HStack(spacing: OMPSpace.sm) {
