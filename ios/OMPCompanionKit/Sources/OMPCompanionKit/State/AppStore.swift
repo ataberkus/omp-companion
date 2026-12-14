@@ -2162,19 +2162,23 @@ public final class AppStore {
         }
     }
 
-    /// Write new tests / Allow smoke runs (Settings › Enhance): applied at once, a failed save puts the previous value back.
-    public func setHostEnhanceChecks(tests: Bool? = nil, smoke: Bool? = nil) async {
+    /// Write new tests / Allow smoke runs / Preview before render (Settings › Enhance): applied at once, a failed save puts
+    /// the previous value back. A companion without the video review setting answers nil for it.
+    public func setHostEnhanceChecks(tests: Bool? = nil, smoke: Bool? = nil, videoReview: Bool? = nil) async {
         guard let client = activeClient else { return }
-        let prevTests = snapshot.enhanceTests, prevSmoke = snapshot.enhanceSmoke
+        let prevTests = snapshot.enhanceTests, prevSmoke = snapshot.enhanceSmoke, prevReview = snapshot.enhanceVideoReview
         if let tests { snapshot.enhanceTests = tests }
         if let smoke { snapshot.enhanceSmoke = smoke }
+        if let videoReview { snapshot.enhanceVideoReview = videoReview }
         do {
-            let saved = try await client.setEnhanceChecks(tests: tests, smoke: smoke)
+            let saved = try await client.setEnhanceChecks(tests: tests, smoke: smoke, videoReview: videoReview)
             snapshot.enhanceTests = saved.tests
             snapshot.enhanceSmoke = saved.smoke
+            snapshot.enhanceVideoReview = saved.videoReview
         } catch {
             snapshot.enhanceTests = prevTests
             snapshot.enhanceSmoke = prevSmoke
+            snapshot.enhanceVideoReview = prevReview
             showToast(error.localizedDescription, isError: true)
         }
     }

@@ -290,7 +290,8 @@ public struct PromptEnhanceSheet: View {
                                 Text(mode.title).tag(mode)
                             }
                         }
-                        .pickerStyle(.segmented)
+                        // Eight modes do not fit a segmented control at phone width; a menu lists them all.
+                        .pickerStyle(.menu)
                         .disabled(isRunning)
                         .onChange(of: selectedMode) { _, newMode in
                             Task { await store.setHostEnhanceMode(newMode.rawValue) }

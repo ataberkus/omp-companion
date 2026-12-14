@@ -248,7 +248,7 @@ test('each mode runs its own system prompt and lookup budget; the saved mode is 
   assert.equal((await call('/enhance-mode', { mode: 'fast' })).status, 200);
   assert.equal((await run({})).mode, 'fast');
   const saved = await call('/enhance-mode', { tests: true });
-  assert.deepEqual([saved.status, saved.body], [200, { mode: 'fast', tests: true, smoke: false }]);
+  assert.deepEqual([saved.status, saved.body], [200, { mode: 'fast', tests: true, smoke: false, videoReview: false }]);
   assert.equal((await run({})).prompt, internals.ENHANCE_MODES.fast.system({ tests: true }), 'the saved tests setting is the default');
   assert.equal((await call('/enhance-mode', { tests: 'yes' })).status, 400);
   assert.equal((await call('/enhance-mode', { mode: 'nope' })).status, 400);

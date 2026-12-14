@@ -86,11 +86,13 @@ export async function createCompanion(options={}){
  stage('files');
  await fs.mkdir(dataDir,{recursive:true,mode:0o700});
  if(!password)token=await savedToken(dataDir,token);
- // One system prompt file per Enhance mode and tests/smoke setting (enhance-system.md is `full` with both off).
+ // One system prompt file per Enhance mode and tests/smoke setting, plus videoReview for the mode it changes (video);
+ // enhance-system.md is `full` with all off.
  const enhanceOverlay=path.join(dataDir,'enhance-overlay.yml'),enhanceGuard=path.join(dataDir,'enhance-guard.mjs'),enhanceClaudeGuard=path.join(dataDir,'enhance-claude-guard.mjs');
- const enhanceSystemFile=(m,{tests=false,smoke=false}={})=>path.join(dataDir,`enhance-system${m==='full'?'':`-${m}`}${tests?'-tests':''}${smoke?'-smoke':''}.md`);
+ const enhanceSystemFile=(m,{tests=false,smoke=false,videoReview=false}={})=>path.join(dataDir,`enhance-system${m==='full'?'':`-${m}`}${tests?'-tests':''}${smoke?'-smoke':''}${videoReview&&ENHANCE_MODES[m].videoReview?'-review':''}.md`);
  await syncFile(enhanceOverlay,ENHANCE_OVERLAY);await syncFile(enhanceGuard,ENHANCE_GUARD);await syncFile(enhanceClaudeGuard,ENHANCE_CLAUDE_GUARD);
- for(const m of Object.keys(ENHANCE_MODES))for(const tests of [false,true])for(const smoke of [false,true])await syncFile(enhanceSystemFile(m,{tests,smoke}),ENHANCE_MODES[m].system({tests,smoke}));
+ for(const m of Object.keys(ENHANCE_MODES))for(const tests of [false,true])for(const smoke of [false,true])for(const videoReview of ENHANCE_MODES[m].videoReview?[false,true]:[false])
+  await syncFile(enhanceSystemFile(m,{tests,smoke,videoReview}),ENHANCE_MODES[m].system({tests,smoke,videoReview}));
  // The `notest` mode is `full` now; its old prompt file goes.
  await fs.rm(path.join(dataDir,'enhance-system-notest.md'),{force:true});
  // Shared state of this companion. Each module below adds its functions (and getters for state it owns); a module

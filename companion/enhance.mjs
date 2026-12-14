@@ -211,12 +211,12 @@ export function createEnhance(ctx){
  // A draft may be only images (as a prompt may): no text, at least one image; chatImages validates them below.
  const imageOnly=typeof body.text==='string'&&!body.text.trim()&&Array.isArray(body.images)&&body.images.length>0;
  const draft=imageOnly?'':text(body.text,'Draft',200000);
-  // mode: fast | full | max (ENHANCE_MODES; the old `notest` is `full`); tests, smoke: booleans. Each falls back to its
+  // mode: a key of ENHANCE_MODES (the old `notest` is `full`); tests, smoke, videoReview: booleans. Each falls back to its
   // setting in Settings › Enhance.
   const mode=enhanceMode(body.mode??store.enhanceMode);
   if(!Object.hasOwn(ENHANCE_MODES,mode))throw error('Unknown enhance mode.');
-  for(const k of ['tests','smoke'])if(body[k]!=null&&typeof body[k]!=='boolean')throw error(`${k} must be true or false.`);
-  const checks={tests:body.tests??store.enhanceTests,smoke:body.smoke??store.enhanceSmoke};
+  for(const k of ['tests','smoke','videoReview'])if(body[k]!=null&&typeof body[k]!=='boolean')throw error(`${k} must be true or false.`);
+  const checks={tests:body.tests??store.enhanceTests,smoke:body.smoke??store.enhanceSmoke,videoReview:body.videoReview??store.enhanceVideoReview};
   if(!!body.session===!!body.path)throw error('Choose a session or a folder to enhance in.');
   const s=body.session?store.sessions.find(x=>x.id===body.session):null;
   if(body.session&&!s)throw error('Session not found.',404);
