@@ -2469,7 +2469,7 @@
       : cx ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Codex model and reasoning effort"><span aria-hidden="true">◆</span> ${esc(codexModelLabelFull(s.codexModel || s.model, s.thinkingChoice))}</button><button type="button" class="btn-reset pill${codexMode(s) === 'bypassPermissions' ? ' error' : ''}" data-act="permMode" title="${esc((CODEX_MODES.find(x => x[0] === codexMode(s)) || [])[2] || '')} · Shift+Tab cycles">${esc(codexModeLabel(codexMode(s)))}</button>`
       : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
       // A cost shows with or without a token count: some engines report what a turn cost but not its tokens.
-      s.tokens || s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? `<span>${[s.tokens ? fmtTokens(s.tokens) + ' tokens' : '', s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? sessionCostMeta(s) : ''].filter(Boolean).join(' · ')}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">${usd4(s.advisor.cost)}</span>` : ''}</span>` : '',
+      s.tokens || s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? `<span class="meta-usage">${[s.tokens ? fmtTokens(s.tokens) + ' tokens' : '', s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? sessionCostMeta(s) : ''].filter(Boolean).join(' · ')}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">${usd4(s.advisor.cost)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
       (cc || ag || cx) && s._turnCost > 0 ? `<span title="Cost of the last turn${cx ? ' (Codex’s own estimate)' : ''}">turn ${usd4(s._turnCost)}</span>` : '',
       cx ? codexRatePill(s) + codexDiagPill(s) : '',
@@ -2479,7 +2479,8 @@
     ].join('');
     const btn = [changesButton(s.messages || [], 's:' + s.id), sideButton(), `<button class="btn sm ghost" data-act="usage" title="Live provider quota for the selected model" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>`];
     if (live) btn.unshift(takeoverButton(live));
-    if (s.status === 'running' || s.status === 'queued') btn.push(`<button class="btn sm danger" data-act="abort" aria-label="Stop">■ <span class="lbl">Stop</span></button>`);
+    // Stop lives in the composer (■) while a turn runs; the ⋯ menu keeps it too, so the bar spends no room on a duplicate.
+    const stopItem = s.status === 'running' || s.status === 'queued' ? '<button class="danger" data-act="abort">■ Stop the current turn</button><div class="menu-sep"></div>' : '';
     if (['review', 'paused', 'error'].includes(s.status) && hasPrompt(s)) btn.push(`<button class="btn sm" data-act="complete" aria-label="Mark done">✓ <span class="lbl">Mark done</span></button>`);
     const idle = s.status !== 'running' && s.status !== 'queued';
     const pref = (key, on, label, yes = true, no = false) => `<button data-pref="${key}" data-value="${esc(JSON.stringify(on ? no : yes))}" aria-pressed="${!!on}"><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>${esc(label)}</button>`;
@@ -2487,7 +2488,7 @@
       <div class="title-block"><div class="title-line">${cc ? claudeBadge() : ag ? agyBadge() : cx ? codexBadge() : ompBadge()}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${metaHtml(p?.path || s.cwd, extra)}</div>
       <div class="actions">${btn.join('')}
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
-          ${phoneMenuItems(s)}
+          ${stopItem}${phoneMenuItems(s)}
           ${cc || ag || cx ? '' : live ? takeoverItems(live) + '<div class="menu-sep"></div>' : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : ''}
           <button data-act="newHere">New session in this folder</button>
           <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>

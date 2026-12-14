@@ -714,6 +714,21 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .topbar{gap:6px}
   .topbar .actions{gap:0}
 }
+/* Phones (not landscape ones): an engine session's bar has up to five 44px actions beside ☰, which left its badge and
+   title a few letters. The actions keep the first row with ☰; badge, title and details get the full width below. */
+@media (max-width:640px) and ((pointer:fine) or (min-height:501px)){
+  .topbar:has(.title-block .engine-badge){flex-wrap:wrap;row-gap:2px}
+  .topbar:has(.title-block .engine-badge) .actions{margin-left:auto}
+  .topbar:has(.title-block .engine-badge) .title-block{order:1;flex:1 1 100%;padding-bottom:2px}
+  .topbar .title-line .engine-badge{flex:none}
+}
+/* The details line scrolls sideways on phones: tokens, cost and context lead it so they show without scrolling, and the
+   end fades instead of cutting a word off hard. */
+@media (max-width:820px),(pointer:coarse) and (max-height:500px){
+  .meta .meta-usage{order:-2}
+  .meta .ctx{order:-1}
+  .meta{padding-right:16px;mask-image:linear-gradient(to left,transparent,#000 16px)}
+}
 /* Phones and landscape phones. The composer toolbar is one sideways-scrolling row (the hint goes); the panels above the
    composer (link, questions, queue, side question) keep their own heights and the whole stack scrolls, with the composer
    pinned at its bottom, instead of each squashing to a sliver. While slash suggestions are open they are what matters,
