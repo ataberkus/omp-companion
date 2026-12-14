@@ -10,9 +10,10 @@
 //   next step, shown in the chat where Codex took it (its userMessage item); Stop is turn/interrupt.
 // - replies, reasoning summaries and every tool item (commands, patches, MCP calls, web searches, subagents) stream in as
 //   item notifications: codex-tools.mjs makes them the panel's tool cards and diffs.
-// - approvals (commands, file changes, extra permissions) and questions (request_user_input, MCP form elicitations) come
-//   as server requests: cards on the session (extension_ui_request), answered by answer(). Auto-approve and Full access
-//   answer approvals here; the git guard (claude-git-guard.mjs) refuses branch and worktree commands whatever the mode.
+// - approvals (commands, file changes, extra permissions) and questions (request_user_input, MCP form elicitations and
+//   their no-field confirmations) come as server requests: cards on the session (extension_ui_request), answered by
+//   answer(). Auto-approve and Full access answer approvals here, never questions or confirmations; the git guard
+//   (claude-git-guard.mjs) refuses branch and worktree commands whatever the mode.
 // - the plan (turn/plan/updated) is the session's todo list; a panel edit reaches Codex before the next message.
 // - token use, context and the account's rate limits come as notifications; a turn's cost is read from Codex's own usage
 //   estimate (account/usage/read) and goes to Spend as codex/<model>.
@@ -55,6 +56,15 @@ export function codexModePolicy(mode, { networkAccess = false, writableRoots = [
   case 'bypassPermissions': return { approvalPolicy: 'untrusted', sandbox: 'danger-full-access', sandboxPolicy: { type: 'dangerFullAccess' } };
   default: return { approvalPolicy: 'on-request', sandbox: 'workspace-write', sandboxPolicy: ws };
  }
+}
+
+// An MCP form elicitation that asks only to go ahead: a well-formed object schema with no fields (MCP's confirmation
+// shape) and a message to show. Anything else malformed stays a form, which refuses it.
+const plainObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+function elicitConfirmation(mode, schema, message) {
+ return mode === 'form' && plainObject(schema) && schema.type === 'object' && plainObject(schema.properties)
+  && !Object.keys(schema.properties).length && (schema.required == null || (Array.isArray(schema.required) && !schema.required.length))
+  && !!str(message).trim();
 }
 
 // The panel's reasoning level as one the model takes: Codex's own names pass through; the panel's off / minimal / max
@@ -843,7 +853,8 @@ class CodexSession {
   return undefined;
  }
 
- // An MCP server asking the user: a form is a question card; a URL to open is a card with the link.
+ // An MCP server asking the user: a form is a question card; a form with no fields is a Yes / No confirmation (shown even
+ // under Auto-approve or Full access: only the user's Yes accepts it); a URL to open is a card with the link.
  _elicitation(p, rpcId) {
   const server = str(p?.serverName) || 'An MCP server';
   if (p?.mode === 'url' && /^https?:\/\//i.test(str(p.url))) {
@@ -856,7 +867,22 @@ class CodexSession {
    this._emit({ type: 'extension_ui_request', id: uiId, method: 'select', title: `${server}: ${str(p.message).slice(0, 300) || 'open this link'}\n${p.url}`, options: ['Done', 'Decline'] });
    return undefined;
   }
-  const parsed = agyElicitQuestions({ mode: p?.mode === 'openai/form' || p?.mode === 'openaiForm' ? 'form' : p?.mode, requestedSchema: p?.requestedSchema, message: p?.message });
+  const mode = p?.mode === 'openai/form' || p?.mode === 'openaiForm' ? 'form' : p?.mode ?? 'form';
+  if (elicitConfirmation(mode, p?.requestedSchema, p?.message)) {
+   const uiId = `codex-confirm-${rpcId}-${randomUUID().slice(0, 8)}`;
+   this._pendingUi.set(uiId, {
+    rpcId,
+    cancel: send => { this._pendingUi.delete(uiId); if (send) this.server?.respond(rpcId, { action: 'cancel', content: null, _meta: null }); },
+    answer: response => {
+     this._pendingUi.delete(uiId);
+     const action = response?.cancelled ? 'cancel' : response?.confirmed === true ? 'accept' : 'decline';
+     this.server?.respond(rpcId, { action, content: action === 'accept' ? {} : null, _meta: null });
+    },
+   });
+   this._emit({ type: 'extension_ui_request', id: uiId, method: 'confirm', title: `${this._sub(p) ? 'Subagent · ' : ''}${server} asks for confirmation`, message: p.message.trim() });
+   return undefined;
+  }
+  const parsed = agyElicitQuestions({ mode, requestedSchema: p?.requestedSchema, message: p?.message });
   if (parsed.error) { this._emit({ type: 'notice', level: 'warning', message: `${server} asked something the panel cannot show (${parsed.error}); it was declined.` }); return { action: 'decline', content: null, _meta: null }; }
   if (str(p?.message) && parsed.questions.length > 1) parsed.questions[0].header = parsed.questions[0].header || str(p.message).slice(0, 60);
   const uiId = `codex-elicit-${rpcId}-${randomUUID().slice(0, 8)}`;
