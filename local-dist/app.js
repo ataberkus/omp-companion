@@ -776,11 +776,14 @@
     const all = sidebarItems(every);
     const groups = [];
     const add = (label, arr) => arr.length && groups.push({ key: label, label, arr, kind: 'time' });
-    // Pinned sessions get their own group on top and are left out of the status/date groups.
-    const pinned = all.filter(it => it.pinned), unpinned = all.filter(it => !it.pinned);
-    const working = unpinned.filter(it => !it.needsReview && it.working);
-    const review = unpinned.filter(it => !working.includes(it) && reviewish(it));
-    const rest = unpinned.filter(it => !working.includes(it) && !review.includes(it));
+    // Pinned sessions get their own group on top and are left out of the status/date groups, except while they work or
+    // wait for you: then they show only in "Working now" / "Needs your review", above the unpinned ones, and return to
+    // "Pinned" afterwards.
+    const pinFirst = arr => arr.sort((a, b) => b.pinned - a.pinned); // stable: order otherwise kept
+    const working = pinFirst(all.filter(it => !it.needsReview && it.working));
+    const review = pinFirst(all.filter(it => !working.includes(it) && reviewish(it)));
+    const pinned = all.filter(it => it.pinned && !working.includes(it) && !review.includes(it));
+    const rest = all.filter(it => !it.pinned && !working.includes(it) && !review.includes(it));
     if (S.groupBy === 'project') {
       // Above the projects: everything that waits for you, from every workspace, so grouping by project loses nothing.
       const needs = S.filter === 'archived' ? [] : all.filter(needsYou);

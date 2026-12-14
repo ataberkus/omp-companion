@@ -469,13 +469,15 @@ extension DashboardView {
     var timeGroups: [TimeGroup] {
         guard groupBy == .time else { return [] }
         let items = filteredItems
-        let pinned = items.filter(\.isPinned)
-        let unpinned = items.filter { !$0.isPinned }
-        let working = unpinned.filter { !$0.needsReview && $0.isWorking }
+        // A pin that works or waits for you shows only in Working now / Needs your review, above the unpinned ones
+        // (stable: order otherwise kept), and returns to Pinned afterwards.
+        let pinFirst = { (arr: [DashboardItem]) in arr.filter(\.isPinned) + arr.filter { !$0.isPinned } }
+        let working = pinFirst(items.filter { !$0.needsReview && $0.isWorking })
         let workingIDs = Set(working.map(\.key))
-        let review = unpinned.filter { !workingIDs.contains($0.key) && $0.isReviewish }
+        let review = pinFirst(items.filter { !workingIDs.contains($0.key) && $0.isReviewish })
         let reviewIDs = Set(review.map(\.key))
-        let rest = unpinned.filter { !workingIDs.contains($0.key) && !reviewIDs.contains($0.key) }
+        let pinned = items.filter { $0.isPinned && !workingIDs.contains($0.key) && !reviewIDs.contains($0.key) }
+        let rest = items.filter { !$0.isPinned && !workingIDs.contains($0.key) && !reviewIDs.contains($0.key) }
 
         let now = Date()
         let startToday = Calendar.current.startOfDay(for: now)
