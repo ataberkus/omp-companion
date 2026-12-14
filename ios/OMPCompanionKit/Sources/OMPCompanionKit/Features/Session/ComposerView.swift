@@ -245,7 +245,7 @@ public struct ComposerView: View {
 
     /// The web's `MERGE_INTO_BASE`.
     private static func mergeIntoBasePrompt(branch: String, base: String) -> String {
-        "Commit this worktree's changes on its branch \(branch) with a clear commit message. Then merge \(branch) into \(base) in the project folder where \(base) is checked out (find it with `git worktree list`). Do not push. If the merge conflicts, resolve every conflict yourself, keeping the intent of both sides (read the conflicting changes on each side; don't just take one side wholesale), check the result still builds/passes the repo's existing checks where practical, then complete the merge commit. Leave \(base) ready to push: fetch the remote, and if the remote \(base) moved ahead, merge it into \(base) (resolving conflicts the same way) so a plain push would be accepted, but still don't push. Only stop and tell me if a conflict can't be resolved without a decision from me. Report the commits and the merge (and any conflicts you resolved and how), and confirm \(base) has not been pushed."
+        "Commit this worktree’s changes on \(branch) with a clear message, then merge \(branch) into \(base) in the project folder found via `git worktree list`. Fetch and merge any new remote \(base) commits. Do not push. For each merge, resolve conflicts by reviewing both sides and preserving each side’s intent. Run existing checks where practical and complete each merge. Ask only if a conflict needs my decision. Report commits, merges and conflict resolutions. Confirm \(base) is ready to push and remains unpushed."
     }
 
     /// The omp-web/ branch of an isolated session, which "Merge into <base>" merges; nil hides the button (web `mergeButton`).
