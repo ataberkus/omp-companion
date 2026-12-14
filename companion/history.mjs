@@ -55,9 +55,10 @@ export function createHistory(ctx){
   const byName=new Map(subagents.map(x=>[x.name,x]));
   let mtime=0;try{mtime=(await fs.stat(file)).mtimeMs;}catch{}const quiet=liveSince===undefined&&Date.now()-mtime>30*60e3;
   const tasks=scanned.map(j=>{const sub=byName.get(j.id);const gone=liveSince===undefined?quiet:Date.parse(j.startedAt)<liveSince;const status=j.status==='running'?(sub?.result?'done':gone?'stale':'running'):j.status;return {...j,status,transcript:sub?.file||'',model:sub?.model||'',thinking:sub?.thinking||'',summary:sub?.result||'',cost:sub?.cost||0,updatedAt:sub?.updatedAt||j.finishedAt||j.startedAt};});
-  // Registry entries (running subagents) take model, level, cost and start time from their own transcript, like task jobs.
+  // Registry entries (running subagents) take model, level, cost and start time from their own transcript, like task jobs;
+  // one that lives outside this folder (a collab guest's copy) is costed from there, as subagentCost counts it.
   const agents=await Promise.all(registry.map(async a=>{let sub=a.sessionFile&&subagents.find(x=>samePath(x.file,a.sessionFile));
-   if(!sub&&a.sessionFile){let head={};try{head=await readSessionHead(insideSessions(a.sessionFile,['.jsonl']));}catch{}sub={model:head.model||'',thinking:head.reasoning||'',startedAt:head.createdAt||''};}
+   if(!sub&&a.sessionFile){let head={},cost=0;try{const f=insideSessions(a.sessionFile,['.jsonl']);head=await readSessionHead(f);cost=await transcriptCost(f,await fs.stat(f));}catch{}sub={model:head.model||'',thinking:head.reasoning||'',startedAt:head.createdAt||'',cost};}
    return {...a,model:sub?.model||'',thinkingLevel:sub?.thinking||'',cost:sub?.cost||0,result:sub?.result||'',startedAt:sub?.startedAt||''};}));
   const linked=new Set(tasks.map(t=>t.id)),linkedFiles=agents.map(a=>a.sessionFile).filter(Boolean);
   return {dir,tasks,agents,subagents:subagents.filter(x=>!linked.has(x.name)&&!linkedFiles.some(f=>samePath(f,x.file))),logs:jobs};

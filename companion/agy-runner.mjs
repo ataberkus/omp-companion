@@ -316,6 +316,11 @@ class AgySession {
   this._commands = AGY_COMMANDS;
   this._contextTokens = s.contextTokens || 0;
   this._contextWindow = s.contextWindow || 1048576;
+  // The session's running cost agy reports (ACP usage_update `cost`, cumulative for its session, when it reports one), and
+  // the total the last turn was charged up to: kept on the session (s.agyCost) so a reopened session that carries on from
+  // its total is charged only what is new.
+  this._costReported = null;
+  this._costCharged = s.agyCost && typeof s.agyCost.sessionId === 'string' && Number.isFinite(s.agyCost.amount) ? s.agyCost : null;
   this._activeTurn = null;
   this._queue = [];
   // The steers being handled, one after another (steer).
@@ -628,6 +633,8 @@ class AgySession {
    case 'usage_update': {
     if (Number.isFinite(u.used)) this._contextTokens = u.used;
     if (Number.isFinite(u.size) && u.size > 0) this._contextWindow = u.size;
+    // Only a dollar cost: no rate converts another currency here.
+    if (u.cost && Number.isFinite(u.cost.amount) && u.cost.amount >= 0 && (!u.cost.currency || String(u.cost.currency).toUpperCase() === 'USD')) this._costReported = { sessionId: this._sessionId, amount: u.cost.amount };
     return;
    }
    case 'session_info_update': {
@@ -953,6 +960,8 @@ class AgySession {
    joinTimer: null,
    retryTimer: null,
    refusals: 0,
+   // The model the turn runs on: its cost is charged to it, whatever is picked meanwhile.
+   model: this._model,
   };
   if (maxMs > 0) {
    turn.timer = setTimeout(() => {
@@ -1157,18 +1166,30 @@ class AgySession {
      role: 'assistant',
      content,
      provider: 'antigravity-cli',
-     model: this._model,
+     model: turn.model || this._model,
      stopReason,
      ...(status === 'error' && errorMessage ? { errorMessage } : {}),
      ...(usage ? { usage } : {}),
     },
    });
   }
+  // What the turn cost: how far agy's reported session total grew since the last charge (all of it for a total that started
+  // over, or one this session was never charged from). A turn agy reported no cost for costs nothing here: none is made up.
+  let cost = 0;
+  const rep = this._costReported;
+  if (rep && rep.sessionId && rep.sessionId === this._sessionId && rep !== this._costCharged) {
+   const was = this._costCharged?.sessionId === rep.sessionId ? this._costCharged.amount : 0;
+   cost = rep.amount >= was ? rep.amount - was : rep.amount;
+   this._costCharged = rep;
+  }
   this.onEvent({
    type: 'agy_result',
    contextTokens: this._contextTokens,
    contextWindow: this._contextWindow,
    usage,
+   model: turn.model || this._model,
+   cost,
+   ...(this._costCharged ? { costState: this._costCharged } : {}),
   });
   if (status === 'completed') {
    // agy asked in its reply (no form, or one it could not send): the card waits for the answer, and the turn's

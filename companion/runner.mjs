@@ -119,11 +119,13 @@ export function createRunner(ctx){
    if(f.contextWindow>0)s.contextWindow=f.contextWindow;if(f.contextTokens>0)s.contextTokens=f.contextTokens;
    s.contextPercent=s.contextWindow>0&&s.contextTokens>0?Math.min(100,s.contextTokens/s.contextWindow*100):undefined;
    if(f.sessionId)s.claudeSessionId=f.sessionId;
-   // The turn's cost on its last reply, and in the Spend ledger under Claude Code.
+   // The turn's cost on its last reply, and in the Spend ledger under Claude Code: each model's share (claude-runner.mjs
+   // charges), or the whole turn on the session's model when Claude reported no per-model totals.
    const last=[...s.messages].reverse().find(m=>m.role==='assistant'||m.role==='user');
    if(last?.role==='assistant')last.turn={cost,tokens,ms:typeof f.durationMs==='number'?f.durationMs:undefined};
    s._turnCost=cost;
-   ctx.recordClaudeSpend?.(f.model||s.model,cost,u);
+   for(const c of Array.isArray(f.charges)&&f.charges.length?f.charges:[{model:f.model||s.model,cost,usage:u}])ctx.recordClaudeSpend?.(c.model,c.cost,c.usage);
+   if(f.costState?.sessionId)s.claudeCost=f.costState;
    scheduleSave(s);return;
   }
   // A message Claude Code took no turn for (claude-runner.mjs #undelivered): marked not delivered, as a steer the turn
@@ -167,6 +169,12 @@ export function createRunner(ctx){
    if(typeof f.contextTokens==='number')s.contextTokens=f.contextTokens;
    if(typeof f.contextWindow==='number'&&f.contextWindow>0)s.contextWindow=f.contextWindow;
    if(s.contextWindow&&typeof s.contextTokens==='number')s.contextPercent=Math.min(100,Math.round(s.contextTokens/s.contextWindow*1000)/10);
+   // The cost agy reported for the turn (agy-runner.mjs; none when it reports none), its tokens already counted by the
+   // turn's message_end: on the session, as the last turn's, and in the Spend ledger under Antigravity CLI.
+   const cost=Number(f.cost)>0?Number(f.cost):0,u=f.usage||{};
+   s.cost=(s.cost||0)+cost;s._turnCost=cost;
+   if(f.costState?.sessionId)s.agyCost=f.costState;
+   ctx.recordAgySpend?.(f.model||s.model,cost,{input:u.inputTokens,output:u.outputTokens,cacheRead:u.cachedReadTokens,cacheWrite:u.cachedWriteTokens});
    scheduleSave(s);
    return;
   }

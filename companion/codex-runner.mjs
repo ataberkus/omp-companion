@@ -360,7 +360,8 @@ class CodexSession {
   const pol = this._policy();
   const info = this._modelInfo();
   this._effort = codexEffort(this._effortChoice, info?.efforts) || this._effort;
-  const model = this._model || this._configModel || this._models.find(m => m.isDefault)?.id || '';
+  // The turn's model (Codex's default when the session names none): its cost is charged to it, whatever is picked meanwhile.
+  const model = turn.model = this._model || this._configModel || this._models.find(m => m.isDefault)?.id || '';
   try {
    const r = await this.server.request('turn/start', {
     threadId: this.threadId,
@@ -426,7 +427,7 @@ class CodexSession {
   const tokens = turn.tokens || 0;
   const usage = turn.lastUsage;
   const durationMs = Date.now() - turn.startedAt;
-  const model = this._model;
+  const model = turn.model || this._model;
   // The turn's cost (Codex's own estimate), then the result frame: runner.mjs adds it to the session and to Spend.
   void this._usageMicros().catch(() => null).then(micros => {
    let cost = 0;
