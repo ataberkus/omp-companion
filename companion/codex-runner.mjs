@@ -871,16 +871,37 @@ class CodexSession {
   const mode = p?.mode === 'openai/form' || p?.mode === 'openaiForm' ? 'form' : p?.mode ?? 'form';
   if (elicitConfirmation(mode, p?.requestedSchema, p?.message)) {
    const uiId = `codex-confirm-${rpcId}-${randomUUID().slice(0, 8)}`;
+   const title = `${this._sub(p) ? 'Subagent · ' : ''}${server} asks for confirmation`;
+   // A server that can remember the answer lists how in _meta.persist (Computer Use: 'session' = this conversation,
+   // 'always' = every conversation); the chosen one goes back as _meta.persist and the server stops asking.
+   const persist = Array.isArray(p?._meta?.persist) ? ['session', 'always'].filter(k => p._meta.persist.includes(k)) : [];
+   const choices = [
+    { label: 'Yes', persist: null },
+    ...persist.map(k => k === 'session'
+     ? { label: 'Yes, for this conversation', persist: k, description: 'It does not ask again in this conversation.' }
+     : { label: 'Always allow', persist: k, description: 'It does not ask again, in any conversation.' }),
+    { label: 'No', persist: null },
+   ];
    this._pendingUi.set(uiId, {
     rpcId,
     cancel: send => { this._pendingUi.delete(uiId); if (send) this.server?.respond(rpcId, { action: 'cancel', content: null, _meta: null }); },
     answer: response => {
      this._pendingUi.delete(uiId);
-     const action = response?.cancelled ? 'cancel' : response?.confirmed === true ? 'accept' : 'decline';
-     this.server?.respond(rpcId, { action, content: action === 'accept' ? {} : null, _meta: null });
+     if (response?.cancelled) { this.server?.respond(rpcId, { action: 'cancel', content: null, _meta: null }); return; }
+     if (!persist.length) {
+      const ok = response?.confirmed === true;
+      this.server?.respond(rpcId, { action: ok ? 'accept' : 'decline', content: ok ? {} : null, _meta: null });
+      return;
+     }
+     const idx = typeof response?.selectedIndex === 'number' ? response.selectedIndex : choices.findIndex(c => c.label === response?.value);
+     const c = choices[idx];
+     const ok = !!c && idx !== choices.length - 1;
+     this.server?.respond(rpcId, { action: ok ? 'accept' : 'decline', content: ok ? {} : null, _meta: ok && c.persist ? { persist: c.persist } : null });
     },
    });
-   this._emit({ type: 'extension_ui_request', id: uiId, method: 'confirm', title: `${this._sub(p) ? 'Subagent · ' : ''}${server} asks for confirmation`, message: p.message.trim() });
+   this._emit(persist.length
+    ? { type: 'extension_ui_request', id: uiId, method: 'select', title: `${title}\n${p.message.trim()}`, options: choices.map(c => c.label), optionDetails: choices.map(c => ({ description: c.description || '' })) }
+    : { type: 'extension_ui_request', id: uiId, method: 'confirm', title, message: p.message.trim() });
    return undefined;
   }
   const parsed = agyElicitQuestions({ mode, requestedSchema: p?.requestedSchema, message: p?.message });
