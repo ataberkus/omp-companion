@@ -939,9 +939,9 @@
         <div class="composer">
           <div class="ghost" id="ghost" aria-hidden="true" hidden></div>
           <textarea id="input" rows="1" aria-label="Message OMP" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()}></textarea>
-          <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,video/*" multiple hidden>
+          <input id="imageInput" type="file" multiple hidden>
           <div class="attach-preview" id="imagePreview" hidden></div>
-          <div class="composer-bar"><button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span><span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
+          <div class="composer-bar"><button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span><span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
         </div>
       </div>`;
     const input = $('#input');
@@ -5506,7 +5506,8 @@
   // read tool opens. Same limits and estimates as companion/pdfs.mjs: 20 MB a file, ~1,500 tokens a page.
   const PDF_MAX = 20 * 1024 * 1024;
   const isPdf = f => f?.type === 'application/pdf' || /\.pdf$/i.test(f?.name || '');
-  const attachFile = f => isVideo(f) ? attachVideo(f) : isPdf(f) ? attachPdf(f) : attachImage(f);
+  // Anything the composer cannot send as an image, PDF or video goes up as a plain file (attachUpload) and is named by its path.
+  const attachFile = f => isVideo(f) ? attachVideo(f) : isPdf(f) ? attachPdf(f) : isSendableImage(f) ? attachImage(f) : attachUpload(f);
   const attachBytes = a => a.image ? a.image.data.length + a.preview.length : a.pdf ? a.pdf.data.length : 0;
   const attachLoading = list => list.some(a => a.loading);
   const pdfName = n => String(n || '').replace(/[\\/\u0000-\u001f\u007f]+/g, '_').trim();
@@ -5515,7 +5516,7 @@
   // Keeps both ends of a long name, the extension included: "Quarterly report for…ance 2024.pdf".
   const midTrunc = (s, n = 36) => s.length <= n ? s : s.slice(0, Math.ceil((n - 1) * .6)) + '…' + s.slice(s.length - Math.floor((n - 1) * .4));
   const PDF_ICON = '<svg class="pdf-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm7 1.5V8h4.5L13 3.5zM7.5 13v4h1v-1.3h.7a1.35 1.35 0 0 0 0-2.7H7.5zm1 1h.7a.35.35 0 0 1 0 .7h-.7V14zm3-1v4h1.2a2 2 0 0 0 0-4H11.5zm1 1h.2a1 1 0 0 1 0 2h-.2v-2zm3-1v4h1v-1.5h1.3v-1h-1.3V14h1.5v-1H15.5z"/></svg>';
-  const pdfMeta = p => p.video ? `Uploading ${Math.round(100 * (p.sent || 0) / Math.max(1, p.bytes))}% of ${fmtSize(p.bytes)}` : [p.loading ? 'Reading…' : p.bytes ? fmtSize(p.bytes) : '', p.loading ? '' : pdfPages(p.pages)].filter(Boolean).join(' · ');
+  const pdfMeta = p => p.upload ? `Uploading ${Math.round(100 * (p.sent || 0) / Math.max(1, p.bytes))}% of ${fmtSize(p.bytes)}` : [p.loading ? 'Reading…' : p.bytes ? fmtSize(p.bytes) : '', p.loading ? '' : pdfPages(p.pages)].filter(Boolean).join(' · ');
   // The line the companion adds for each stored PDF (pdfRef in companion/pdfs.mjs): a retry rebuilds it from the
   // message's stored details so the resend points at the same file.
   const pdfRefLine = p => `Attached PDF: ${p.name} (${p.pages > 0 ? pdfPages(p.pages) : p.bytes >= 1048576 ? (p.bytes / 1048576).toFixed(p.bytes >= 10485760 ? 0 : 1) + ' MB' : Math.max(1, Math.round((p.bytes || 0) / 1024)) + ' KB'}) — ${p.path}`;
@@ -5596,7 +5597,7 @@
     const room = contextLeft();
     if (!room) return '';
     const draft = (current().kind === 'home' ? S.home.prompt : $('#input')?.value) || '';
-    const imgs = list.filter(a => a.image).concat(extra.image ? [extra] : []), docs = list.filter(a => a.pdf || (a.loading && !a.video)).concat(extra.image ? [] : [extra]);
+    const imgs = list.filter(a => a.image).concat(extra.image ? [extra] : []), docs = list.filter(a => a.pdf || (a.loading && !a.upload)).concat(extra.image ? [] : [extra]);
     const img = imgs.reduce((n, a) => n + (a.tokens || 0), 0), doc = docs.reduce((n, a) => n + (a.tokens || 0), 0), txt = Math.ceil(draft.length / 4);
     if (img + doc + txt <= room.left) return '';
     const parts = [imgs.length ? `${imgs.length} ${imgs.length > 1 ? 'images' : 'image'} ≈ ${fmtTokens(img)}` : '', docs.length ? `${docs.length} ${docs.length > 1 ? 'PDFs' : 'PDF'} ≈ ${fmtTokens(doc)}` : '', `text ≈ ${fmtTokens(txt)}`].filter(Boolean).join(', ');
@@ -5650,10 +5651,11 @@
     else if (c.kind === 'home') win = modelInfo(S.home.model)?.contextWindow;
     return win > 0 ? { left: Math.max(0, win - used), win } : null;
   }
-  // ---------- video attachments ----------
-  // A video goes up on its own as soon as it is attached (POST /api/video, raw bytes, see companion/videos.mjs): the
-  // companion stores it and answers its path, and the composer gets a line naming it, so the agent opens it with its own
-  // tools. Its chip shows the upload's progress; Send waits for it, and ✕ cancels it.
+  // ---------- raw uploads: videos and other files ----------
+  // A video, or any file the composer cannot send as an image or PDF, goes up on its own as soon as it is attached (raw
+  // bytes, see companion/videos.mjs: POST /api/video checks it is a video, POST /api/upload takes any file): the companion
+  // stores it and answers its path, and the composer gets a line naming it, so the agent opens it with its own tools when
+  // it can. Its chip shows the upload's progress; Send waits for it, and ✕ cancels it (no line is added then).
   const VIDEO_MAX = 1024 * 1024 * 1024;
   const isVideo = f => /^video\//.test(f?.type || '') || /\.(mp4|m4v|mov|webm|mkv|avi)$/i.test(f?.name || '');
   // Adds a line at the end of a view's draft, whether or not that view is still the one shown. New session (home:…) keeps
@@ -5665,19 +5667,21 @@
     else drafts.set(view, join(Map.prototype.get.call(drafts, view)));
     if (input) { input.value = view.startsWith('home:') ? S.home.prompt : Map.prototype.get.call(drafts, view); autosize(input); update(); }
   }
-  function attachVideo(file) {
+  const attachVideo = file => uploadRaw(file, '/api/video', 'video.mp4', { video: true });
+  const attachUpload = file => uploadRaw(file, '/api/upload', 'file', { file: true });
+  function uploadRaw(file, endpoint, fallback, kind) {
     if (!file) return;
-    const label = file.name || 'video.mp4', view = S.view;
+    const label = file.name || fallback, view = S.view;
     if (file.size > VIDEO_MAX) return toast(`${label} is ${fmtSize(file.size)}; the limit is 1 GB.`, 'err');
-    const base = pdfName(label).slice(0, 200) || 'video.mp4', taken = new Set(S.attachments.filter(a => a.view === view).map(a => a.name)), dot = base.lastIndexOf('.');
+    const base = pdfName(label).slice(0, 200) || fallback, taken = new Set(S.attachments.filter(a => a.view === view).map(a => a.name)), dot = base.lastIndexOf('.');
     let name = base;
     for (let n = 2; taken.has(name); n++) name = dot > 0 ? `${base.slice(0, dot)} (${n})${base.slice(dot)}` : `${base} (${n})`;
-    const item = { view, loading: true, video: true, name, bytes: file.size, sent: 0 };
+    const item = { view, loading: true, upload: true, ...kind, name, bytes: file.size, sent: 0 };
     S.attachments.push(item);
     update(); renderAttachments();
     const finish = () => { S.attachments = S.attachments.filter(a => a !== item); update(); renderAttachments(); };
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/video?name=' + encodeURIComponent(label));
+    xhr.open('POST', endpoint + '?name=' + encodeURIComponent(label));
     xhr.setRequestHeader('Authorization', 'Bearer ' + S.token);
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
     xhr.upload.onprogress = e => { if (!S.attachments.includes(item)) { xhr.abort(); return; } item.sent = e.loaded; renderAttachments(); };
@@ -5685,17 +5689,19 @@
       const kept = S.attachments.includes(item);
       let r = {}; try { r = JSON.parse(xhr.responseText); } catch {}
       finish();
-      if (xhr.status !== 200 || !r.ref) toast(r.error || `Could not upload ${label}.`, 'err');
+      if (xhr.status !== 200 || !r.ref) toast(r.error ? `Could not upload ${label}: ${r.error}` : `Could not upload ${label} (HTTP ${xhr.status}).`, 'err');
       else if (kept) appendDraftLine(view, r.ref);
     };
     xhr.onerror = () => { finish(); toast(`Could not upload ${label}: the companion is not reachable.`, 'err'); };
     xhr.onabort = finish;
     xhr.send(file);
   }
+  const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], IMAGE_MAX = 25 * 1024 * 1024;
+  const isSendableImage = f => IMAGE_TYPES.includes(f?.type) && f.size <= IMAGE_MAX;
   const UPLOAD_MAX = 45 * 1024 * 1024; // the companion accepts 48 MB per chat request; the rest is text and JSON
   async function attachImage(file) {
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type) || file.size > 25 * 1024 * 1024) return toast('Choose a PNG, JPEG, WebP or GIF under 25 MB.', 'err');
+    if (!isSendableImage(file)) return toast('Choose a PNG, JPEG, WebP or GIF under 25 MB.', 'err');
     const view = S.view;
     try {
       const bitmap = await createImageBitmap(file);
@@ -7888,12 +7894,12 @@
         ${engineHtml()}
         <div class="composer home-composer">
           <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
-          <input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf,video/*" multiple hidden>
+          <input id="imageInput" type="file" multiple hidden>
           <div class="attach-preview" id="imagePreview"${stripHtml ? '' : ' hidden'}>${stripHtml}</div>
           <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()} placeholder="What should ${engLabel} do in ${esc(base(l.path))}? Type / for commands${cli ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
           <div class="composer-bar">
             ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : ag ? agyModelChip(h.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', h.agyEffort) : cx ? codexModelChip(h.codexModel || S.codex?.prefs?.model || '', h.codexEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
-            <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs or videos" title="Attach images, PDFs or videos">＋ Attach</button>
+            <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button>
             <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cx ? 'Codex CLI launch options: mode, time limit, extra folders, system prompt…' : cli ? `${engLabel} launch options: permissions, allowed tools, extra folders, system prompt…` : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
             <span class="hint">${cli ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cli ? `Auto-approve: answer ${engLabel}’s permission asks with Allow once from the first turn.` : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label><label class="check" title="${esc(isolateHint(cli, !!h.isolate, isoMode(l)))}"><input type="checkbox" id="isolate" aria-describedby="isoHint" ${h.isolate ? 'checked' : ''}> ${isoMode(l) === 'copy' ? 'Isolated folder copy' : 'Isolated git worktree'}</label></span>
             <span id="homeEnhance">${enhanceHtml}</span>
@@ -7920,7 +7926,7 @@
   function attachPreviewHtml(list) {
     return list.map(a => a.image ? `<div class="attach-item"><button type="button" class="btn-reset" data-lightbox aria-label="View ${esc(a.name)} full size"><img${a.pw && a.ph ? ` class="sized" style="--pw:${+a.pw};--ph:${+a.ph}"` : ''} src="${esc(a.preview)}" alt="${esc(a.name)}" title="${esc(a.name)}"></button><button class="btn sm ghost" data-act="removeImage" data-name="${esc(a.name)}" type="button" aria-label="Remove ${esc(a.name)}">✕</button></div>`
       // A PDF: focusable, so Delete or Backspace removes it from the keyboard (see the keydown handler below).
-      : `<div class="attach-item attach-pdf${a.loading ? ' loading' : ''}" tabindex="0" role="group" data-pdfchip="${esc(a.name)}" aria-label="${esc(`${a.name}, ${a.video ? "video" : "PDF"}, ${pdfMeta(a)}. Press Delete to remove.`)}" title="${esc(a.title ? `${a.name}\n${a.title}` : a.name)}"${a.loading ? ' aria-busy="true"' : ''}>${a.loading ? '<span class="spinner" aria-hidden="true"></span>' : PDF_ICON}<span class="pdf-chip-text"><span class="pdf-chip-name">${esc(midTrunc(a.name))}</span><span class="pdf-chip-meta">${esc(pdfMeta(a))}</span></span><button class="btn sm ghost" data-act="removeImage" data-name="${esc(a.name)}" type="button" aria-label="Remove ${esc(a.name)}">✕</button></div>`).join('');
+      : `<div class="attach-item attach-pdf${a.loading ? ' loading' : ''}" tabindex="0" role="group" data-pdfchip="${esc(a.name)}" aria-label="${esc(`${a.name}, ${a.video ? "video" : a.file ? "file" : "PDF"}, ${pdfMeta(a)}. Press Delete to remove.`)}" title="${esc(a.title ? `${a.name}\n${a.title}` : a.name)}"${a.loading ? ' aria-busy="true"' : ''}>${a.loading ? '<span class="spinner" aria-hidden="true"></span>' : PDF_ICON}<span class="pdf-chip-text"><span class="pdf-chip-name">${esc(midTrunc(a.name))}</span><span class="pdf-chip-meta">${esc(pdfMeta(a))}</span></span><button class="btn sm ghost" data-act="removeImage" data-name="${esc(a.name)}" type="button" aria-label="Remove ${esc(a.name)}">✕</button></div>`).join('');
   }
   // Drafts pulled from the companion carry no size: learn it when the first <img> loads, so the next rebuild reserves its box.
   document.addEventListener('load', e => {
@@ -9523,13 +9529,14 @@
   });
   document.addEventListener('paste', e => {
     if (e.target.id !== 'input' && e.target.id !== 'homePrompt') return;
-    // Copied PDF files (Explorer, Finder) attach even when the clipboard also holds their names as text.
+    // Copied files (Explorer, Finder) attach even when the clipboard also holds their names as text; ones the composer
+    // cannot send as images, PDFs or videos are uploaded and named by their stored path (attachFile).
     const copied = [...(e.clipboardData?.files || [])];
-    if (copied.some(isPdf)) { e.preventDefault(); copied.filter(f => isPdf(f) || f.type.startsWith('image/')).forEach(attachFile); return; }
+    if (copied.some(f => !f.type.startsWith('image/'))) { e.preventDefault(); copied.forEach(attachFile); return; }
     // Office apps put a picture of the selection next to the text: paste the text.
     if (e.clipboardData?.getData('text/plain')) return;
     const files = [...(e.clipboardData?.items || [])].filter(item => item.type.startsWith('image/')).map(item => item.getAsFile()).filter(Boolean);
-    if (files.length) { e.preventDefault(); files.forEach(attachImage); }
+    if (files.length) { e.preventDefault(); files.forEach(attachFile); }
   });
   // Project headers reorder by drag. Their own data type keeps them apart from file drops (hasFiles) and other drags.
   // S.groupDrag: dragged group key while dragging (sidebar renders are held), '' once dropped, null when idle.
