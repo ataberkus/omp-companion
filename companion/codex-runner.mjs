@@ -18,7 +18,7 @@
 // - token use, context and the account's rate limits come as notifications; a turn's cost is read from Codex's own usage
 //   estimate (account/usage/read) and goes to Spend as codex/<model>.
 import { randomUUID } from 'node:crypto';
-import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, codexConfigFile, codexDiagnostic, codexDiagGroups, codexDiagSummary, findCodex, versionBelow, takeCodexConfigNote, codexComputerUsePipes, codexPipeAlive } from './codex-cli.mjs';
+import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, codexConfigFile, codexDiagnostic, codexDiagGroups, codexDiagSummary, findCodex, versionBelow, takeCodexConfigNote, codexComputerUsePipes, codexServedPipes, codexPipeAlive, codexDesktopAppRunning } from './codex-cli.mjs';
 import { codexTool, codexToolResult, codexTodoPhases, codexApprovalTitle, codexUserText, codexStripReminders } from './codex-tools.mjs';
 import { agyElicitQuestions, agyElicitContent, agyAnswerSummary } from './agy-runner.mjs';
 import { guardReason, guardMessage } from './claude-git-guard.mjs';
@@ -212,9 +212,14 @@ class CodexSession {
  }
 
  // Computer Use's pipe renamed (the Codex desktop app restarted): this process's MCP servers keep the old name, and neither
- // js_reset nor a new turn rereads it, so Codex CLI restarts here (same thread) before the next message.
+ // js_reset nor a new turn rereads it, so Codex CLI restarts here (same thread) before the next message. Not while the
+ // pipe this process has is still served: the app did not move, only its config text changed.
  _followComputerUse() {
   if (this._cuaPipes === undefined || codexComputerUsePipes().join('|') === this._cuaPipes) return null;
+  if (!this._cuaRestart && this._cuaPipes) {
+   const served = codexServedPipes();
+   if (this._cuaPipes.split('|').some(p => codexPipeAlive(p, served))) return null;
+  }
   return this._cuaRestart ??= (async () => {
    const old = this.server;
    this.server = null;
@@ -228,13 +233,21 @@ class CodexSession {
    this._emit({ type: 'notice', level: 'info', message: 'The Codex desktop app was restarted, so Codex CLI was restarted too: Computer Use reaches the app again.' });
   })().finally(() => { this._cuaRestart = null; });
  }
- // What to do about a Computer Use call that could not reach the desktop app, by the pipe's state now.
+ // What to do about a Computer Use call that could not reach the desktop app, by what is true now: which Computer Use
+ // pipes are served (the app's, whatever the config says) and whether the app's process is open. The config naming no
+ // live pipe never alone means the app is closed: an open app can have its Computer Use stopped, or not yet published.
  _computerUseHint() {
-  const now = codexComputerUsePipes();
-  const alive = now.some(codexPipeAlive);
-  if (alive && now.join('|') !== this._cuaPipes) return 'Computer Use: the Codex desktop app was restarted and listens on a new pipe this Codex CLI process does not know. Send your message again: the panel restarts Codex CLI first, so Computer Use reaches the app.';
-  if (alive) return 'Computer Use: the Codex desktop app dropped the connection during this call; it is running. Send your message again to retry.';
-  return 'Computer Use needs the Codex desktop app: Codex CLI controls the desktop through a pipe that app serves while it runs, and the app is not running now (closed or crashed). Open the Codex app and leave it open, then send your message again; if the app starts under a new pipe, the panel restarts Codex CLI to reach it.';
+  const served = codexServedPipes();
+  const mine = this._cuaPipes ? this._cuaPipes.split('|') : [];
+  if (mine.some(p => codexPipeAlive(p, served))) return 'Computer Use: the Codex desktop app dropped the connection during this call; it is running and serves the pipe this Codex CLI uses. Send your message again to retry.';
+  if (served?.length) {
+   if (codexComputerUsePipes().some(p => codexPipeAlive(p, served))) return 'Computer Use: the Codex desktop app was restarted and listens on a new pipe this Codex CLI process does not know. Send your message again: the panel restarts Codex CLI first, so Computer Use reaches the app.';
+   return 'Computer Use: the Codex desktop app is running on a new pipe but has not written it to its config yet, so Codex CLI cannot be pointed at it. Quit and reopen the Codex app, then send your message again: the panel restarts Codex CLI on the new pipe.';
+  }
+  const app = codexDesktopAppRunning();
+  if (app === true) return 'Computer Use: the Codex desktop app is open but is not serving Computer Use right now (its Computer Use connection stopped, or Computer Use is turned off in the app). Turn Computer Use on in the app, or quit and reopen it, then send your message again; if it comes back under a new pipe, the panel restarts Codex CLI to reach it.';
+  if (app === false) return 'Computer Use needs the Codex desktop app: Codex CLI controls the desktop through a pipe that app serves while it runs, and the app is not running now (closed or crashed). Open the Codex app and leave it open, then send your message again; if the app starts under a new pipe, the panel restarts Codex CLI to reach it.';
+  return 'Computer Use: Codex CLI could not reach the Codex desktop app, and the panel could not tell whether the app is running. Make sure the Codex app is open with Computer Use on, then send your message again; if it runs under a new pipe, the panel restarts Codex CLI to reach it.';
  }
 
  _sessionFrame() {

@@ -32,13 +32,31 @@ export function codexComputerUsePipes(home = codexHome()) {
  for (const f of files) {
   let text;
   try { text = readFileSync(f, 'utf8'); } catch { continue; }
-  for (const m of text.matchAll(/SKY_CUA_NATIVE_PIPE_DIRECTORY[^\n]*?(codex-computer-use-[\w-]+)/g)) names.add(m[1]);
+  for (const m of text.matchAll(/SKY_CUA_NATIVE_PIPE_DIRECTORY[^\n]*?(codex-computer-use-[\w-]+)/g)) names.add(m[1].toLowerCase());
  }
  return [...names].sort();
 }
-// Whether a named pipe of that name is being served now.
-export function codexPipeAlive(name) {
- try { return readdirSync('\\\\.\\pipe\\').includes(name); } catch { return false; }
+// The Computer Use pipes being served now (names, lowercase): the Codex desktop app's own while it runs and its Computer
+// Use is on, whatever config.toml says. null when the pipe namespace could not be listed (that says nothing either way).
+export function codexServedPipes() {
+ if (!win) return [];
+ for (let attempt = 0; attempt < 2; attempt++) {
+  try { return readdirSync('\\\\.\\pipe\\').filter(n => /^codex-computer-use-[\w-]+$/i.test(n)).map(n => n.toLowerCase()); } catch {}
+ }
+ return null;
+}
+// Whether that pipe is being served now (served: a codexServedPipes() list, so one listing answers several names).
+export function codexPipeAlive(name, served = codexServedPipes()) {
+ return !!served?.includes(String(name).toLowerCase());
+}
+// Whether the Codex desktop app is open: its main process is Codex.exe (packaged or installed), while Codex CLI is
+// codex.exe in lower case, so the image name's case tells them apart. null when the process list could not be read.
+export function codexDesktopAppRunning() {
+ if (!win) return null;
+ try {
+  const out = execFileSync('tasklist', ['/fo', 'csv', '/nh', '/fi', 'imagename eq Codex.exe'], { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  return /^"Codex\.exe",/m.test(out);
+ } catch { return null; }
 }
 
 // The oldest codex whose app-server speaks what the companion uses (thread/turn API v2, steering, plan updates).
