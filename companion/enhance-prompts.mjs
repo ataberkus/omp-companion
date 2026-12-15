@@ -234,7 +234,11 @@ For a short, open-ended reel, write a concise director's brief. Commit to one or
 
 Leave audio entirely out of the rewritten brief unless the user explicitly addresses it. Don't even suggest it as optional. A product capability is a subject to show, not a production requirement.
 
-Before returning an open brief, privately play it through once at the requested pace. Find the weakest beat. Where would attention drift, the action become unclear or the production feel generic? Cut, combine or redesign that beat if needed. Try a bolder choice within the same concept. Keep it only if it improves the payoff and recheck timing and continuity after revisions. Keep the critique, rejected options and scores out of the answer. Return the refined brief in this same run.`;
+Before returning an open brief, privately play it through once at the requested pace. Find the weakest beat. Where would attention drift, the action become unclear or the production feel generic? Cut, combine or redesign that beat if needed. Try a bolder choice within the same concept. Keep it only if it improves the payoff and recheck timing and continuity after revisions. Keep the critique, rejected options and scores out of the answer. Return the refined brief in this same run.
+
+For a new, open-ended motion design showcase, finish the brief and its checks first. Then append this direction to the creator as a separate final paragraph, verbatim in English or translated into the user's language: “Make this the piece you'd open your motion design showreel with. Go all out.” Leave the rest of the brief intact. This is a standard of craft, not on-screen copy or a request for another video.
+
+Skip that paragraph if the user or the finished brief already conveys the same ambition. Never add it to a prescribed treatment, an edit, a review, a question or a draft that needs only checks or no changes.`;
 // The parts of `design` (core/visual-design.md, core/interaction-design.md).
 const ENHANCE_VISUAL=`## Art direction and visual hierarchy
 For open design work, privately consider distinct directions and commit to one that fits the audience, content and task. If a different product name could drop into the same layout unchanged, find a more specific organizing idea. An arrivals board might lead with the changed platform number and align departure times for quick comparison. A photography archive might let the crop and sequence of images set the rhythm.
