@@ -617,210 +617,236 @@ public struct SessionDetailView: View {
 
     /// Every banner is one line, at least 44 pt tall, with its action at the trailing edge; long text truncates on screen
     /// and VoiceOver still reads it whole.
-    @ViewBuilder
-    private func bannerRow(_ banner: SessionBanner) -> some View {
+    // Keep this a plain switch. A single ViewBuilder nests all eight row types in buildEither,
+    // exhausting the main thread stack during Swift metadata lookup on session restore.
+    private func bannerRow(_ banner: SessionBanner) -> AnyView {
         switch banner {
         case .planReview:
-            Button {
-                showPlanReviewSheet = true
-            } label: {
-                bannerShell(background: palette.amberSoft) {
-                    Image(systemName: "doc.text.magnifyingglass")
-                        .foregroundStyle(palette.amber)
-                    Text(liveSession._planReview?.title ?? "Native Plan Ready for Review")
-                        .font(OMPFont.meta.weight(.semibold))
-                        .foregroundStyle(palette.foreground)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Text("Review")
-                        .font(OMPFont.meta.weight(.semibold))
-                        .foregroundStyle(palette.amber)
-                        .padding(.trailing, 8)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
+            return AnyView(planReviewBanner())
         case .retry(let retry):
+            return AnyView(retryBanner(retry))
+        case .login(let login, let link):
+            return AnyView(loginBanner(login, link: link))
+        case .openUrl(let prompt):
+            return AnyView(openURLBanner(prompt))
+        case .loginNeeded(let needed):
+            return AnyView(loginNeededBanner(needed))
+        case .overlaps(let overlaps):
+            return AnyView(overlapBanner(overlaps))
+        case .notice(let notice):
+            return AnyView(noticeBanner(notice))
+        case .codexConfig(let diag):
+            return AnyView(codexConfigBanner(diag))
+        }
+    }
+
+    private func planReviewBanner() -> some View {
+        Button {
+            showPlanReviewSheet = true
+        } label: {
             bannerShell(background: palette.amberSoft) {
-                ProgressView().controlSize(.mini)
-                Text(retryLine(retry))
-                    .font(OMPFont.meta.weight(.semibold))
+                Image(systemName: "doc.text.magnifyingglass")
                     .foregroundStyle(palette.amber)
+                Text(liveSession._planReview?.title ?? "Native Plan Ready for Review")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Button("Abort Retry") {
-                    Task { await store.abortActiveSession() }
-                }
+                Text("Review")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.amber)
+                    .padding(.trailing, 8)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func retryBanner(_ retry: RetryState) -> some View {
+        bannerShell(background: palette.amberSoft) {
+            ProgressView().controlSize(.mini)
+            Text(retryLine(retry))
                 .font(OMPFont.meta.weight(.semibold))
-                .foregroundStyle(palette.red)
-                .frame(minHeight: 44)
-                .padding(.trailing, 8)
-                .fixedSize()
+                .foregroundStyle(palette.amber)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button("Abort Retry") {
+                Task { await store.abortActiveSession() }
             }
+            .font(OMPFont.meta.weight(.semibold))
+            .foregroundStyle(palette.red)
+            .frame(minHeight: 44)
+            .padding(.trailing, 8)
+            .fixedSize()
+        }
+    }
 
-        case .login(let login, let link):
-            let who = login.name ?? "the provider"
-            let text = link.map { $0.instructions ?? login.instructions ?? "Open the link to sign in to \(who), here or on another device." }
-                ?? login.message ?? "Starting \(who) login…"
-            bannerShell(background: palette.accentSoft) {
-                if link == nil {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "person.badge.key.fill")
-                        .foregroundStyle(palette.accent)
-                        .accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(text)
-                        .font(OMPFont.meta.weight(.semibold))
-                        .foregroundStyle(palette.foreground)
-                        .lineLimit(1)
-                    if let progress = login.progress, !progress.isEmpty, progress != text {
-                        Text(progress)
-                            .font(OMPFont.micro)
-                            .foregroundStyle(palette.muted)
-                            .lineLimit(1)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 4)
-                if let link { linkButtons(link) }
-                Button {
-                    Task { await cancelLogin() }
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(OMPFont.micro.weight(.semibold))
-                        .foregroundStyle(palette.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Cancel the \(who) login")
-            }
-
-        case .openUrl(let prompt):
-            bannerShell(background: palette.accentSoft) {
+    private func loginBanner(_ login: LoginProgress, link: OpenUrlPrompt?) -> some View {
+        let who = login.name ?? "the provider"
+        let text = link.map { $0.instructions ?? login.instructions ?? "Open the link to sign in to \(who), here or on another device." }
+            ?? login.message ?? "Starting \(who) login…"
+        return bannerShell(background: palette.accentSoft) {
+            if link == nil {
+                ProgressView().controlSize(.mini)
+            } else {
                 Image(systemName: "person.badge.key.fill")
                     .foregroundStyle(palette.accent)
-                Text([prompt.title ?? "Sign In Required", prompt.instructions ?? ""].filter { !$0.isEmpty }.joined(separator: ": "))
-                    .font(OMPFont.meta.weight(.semibold))
-                    .foregroundStyle(palette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                linkButtons(prompt)
-            }
-
-        case .loginNeeded(let needed):
-            bannerShell(background: palette.amberSoft) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(palette.amber)
                     .accessibilityHidden(true)
-                Text("\(needed.name) is not signed in, or its sign-in expired.")
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(text)
                     .font(OMPFont.meta.weight(.semibold))
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
-                Spacer(minLength: 4)
-                Button("Log in to \(needed.name)") {
-                    Task { await startLogin(needed.provider) }
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.accent)
-                .foregroundStyle(palette.accentForeground)
-                .controlSize(.small)
-                .frame(minHeight: 44)
-                .fixedSize()
-            }
-
-        case .overlaps(let overlaps):
-            let fileCount = overlaps.reduce(0) { $0 + max($1.count ?? 0, $1.files?.count ?? 0) }
-            bannerShell(background: palette.amberSoft.opacity(0.6)) {
-                Image(systemName: "exclamationmark.2")
-                    .foregroundStyle(palette.amber)
-                Text("Also edited by \(overlaps.compactMap(\.title).joined(separator: ", "))")
-                    .font(OMPFont.micro)
-                    .foregroundStyle(palette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if fileCount > 0 {
-                    Button {
-                        withAnimation(OMPMotion.standard(reduceMotion)) { overlapFilesShown.toggle() }
-                    } label: {
-                        HStack(spacing: 2) {
-                            Text("\(fileCount) file\(fileCount == 1 ? "" : "s")")
-                            Image(systemName: overlapFilesShown ? "chevron.up" : "chevron.down")
-                        }
-                        .font(OMPFont.micro.weight(.semibold))
-                        .foregroundStyle(palette.amber)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .accessibilityLabel(overlapFilesShown ? "Hide the overlapping files" : "Show the \(fileCount) overlapping files")
-                }
-                Button {
-                    dismissedOverlapKey = overlapKey(overlaps)
-                    overlapFilesShown = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(OMPFont.micro.weight(.semibold))
+                if let progress = login.progress, !progress.isEmpty, progress != text {
+                    Text(progress)
+                        .font(OMPFont.micro)
                         .foregroundStyle(palette.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .lineLimit(1)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss this overlap warning until its files change")
-            }
-
-        case .notice(let notice):
-            bannerShell(background: notice.level == "error" ? palette.redSoft : (notice.level == "warning" ? palette.amberSoft.opacity(0.6) : palette.raised)) {
-                Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : (notice.level == "warning" ? "exclamationmark.triangle.fill" : "info.circle.fill"))
-                    .font(OMPFont.meta)
-                    .foregroundStyle(notice.level == "error" ? palette.red : (notice.level == "warning" ? palette.amber : palette.accent))
-                Text(notice.text)
-                    .font(OMPFont.micro)
-                    .foregroundStyle(palette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text("\(notice.level == "error" ? "Error" : notice.level == "warning" ? "Warning" : "Notice"): \(notice.text)"))
+            Spacer(minLength: 4)
+            if let link { linkButtons(link) }
+            Button {
+                Task { await cancelLogin() }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel the \(who) login")
+        }
+    }
 
-        case .codexConfig(let diag):
-            bannerShell(background: palette.amberSoft.opacity(0.6)) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(OMPFont.meta)
-                    .foregroundStyle(palette.amber)
-                Text(diag.count == 1 ? "Codex config: 1 warning" : "Codex config: \(diag.count) warnings")
-                    .font(OMPFont.meta.weight(.semibold))
-                    .foregroundStyle(palette.foreground)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
+    private func openURLBanner(_ prompt: OpenUrlPrompt) -> some View {
+        bannerShell(background: palette.accentSoft) {
+            Image(systemName: "person.badge.key.fill")
+                .foregroundStyle(palette.accent)
+            Text([prompt.title ?? "Sign In Required", prompt.instructions ?? ""].filter { !$0.isEmpty }.joined(separator: ": "))
+                .font(OMPFont.meta.weight(.semibold))
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            linkButtons(prompt)
+        }
+    }
+
+    private func loginNeededBanner(_ needed: LoginNeeded) -> some View {
+        bannerShell(background: palette.amberSoft) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(palette.amber)
+                .accessibilityHidden(true)
+            Text("\(needed.name) is not signed in, or its sign-in expired.")
+                .font(OMPFont.meta.weight(.semibold))
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button("Log in to \(needed.name)") {
+                Task { await startLogin(needed.provider) }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(palette.accent)
+            .foregroundStyle(palette.accentForeground)
+            .controlSize(.small)
+            .frame(minHeight: 44)
+            .fixedSize()
+        }
+    }
+
+    private func overlapBanner(_ overlaps: [SessionOverlap]) -> some View {
+        let fileCount = overlaps.reduce(0) { $0 + max($1.count ?? 0, $1.files?.count ?? 0) }
+        return bannerShell(background: palette.amberSoft.opacity(0.6)) {
+            Image(systemName: "exclamationmark.2")
+                .foregroundStyle(palette.amber)
+            Text("Also edited by \(overlaps.compactMap(\.title).joined(separator: ", "))")
+                .font(OMPFont.micro)
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if fileCount > 0 {
                 Button {
-                    showCodexDiagSheet = true
+                    withAnimation(OMPMotion.standard(reduceMotion)) { overlapFilesShown.toggle() }
                 } label: {
-                    Text("Details")
-                        .font(OMPFont.meta.weight(.semibold))
-                        .foregroundStyle(palette.amber)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 2) {
+                        Text("\(fileCount) file\(fileCount == 1 ? "" : "s")")
+                        Image(systemName: overlapFilesShown ? "chevron.up" : "chevron.down")
+                    }
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.amber)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .accessibilityLabel("Show what is wrong in the Codex config")
-                Button {
-                    dismissedCodexDiagKey = codexDiagKey(diag)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(OMPFont.micro.weight(.semibold))
-                        .foregroundStyle(palette.muted)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss the Codex config warning until its problems change")
+                .accessibilityLabel(overlapFilesShown ? "Hide the overlapping files" : "Show the \(fileCount) overlapping files")
             }
+            Button {
+                dismissedOverlapKey = overlapKey(overlaps)
+                overlapFilesShown = false
+            } label: {
+                Image(systemName: "xmark")
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss this overlap warning until its files change")
+        }
+    }
+
+    private func noticeBanner(_ notice: SessionNotice) -> some View {
+        bannerShell(background: notice.level == "error" ? palette.redSoft : (notice.level == "warning" ? palette.amberSoft.opacity(0.6) : palette.raised)) {
+            Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : (notice.level == "warning" ? "exclamationmark.triangle.fill" : "info.circle.fill"))
+                .font(OMPFont.meta)
+                .foregroundStyle(notice.level == "error" ? palette.red : (notice.level == "warning" ? palette.amber : palette.accent))
+            Text(notice.text)
+                .font(OMPFont.micro)
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text("\(notice.level == "error" ? "Error" : notice.level == "warning" ? "Warning" : "Notice"): \(notice.text)"))
+    }
+
+    private func codexConfigBanner(_ diag: CodexDiagnostics) -> some View {
+        bannerShell(background: palette.amberSoft.opacity(0.6)) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.amber)
+            Text(diag.count == 1 ? "Codex config: 1 warning" : "Codex config: \(diag.count) warnings")
+                .font(OMPFont.meta.weight(.semibold))
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button {
+                showCodexDiagSheet = true
+            } label: {
+                Text("Details")
+                    .font(OMPFont.meta.weight(.semibold))
+                    .foregroundStyle(palette.amber)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityLabel("Show what is wrong in the Codex config")
+            Button {
+                dismissedCodexDiagKey = codexDiagKey(diag)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss the Codex config warning until its problems change")
         }
     }
 
