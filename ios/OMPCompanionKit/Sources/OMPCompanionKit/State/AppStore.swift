@@ -1682,8 +1682,12 @@ public final class AppStore {
 
     /// The draft text the composer kept on the phone for this session when the PC could not store it.
     public func localDraft(sessionID: String) -> LocalComposerDraft? {
-        guard let key = localDraftKey(sessionID: sessionID), let data = defaults.data(forKey: key) else { return nil }
-        return try? JSONDecoder().decode(LocalComposerDraft.self, from: data)
+        guard let key = localDraftKey(sessionID: sessionID), let value = defaults.object(forKey: key) else { return nil }
+        guard let data = value as? Data, let draft = try? JSONDecoder().decode(LocalComposerDraft.self, from: data) else {
+            defaults.removeObject(forKey: key)
+            return nil
+        }
+        return draft
     }
 
     /// Keeps a draft's text on the phone; empty text removes it.

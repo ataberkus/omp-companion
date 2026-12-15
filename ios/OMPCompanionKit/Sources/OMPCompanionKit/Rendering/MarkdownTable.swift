@@ -190,7 +190,9 @@ struct MarkdownTableLayout: Layout {
     static func columnWidths(ideal: [CGFloat], minimum: [CGFloat], available: CGFloat) -> [CGFloat] {
         let totalIdeal = ideal.reduce(0, +)
         let totalMinimum = minimum.reduce(0, +)
-        guard available > 0, totalIdeal > 0 else { return ideal }
+        // SwiftUI can probe a layout with .infinity before the scroll viewport is measured.
+        // Stretching to that proposal would give every cell an infinite frame.
+        guard available.isFinite, available > 0, totalIdeal > 0 else { return ideal }
         var widths: [CGFloat]
         if totalIdeal <= available {
             let scale = available / totalIdeal
@@ -251,7 +253,8 @@ struct MarkdownTableLayout: Layout {
     /// Column widths and row heights for the current width, worked out again only when the width or the cells change.
     private func prepare(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> Bool {
         guard columns > 0, subviews.count == expectedCount, cache.ideal.count == columns else { return false }
-        let available = availableWidth > 0 ? availableWidth : (proposal.width ?? 0)
+        let proposed = availableWidth > 0 ? availableWidth : (proposal.width ?? 0)
+        let available = proposed.isFinite ? max(0, proposed) : 0
         if cache.widthKey != available || cache.widths.count != columns || cache.heights.count != bodyRows + 1 {
             let widths = Self.columnWidths(ideal: cache.ideal, minimum: cache.minimum, available: available)
             var heights: [CGFloat] = []

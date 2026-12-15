@@ -205,7 +205,10 @@ public struct TranscriptView: View {
                     restoreScrollAnchor(proxy: proxy)
                 }
                 .onChange(of: streamTailSignature) { _, _ in
-                    if messages.count > lastObservedCount && !isPinnedToBottom {
+                    if lastObservedCount == 0, !messages.isEmpty {
+                        // The detail can appear before the selected session's first transcript poll.
+                        restoreScrollAnchor(proxy: proxy)
+                    } else if messages.count > lastObservedCount && !isPinnedToBottom {
                         unreadCount += (messages.count - lastObservedCount)
                     }
                     lastObservedCount = messages.count
@@ -221,6 +224,7 @@ public struct TranscriptView: View {
                 }
                 .onDisappear {
                     saveScrollAnchor(for: session.id)
+                    scrollTracker.restoringID = nil
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active { saveScrollAnchor(for: session.id) }
@@ -306,6 +310,7 @@ public struct TranscriptView: View {
     /// leaving the transcript or the app only, never per scroll frame.
     private func saveScrollAnchor(for sessionID: String) {
         let key = Self.scrollDefaultsKey(sessionID)
+        guard session.messages != nil, scrollTracker.restoringID == nil else { return }
         if isPinnedToBottom {
             UserDefaults.standard.set(Self.bottomAnchor, forKey: key)
             return
@@ -323,30 +328,46 @@ public struct TranscriptView: View {
     /// Reopens a session where it was read: the saved entry at the top (showing enough earlier messages to include it),
     /// or the end as before when the reader was following it.
     private func restoreScrollAnchor(proxy: ScrollViewProxy) {
-        guard let saved = UserDefaults.standard.string(forKey: Self.scrollDefaultsKey(session.id)),
-              saved != Self.bottomAnchor, !messages.isEmpty else { return }
-        let activityPrefix = "activity-"
-        let messageID = saved.hasPrefix(activityPrefix) ? String(saved.dropFirst(activityPrefix.count)) : saved
-        guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
-        let needed = messages.count - index
-        // Rendering hundreds of entries eagerly to reach a place far back would make the transcript heavy: past this,
-        // the session opens at the end as before.
-        guard needed <= Self.maxRestoredEntries else { return }
-        if needed > tailLimit {
-            // A little more than needed, so a run of tool calls the entry starts is not cut into a different group.
-            tailLimit = min(needed + Self.tailPageSize / 2, messages.count)
+        guard !messages.isEmpty else { return }
+        let key = Self.scrollDefaultsKey(session.id)
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: key) else { return }
+        guard let saved = value as? String, !saved.isEmpty else {
+            defaults.removeObject(forKey: key)
+            return
         }
+        guard saved != Self.bottomAnchor else { return }
+        let prefix = "activity-"
+        let activity = saved.hasPrefix(prefix)
+        let messageID = activity ? String(saved.dropFirst(prefix.count)) : saved
+        guard let index = messages.firstIndex(where: { $0.id == messageID }),
+              TranscriptPart.isActivity(messages[index]) == activity else {
+            defaults.removeObject(forKey: key)
+            return
+        }
+        let needed = messages.count - index
+        guard needed <= Self.maxRestoredEntries else { return }
+        tailLimit = max(tailLimit, needed)
+        // The saved step can now be inside a longer group. Only its first visible step has a row ID.
+        var start = index
+        if activity {
+            let lowerBound = max(0, messages.count - tailLimit)
+            while start > lowerBound, TranscriptPart.isActivity(messages[start - 1]) {
+                start -= 1
+            }
+        }
+        let target = activity ? prefix + messages[start].id : saved
         isPinnedToBottom = false
-        scrollTracker.restoringID = saved
+        scrollTracker.restoringID = target
         // Repeated while the rows above settle, like Jump to latest; the reader's own scroll takes over afterwards.
         for delay in [0.05, 0.2, 0.45] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                guard scrollTracker.restoringID == saved else { return }
-                proxy.scrollTo(saved, anchor: .top)
+                guard scrollTracker.restoringID == target, scrollTracker.rowFrames[target] != nil else { return }
+                proxy.scrollTo(target, anchor: .top)
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            if scrollTracker.restoringID == saved { scrollTracker.restoringID = nil }
+            if scrollTracker.restoringID == target { scrollTracker.restoringID = nil }
         }
     }
 
@@ -1113,11 +1134,15 @@ private enum TranscriptPart: Identifiable {
         }
     }
 
+    static func isActivity(_ message: TranscriptMessage) -> Bool {
+        message.role == .tool || message.role == .thinking
+    }
+
     static func parts<C: Collection>(of messages: C) -> [TranscriptPart] where C.Element == TranscriptMessage {
         var out: [TranscriptPart] = []
         var run: [TranscriptMessage] = []
         for msg in messages {
-            if msg.role == .tool || msg.role == .thinking {
+            if isActivity(msg) {
                 run.append(msg)
                 continue
             }
