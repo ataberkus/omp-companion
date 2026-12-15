@@ -18,7 +18,7 @@
 // - token use, context and the account's rate limits come as notifications; a turn's cost is read from Codex's own usage
 //   estimate (account/usage/read) and goes to Spend as codex/<model>.
 import { randomUUID } from 'node:crypto';
-import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, codexConfigFile, codexDiagnostic, codexDiagGroups, codexDiagSummary, findCodex, versionBelow, takeCodexConfigNote } from './codex-cli.mjs';
+import { CodexServer, CODEX_CLIENT, CODEX_EFFORTS, CODEX_MIN_VERSION, codexUsageReport, codexConfigError, codexConfigFile, codexDiagnostic, codexDiagGroups, codexDiagSummary, findCodex, versionBelow, takeCodexConfigNote, codexComputerUsePipes, codexPipeAlive } from './codex-cli.mjs';
 import { codexTool, codexToolResult, codexTodoPhases, codexApprovalTitle, codexUserText, codexStripReminders } from './codex-tools.mjs';
 import { agyElicitQuestions, agyElicitContent, agyAnswerSummary } from './agy-runner.mjs';
 import { guardReason, guardMessage } from './claude-git-guard.mjs';
@@ -32,6 +32,8 @@ const str = v => typeof v === 'string' ? v : '';
 const STOP_GRACE_MS = 6000;
 const SUB_MAX = 40;
 const SUB_RUNNING = /run|start|pend|init/i;
+// A Computer Use call that could not reach the Codex desktop app's pipe (node_repl's own wording).
+const CUA_PIPE_ERROR = /Computer Use native pipe (?:is unavailable|closed before response|connection timed out)/i;
 // Causes already told in this companion run (codexDiagnostic keys, or a warning's text): every session reads the same
 // config.toml, so a new session, a restart or a resume does not tell them again; the session's header keeps them listed.
 const DIAG_SHOWN = new Set();
@@ -172,6 +174,8 @@ class CodexSession {
    onExit: (code, signal, stderr) => { if (this.server === server) this._exit(code, signal, stderr); },
   });
   this.server = server;
+  // The Computer Use pipe this process hands its MCP servers (read from the config as it starts).
+  this._cuaPipes = codexComputerUsePipes().join('|');
   try { await server.start(); }
   catch (e) {
    this._closed = true;
@@ -205,6 +209,32 @@ class CodexSession {
   if (this._costMicros === null) this._costMicros = await this._usageMicros().catch(() => null) ?? 0;
   this._sessionFrame();
   void this._readRate();
+ }
+
+ // Computer Use's pipe renamed (the Codex desktop app restarted): this process's MCP servers keep the old name, and neither
+ // js_reset nor a new turn rereads it, so Codex CLI restarts here (same thread) before the next message.
+ _followComputerUse() {
+  if (this._cuaPipes === undefined || codexComputerUsePipes().join('|') === this._cuaPipes) return null;
+  return this._cuaRestart ??= (async () => {
+   const old = this.server;
+   this.server = null;
+   this._readyFlag = false;
+   await old?.close(2000).catch(() => {});
+   if (this.stopping) return;
+   this.ready = this._start();
+   this.ready.catch(() => {});
+   await this.ready;
+   if (this.stopping) { await this.server?.close(2000).catch(() => {}); return; }
+   this._emit({ type: 'notice', level: 'info', message: 'The Codex desktop app was restarted, so Codex CLI was restarted too: Computer Use reaches the app again.' });
+  })().finally(() => { this._cuaRestart = null; });
+ }
+ // What to do about a Computer Use call that could not reach the desktop app, by the pipe's state now.
+ _computerUseHint() {
+  const now = codexComputerUsePipes();
+  const alive = now.some(codexPipeAlive);
+  if (alive && now.join('|') !== this._cuaPipes) return 'Computer Use: the Codex desktop app was restarted and listens on a new pipe this Codex CLI process does not know. Send your message again: the panel restarts Codex CLI first, so Computer Use reaches the app.';
+  if (alive) return 'Computer Use: the Codex desktop app dropped the connection during this call; it is running. Send your message again to retry.';
+  return 'Computer Use needs the Codex desktop app: Codex CLI controls the desktop through a pipe that app serves while it runs, and the app is not running now (closed or crashed). Open the Codex app and leave it open, then send your message again; if the app starts under a new pipe, the panel restarts Codex CLI to reach it.';
  }
 
  _sessionFrame() {
@@ -338,6 +368,9 @@ class CodexSession {
 
  // A message, a slash command Codex runs itself (/compact, /review, /plan), or a plain turn.
  async _run(item) {
+  // Codex CLI restarting for Computer Use: a message that came in meanwhile waits for the turn the first one started.
+  const restart = this._followComputerUse();
+  if (restart) { await restart; if (this._turn) { this._queue.push(item); return; } }
   const slash = /^\/(compact|review|plan)\b\s*([\s\S]*)$/.exec(item.message.trim());
   if (slash && !(item.images || []).length) {
    const [, cmd, rest] = slash;
@@ -742,6 +775,12 @@ class CodexSession {
   const r = codexToolResult(item);
   const denied = known?.denied;
   if (denied) r.content.unshift({ type: 'text', text: denied });
+  // Computer Use could not reach the Codex desktop app: what that means and what to do, on the card and once a turn as an error.
+  if (item.type === 'mcpToolCall' && r.isError && r.content.some(c => CUA_PIPE_ERROR.test(str(c?.text)))) {
+   const hint = this._computerUseHint();
+   r.content.unshift({ type: 'text', text: hint });
+   if (turn && !turn.cuaHinted) { turn.cuaHinted = true; this._emit({ type: 'notice', level: 'error', message: hint }); }
+  }
   this._emit({ type: 'tool_execution_end', toolCallId: item.id, toolName: card.name, result: { content: r.content, ...(r.details ? { details: r.details } : {}) }, isError: r.isError || !!denied });
   if (item.type === 'collabAgentToolCall') this._collab(item);
  }

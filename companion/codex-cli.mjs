@@ -17,6 +17,30 @@ const isFile = p => { try { return statSync(p).isFile(); } catch { return false;
 export const codexHome = () => path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
 export const codexConfigFile = () => path.join(codexHome(), 'config.toml');
 
+// Computer Use (the computer-use plugins' cua_repl / node_repl MCP servers) reaches the desktop through a named pipe the
+// Codex desktop app hosts while it runs: \\.\pipe\codex-computer-use-<uuid>, a new name on every launch, which the app
+// writes into config.toml and its plugin cache. Codex CLI hands the name to those servers when it starts them; with the
+// app closed, or restarted under another name, every call fails ("native pipe is unavailable … os error 2").
+// The pipe names configured now (sorted, deduplicated); none outside Windows.
+export function codexComputerUsePipes(home = codexHome()) {
+ if (!win) return [];
+ const files = [path.join(home, 'config.toml')];
+ const cache = path.join(home, 'plugins', 'cache');
+ const dirs = d => { try { return readdirSync(d, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => path.join(d, e.name)); } catch { return []; } };
+ for (const market of dirs(cache)) for (const plugin of dirs(market)) for (const version of dirs(plugin)) files.push(path.join(version, '.mcp.json'));
+ const names = new Set();
+ for (const f of files) {
+  let text;
+  try { text = readFileSync(f, 'utf8'); } catch { continue; }
+  for (const m of text.matchAll(/SKY_CUA_NATIVE_PIPE_DIRECTORY[^\n]*?(codex-computer-use-[\w-]+)/g)) names.add(m[1]);
+ }
+ return [...names].sort();
+}
+// Whether a named pipe of that name is being served now.
+export function codexPipeAlive(name) {
+ try { return readdirSync('\\\\.\\pipe\\').includes(name); } catch { return false; }
+}
+
 // The oldest codex whose app-server speaks what the companion uses (thread/turn API v2, steering, plan updates).
 export const CODEX_MIN_VERSION = '0.120.0';
 // The name Codex records as each thread's originator; history tells the companion's own enhance runs apart by it.
