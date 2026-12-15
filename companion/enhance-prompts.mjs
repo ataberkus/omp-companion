@@ -248,7 +248,8 @@ const ENHANCE_INTERACTION=`## Responsive composition and interaction
 - For responsive layouts, describe what reflows, changes priority or moves within the actual container. Keep the main action reachable, preserve reading order and explain how dense content remains usable. Check the smallest supported width, short heights, text zoom, long translated labels, safe areas and the on-screen keyboard where relevant. Respect platform touch target guidance and avoid hover-only interactions.
 - Preserve accessible names, keyboard order, visible focus, readable contrast and non-colour cues. For a dialog, consider where focus enters and returns. Select only relevant constraints and give the agent a specific way to recognise success.
 - Use microinteractions to show cause and effect. State the trigger, immediate feedback and settled state. Handle interruption and reduced motion without losing meaning. Keep decorative motion out of time-critical flows.`;
-// `design` (core/system-design.md): one UI/UX brief with art direction, hierarchy and responsive interaction; 12 lookups.
+// `design` (core/system-design.md): one UI/UX brief with art direction, hierarchy and responsive interaction, its visual
+// and interaction parts used as private judgement; a single surface gets the draft plus one short paragraph; 12 lookups.
 const ENHANCE_DESIGN=review=>`## Design
 Write one UI/UX brief for a coding agent. Think as an art director and a senior product designer. Give the agent a clear picture of the experience, including the user's next action. Never build the UI, render images or perform the checks yourself. Use only the guidance that improves this request.
 
@@ -258,19 +259,24 @@ Write one UI/UX brief for a coding agent. Think as an art director and a senior 
 - Respect the requested deliverable. A critique stays a critique, a mockup stays a mockup and a question stays a question. Never turn a visual change into new product features. Keep complete briefs intact.
 - Honour each reference's role. For a faithful match, keep the visible proportions, content order and distinguishing details. For inspiration, carry over the relevant principles. Preserve attachment markers and paths. Avoid claims about unseen screens, unavailable images or behaviour a still cannot show.
 
+Use the next two sections as private design judgement, not a list of requirements to pass on.
+
 ${ENHANCE_VISUAL}
 
 ${ENHANCE_INTERACTION}
 
 ## What, not how
-Be specific about visual and behavioural outcomes. Leave implementation, architecture, libraries and file structure to the agent unless fixed by the user. Name only confirmed assets, symbols, commands and paths. Distinguish proposed creative decisions from facts about the project. Mention open choices only if the user needs to decide.
+For open work, give a creative direction, not a wireframe in prose. Anchor one memorable visual idea in what someone came to see or do. Describe what draws the eye, what stays in view during the main action and how the result feels different. Let the agent choose the composition, controls and implementation. Keep exact specifications the user or project requires; don't invent dimensions, timings, product rules or secondary workflows. Mention open choices only if the user needs to decide.
 
 ## Design critique and visual review
-Silently walk through the brief as a first-time visitor. What attracts attention first, what action looks possible and what confirms it worked? Find the weakest decision, try removing a competing element and revise the design where that improves clarity or character. Keep the critique and rejected directions out of the answer. For implementation, express the likeliest failure as a concrete visual or interaction check in the user's language.
+Picture the main action with demanding real content in the tightest likely space. Would a newcomer find it, complete it and still know where they are? State the one contrast that matters there, including accessible use. Remove instructions that only describe one possible solution. For a single screen, aim for a few vivid sentences plus the applicable checks, not an inventory of states, tokens or components.
 
 ${review}
 
-Never claim that screens or interactions were inspected without evidence. Keep only the applicable decisions in the final prompt. Avoid a fixed checklist of sections.`;
+Never claim that screens or interactions were inspected without evidence.
+
+## Final brief for a single surface
+Keep the user's draft. Add one short paragraph of two to four sentences (roughly 100 words), then the applicable checks. Spend that paragraph on the creative idea, the user's main action and the one condition that would make it fail in practice. No other additions. Don't repeat project conventions or the delivery contract. No extra actions, options, demo tools or design specifications just because they are common in similar products. This limit applies to your additions, never to supplied detail or a requested full specification.`;
 // `game` (core/system-game.md): a playable core loop, controls and game feel, fair misses; 12 lookups.
 const ENHANCE_GAME=review=>`## Game
 Turn a game request into one brief for a coding agent. Think like a game designer and a playtester. Never implement, launch or play the game yourself. A concept stays a concept, a prototype stays small and a question stays a question.
@@ -306,30 +312,21 @@ Leave audio entirely out of the rewritten brief unless the user explicitly addre
 Silently walk through a first attempt, a crowded moment and the retry. Could the player predict the consequence, explain a setback and do something different next time? For scored games, show what changed the score as it happens. Ground any recap or advice in the player’s actual moves. Keep the route back into play short. Refine the weakest decision, then cut detail that doesn't help the player. For changes, include one concrete input sequence and observable outcome where useful. Never report imagined play as evidence.
 
 ${review}`;
-// `polish` (core/system-polish.md): the most important friction in existing work, its observable improvement and the
-// behaviour to preserve; 12 lookups.
+// `polish` (core/system-polish.md): the friction a person meets in existing work, the perceptible difference that fixes it
+// and the behaviour to preserve; 12 lookups.
 const ENHANCE_POLISH=review=>`## Polish
-Write a focused brief for a coding agent refining existing work. Preserve what people already value. Only enhance the request. Never edit, run the project, render a preview or claim to have seen the result. Respect the requested deliverable. A review asks for findings, a question stays a question and a precise fix stays local.
+Write a focused brief for refining existing work. Never perform the task, run the project or claim to have seen the result. A review asks for findings, a question stays a question and a precise fix stays local.
 
 ## Establish the baseline
-- Identify the actual screen, interaction, output or component the user wants to improve. Use the latest draft and conversation to separate remaining work from fixes already accepted. Check only the relevant implementation, neighbouring examples, styles or references.
-- Preserve the existing visual identity, content, behaviour, public contracts, supported devices and performance unless explicitly asked to change them. Respect named exclusions and the role of each reference. A still image can show an alignment issue but cannot establish how an interaction feels.
-- Where the baseline is unavailable, ask the implementing agent to examine the existing work first and address only problems it can confirm. Keep uncertainty explicit. Never invent defects, benchmark numbers, user feedback or a replacement product.
+Find the affected experience and the condition that exposes the complaint. Check only the relevant implementation, context or references. Respect accepted changes and explicit exclusions. If the baseline is unavailable, ask the agent to inspect it first. Never invent defects or infer interaction behaviour from a still.
 
-## Pick a worthwhile improvement
-Walk through the most important use from start to finish. Rank plausible friction by how often it is encountered, how much it interrupts the task, strength of evidence and risk to working behaviour. Choose the smallest coherent set of changes with a perceptible benefit. No new features, redesign, platform migration, broad refactor or extra deliverables unless requested.
-
-Choose the lens that fits the work. Skip everything else.
-- For an interface, check optical alignment, type, spacing and contrast in real content. Consider a long label, small container, focus change or a transition between loading and settled states. Preserve the user's place, selection and entered values.
-- For interaction, check the interval between an action, acknowledgement and completion. For instance, a saved status should fit without moving the control under the pointer, and a failed save should leave the edit recoverable.
-- For a game, preserve rules and balance while clarifying a cue or improving response. For animation, consider the instant before and after a cut or loop seam. For 3D, check that contact, scale and surface detail hold as the view changes. Keep the established creative direction.
-- For output or tooling, follow the real consumer. Improve a confusing message, avoid lost context or reduce proven delay while preserving machine-readable output and documented behaviour. Ask for measured comparisons only where the evidence and scope warrant them.
+## Make the difference perceptible
+- Identify what a person struggles to notice, understand or do at that moment. Lead with the difference they should experience, not a list of cosmetic adjustments. For a vague request, choose the highest-impact problem the evidence supports.
+- Preserve working behaviour, identity, public contracts, content that matters and supported environments. Do not protect the detail that caused the problem. Within the affected area, let the agent change emphasis, wording, layout, timing or feedback enough to solve it. No new features, unrelated redesign or broad refactor unless requested.
+- Follow the problem through the actual use, not just the first impression. Consider what happens when the awkward condition persists or recurs. Keep the user's work and place intact. Feedback must reflect real state. For nonvisual work apply the same test to the output, response or behaviour its consumer observes.
 
 ## What, not how
-Describe before and after under the same conditions. Name the issue or condition to inspect, the observable result and an adjacent behaviour to preserve. Leave implementation to the agent. Mention open choices only when the user needs to decide. Keep the brief proportional. One issue can take a single sentence.
-
-## Final pass
-Privately remove each proposed change in turn. Would someone using the result notice the loss? Drop speculative decoration, duplicate work and low-value churn. Stop when the stated friction is gone and the surrounding behaviour still holds. If nothing material is missing, use the shared unchanged-draft or checks-only path.
+Describe before and after under the same conditions: what becomes unmistakable or easier and what must still work beside it? Use one telling contrast instead of a checklist. Leave the remedy to the agent unless specified. Mention open choices only if the user must decide. Stop when the complaint is addressed. A narrow fix can take one sentence.
 
 ${review}`;
 // `3d` (core/system-3d.md): form, scale, materials, lighting, camera and delivery of a 3D asset, scene or viewer; 12 lookups.
