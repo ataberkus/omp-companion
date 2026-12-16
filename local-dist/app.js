@@ -733,9 +733,9 @@
   function rowHtml(it, sel, prefix, showFolder) {
     const status = it.status === 'history' || it.live ? '' : it.needsReview ? 'Waiting for answer' : it.task || STATUS[it.status] || it.status;
     const meta = [
-      showFolder ? `<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>` : '',
       it.live ? liveBadge(it.live) : it.takenOver ? '<span class="cli-taken" title="Taken over from the terminal into the panel">Taken over</span>' : '',
       status ? `<span class="st">${esc(status)}</span>` : '',
+      showFolder ? `<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>` : '',
       it.isolated ? it.isolation === 'copy' ? `<span class="wt copy" title="${esc('Folder copy at ' + it.wtPath + (it.branch ? ', changes tracked on ' + it.branch : ''))}" aria-label="Folder copy">⧉ copy</span>` : `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
       it.fork ? `<span class="fork" title="${esc(it.fork)}">fork</span>` : '',
       it.overlap?.length ? `<span class="overlap" title="${esc('Edits the same files as ' + it.overlap.join(', '))}">⚠ overlap</span>` : '',
@@ -938,10 +938,12 @@
         <div class="slash" id="slash" role="listbox" aria-label="Slash commands" hidden></div>
         <div class="composer">
           <div class="ghost" id="ghost" aria-hidden="true" hidden></div>
-          <textarea id="input" rows="1" aria-label="Message OMP" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()}></textarea>
+          <textarea id="input" rows="1" enterkeyhint="enter" aria-label="Message OMP" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()}></textarea>
           <input id="imageInput" type="file" multiple hidden>
           <div class="attach-preview" id="imagePreview" hidden></div>
-          <div class="composer-bar"><button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span><span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
+          <div class="composer-bar"><button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span>
+            <button type="button" class="btn ghost dismiss-keyboard" data-act="dismissKeyboard" aria-label="Dismiss keyboard" title="Dismiss keyboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="12" rx="2"/><path d="M6 7h.1M10 7h.1M14 7h.1M18 7h.1M8 11h8M9 19l3 2 3-2"/></svg></button>
+            <span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
         </div>
       </div>`;
     const input = $('#input');
@@ -957,12 +959,8 @@
     if (c.kind === 'sub') { $('.composer').hidden = true; const tools = $('#composerTools'); if (tools) tools.hidden = true; loadSub(c.file, true); return; }
     if (c.kind === 'changes') { $('.composer-wrap').hidden = true; $('#thread').classList.add('wide'); return; }
     loadBg(bgFile(), true);
-    // A phone opening a running session starts on the one-row composer: focusing it would open it at once.
-    setTimeout(() => {
-      const s = c.kind === 'session' && S.store?.sessions.find(x => x.id === c.id);
-      if (phone() && S.compactComposer && s && (s.status === 'running' || s.status === 'queued')) return;
-      if ($('#questions')?.hidden) input.focus();
-    }, 0);
+    // Opening a chat on a phone is for reading; only a tap should summon the keyboard.
+    if (!phone()) setTimeout(() => { if ($('#questions')?.hidden) input.focus(); }, 0);
   }
   // Composer drafts per view, text and attached images and PDFs, saved to the companion (debounced) so they survive reloads
   // and show up on other devices. draftSynced: view → { text, names, at } last agreed with the server, names being the
@@ -1117,7 +1115,30 @@
     wrap.style.setProperty?.('--tray-max', Math.round(tray) + 'px');
     wrap.style.setProperty?.('--stack-max', Math.ceil(Math.max(budget, floor + (more && !more.hidden ? Math.min(more.scrollHeight || 0, tray) + 6 : 0))) + 'px');
   };
-  const refit = () => { for (const el of [$('#input'), $('#homePrompt')]) if (el) autosize(el); fitStack(); };
+  // Mobile keyboards can pan the visual viewport without resizing the layout viewport.
+  // Fit the whole chat, not just the textarea. Leave pinch zoom and other pages alone.
+  let chatKeyboardOpen = false;
+  function fitChatViewport() {
+    const v = window.visualViewport, app = $('#app');
+    if (!app) return;
+    const input = document.activeElement;
+    let typing = phone() && input?.id === 'input' && !(v?.scale > 1.01);
+    // Android Back can restore the viewport without blurring the textarea.
+    // Require a full recovery at the same width, not a toolbar resize or rotation.
+    if (typing && v && v.width === vvWidth && vvTall) {
+      if (chatKeyboardOpen && v.height >= vvTall * 0.95) {
+        typing = false;
+        input.blur();
+      } else if (v.height < vvTall * 0.8) chatKeyboardOpen = true;
+    } else chatKeyboardOpen = false;
+    app.classList.toggle('typing', typing);
+    if (typing && v) {
+      app.style.setProperty('--chat-height', `${v.height}px`);
+      app.style.setProperty('--chat-top', `${v.offsetTop}px`);
+    }
+  }
+  const refit = () => { fitChatViewport(); for (const el of [$('#input'), $('#homePrompt')]) if (el) autosize(el); fitStack(); };
+  window.visualViewport?.addEventListener('scroll', fitChatViewport);
   addEventListener('resize', refit);
   window.visualViewport?.addEventListener('resize', refit);
   // Crossing into or out of the phone layout changes the composer's buttons and the plugin strip's markup.
@@ -1158,9 +1179,15 @@
     w.scrollTop = w.scrollHeight;
   }
   const syncComposerMode = () => { if (current().kind === 'session') composerMode(S.store?.sessions.find(x => x.id === current().id)); };
-  document.addEventListener('focusin', e => { if (e.target.closest?.('.composer')) syncComposerMode(); });
+  document.addEventListener('focusin', e => {
+    if (e.target.id === 'input') fitChatViewport();
+    if (e.target.closest?.('.composer')) syncComposerMode();
+  });
   // After the focus has gone wherever it goes (a chip's picker, a menu), not in between.
-  document.addEventListener('focusout', e => { if (e.target.closest?.('.composer')) setTimeout(syncComposerMode, 0); });
+  document.addEventListener('focusout', e => {
+    if (e.target.id === 'input') setTimeout(fitChatViewport, 0);
+    if (e.target.closest?.('.composer')) setTimeout(syncComposerMode, 0);
+  });
   document.addEventListener('pointerdown', e => {
     const wrap = $('.composer-wrap'), open = !!wrap?.classList.contains('busy') && !wrap.classList.contains('compact');
     const hold = open && !!e.target.closest?.('.composer-wrap');
@@ -7304,7 +7331,8 @@
     const pick = (e, label) => `<a class="btn sm ${S.set.engine === e ? 'primary' : 'ghost'}" href="#/settings/${e}" aria-current="${S.set.engine === e ? 'page' : 'false'}">${label}</a>`;
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="title-block"><h1>${cl ? 'Claude Code settings' : ag ? 'Antigravity CLI settings' : cx ? 'Codex CLI settings' : 'OMP settings'}</h1><div class="meta" id="setMeta"></div></div>
-      <div class="actions"><span role="group" aria-label="Engine" style="display:inline-flex;gap:4px;flex-wrap:wrap">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}${pick('agy', 'Antigravity CLI')}${pick('codex', 'Codex CLI')}</span>${cl || ag || cx ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div></div>
+      <div class="actions">${cl || ag || cx ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div>
+      <nav class="settings-engines" aria-label="Engine">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}${pick('agy', 'Antigravity CLI')}${pick('codex', 'Codex CLI')}</nav></div>
       <div class="settings"><nav class="set-nav" id="setNav"></nav>
         <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : ag ? 'Search Antigravity CLI settings' : cx ? 'Search Codex CLI settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : cx ? 'Search Codex CLI settings… (e.g. effort, sandbox, mcp)' : ag ? 'Search Antigravity CLI settings… (e.g. model, effort, permission)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
           <label class="check"><input type="checkbox" id="setChanged" ${S.set.changed ? 'checked' : ''}> Changed only</label></div>
@@ -8598,6 +8626,7 @@
     else if (act === 'stopCommands') sessionCommand('stop_commands', { run: a.dataset.run });
     else if (act === 'interrupt') { closeMenu(a.closest('.menu')); send('interrupt'); }
     else if (act === 'composerToggle') toggleComposer();
+    else if (act === 'dismissKeyboard') $('#input')?.blur();
     else if (act === 'jumpLatest') jumpLatest();
     else if (act === 'threadEarlier') threadEarlier();
     else if (act === 'compactPref') { closeMenu(a.closest('.menu')); S.compactComposer = !S.compactComposer; try { localStorage.setItem('omp-compact-composer', S.compactComposer ? '1' : '0'); } catch {} composerHold = false; update(); }
@@ -9691,6 +9720,8 @@
       if (e.key === 'Enter' && t.id === 'pickerQ') { e.preventDefault(); pickModel(S.picker.hi); return; }
       return;
     }
+    // Software Return inserts a newline, even after a slash command. Send is a separate tap.
+    if (t.id === 'input' && e.key === 'Enter' && phone() && coarseMq?.matches && !e.ctrlKey && !e.metaKey && !e.altKey) return;
     if ((t.id === 'input' || t.id === 'homePrompt') && S.slash) {
       const n = S.slash.items.length, hi = S.slash.items[S.slash.hi];
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); S.slash.hi = (S.slash.hi + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; renderSlash(); $('#slash .hi')?.scrollIntoView({ block: 'nearest' }); return; }
