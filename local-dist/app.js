@@ -1389,16 +1389,14 @@
   // Enhanceable: text that is not a slash or shell command, or no text with images attached (as Send accepts).
   const enhanceBlocked = (v, images) => v.trim() ? /^[/!]/.test(v.trim()) : !images;
   // Enhance modes (companion/enhance-prompts.mjs ENHANCE_MODES): fast, full and max are a ladder for software work, each
-  // holding everything of the one before it; video, design, game, polish and 3d each focus on one kind of work.
+  // holding everything of the one before it; video, polish and 3d each focus on one kind of work.
   // The one picked in Settings › Enhance is S.store.enhanceMode; the Write new tests / Allow smoke runs settings
   // (S.store.enhanceTests / enhanceSmoke) apply to every mode, Preview before render (enhanceVideoReview) to Video only.
   const ENHANCE_MODES = [
     ['fast', 'Fast', 'Minimal repair: only what the task is likely to fail without, and every place the change must reach (sibling screens, platforms, native folders). No added features. Up to 6 lookups.'],
     ['full', 'Full spec', 'Everything in Fast plus the complete core experience: the surfaces it reaches, the non-obvious required behaviour, and added features for open product work. Says what and where, leaves the how to the agent. Up to 9 lookups.'],
-    ['max', 'Best-in-class', 'Full spec\'s required outcomes plus, for an open product, a coherent feature set with a standout benefit; a bounded task gets extra care instead of extras. No build plan: the agent designs and builds it. Up to 12 lookups.'],
+    ['max', 'Best-in-class', 'Full spec plus distinctive features for open-ended products, UI/UX and games. For a bounded task, focus on what could go wrong without expanding scope. Up to 12 lookups.'],
     ['video', 'Video', 'A creative brief for code-driven film, motion design or animation: one direction, visual identity, motion and timing, with a reliable render. The enhancer never renders. Up to 12 lookups.'],
-    ['design', 'Design', 'A UI/UX brief: one visual direction, hierarchy, responsive layout and the interaction states most likely to break. A local fix stays local. Up to 12 lookups.'],
-    ['game', 'Game', 'A game brief: a playable core loop with a learnable decision, responsive controls, fair misses and a quick retry. Up to 12 lookups.'],
     ['polish', 'Polish', 'Refines existing work: the most important friction and its observable improvement, keeping its identity and behaviour. No new features. Up to 12 lookups.'],
     ['3d', '3D', 'A 3D brief: form, scale, materials, lighting, camera and delivery for a model, scene or viewer. Up to 12 lookups.'],
   ];

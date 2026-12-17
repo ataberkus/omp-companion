@@ -93,8 +93,10 @@ export async function createCompanion(options={}){
  await syncFile(enhanceOverlay,ENHANCE_OVERLAY);await syncFile(enhanceGuard,ENHANCE_GUARD);await syncFile(enhanceClaudeGuard,ENHANCE_CLAUDE_GUARD);
  for(const m of Object.keys(ENHANCE_MODES))for(const tests of [false,true])for(const smoke of [false,true])for(const videoReview of ENHANCE_MODES[m].videoReview?[false,true]:[false])
   await syncFile(enhanceSystemFile(m,{tests,smoke,videoReview}),ENHANCE_MODES[m].system({tests,smoke,videoReview}));
- // The `notest` mode is `full` now; its old prompt file goes.
+ // Retired modes no longer need generated system prompts. Only remove the variants we wrote.
  await fs.rm(path.join(dataDir,'enhance-system-notest.md'),{force:true});
+ for(const m of ['design','game'])for(const tests of [false,true])for(const smoke of [false,true])
+  await fs.rm(enhanceSystemFile(m,{tests,smoke}),{force:true});
  // Shared state of this companion. Each module below adds its functions (and getters for state it owns); a module
  // calls one created after it through ctx. Kept per companion: tests run several in one process.
  const ctx={options,password,token,exposeToken,publicHosts,dataDir,ompEntry,ompSource,ompExecutable,ompPrefix,execOmp,omp,enhanceOverlay,enhanceSystemFile,enhanceGuard,enhanceClaudeGuard};

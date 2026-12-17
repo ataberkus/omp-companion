@@ -4322,28 +4322,6 @@
         }
       }
     },
-    "Design": {
-      "extractionState": "manual",
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tasarım"
-          }
-        }
-      }
-    },
-    "Game": {
-      "extractionState": "manual",
-      "localizations": {
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Oyun"
-          }
-        }
-      }
-    },
     "Polish": {
       "extractionState": "manual",
       "localizations": {

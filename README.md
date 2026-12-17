@@ -32,7 +32,7 @@
 - **GitHub-style diffs** of what a session changed (its edits, the working tree or its commits), with per-file *Viewed* and line comments sent back as **Request changes**.
 - **Live plan and activity panel:** todos, subagents with live reasoning (steer or stop them), background jobs and advisor transcripts.
 - **Smart composer:** steer a running turn, queue follow-ups, attach images, PDFs and videos, switch model and reasoning level, fast mode, advisor, `/commands`, `!shell` and word autocomplete.
-- **✨ Enhance prompt** (**Ctrl+Shift+E**): choose from [eight modes](docs/superpowers/specs/2026-10-10-enhance-prompt-design.md#modes) to refine a draft after a short read-only look at the code. For open-ended motion design showcases, **Video** can ask for showreel-quality work. Nothing is sent until you send it, and **Undo** brings your draft back.
+- **✨ Enhance prompt** (**Ctrl+Shift+E**): choose from [six modes](docs/superpowers/specs/2026-10-10-enhance-prompt-design.md#modes) to refine a draft after a short read-only look at the code. Use **Best-in-class** (Max) for open-ended products, UI/UX and games. For open-ended motion design showcases, **Video** can ask for showreel-quality work. Nothing is sent until you send it, and **Undo** brings your draft back.
 - **[Native plan mode](#native-plan-mode)** and **[goal mode](#native-goal-mode)**, plus OMP's terminal-only commands (`/loop`, `/fork`, `/login`, `/collab`…) run from the dashboard.
 - **Answer OMP's questions** and approve tools in the browser, or let **Auto-approve** answer tool prompts for a session.
 - **Isolated git worktrees** (or a folder copy outside Git) so parallel sessions don't overwrite each other's files, with **Finish worktree** to merge, rebase, push or delete.

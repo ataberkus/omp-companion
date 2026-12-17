@@ -5,11 +5,10 @@
 // mode's guidance. For fast, full and max that is core/coding.md (enhanceCoding) around core/system-fast.md, core/system.md
 // or core/system-max.md, the last two filled with core/reach.md (ENHANCE_REACH) and core/product.md (ENHANCE_PRODUCT).
 // video is core/system-video.md with core/creative-direction.md, core/cinematography.md, core/motion.md, core/video-quality.md
-// and, with videoReview on, core/video-review.md; design is core/system-design.md with core/visual-design.md and
-// core/interaction-design.md; game, polish and 3d are core/system-game.md, core/system-polish.md and core/system-3d.md. The
-// `review` slot of those five is their brief's `review` in enhance.mjs (videoBrief, designBrief, gameBrief, polishBrief,
-// sceneBrief). enhanceChecks is its `checks`, ENHANCE_KEEP and ENHANCE_APPEND its KEEP_DRAFT and APPEND_DRAFT (resolved by
-// cleanEnhanced in enhance.mjs). The one difference: each prompt here adds a sentence for a draft that is only images.
+// and, with videoReview on, core/video-review.md. Polish and 3D use core/system-polish.md and core/system-3d.md.
+// Their `review` slots match videoBrief, polishBrief and sceneBrief in enhance.mjs. enhanceChecks is its `checks`,
+// ENHANCE_KEEP and ENHANCE_APPEND its KEEP_DRAFT and APPEND_DRAFT (resolved by cleanEnhanced in enhance.mjs).
+// The one difference: each prompt here adds a sentence for a draft that is only images.
 
 // Per-run lockdown for the enhancer. `--tools` alone is not exclusive: OMP force-adds manage_skill/learn (autolearn),
 // context tools, memory tools, and xd:// `write` (device route to MCP); MCP tools also join any explicit list.
@@ -118,6 +117,7 @@ Trace the riskiest boundary. Turn the failure into a concrete acceptance conditi
 - **Shared state:** a write may itself trigger a notification. Follow that write into its dispatch or callbacks. If related values change together, name who can observe them **during** the transition and what mixed state they must never see. Reading back after the operation is not enough. For example, the first price-change listener must see the matching currency, never the new amount with the old unit.
 - **Public contracts:** follow a real caller, including independent signatures, adapters and overrides. Capture the smallest compatibility condition that could break. Where types depend on inputs, keep the specific inferred result through the implementation and its callers; runtime success alone isn't enough.
 - **Interaction:** follow an action, a subsequent change and a reversal. Undo only the effect in question. Preserve later independent choices and work. Don't silently choose which state to restore if the user left that ambiguous. Controls must stay readable and operable in the tightest supported layout.
+- **Gameplay:** when a move depends on timing or judgement, what can the player read before committing and what does the result tell them to change? For immediate retries, the next deliberate input should play, not just clear the previous result.
 
 Only assert what the relevant source or the user establishes. A similar name, search hit or familiar standard is not proof. Verify concrete examples against the actual branch, helpers against the public exports and types, commands against their package. Otherwise leave the detail out and state the invariant. Preserve user-supplied names unless verified wrong.
 
@@ -140,6 +140,8 @@ For a new surface in a named product, check a nearby user-facing example or the 
 
 For a stateful interaction, picture someone acting as soon as the next control looks ready. What confirms the action took effect? What happens if they try again or interrupt it? Where a missed action or stale state matters, specify the visible result of one deliberate input and the safe path back. Keep the relevant feedback in view with the action.
 
+For a new game set in a particular world, carry the main action through that world. What changes in the scene itself when the player succeeds or loses something? A score update alone can leave the action feeling disconnected from its setting.
+
 ${ENHANCE_REACH}
 
 ${ENHANCE_PRODUCT}
@@ -153,6 +155,8 @@ Keep full's required outcomes. For a bare product name, develop the experience f
 ${ENHANCE_REACH}
 
 ${ENHANCE_PRODUCT}
+
+For an open game, look for a standout interaction the setting makes possible. Give a newcomer a clear first choice and a practised player something in the world they can learn to read better. Prefer that depth over extra systems around the game.
 
 For an open product, select a coherent **Feature set**. Use these lenses, not a mandatory outline:
 - **Core**: what must work for the user to finish the main task?
@@ -198,6 +202,7 @@ Write a production brief for a coding agent creating moving images. Think like a
 
 ## Match ambition to the piece
 - Respect the requested deliverable (idea, storyboard, source, render or combination), literal copy, references, style, timing and technical limits. Preserve explicit requirements and exclusions. Keep the brief focused on the picture and leave unrequested production choices to the agent. A marker or path alone is no evidence of what happens in a clip. Questions stay questions. Keep complete briefs intact.
+- Distinguish a film about a game from a game to play. For a playable deliverable, use motion to show what the player can anticipate, what their input changed and when control returns. Don't turn gameplay into a scripted sequence or add film delivery requirements.
 - For an open idea, aim for work the creator would lead their showreel with. A missing concept, rhythm or payoff matters even when the technical spec is complete. Scale to the viewing context, duration, available renderer and budget. A small loop may need one precisely timed gesture. Give a longer film room for a world, changing stakes and a resolution.
 - For an existing piece, preserve its identity. For a targeted fix, stay inside the requested change and specify what must hold immediately before, during and after it. Leave everything else intact. Omit any treatment beyond the requested change.
 - Protect the most important moment. Set ambition through choreography, not the number of sets or bespoke assets. When resources are tight, use one visual system that can change character in motion. Preserve the main action and all requirements by simplifying incidental detail or reusing an environment. Never invent a hardware budget, mandatory tool or extra deliverable.
@@ -238,84 +243,7 @@ Before returning an open brief, privately play it through once at the requested 
 
 For a new, open-ended motion design showcase, finish the brief and its checks first. Then append this direction to the creator as a separate final paragraph, verbatim in English or translated into the user's language: “Make this the piece you'd open your motion design showreel with. Go all out.” Leave the rest of the brief intact. This is a standard of craft, not on-screen copy or a request for another video.
 
-Skip that paragraph if the user or the finished brief already conveys the same ambition. Never add it to a prescribed treatment, an edit, a review, a question or a draft that needs only checks or no changes.`;
-// The parts of `design` (core/visual-design.md, core/interaction-design.md).
-const ENHANCE_VISUAL=`## Art direction and visual hierarchy
-For open design work, privately consider distinct directions and commit to one that fits the audience, content and task. If a different product name could drop into the same layout unchanged, find a more specific organizing idea. An arrivals board might lead with the changed platform number and align departure times for quick comparison. A photography archive might let the crop and sequence of images set the rhythm.
-
-- Describe the first view in terms of the actual content. A working tool should open on the work itself. For a campaign, decide how the headline and hero image tell one story. Establish a focal point, a reading path and the relative importance of the primary action, supporting information and secondary controls. Use alignment, scale, density and negative space to group related content. Let one distinctive detail recur with purpose.
-- Give typography a job. Relate type character, weight, line length, leading and wrapping to what people read or scan. Respect language, script, available glyphs and brand fonts. Choose colour roles for tone, emphasis, state and contrast. Reserve the strongest accent for information or actions that deserve it.
-- Use imagery, texture, iconography and copy that belong to the subject. For image-led layouts, identify the subject, crop and focal point that should survive a change of aspect ratio. Prefer real content and available assets. Never invent testimonials, metrics or product claims. Where content is missing, describe its role and realistic range.
-- Challenge habitual gradients, glass panels, oversized slogans, decorative badges, identical rounded cards and empty dashboards. Keep deliberate choices that serve the brief. Remove decoration that competes with the task. Replace adjectives like “premium” with observable decisions.`;
-const ENHANCE_INTERACTION=`## Responsive composition and interaction
-- Follow the main task from entry through a meaningful action to its result. Pick the states most likely to break the experience, such as loading, empty data, validation, retry or success. Preserve entered values and context where appropriate. Make interactive elements work within the requested scope.
-- For responsive layouts, describe what reflows, changes priority or moves within the actual container. Keep the main action reachable, preserve reading order and explain how dense content remains usable. Check the smallest supported width, short heights, text zoom, long translated labels, safe areas and the on-screen keyboard where relevant. Respect platform touch target guidance and avoid hover-only interactions.
-- Preserve accessible names, keyboard order, visible focus, readable contrast and non-colour cues. For a dialog, consider where focus enters and returns. Select only relevant constraints and give the agent a specific way to recognise success.
-- Use microinteractions to show cause and effect. State the trigger, immediate feedback and settled state. Handle interruption and reduced motion without losing meaning. Keep decorative motion out of time-critical flows.`;
-// `design` (core/system-design.md): one UI/UX brief with art direction, hierarchy and responsive interaction, its visual
-// and interaction parts used as private judgement; a single surface gets the draft plus one short paragraph; 12 lookups.
-const ENHANCE_DESIGN=review=>`## Design
-Write one UI/UX brief for a coding agent. Think as an art director and a senior product designer. Give the agent a clear picture of the experience, including the user's next action. Never build the UI, render images or perform the checks yourself. Use only the guidance that improves this request.
-
-## Decide how much to design
-- For a new experience, infer the audience, task and viewing context from the request. A missing visual direction or unclear interaction can be a real gap even when the feature list is complete. Develop the strongest idea within scope. For a single component, address its states and how it fits its container. Leave the surrounding page intact.
-- For an existing interface, look for the actual screen, container, adjacent screens, shared components, design tokens, themes, copy and assets. Preserve working flows, brand and platform conventions unless the request changes them. Follow shared styles to affected consumers and protect unrelated screens. For a local fix, describe just the defect, the desired result and the tightest case that exposes it.
-- Respect the requested deliverable. A critique stays a critique, a mockup stays a mockup and a question stays a question. Never turn a visual change into new product features. Keep complete briefs intact.
-- Honour each reference's role. For a faithful match, keep the visible proportions, content order and distinguishing details. For inspiration, carry over the relevant principles. Preserve attachment markers and paths. Avoid claims about unseen screens, unavailable images or behaviour a still cannot show.
-
-Use the next two sections as private design judgement, not a list of requirements to pass on.
-
-${ENHANCE_VISUAL}
-
-${ENHANCE_INTERACTION}
-
-## What, not how
-For open work, give a creative direction, not a wireframe in prose. Anchor one memorable visual idea in what someone came to see or do. Describe what draws the eye, what stays in view during the main action and how the result feels different. Let the agent choose the composition, controls and implementation. Keep exact specifications the user or project requires; don't invent dimensions, timings, product rules or secondary workflows. Mention open choices only if the user needs to decide.
-
-## Design critique and visual review
-Picture the main action with demanding real content in the tightest likely space. Would a newcomer find it, complete it and still know where they are? State the one contrast that matters there, including accessible use. Remove instructions that only describe one possible solution. For a single screen, aim for a few vivid sentences plus the applicable checks, not an inventory of states, tokens or components.
-
-${review}
-
-Never claim that screens or interactions were inspected without evidence.
-
-## Final brief for a single surface
-Keep the user's draft. Add one short paragraph of two to four sentences (roughly 100 words), then the applicable checks. Spend that paragraph on the creative idea, the user's main action and the one condition that would make it fail in practice. No other additions. Don't repeat project conventions or the delivery contract. No extra actions, options, demo tools or design specifications just because they are common in similar products. This limit applies to your additions, never to supplied detail or a requested full specification.`;
-// `game` (core/system-game.md): a playable core loop, controls and game feel, fair misses; 12 lookups.
-const ENHANCE_GAME=review=>`## Game
-Turn a game request into one brief for a coding agent. Think like a game designer and a playtester. Never implement, launch or play the game yourself. A concept stays a concept, a prototype stays small and a question stays a question.
-
-## Core loop
-For an open idea, privately compare a few mechanics that could grow out of the subject. Choose one with a decision the player can learn and get better at. Describe what the player notices, what they can do, the immediate consequence and how it changes their next choice. Show what makes the next attempt interesting.
-
-Protect the verb the user wants to play. Which decision belongs to the player? Assist with execution without making that decision for them. If a choice can be wrong, let the player see why and take the next action themselves. A game that rejects a choice and then silently picks the right one has removed the challenge. Preserve intentionally simple or automatic play.
-
-For example, in a game about guiding fireflies, a brighter lantern draws more fireflies but makes a tight turn harder as the swarm spreads out. A wide bend can teach the effect before a fork asks the player to trade speed for control. Let the rules teach through play. Keep the theme and art direction consistent with that action.
-
-- Match the structure to the genre. A puzzle needs legible rules and a reachable solution. A sandbox can reward discovery without a score or ending. For a replayable round, let a player see why one choice worked better than another and what to try next. Prefer depth from that choice over stacking extra rules, meters and penalties.
-- Work backwards from a fair miss. At the last point where a different action could have saved the attempt, could the player see the risk and still respond using the slowest supported control? Allow for travel and committed actions, not just reaction time. Show the warning where the player is looking and make it distinct from the consequence.
-- For a tiny game, build around one repeatable action. Keep the time from choosing to seeing the result short. Vary what makes a good choice, not the number of rules. Avoid combining navigation, inventory management and competing countdowns when one would carry the game. Give the action a distinctive visual response grounded in the setting.
-
-## Controls and game feel
-- Choose a natural control for each required device. Keep the essential information and actions available across layouts. Teach the first useful input when it becomes possible. Hints must follow the actual state, including when the player acts early or takes another route.
-- Make targeting and commitment unambiguous. Show enough to make a decision at a glance, not a marker that answers it. Show where input landed, then confirm success, refusal or expiry at the point of action. If two outcomes look alike, distinguish them before the next move. An end screen should never be the first explanation.
-- Prioritise the playfield at the smallest size. Communicate through the things being played with before adding panels. Preserve space for fingers, changing status and retry. Use timing, contact and weight to reinforce the action. Keep it legible with reduced motion.
-- For real-time play, keep speed, collision timing and scoring consistent across frame rates. For turn-based play, make turn ownership and committed moves unambiguous. At a restart, clear the previous attempt's transient state and retain the progress the rules promise.
-
-## Existing games
-Look for the requested mechanic, its callers, input and state transitions, and the closest playable example. Follow a new peer through registration and selection where relevant. Preserve established controls, saves, balance, art, assets and platform limits outside the change. A local fix gets the smallest sequence that exposes it and a neighbouring case that should keep working.
-
-## What, not how
-Leave implementation and engine choice to the agent unless fixed. Respect code-only constraints and supplied assets. Use references to inform original rules, worlds and characters. Describe only evidenced project details and mention open choices only when the user needs to decide.
-
-For a small open-ended game, write a compact playable pitch, not a design document. Show a few seconds from the player's perspective: a readable cue, two plausible choices, the input, and the visible result. Contrast a miss and the very next chance to recover. Keep the example simple enough to play from those words alone. Cut extra mechanics and leave unrequested scoring formulas, round lengths and progression systems open.
-
-Leave audio entirely out of the rewritten brief unless the user explicitly addresses it. Don't even suggest it as optional. Describe the outcome a player needs to notice, not every way to signal it.
-
-## Review
-Silently walk through a first attempt, a crowded moment and the retry. Could the player predict the consequence, explain a setback and do something different next time? For scored games, show what changed the score as it happens. Ground any recap or advice in the player’s actual moves. Keep the route back into play short. Refine the weakest decision, then cut detail that doesn't help the player. For changes, include one concrete input sequence and observable outcome where useful. Never report imagined play as evidence.
-
-${review}`;
+Skip that paragraph if the user or the finished brief already conveys the same ambition. Never add it to a playable game, an interactive tool, a prescribed treatment, an edit, a review, a question or a draft that needs only checks or no changes.`;
 // `polish` (core/system-polish.md): the friction a person meets in existing work, the perceptible difference that fixes it
 // and the behaviour to preserve; 12 lookups.
 const ENHANCE_POLISH=review=>`## Polish
@@ -328,6 +256,7 @@ Find the affected experience and the condition that exposes the complaint. Check
 - Identify what a person struggles to notice, understand or do at that moment. Lead with the difference they should experience, not a list of cosmetic adjustments. For a vague request, choose the highest-impact problem the evidence supports.
 - Preserve working behaviour, identity, public contracts, content that matters and supported environments. Do not protect the detail that caused the problem. Within the affected area, let the agent change emphasis, wording, layout, timing or feedback enough to solve it. No new features, unrelated redesign or broad refactor unless requested.
 - Follow the problem through the actual use, not just the first impression. Consider what happens when the awkward condition persists or recurs. Keep the user's work and place intact. Feedback must reflect real state. For nonvisual work apply the same test to the output, response or behaviour its consumer observes.
+- For gameplay feedback, compare close outcomes at play size. Can a near miss look like a success, or a rounded value contradict the result? Make the distinction clear where the player is looking without changing the rules.
 
 ## What, not how
 Describe before and after under the same conditions: what becomes unmistakable or easier and what must still work beside it? Use one telling contrast instead of a checklist. Leave the remedy to the agent unless specified. Mention open choices only if the user must decide. Stop when the complaint is addressed. A narrow fix can take one sentence.
@@ -365,6 +294,8 @@ Consider the scene and its host together. When appearance depends on a backgroun
 
 Keep scene gestures distinct from pressing a control. A keyboard shortcut is no substitute for a reachable button on a touch screen. Give unfamiliar actions a visible explanation without covering the subject. Don’t add controls the task doesn’t need.
 
+For a playable scene, compose for the moment of choice as carefully as the opening view. Keep the decisive cue distinct against the busiest backdrop and through camera movement. Show the consequence in the world, then let it recede so the next opportunity reads clearly.
+
 ## What, not how
 Leave implementation and renderer choice to the agent unless fixed. Mention open choices only when the user needs to decide. Use the actual platform, tools and budget. For real-time scenes, prioritise the visible silhouette, interaction response and stable frame pacing. Address geometry, textures and lighting costs where relevant. Never invent performance targets.
 
@@ -378,21 +309,13 @@ For a requested export, preserve format, units, orientation, pivot, materials an
 Silently inspect the proposed form from a second mental viewpoint. What would look convincing from the front and fail under movement, side lighting or a change of scale? Refine the weakest decision and give one concrete acceptance condition for changes. Keep the imagined review private. Report no inspection without evidence.
 
 ${review}`;
-// Each mode's brief (enhance.mjs codingBrief, videoBrief, designBrief, gameBrief, polishBrief, sceneBrief): what the
+// Each mode's brief (enhance.mjs codingBrief, videoBrief, polishBrief, sceneBrief): what the
 // enhancer improves for an open request (`goal`), how the answer is pitched (`detail`) and the review step a setting picks.
 const ENHANCE_CODING_BRIEF={goal:'an open product',detail:"For bounded work lead with the highest-risk omission. Use one short contrast per independent risk, often one to three sentences total. Don't turn edge cases into new features."};
 const ENHANCE_VIDEO_BRIEF={goal:'the viewer’s experience in an open creative brief',detail:'Give an open piece room for a vivid sequence. Keep targeted edits brief and local.'};
 const enhanceVideoReview=({videoReview})=>videoReview
  ?ENHANCE_VIDEO_REVIEW
  :'Use the requested output or an allowed smoke run for review. Only ask for extra preview renders if the user requests them.';
-const ENHANCE_DESIGN_BRIEF={goal:'the usability and visual identity of an open design',detail:'Describe one coherent design direction for open work. Keep a local correction brief and specific.'};
-const enhanceDesignReview=({smoke})=>smoke
- ?'For UI changes, use the single permitted smoke run to inspect the most demanding layout and interaction state. Check the result against the visual brief, correct issues and stop what was started.'
- :'For UI changes, use static layout and style checks. Only request a live visual check or screenshots if the user explicitly asks for them.';
-const ENHANCE_GAME_BRIEF={goal:'the player’s decisions and the feel of an open game',detail:'Lead with the playable idea and show a consequential choice. Keep a targeted change local.'};
-const enhanceGameReview=({smoke})=>smoke
- ?'For a playable change, use the single permitted playtest to check the critical action, its consequence and recovery, then stop what was started.'
- :'For a playable change, trace the rules statically. Only request a playtest if the user explicitly asks for one.';
 const ENHANCE_POLISH_BRIEF={goal:'the finish of existing work within the requested scope',detail:'Lead with the most important friction and its observable improvement. Keep a small refinement short.'};
 const enhancePolishReview=({smoke})=>smoke
  ?'For app changes, use the single permitted comparison run to check the affected state against existing evidence, then stop what was started. Do not launch a second baseline build.'
@@ -404,16 +327,13 @@ const enhance3dReview=({smoke})=>smoke
 // A mode's system prompt for the settings ({tests, smoke, videoReview}, all off by default) and its lookup limit.
 const enhanceModePrompt=(lookups,{goal,detail},guidance)=>({lookups,system:(settings={})=>enhancePrompt({goal,detail,guidance:guidance(settings),lookups,checks:settings})});
 // Per mode: its system prompt, the guard's lookup limit (passed as OMP_ENHANCE_LOOKUP_LIMIT) and the label the dashboard
-// shows. fast, full and max are a ladder for software work, each holding everything of the one before it; video, design,
-// game, polish and 3d each focus on one kind of work. `videoReview` marks the one mode that setting changes. Every mode
-// says what and where and leaves the how to the agent.
+// shows. Fast, Full and Max form a ladder for software work. Video, Polish and 3D each focus on one kind of work.
+// `videoReview` marks the one mode that setting changes.
 export const ENHANCE_MODES={
  fast:{label:'Fast',...enhanceModePrompt(6,ENHANCE_CODING_BRIEF,()=>enhanceCoding(ENHANCE_FAST))},
  full:{label:'Full spec',...enhanceModePrompt(9,ENHANCE_CODING_BRIEF,()=>enhanceCoding(ENHANCE_FULL))},
  max:{label:'Best-in-class',...enhanceModePrompt(12,ENHANCE_CODING_BRIEF,()=>enhanceCoding(ENHANCE_MAX))},
  video:{label:'Video',videoReview:true,...enhanceModePrompt(12,ENHANCE_VIDEO_BRIEF,s=>ENHANCE_VIDEO(enhanceVideoReview(s)))},
- design:{label:'Design',...enhanceModePrompt(12,ENHANCE_DESIGN_BRIEF,s=>ENHANCE_DESIGN(enhanceDesignReview(s)))},
- game:{label:'Game',...enhanceModePrompt(12,ENHANCE_GAME_BRIEF,s=>ENHANCE_GAME(enhanceGameReview(s)))},
  polish:{label:'Polish',...enhanceModePrompt(12,ENHANCE_POLISH_BRIEF,s=>ENHANCE_POLISH(enhancePolishReview(s)))},
  '3d':{label:'3D',...enhanceModePrompt(12,ENHANCE_3D_BRIEF,s=>ENHANCE_3D(enhance3dReview(s)))},
 };

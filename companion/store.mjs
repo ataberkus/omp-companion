@@ -59,8 +59,8 @@ export async function openStore(ctx){
  store.pinned=Array.isArray(store.pinned)?store.pinned.filter(k=>typeof k==='string'&&!store.archived.includes(k)):[];
  // Enhance follows the composer's reasoning level now; drop the old Settings-page level.
  delete store.enhanceThinking;
- // Enhance mode for ✨ and Ctrl+Shift+E (Settings › Enhance): a key of ENHANCE_MODES (the old `notest` is `full`).
- store.enhanceMode=enhanceMode(store.enhanceMode);
+ // Migrate saved Design and Game choices to Max without accepting retired modes in new requests.
+ store.enhanceMode=store.enhanceMode==='design'||store.enhanceMode==='game'?'max':enhanceMode(store.enhanceMode);
  if(!Object.hasOwn(ENHANCE_MODES,store.enhanceMode))store.enhanceMode='full';
  // Enhance settings every mode shares (Settings › Enhance): the agent adds new tests; it may run the app once to look at it.
  store.enhanceTests=store.enhanceTests===true;

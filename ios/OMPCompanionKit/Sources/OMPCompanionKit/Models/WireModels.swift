@@ -2643,8 +2643,8 @@ public struct DraftSaveResponse: Codable, Hashable, Sendable {
 }
 
 /// The companion's enhance modes (`ENHANCE_MODES` in companion/enhance-prompts.mjs). fast, full and max are a ladder for
-/// software work, each holding everything of the one before it; video, design, game, polish and 3d each focus on one kind
-/// of work. Writing new tests and smoke runs are separate settings (`enhanceTests`, `enhanceSmoke`) shared by every mode;
+/// software work; video, polish and 3d each focus on one kind of work.
+/// Writing new tests and smoke runs are separate settings (`enhanceTests`, `enhanceSmoke`) shared by every mode;
 /// `enhanceVideoReview` changes only video. An old companion's `notest` mode is `full` with tests off:
 /// `EnhanceMode(rawValue:) ?? .full` reads it as `.full`.
 public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -2652,8 +2652,6 @@ public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case full
     case max
     case video
-    case design
-    case game
     case polish
     case threeD = "3d"
 
@@ -2665,8 +2663,6 @@ public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
         case .full: return String(localized: "Full spec", bundle: .main)
         case .max: return String(localized: "Max", bundle: .main)
         case .video: return String(localized: "Video", bundle: .main)
-        case .design: return String(localized: "Design", bundle: .main)
-        case .game: return String(localized: "Game", bundle: .main)
         case .polish: return String(localized: "Polish", bundle: .main)
         case .threeD: return String(localized: "3D", bundle: .main)
         }
@@ -2676,10 +2672,8 @@ public enum EnhanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .fast: return "Only the essential gaps, in every place it must reach"
         case .full: return "Fast plus the complete core flow and added features"
-        case .max: return "Full spec plus a distinctive feature set where scope allows"
+        case .max: return "Full spec plus distinctive features for open-ended products, UI/UX and games"
         case .video: return "A creative brief for code-driven video: art direction, motion and timing"
-        case .design: return "A UI/UX brief: art direction, hierarchy and responsive interactions"
-        case .game: return "A playable core loop, responsive controls and fair difficulty"
         case .polish: return "The most important friction in existing work, keeping its identity"
         case .threeD: return "Geometry, scale, materials, lighting and camera for a 3D asset or scene"
         }
