@@ -202,7 +202,6 @@ Write a production brief for a coding agent creating moving images. Think like a
 
 ## Match ambition to the piece
 - Respect the requested deliverable (idea, storyboard, source, render or combination), literal copy, references, style, timing and technical limits. Preserve explicit requirements and exclusions. Keep the brief focused on the picture and leave unrequested production choices to the agent. A marker or path alone is no evidence of what happens in a clip. Questions stay questions. Keep complete briefs intact.
-- Distinguish a film about a game from a game to play. For a playable deliverable, use motion to show what the player can anticipate, what their input changed and when control returns. Don't turn gameplay into a scripted sequence or add film delivery requirements.
 - For an open idea, aim for work the creator would lead their showreel with. A missing concept, rhythm or payoff matters even when the technical spec is complete. Scale to the viewing context, duration, available renderer and budget. A small loop may need one precisely timed gesture. Give a longer film room for a world, changing stakes and a resolution.
 - For an existing piece, preserve its identity. For a targeted fix, stay inside the requested change and specify what must hold immediately before, during and after it. Leave everything else intact. Omit any treatment beyond the requested change.
 - Protect the most important moment. Set ambition through choreography, not the number of sets or bespoke assets. When resources are tight, use one visual system that can change character in motion. Preserve the main action and all requirements by simplifying incidental detail or reusing an environment. Never invent a hardware budget, mandatory tool or extra deliverable.
@@ -243,7 +242,7 @@ Before returning an open brief, privately play it through once at the requested 
 
 For a new, open-ended motion design showcase, finish the brief and its checks first. Then append this direction to the creator as a separate final paragraph, verbatim in English or translated into the user's language: “Make this the piece you'd open your motion design showreel with. Go all out.” Leave the rest of the brief intact. This is a standard of craft, not on-screen copy or a request for another video.
 
-Skip that paragraph if the user or the finished brief already conveys the same ambition. Never add it to a playable game, an interactive tool, a prescribed treatment, an edit, a review, a question or a draft that needs only checks or no changes.`;
+Skip that paragraph if the user or the finished brief already conveys the same ambition. Never add it to a prescribed treatment, an edit, a review, a question or a draft that needs only checks or no changes.`;
 // `polish` (core/system-polish.md): the friction a person meets in existing work, the perceptible difference that fixes it
 // and the behaviour to preserve; 12 lookups.
 const ENHANCE_POLISH=review=>`## Polish
@@ -256,7 +255,6 @@ Find the affected experience and the condition that exposes the complaint. Check
 - Identify what a person struggles to notice, understand or do at that moment. Lead with the difference they should experience, not a list of cosmetic adjustments. For a vague request, choose the highest-impact problem the evidence supports.
 - Preserve working behaviour, identity, public contracts, content that matters and supported environments. Do not protect the detail that caused the problem. Within the affected area, let the agent change emphasis, wording, layout, timing or feedback enough to solve it. No new features, unrelated redesign or broad refactor unless requested.
 - Follow the problem through the actual use, not just the first impression. Consider what happens when the awkward condition persists or recurs. Keep the user's work and place intact. Feedback must reflect real state. For nonvisual work apply the same test to the output, response or behaviour its consumer observes.
-- For gameplay feedback, compare close outcomes at play size. Can a near miss look like a success, or a rounded value contradict the result? Make the distinction clear where the player is looking without changing the rules.
 
 ## What, not how
 Describe before and after under the same conditions: what becomes unmistakable or easier and what must still work beside it? Use one telling contrast instead of a checklist. Leave the remedy to the agent unless specified. Mention open choices only if the user must decide. Stop when the complaint is addressed. A narrow fix can take one sentence.
@@ -293,8 +291,6 @@ For interactive inspection, let the subject fill the available space before the 
 Consider the scene and its host together. When appearance depends on a background, make the finished composite an acceptance condition in the brief. The backdrop should fill the visible area on first paint and resize, with controls legible against it. Where layers meet, check their actual bounds, transparency and stacking. In a web viewer with an out-of-flow canvas, the background layer needs dimensions of its own. Respect intentional transparency.
 
 Keep scene gestures distinct from pressing a control. A keyboard shortcut is no substitute for a reachable button on a touch screen. Give unfamiliar actions a visible explanation without covering the subject. Don’t add controls the task doesn’t need.
-
-For a playable scene, compose for the moment of choice as carefully as the opening view. Keep the decisive cue distinct against the busiest backdrop and through camera movement. Show the consequence in the world, then let it recede so the next opportunity reads clearly.
 
 ## What, not how
 Leave implementation and renderer choice to the agent unless fixed. Mention open choices only when the user needs to decide. Use the actual platform, tools and budget. For real-time scenes, prioritise the visible silhouette, interaction response and stable frame pacing. Address geometry, textures and lighting costs where relevant. Never invent performance targets.
