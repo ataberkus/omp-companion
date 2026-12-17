@@ -249,9 +249,15 @@ kbd{font:11px var(--mono);padding:1px 5px;border:1px solid var(--border);border-
 .pill.warn{color:var(--amber);background:color-mix(in oklch,var(--amber) 11%,transparent);border-color:color-mix(in oklch,var(--amber) 24%,transparent)}
 button.pill.warn{cursor:pointer}
 .actions{display:flex;gap:6px;align-items:center}
-#topbar:has(.title-line){flex-wrap:wrap;row-gap:0}
-#topbar:has(.title-line) .actions{max-width:100%;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;gap:2px}
-#topbar:has(.title-line) .title-block{flex:1 1 180px}
+.chat-head{display:flex;align-items:center;flex:none;min-width:0}
+.chat-head>.topbar{flex:1;min-width:0}
+.session-head{position:relative;z-index:var(--z-bar);flex-wrap:wrap;gap:0 8px;padding:var(--chrome-gap) 12px;background:var(--topbar-bg);border-bottom:1px solid var(--border)}
+.session-head #topbar{display:contents}
+.session-head .title-block{flex:1 1 180px}
+.session-head .actions{order:1;max-width:100%;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;gap:2px}
+.session-head .actions>.btn,.session-head .actions>.menu>.btn{padding-inline:8px}
+.chat-head:not(.session-head) #topbar:has(.title-line){flex-wrap:wrap;row-gap:0}
+.chat-head:not(.session-head) #topbar:has(.title-line) .actions{max-width:100%;flex-wrap:wrap;margin-left:auto;justify-content:flex-end;gap:2px}
 #topbar .meta{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
 #topbar .meta>*{flex:none}
 #topbar .meta>span.pill{order:-4;background:none;border:0;padding:0}
@@ -292,13 +298,13 @@ button.pill.warn{cursor:pointer}
 .task i{font-style:normal;width:16px;flex-shrink:0;text-align:center}
 .task.completed{color:var(--faint);text-decoration:line-through}.task.completed i{color:var(--green)}
 .task.in_progress{color:var(--fg)}.task.in_progress i{color:var(--accent)}
-.chat-plan{padding:9px 24px;border-bottom:1px solid var(--border);min-width:0}
-.chat-plan-link{display:flex;align-items:center;gap:12px;width:min(812px,100%);min-width:0;margin:auto;padding:0;border:0;background:none;text-align:left;cursor:pointer;font:13px var(--sans);color:var(--muted)}
+.chat-plan:not([hidden]){display:flex;align-items:center;gap:4px;max-width:100%;min-width:0}
+.chat-plan-link{display:flex;align-items:center;gap:8px;min-width:0;padding:6px 8px;border:0;background:none;text-align:left;cursor:pointer;font:13px var(--sans);color:var(--muted)}
 .chat-plan-link:focus-visible{border-radius:4px}
 .chat-plan-link strong{flex-shrink:0;color:var(--fg)}
 .chat-plan-link strong span{margin-left:5px;color:var(--muted);font-weight:500}
-.chat-plan-current{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent)}
-.chat-plan-link:hover .chat-plan-current{text-decoration:underline}
+.chat-plan-current{max-width:14vw;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent)}
+.chat-plan-link:hover{background:var(--hover);border-radius:var(--r-sm)}
 @media (max-width:820px),(pointer:coarse){.chat-plan-link{min-height:44px}}
 
 /* messages */
@@ -716,7 +722,6 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
 }
 @media (max-width:820px){
   .topbar{padding:2px 8px}
-  .chat-plan{padding:6px 10px}
   .thread{padding:var(--thread-gap) 12px}
   .composer-wrap{padding:0 8px var(--chrome-gap)}
   .home-inner{padding:28px 16px}
@@ -727,14 +732,13 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .topbar{gap:6px}
   .topbar .actions{gap:0}
 }
-/* Navigation and title, then a scrollable status line beside fixed actions. */
+/* Native history keeps its scrollable metadata. In a session the tab bar already opens the drawer. */
 @media (max-width:820px){
-  #topbar:has(.title-line){display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:0;flex:none}
-  #topbar:has(.title-line) .title-block{display:contents}
-  #topbar .title-line{grid-column:2/-1;grid-row:1}
-  #topbar .title-line .engine-badge{flex:none}
-  #topbar .title-line+.meta{grid-column:1/3;grid-row:2;margin:0 0 0 6px;scrollbar-width:none}
-  #topbar:has(.title-line) .actions{grid-column:3;grid-row:2;gap:0}
+  .chat-head:not(.session-head) #topbar:has(.title-line){display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:0}
+  .chat-head:not(.session-head) #topbar:has(.title-line) .title-block{display:contents}
+  .chat-head:not(.session-head) .title-line{grid-column:2/-1;grid-row:1}
+  .chat-head:not(.session-head) .title-line+.meta{grid-column:1/3;grid-row:2;margin:0 0 0 6px;scrollbar-width:none}
+  .chat-head:not(.session-head) #topbar:has(.title-line) .actions{grid-column:3;grid-row:2;gap:0}
   #topbar .actions>.btn,#topbar .actions>.menu>.btn{padding-inline:6px}
   #topbar .meta button{min-height:44px;min-width:44px}
 }
@@ -781,7 +785,6 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .meta{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-top:0}
   .meta .path{display:none}
   .topbar,.chat-plan{flex-shrink:0}
-  .chat-plan{padding:6px 16px}
   .thread{padding:12px 16px 16px}
   .composer-wrap{padding:0 16px 8px}
   .status-line{margin-bottom:4px}
@@ -1425,10 +1428,8 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 }
 
 /* Native plan approval is distinct from the task progress panel. */
-.native-plan{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;max-width:812px;margin:auto;font-size:13px}
-.native-plan .grow{flex:1;min-width:180px}
-.native-plan strong{margin-right:8px}
-.native-plan+.chat-plan-link{margin-top:10px;padding-top:9px;border-top:1px solid var(--border)}
+.native-plan{display:flex;align-items:center;gap:4px}
+.native-plan [aria-pressed=true]{color:var(--accent)}
 .plan-review-modal .modal-card{width:min(860px,100%);max-height:calc(100dvh - 48px)}
 .plan-review-modal .modal-head{flex-shrink:0}
 .plan-review-modal .modal-body{min-height:0;overscroll-behavior:contain}
@@ -1457,24 +1458,38 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
   .plan-review-modal .modal-card{max-height:calc(100dvh - 24px)}
   .plan-review-modal .modal-body{padding:14px}
   .plan-review-modal .question-actions .btn{flex:1;white-space:normal;min-height:44px}
-  .native-plan{flex-wrap:nowrap}
-  .native-plan .grow{min-width:0}
-  .native-plan .btn{flex-shrink:0}
-  .native-plan+.chat-plan-link{margin-top:6px;padding-top:6px}
 }
-/* Phones and landscape phones: plan mode and the task plan share one 44px row when they fit (the task plan wraps
-   under plan mode when they don't). Buttons and the link are drawn 32px tall; an ::after makes each hit area 44px. */
+/* Keep the task count beside the title. Full session metadata lives in More. */
 @media (max-width:820px),(pointer:coarse) and (max-height:500px){
-  .chat-plan:not([hidden]):has(.native-plan){display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-  .chat-plan .native-plan{flex:0 1 auto;max-width:100%;margin:0}
-  .native-plan .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .chat-plan .native-plan+.chat-plan-link{flex:1 0 8em;width:auto;min-width:0;margin:0;padding-top:0;border-top:0}
-  .chat-plan-link strong{white-space:nowrap}
-  .chat-plan .chat-plan-link,.chat-plan .native-plan .btn.sm{position:relative;min-height:32px}
-  .chat-plan .chat-plan-link::after,.chat-plan .native-plan .btn.sm::after{content:'';position:absolute;inset:-6px 0}
-  .chat-plan .native-plan .btn.sm{padding-block:0}
-  /* "Reopen review" while it cannot be used only costs the row its room. */
-  .chat-plan .native-plan [data-plan-review]:disabled{display:none}
+  .session-head{flex-wrap:nowrap;padding:4px 4px 4px 12px;gap:0}
+  .session-head #topbar>.menu-btn,.session-head .lbl,.session-head .chat-plan-current,.prompt-rail{display:none}
+  .session-head .title-block{flex:1 1 0}
+  .session-head .actions{flex:none;flex-wrap:nowrap;gap:0}
+  .session-head .actions>.btn,.session-head .actions>.menu>.btn{padding:0;font-size:17px}
+  .session-state{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;overflow:hidden;white-space:nowrap}
+  .session-state .pill,.session-state .engine-badge{background:none;border:0;padding:0;flex:none}
+  .session-head #topbar .session-details .meta{flex-wrap:wrap;gap:6px 10px;mask-image:none;padding:8px 10px;overflow-wrap:anywhere;border-block:1px solid var(--border)}
+  .session-head #topbar .session-details .meta>*{max-width:100%}
+  .session-head .menu-pop{width:min(320px,calc(100vw - 12px));min-width:0}
+  .chat-plan .chat-plan-link{position:relative;min-height:44px;min-width:44px;justify-content:center}
+  .chat-plan .chat-plan-link::after{content:'';position:absolute;inset:auto 8px 8px;height:2px;background:var(--accent-line)}
+  .chat-plan-link strong{white-space:nowrap;font-weight:500}
+  .chat-plan-link strong span{color:var(--accent);margin:0;font-variant-numeric:tabular-nums}
+  .composer-wrap .model-chip,.composer-wrap .enhance-mode{min-width:44px}
+  .composer-wrap.reply>.composer{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-areas:"ta tog dismiss end" "prev prev prev prev" "tools tools tools tools";align-items:end;--draft-pad:11px 6px 11px 12px}
+  .composer-wrap.reply .composer-bar{display:contents}
+  .composer-wrap.reply textarea{grid-area:ta;min-width:0;min-height:46px;overflow-y:auto}
+  .composer-wrap.reply .composer-toggle{display:inline-flex;grid-area:tog;width:44px;height:44px;padding:0}
+  .composer-wrap.reply .bar-end{grid-area:end;padding:2px 3px 2px 0}
+  .composer-wrap.reply .bar-tools{grid-area:tools;margin:0 4px 3px;gap:4px}
+  .composer-wrap.reply .attach-preview{grid-area:prev}
+  .composer-wrap.folded .bar-tools:not(:has(.enhance-undo)){display:none}
+  .composer-wrap.reply .composer-toggle[aria-expanded=true]{color:var(--accent);background:var(--accent-soft)}
+  .composer-wrap.reply .attach-btn{order:-1}
+  .composer-wrap.reply .bar-tools>*{flex-shrink:0}
+  .composer-wrap .composer :is(textarea,#ghost){font-size:16px}
+  .composer-wrap .status-line{overflow-x:auto}
+  .composer-wrap .status-line .btn{flex:none}
 }
 /* Session tree, launch options, Tools page */
 .wide-modal .modal-card{width:min(860px,100%)}
@@ -1864,7 +1879,6 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
   .composer-wrap.compact>.composer{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"ta tog end";align-items:center}
   .composer-wrap.compact .bar-tools{display:none}
   .composer-wrap.compact .composer-toggle{margin:0}
-  .composer-wrap.compact .composer-toggle svg{transform:rotate(180deg)}
   .composer-wrap.compact .composer textarea{height:52px!important;min-height:0;padding:14px 4px 14px 14px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .composer-wrap.compact .composer textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .composer-wrap.compact #buttons>:is([data-act=follow_up],.composer-more){display:none}
@@ -1874,14 +1888,8 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 
   /* Reading older output: the strip, folded widgets and queue tab step aside (a queue edit is in its own dialog). */
   .composer-wrap.reading :is(.extra-strip,.extra-wdg),.composer-wrap.reading>.queued-messages{display:none}
-  .body{position:relative}
-  .jump-latest{position:absolute;right:28px;bottom:12px;z-index:var(--z-float);display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border:1px solid var(--accent-line);border-radius:999px;background:var(--raised);color:var(--fg);box-shadow:0 8px 24px -8px var(--shadow);font:13px var(--sans);cursor:pointer}
+  .jump-latest{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;padding:0 6px;border:none;background:none;color:var(--accent);font:600 14px var(--sans);cursor:pointer}
   .jump-latest[hidden]{display:none}
-
-  /* Plan mode: off and idle, the strip goes (its switch is in ⋯); on, reviewing or with a task plan it stays one row. */
-  .chat-plan.plan-idle{display:none!important}
-  .chat-plan:not([hidden]):has(.native-plan){flex-wrap:nowrap}
-  .chat-plan .native-plan{min-width:0}
 
   /* Plugins sheet: rises from the bottom edge. */
   .modal.plugins-sheet{align-items:flex-end;padding:0}
@@ -1910,7 +1918,24 @@ button,summary,a,[data-act],.item{touch-action:manipulation}
 html.lean .composer{box-shadow:none}
 html.lean .composer:focus-within{box-shadow:0 0 0 3px var(--accent-soft)}
 html.lean .toast{box-shadow:0 4px 12px var(--shadow-toast)}
-html.lean .jump-latest{box-shadow:0 2px 8px -2px var(--shadow)}
+@media (max-width:520px){
+  .jump-latest{font-size:20px}
+  #jumpLatestLabel{display:none}
+  .session-head .chat-plan-link{font-size:0;padding-inline:4px}
+  .session-head .chat-plan-link strong span{font-size:13px}
+}
+@media (min-width:821px) and (pointer:fine){
+  .main:has(.session-head){--chat-width:clamp(860px,76vw,1180px)}
+  .session-head~.body .thread,.session-head~.composer-wrap>:is(.composer,.status-line){max-width:var(--chat-width)}
+  .session-head~.composer-wrap{container-type:inline-size}
+  @container (min-width:900px){
+    .composer-wrap:not(.cli-locked)>.composer:has(#buttons>[data-act=send]:only-child){display:grid;grid-template-columns:minmax(280px,1fr) auto;align-items:start}
+    .composer-wrap>.composer .attach-preview{grid-column:1/-1;grid-row:2}
+    .composer-wrap>.composer:has(#buttons>[data-act=send]:only-child) .composer-bar{max-width:min(65cqw,820px);justify-content:flex-end;padding:6px}
+    .composer-wrap>.composer:has(#buttons>[data-act=send]:only-child) .hint{display:none}
+    .composer-wrap>.composer:has(#buttons>[data-act=send]:only-child) .bar-end{flex:none}
+  }
+}
 html.lean .dot.queued{animation:pulse-fade 1.4s infinite}
 @keyframes pulse-fade{50%{opacity:.35}}
 html.low-data .msg.user.flash .bubble{animation:none}
@@ -2022,6 +2047,8 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .tab-badge[hidden]{display:none}
 @media (max-width:820px),(pointer:coarse) and (max-height:500px){
   .app{grid-template-rows:minmax(0,1fr) auto}
+  .app:has(.session-head){--tab-h:46px}
+  .app:has(.session-head) .tab{gap:2px;font-size:11.5px}
   .main{grid-row:1;grid-column:1}
   .tabbar{grid-row:2;grid-column:1;position:relative;z-index:35;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));height:calc(var(--tab-h) + env(safe-area-inset-bottom,0px));padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);border-top:1px solid var(--border);background:var(--panel)}
   /* The drawer ends above the tab bar, so Sessions stays in reach to close it; the bar carries the four pages. */

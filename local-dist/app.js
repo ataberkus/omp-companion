@@ -924,9 +924,12 @@
     if (c.kind === 'spend') return buildSpend();
     if (c.kind === 'screen') return buildScreen();
     main().innerHTML = `
-      <div class="topbar" id="topbar"></div>
-      <div class="chat-plan" id="chatPlan" hidden></div>
-      <div class="body"><div class="scroller" id="scroller"><div class="thread" id="thread"></div></div><nav class="prompt-rail" id="promptRail" aria-label="Your prompts (Alt+↑/↓)"></nav><aside class="tasks" id="tasks" hidden></aside><button type="button" class="jump-latest" id="jumpLatest" data-act="jumpLatest" hidden><span aria-hidden="true">↓</span> <span id="jumpLatestLabel">Latest</span></button></div>
+      <div class="chat-head${c.kind === 'session' ? ' session-head' : ''}">
+        <div class="topbar" id="topbar"></div>
+        <div class="chat-plan" id="chatPlan" hidden></div>
+        <button type="button" class="jump-latest" id="jumpLatest" data-act="jumpLatest" aria-label="Jump to the latest output" hidden><span aria-hidden="true">↓</span> <span id="jumpLatestLabel">Latest</span></button>
+      </div>
+      <div class="body"><div class="scroller" id="scroller"><div class="thread" id="thread"></div></div><nav class="prompt-rail" id="promptRail" aria-label="Your prompts (Alt+↑/↓)"></nav><aside class="tasks" id="tasks" hidden></aside></div>
       <div class="composer-wrap">
         <section class="btw" id="btw" aria-label="Side question" hidden><div class="btw-head" id="btwHead"></div><div class="btw-body" id="btwBody" aria-live="polite"></div><div id="btwForm"></div></section>
         <div class="extras" id="extras" hidden></div>
@@ -941,7 +944,9 @@
           <textarea id="input" rows="1" enterkeyhint="enter" aria-label="Message OMP" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()}></textarea>
           <input id="imageInput" type="file" multiple hidden>
           <div class="attach-preview" id="imagePreview" hidden></div>
-          <div class="composer-bar"><button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span>
+          <div class="composer-bar">
+            <button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
+            <span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span>
             <button type="button" class="btn ghost dismiss-keyboard" data-act="dismissKeyboard" aria-label="Dismiss keyboard" title="Dismiss keyboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="12" rx="2"/><path d="M6 7h.1M10 7h.1M14 7h.1M18 7h.1M8 11h8M9 19l3 2 3-2"/></svg></button>
             <span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
         </div>
@@ -1154,17 +1159,23 @@
   function composerMode(s) {
     const wrap = $('.composer-wrap'), input = $('#input');
     if (!wrap || !input) return;
-    const busy = phone() && S.compactComposer && !!s && (s.status === 'running' || s.status === 'queued');
+    const running = s && (s.status === 'running' || s.status === 'queued');
+    const busy = phone() && S.compactComposer && !!running;
+    const reply = phone() && !!s && !running && !s._bash;
     const draft = !!input.value.trim() || attached().length > 0;
     const active = document.activeElement, inUse = !!active && !!$('.composer')?.contains?.(active);
     const compact = busy && !draft && !inUse && !composerHold;
-    if (wrap._mode === `${busy}${compact}${draft}`) return;
-    wrap._mode = `${busy}${compact}${draft}`;
+    const folded = reply && !wrap._toolsOpen;
+    const mode = `${busy}${compact}${draft}${reply}${folded}`;
+    if (wrap._mode === mode) return;
+    wrap._mode = mode;
     // The chat gives or takes the composer's change in height: one at the bottom stays there, others keep what they show.
     const sc = $('#scroller'), stuck = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48;
     wrap.classList.toggle('busy', busy); wrap.classList.toggle('compact', compact); wrap.classList.toggle('has-draft', draft);
+    wrap.classList.toggle('reply', reply);
+    wrap.classList.toggle('folded', folded);
     const tog = $('.composer-toggle');
-    if (tog) { const label = compact ? 'Show composer options' : 'Hide composer options'; tog.setAttribute('aria-expanded', String(!compact)); tog.setAttribute('aria-label', label); tog.title = label; }
+    if (tog) { const label = compact || folded ? 'Show model, attachments and more' : 'Hide composer options'; tog.setAttribute('aria-expanded', String(!compact && !folded)); tog.setAttribute('aria-label', label); tog.title = label; }
     autosize(input); pinStack();
     if (stuck) sc.scrollTop = sc.scrollHeight;
   }
@@ -1188,6 +1199,10 @@
     if (e.target.id === 'input') setTimeout(fitChatViewport, 0);
     if (e.target.closest?.('.composer')) setTimeout(syncComposerMode, 0);
   });
+  // Keep the keyboard and the reply row in place until the tap lands.
+  document.addEventListener('mousedown', e => {
+    if (document.activeElement?.id === 'input' && e.target.closest?.('.reply .composer-toggle, .reply [data-act="send"]')) e.preventDefault();
+  });
   document.addEventListener('pointerdown', e => {
     const wrap = $('.composer-wrap'), open = !!wrap?.classList.contains('busy') && !wrap.classList.contains('compact');
     const hold = open && !!e.target.closest?.('.composer-wrap');
@@ -1196,6 +1211,11 @@
   function toggleComposer() {
     const wrap = $('.composer-wrap'), input = $('#input');
     if (!wrap) return;
+    if (wrap.classList.contains('reply')) {
+      wrap._toolsOpen = !wrap._toolsOpen;
+      syncComposerMode();
+      return;
+    }
     if (wrap.classList.contains('compact')) composerHold = true;
     else { composerHold = false; if (document.activeElement && $('.composer')?.contains(document.activeElement)) document.activeElement.blur(); }
     syncComposerMode();
@@ -2483,8 +2503,9 @@
   }
   function renderTopbarSession(s) {
     const p = projectOf(s), cc = isClaude(s), ag = isAgy(s), cx = isCodex(s), live = cliLiveOfSession(s);
+    const state = `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`;
     const extra = [
-      `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`,
+      state,
       live ? liveBadge(live, true) : '',
       live?.conflict && (s.status === 'running' || s.status === 'queued') ? `<button type="button" class="btn-reset pill error" data-act="abort" title="${cc ? 'Claude Code' : ag ? 'Antigravity CLI' : cx ? 'Codex CLI' : 'OMP'} runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>` : '',
       s.branch && s.branch !== 'workspace' ? `<span${isCopyS(s) ? ` title="${esc('Folder copy of ' + (s.copyOf || p?.path || 'the project folder') + ' at ' + s.cwd)}"` : ''}>⎇ ${esc(s.branch)}${s.isolated ? isCopyS(s) ? ' (copy)' : ' (worktree)' : ''}</span>` : '',
@@ -2502,7 +2523,13 @@
       s.goal?.objective ? `<span class="goal" title="${esc(`Goal (${s.goal.status}): ${s.goal.objective}`)}">🎯 ${esc(s.goal.objective.slice(0, 60))}</span>` : '',
       offlinePill(), autoShutdownPill(),
     ].join('');
-    const btn = [changesButton(s.messages || [], 's:' + s.id), sideButton(), `<button class="btn sm ghost" data-act="usage" title="Live provider quota for the selected model" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>`];
+    const usage = `<button class="btn sm ghost" data-act="usage" title="Live provider quota for the selected model" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>`;
+    const btn = [changesButton(s.messages || [], 's:' + s.id)];
+    const side = sideButton();
+    if (!phone()) btn.push(side, usage);
+    const meta = metaHtml(p?.path || s.cwd, extra);
+    const engine = cc ? claudeBadge() : ag ? agyBadge() : cx ? codexBadge() : ompBadge();
+    const summary = phone() ? `<div class="session-state">${engine}${offlinePill() || state}${s.planMode?.enabled ? '<span>Read-only plan</span>' : ''}</div>` : meta;
     if (live) btn.unshift(takeoverButton(live));
     // Stop lives in the composer (■) while a turn runs; the ⋯ menu keeps it too, so the bar spends no room on a duplicate.
     const stopItem = s.status === 'running' || s.status === 'queued' ? '<button class="danger" data-act="abort">■ Stop the current turn</button><div class="menu-sep"></div>' : '';
@@ -2510,10 +2537,11 @@
     const idle = s.status !== 'running' && s.status !== 'queued';
     const pref = (key, on, label, yes = true, no = false) => `<button data-pref="${key}" data-value="${esc(JSON.stringify(on ? no : yes))}" aria-pressed="${!!on}"><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>${esc(label)}</button>`;
     const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><div class="title-line">${cc ? claudeBadge() : ag ? agyBadge() : cx ? codexBadge() : ompBadge()}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${metaHtml(p?.path || s.cwd, extra)}</div>
+      <div class="title-block"><div class="title-line">${phone() ? '' : engine}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${summary}</div>
       <div class="actions">${btn.join('')}
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
-          ${stopItem}${phoneMenuItems(s)}
+          ${stopItem}${phone() ? `${side ? '<button data-act="side">Background tasks and advisors</button>' : ''}<button data-act="usage" aria-haspopup="dialog">Provider usage</button>${s.planMode?.enabled ? `<button data-plan-review="${esc(s.id)}" ${S.planBusy.has(s.id) || !idle || s._task || s._bash ? 'disabled' : ''}>Reopen plan review</button>` : ''}` : ''}${phoneMenuItems(s)}
+          ${phone() ? `<div class="session-details">${meta}</div>` : ''}
           ${cc || ag || cx ? '' : live ? takeoverItems(live) + '<div class="menu-sep"></div>' : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : ''}
           <button data-act="newHere">New session in this folder</button>
           <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
@@ -3716,15 +3744,18 @@
     const { total, done } = countTasks(s);
     const mode = s?.planMode, supported = mode?.available === true;
     const showPlan = s && (supported || s._planSupported === true && mode?.available !== false);
-    el.hidden = !showPlan && !total;
+    el.hidden = !total && (phone() || !showPlan);
     if (el.hidden) return;
     const active = (s?.todos || []).flatMap(ph => ph.tasks || []).filter(t => t.status === 'in_progress');
     const busy = S.planBusy.has(s?.id) || ['running', 'queued'].includes(s?.status) || s?._task || s?._bash;
     const proposal = s?._planReview, pending = proposal && !S.planSubmitted.has(s.id + ':' + proposal.id);
-    // Phones hide an idle strip (plan mode off, nothing to review, no task plan): its toggle is in the ⋯ menu then.
-    el.classList.toggle('plan-idle', !pending && !(supported && (mode.enabled || mode.paused)) && !total);
+    const task = active.map(t => t.content).join(' · ');
     const modeLabel = supported ? pending ? 'Awaiting approval · read-only' : mode.enabled ? 'On · read-only planning' : mode.paused ? 'Paused' : 'Off' : s?._planSupported === false ? 'Requires updated OMP RPC support' : mode?.available === false ? 'Disabled in OMP settings (plan.enabled)' : 'Enable read-only planning before your first prompt';
-    setIfChanged(el, `${showPlan ? `<div class="native-plan"><span class="grow"><strong>Plan mode</strong> <span class="muted">${modeLabel}${supported && mode.workflow ? ' · ' + esc(mode.workflow) : ''}</span></span>${s._planSupported !== false && mode?.available !== false ? `<button class="btn sm" data-plan-toggle="${esc(s.id)}" ${supported ? `aria-pressed="${!!mode.enabled}"` : ''} title="Toggle native plan mode (Alt+Shift+P)" ${busy ? 'disabled' : ''}>${supported ? mode.enabled ? 'Turn off' : 'Turn on' : 'Enable plan mode'}</button>` : ''}${supported ? `<button class="btn sm ${pending ? 'primary' : 'ghost'}" data-plan-review="${esc(s.id)}" ${busy || !mode.enabled && !pending ? 'disabled' : ''}>${pending ? 'Review plan' : 'Reopen review'}</button>` : ''}</div>` : ''}${total ? `<button class="chat-plan-link" type="button" data-act="openPlan" title="Open task plan tab"><strong>Task plan <span>${done}/${total}</span></strong><span class="chat-plan-current">${active.length ? active.map(t => esc(t.content)).join(' · ') : 'No task in progress'}</span><span aria-hidden="true">→</span></button>` : ''}`);
+    const controls = !phone() && showPlan ? `<div class="native-plan">
+      ${s._planSupported !== false && mode?.available !== false ? `<button class="btn sm ghost" data-plan-toggle="${esc(s.id)}" aria-pressed="${!!mode?.enabled}" title="${esc(modeLabel + (mode?.workflow ? ' · ' + mode.workflow : ''))} (Alt+Shift+P)" ${busy ? 'disabled' : ''}>Plan mode: ${mode?.enabled ? 'On' : mode?.paused ? 'Paused' : 'Off'}</button>` : ''}
+      ${supported && mode.enabled && !pending ? `<button class="btn sm ghost" data-plan-review="${esc(s.id)}" ${busy ? 'disabled' : ''}>Reopen review</button>` : ''}
+    </div>` : '';
+    setIfChanged(el, controls + (total ? `<button class="chat-plan-link" type="button" data-act="openPlan" aria-label="Task plan: ${done} of ${total} done" title="${esc(task || 'Open task plan')}"><strong>Tasks <span>${done}/${total}</span></strong>${task ? `<span class="chat-plan-current">${esc(task)}</span>` : ''}</button>` : ''));
   }
   const bgFile = () => {
     const c = current();
@@ -4806,14 +4837,12 @@
       const fresh = s.messages ? !hasPrompt(s) : !s.prompt && !s.workStartedAt;
       placeholder = fresh ? 'What should OMP do?' : s.status === 'done' ? 'Send a message to reopen this session…' : 'Reply to continue…';
       hintText = 'Enter to send · Shift+Enter new line · / commands · !cmd shell';
-      btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send ↵'}</button>`;
+      btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : phone() ? 'Send' : 'Send ↵'}</button>`;
       // An automatic resume the companion scheduled (rate limit, lost connection; auto-approve) is shown with its time.
       const resume = s.connectionResume || s.rateLimitResume;
       // The turn's error card is already in the transcript just above: the bar points at it instead of saying it twice.
       const errText = s.error || 'OMP reported an error.', lastShown = s.messages?.findLast(m => !(m.role === 'user' && m.steer)), carded = lastShown?.role === 'system' && lastShown.text === errText;
       if (s.status === 'error') status = `<span class="grow">⚠ ${carded ? 'The last turn ended on the error above.' : esc(errText)}${resume ? ` · Resending automatically at ${esc(clock(resume.at))}${s.connectionResume?.attempt ? ` (attempt ${+s.connectionResume.attempt} of 3)` : ''}` : ''}</span><button class="btn sm" data-act="retry">Retry last message</button>`;
-      else if (s.status === 'review') status = `<span class="grow">OMP finished. Review the result, reply to keep going, or mark it done.</span>`;
-      else if (s.status === 'paused' && !fresh) status = `<span class="grow">Idle. Reply to continue from where it left off.</span>`;
     }
     // Hosted commands still working in the background (/cleanse, /omfg), during a turn or after it: each has its own Stop,
     // the TUI's Esc on that command's panel; the turn's ■ leaves them running.
@@ -4838,13 +4867,13 @@
     // The same composer drives Claude Code and Antigravity CLI sessions: its words name that engine, and !cmd (OMP's shell) is not offered.
     if (isClaude(s) || claudeRow(native)) {
       placeholder = placeholder.replace(/\bOMP\b/g, 'Claude Code'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab permission mode');
-      status = status.replace('From OMP history', 'From Claude Code history').replace('OMP finished.', 'Claude Code finished.').replace('OMP reported an error.', 'Claude Code reported an error.');
+      status = status.replace('From OMP history', 'From Claude Code history').replace('OMP reported an error.', 'Claude Code reported an error.');
     } else if (isAgy(s) || agyRow(native)) {
       placeholder = placeholder.replace(/\bOMP\b/g, 'Antigravity CLI'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab permission mode');
-      status = status.replace('From OMP history', 'From Antigravity CLI history').replace('OMP finished.', 'Antigravity CLI finished.').replace('OMP reported an error.', 'Antigravity CLI reported an error.');
+      status = status.replace('From OMP history', 'From Antigravity CLI history').replace('OMP reported an error.', 'Antigravity CLI reported an error.');
     } else if (isCodex(s) || codexRow(native)) {
       placeholder = placeholder.replace(/\bOMP\b/g, 'Codex'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab mode');
-      status = status.replace('From OMP history', 'From Codex CLI history').replace('OMP finished.', 'Codex CLI finished.').replace('OMP reported an error.', 'Codex CLI reported an error.');
+      status = status.replace('From OMP history', 'From Codex CLI history').replace('OMP reported an error.', 'Codex CLI reported an error.');
     }
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.readOnly = !!enhancing;
@@ -8347,7 +8376,7 @@
     if (planToggle) { closeMenu(planToggle.closest('.menu')); togglePlan(planToggle.dataset.planToggle); return; }
     const pluginOpen = t.closest('[data-plugin-open]');
     if (pluginOpen) { openPlugins(pluginOpen.dataset.pluginOpen, pluginOpen); return; }
-    if (planReview) { openPlanReview(planReview.dataset.planReview); return; }
+    if (planReview) { closeMenu(planReview.closest('.menu')); openPlanReview(planReview.dataset.planReview); return; }
     // A sent or queued message's PDF chip opens the stored file in a new tab, synchronously in the click (see openPdf).
     const pdfOpen = t.closest('[data-pdf-open]');
     if (pdfOpen) { e.preventDefault(); openPdf(pdfOpen.dataset.pdfOpen, pdfOpen.dataset.name); return; }
@@ -8644,7 +8673,11 @@
       else if (act === 'share' && s?.sessionFile) openTool('share', 'share', { session: s.sessionFile });
       else if (act === 'commit' && s) openTool('commit', 'run', { dryRun: true }, s.cwd);
     }
-    else if (act === 'usage') { $('#usagePanel') ? closeUsage() : openUsage(a); }
+    else if (act === 'usage') {
+      const menu = a.closest('.menu');
+      closeMenu(menu);
+      $('#usagePanel') ? closeUsage() : openUsage(menu?.querySelector('[data-act="menu"]') || a);
+    }
     else if (act === 'permMode') cyclePermission();
     else if (act === 'codexDiag') openCodexDiag(c.id);
     // The Codex config details' MCP server: Settings › Codex CLI › MCP servers, or remove it there and then.
@@ -8704,6 +8737,7 @@
     }
     else if (act === 'hide') { if (confirm('Remove this session from the panel? The OMP session file is kept, so you can continue it later from history.')) sessionCommand('hide').then(ok => { if (ok) { refreshNative(); location.hash = '#/new'; } }); }
     else if (['side', 'openPlan', 'sideTab', 'closeSide'].includes(act)) {
+      closeMenu(a.closest('.menu'));
       const shown = S.sideCounts?.total && S.sideTab === 'plan' ? 'plan' : 'activity';
       S.sideOpen = act === 'closeSide' ? false : act === 'side' && S.sideOpen && shown === 'activity' ? false : true;
       if (act !== 'closeSide') { S.sideTab = act === 'openPlan' ? 'plan' : act === 'sideTab' ? a.dataset.tab : 'activity'; try { localStorage.setItem('omp-side-tab', S.sideTab); } catch {} }
