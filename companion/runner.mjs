@@ -456,8 +456,10 @@ const resumableFile=file=>fs.stat(file).then(st=>st.isFile()&&st.size>0,e=>e.cod
 // What the session shows: turns the panel imported or the user sent. A draft has none.
 const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='assistant');
 async function start(s){
-  // A deleted session's worktree or folder copy (workspaces.mjs deleteWorktree) is gone or being removed: nothing starts there.
+  // A deleted session's worktree or folder copy (workspaces.mjs deleteWorktree) is gone or being removed, and a deleted
+  // conversation (deleteConversation) is gone or being deleted: nothing starts for either.
   if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
+  if(s.deleted||s._deleting)throw error('This session was deleted.',410);
   if(runners.get(s.id)?.alive)return runners.get(s.id);
   // A folder copy still being made, or one that failed, has no folder to start in (workspaces.mjs startCopy).
   if(s.copying)throw error('Wait for the folder copy to finish.',409);
@@ -490,6 +492,7 @@ async function start(s){
    const args=s.native?[...(s.sessionFile?['--resume',s.sessionFile]:[]),...pick]:['--session-dir',sessionDir,'--continue',...pick];
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
+   if(s.deleted||s._deleting)throw error('This session was deleted.',410);
   const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}

@@ -22,7 +22,8 @@ export function historyRoutes(ctx){
  };
  return {
   // OMP's session files, then Claude Code's, Antigravity CLI's and Codex CLI's own: a folder that cannot be read leaves them out.
-  'GET /api/omp-sessions':async r=>{const [omp,claude,agy,codex]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[],ctx.listCodexSessions?ctx.listCodexSessions().catch(()=>[]):[]]);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions:[...omp,...claude,...agy,...codex]});return;},
+  // A deleted conversation (workspaces.mjs deleteConversation) is never listed, also when its engine wrote it again.
+  'GET /api/omp-sessions':async r=>{const [omp,claude,agy,codex]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[],ctx.listCodexSessions?ctx.listCodexSessions().catch(()=>[]):[]]);const keep=ctx.keepHistoryRow?.()||(()=>true);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions:[...omp,...claude,...agy,...codex].filter(keep)});return;},
    // ETag: the file's size and time and its terminal state (omp-live.mjs), so a live preview polls it cheaply (an unchanged
    // one is a 304 without a body).
    'GET /api/omp-sessions/preview':async({req,res,url,send})=>{const file=sessionFileParam(url.searchParams.get('file'));

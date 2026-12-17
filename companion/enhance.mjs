@@ -201,7 +201,7 @@ export function createEnhance(ctx){
  function landResult(job,draft){
   if(job.status!=='done'||!job.sessionId)return;
   const s=store.sessions.find(x=>x.id===job.sessionId),key='session:'+job.sessionId,d=store.drafts?.[key];
-  if(!s||s.worktreeRemoved||!d||d.text.trim()!==draft.trim())return;
+  if(!s||s.worktreeRemoved||s.deleted||s._deleting||!d||d.text.trim()!==draft.trim())return;
   store.drafts[key]={...d,text:job.text,at:Math.max(Date.now(),d.at+1)};
   ctx.scheduleSave([]);
  }

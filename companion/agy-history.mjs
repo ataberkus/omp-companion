@@ -396,5 +396,7 @@ export function createAgyHistory(ctx) {
   agyTranscript: (id, limit) => agyTranscript(id, limit, appDir() || agyAppDir(), ctx.stashImages),
   // A resumed panel session's plan when it kept none (agy-runner.mjs _start); none where agy's history is not watched.
   agyLastTodos: id => { const dir = appDir(); return dir ? agyLastTodos(id, dir) : null; },
+  // A conversation's own database (conversations/<id>.db), which Delete conversation erases; '' where agy's history is not read.
+  agyFileFor: id => { const dir = appDir(); return dir && /^[0-9a-f-]{8,80}$/i.test(String(id || '')) ? path.join(dir, 'conversations', `${id}.db`) : ''; },
  };
 }

@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { exists, now, error, samePath, resolveDir, within } from './util.mjs';
+import { exists, now, error, samePath, resolveDir, within, replaceFile } from './util.mjs';
 import { importMessages, readSessionHead } from './transcript.mjs';
 import { git, gitRun, gitPids, currentBranch, addWorktree, removeWorktree, addFolderCopy, removeFolderCopy } from './git.mjs';
 import { releaseProcesses } from './release.mjs';
@@ -183,9 +183,10 @@ export function createWorkspaces(ctx){
  // commands they ran; OMP's shells, background jobs and pty runs, which outlive the OMP session), the language servers OMP
  // runs there, Tools page commands running there, and git reads of it. Only for a session's own worktree or folder copy:
  // any process of the companion whose command line names the folder is ended too, which in a project folder would hit
- // other work.
- async function releaseFolder(s){
-  const dir=s.cwd,omp=ctx.omp;
+ // other work. folder: false (a session in a project folder) ends only the agent and the processes it started (its
+ // process tree, OMP's shells for its session). Resolves true once all of it has exited, false when some is still running.
+ async function releaseFolder(s,{folder=true}={}){
+  const dir=folder?s.cwd:'',omp=ctx.omp;
   // A start under way registers its runner only once it has read the session file: waited for, so it is stopped too.
   await ctx.launches?.get(s.id)?.catch(()=>{});
   const runner=runners.get(s.id),ids=new Set();
@@ -193,12 +194,12 @@ export function createWorkspaces(ctx){
    if(runner?.ompSessionId)ids.add(runner.ompSessionId);
    const head=s.sessionFile?await readSessionHead(s.sessionFile).catch(()=>null):null;if(head?.id)ids.add(head.id);
   }
-  const cli=()=>(ctx.cliJobs||[]).filter(j=>j.status==='running'&&within(j.cwd,dir));
-  const roots=async()=>[runner?.pid,...(omp?.loaded?await omp.heldPids([...ids]):[]),...cli().map(j=>ctx.cliProcs?.get(j.id)?.pid),...gitPids(dir)].filter(pid=>Number.isInteger(pid)&&pid>0);
-  await releaseProcesses(dir,{roots,watch:!!runner||!!omp?.loaded,stop:async()=>{
+  const cli=()=>dir?(ctx.cliJobs||[]).filter(j=>j.status==='running'&&within(j.cwd,dir)):[];
+  const roots=async()=>[runner?.pid,...(omp?.loaded?await omp.heldPids([...ids]):[]),...cli().map(j=>ctx.cliProcs?.get(j.id)?.pid),...(dir?gitPids(dir):[])].filter(pid=>Number.isInteger(pid)&&pid>0);
+  return releaseProcesses(dir,{roots,watch:!!runner||!!omp?.loaded,stop:async()=>{
    await runner?.kill();
    for(const j of cli()){j.stopped=true;ctx.bumpCliRev?.(j);ctx.cliProcs?.get(j.id)?.kill();}
-   if(omp?.loaded)await omp.stopLsp(dir);
+   if(dir&&omp?.loaded)await omp.stopLsp(dir);
   }});
  }
  // Why removing s.cwd could harm something else, '' when it cannot: it must be a session's own worktree or folder copy,
@@ -330,6 +331,142 @@ export function createWorkspaces(ctx){
   if(removed){delete s.removePending;await persist(s);}
   return removed;
  }
+ // ---------- Delete conversation ----------
+ // One delete for any panel session, on any engine (POST /api/sessions/delete, from the dashboard and the iOS app). It
+ // stops everything the companion runs for the session first and refuses, deleting nothing, when that fails. Then it
+ // erases the engine's own transcript on disk (engineFiles), removes the session's worktree or folder copy as Delete
+ // worktree does, and takes the session out of the panel with its transcript, draft, archive and pin entries. A tombstone
+ // (store.deletedSessions: {id, at, file, claude, codex, agy}) keeps the history lists and every resume or import from
+ // bringing it back, also after a restart. A session whose worktree is still being removed keeps a hidden record with
+ // no transcript and no engine IDs (retryRemovals needs it); any other leaves the store.
+ const DELETED='This conversation was deleted.';
+ const engineName=s=>s.engine==='claude'?'Claude Code':s.engine==='codex'?'Codex CLI':s.engine==='agy'?'Antigravity CLI':'OMP';
+ const pathKey=p=>{const r=path.resolve(p);return process.platform==='win32'?r.toLowerCase():r;};
+ // Whether a history row or a resume names a deleted conversation. A Codex thread ID is matched in any case.
+ function deletedMarks(){
+  const files=new Set(),ids=new Set();
+  for(const d of store.deletedSessions||[]){if(d.file)files.add(pathKey(d.file));for(const id of [d.claude,d.codex&&String(d.codex).toLowerCase(),d.agy])if(id)ids.add(id);}
+  return {files,ids};
+ }
+ function wasDeleted({file,claude,codex,agy}={}){
+  if(!store.deletedSessions?.length)return false;
+  const {files,ids}=deletedMarks();
+  return !!(file&&files.has(pathKey(file))||claude&&ids.has(claude)||codex&&ids.has(String(codex).toLowerCase())||agy&&ids.has(agy));
+ }
+ // A filter for history rows (/api/omp-sessions): OMP, Claude Code, Codex CLI and Antigravity CLI rows alike.
+ function keepHistoryRow(){
+  if(!store.deletedSessions?.length)return ()=>true;
+  const {files,ids}=deletedMarks();
+  return r=>!(r.file&&files.has(pathKey(r.file))||r.engine==='claude'&&ids.has(r.id)||r.codexThreadId&&ids.has(String(r.codexThreadId).toLowerCase())||r.agySessionId&&ids.has(r.agySessionId));
+ }
+ const refuseDeleted=marks=>{if(wasDeleted(marks))throw error(DELETED,410);};
+ // The engine's own transcript of a session, which Delete conversation erases: OMP's session file with the folder beside
+ // it (its subagents' transcripts and logs; the companion's own session folder for a session not in OMP's history),
+ // Claude Code's transcript with its folder, Codex CLI's rollout file, Antigravity CLI's conversation database. Only paths
+ // in the engine's own history folders (or the companion's) that exist are named, and none inside another one named.
+ async function engineFiles(s){
+  const out=[],add=async p=>{if(p&&!out.some(x=>samePath(x,p))&&await fs.lstat(p).then(()=>true,()=>false))out.push(path.resolve(p));};
+  const own=!s.native&&path.join(dataDir,'sessions',s.id);
+  if(own)await add(own);
+  if(s.sessionFile){let ok=!!own&&within(s.sessionFile,own);if(!ok)try{ctx.sessionFileParam?.(s.sessionFile);ok=!!ctx.sessionFileParam;}catch{}
+   if(ok){await add(s.sessionFile);await add(String(s.sessionFile).replace(/\.jsonl$/,''));}}
+  if(s.claudeSessionId){const f=await ctx.claudeFileFor?.(s.claudeSessionId).catch(()=>undefined);if(f){await add(f);await add(f.replace(/\.jsonl$/,''));}}
+  if(s.codexThreadId){const f=s.codexRollout&&ctx.isCodexFile?.(s.codexRollout)?s.codexRollout:await ctx.codexFileFor?.(s.codexThreadId).catch(()=>'');if(f&&ctx.isCodexFile?.(f))await add(f);}
+  if(s.agySessionId){const f=ctx.agyFileFor?.(s.agySessionId);if(f)for(const x of [f,f+'-wal',f+'-shm'])await add(x);}
+  return out.filter(p=>!out.some(q=>q!==p&&within(p,q)));
+ }
+ // Moves each path aside (a name no history list reads) so a delete either takes them all or none: one Windows still
+ // holds open fails the rename, and the ones already moved go back. Resolves the moves, for purge or restore.
+ async function setAside(paths,id){
+  const moved=[];
+  try{for(const p of paths){const to=`${p}.deleted-${id.slice(0,8)}`;await replaceFile(p,to);moved.push([p,to]);}}
+  catch(e){await restore(moved);throw error(`Could not delete ${e.path||'a transcript file'}: ${e.code==='EBUSY'||e.code==='EPERM'||e.code==='EACCES'?'another program has it open':e.message}. Close it there and try again. Nothing was deleted.`,409);}
+  return moved;
+ }
+ async function restore(moved){for(const [p,to] of [...moved].reverse())await replaceFile(to,p).catch(e=>console.error(`Could not put back ${p}:`,e.message));}
+ const purge=moved=>Promise.all(moved.map(([p,to])=>fs.rm(to,{recursive:true,force:true}).catch(e=>console.error(`Could not remove ${p} of a deleted conversation:`,e.message))));
+ // What a terminal has open of the session: deleting it then would take the transcript from under the terminal.
+ function terminalHolder(s){
+  if(s.sessionFile&&ctx.ompLive?.terminalHolds(s.sessionFile))return 'This session is open in OMP in a terminal. Close it there first.';
+  if(s.claudeSessionId&&ctx.claudeLive?.terminalHolds(s.claudeSessionId))return 'This session is open in Claude Code in a terminal. Close it there first.';
+  if(s.codexThreadId&&ctx.codexLive?.terminalHolds(s.codexThreadId))return 'This session is open in Codex CLI in a terminal. Close it there first.';
+  if(s.agySessionId&&ctx.agyLive?.terminalHolds(s.agySessionId))return 'This session is open in Antigravity CLI in a terminal. Close it there first.';
+  return '';
+ }
+ const sameTranscript=(a,b)=>!!(a.sessionFile&&b.sessionFile&&samePath(a.sessionFile,b.sessionFile)||a.claudeSessionId&&a.claudeSessionId===b.claudeSessionId||a.codexThreadId&&a.codexThreadId===b.codexThreadId||a.agySessionId&&a.agySessionId===b.agySessionId);
+ const ownFolder=s=>s.isolated&&(isCopy(s)||s.branch?.startsWith('omp-web/'))&&!s.worktreeRemoved;
+ const working=s=>['running','queued'].includes(s.status)||!!runners.get(s.id)?.alive||!!s._task||!!s._bash||!!s.queuedMessages?.length;
+ // Checks that refuse before anything is stopped; returns the hidden panel sessions on the same transcript, which go too.
+ function deletable(s){
+  if(s.deleted||s.worktreeRemoved)throw error('Session not found.',404);
+  if(s._deleting)throw error('This session is already being deleted.',409);
+  if(ownFolder(s)&&!s.copying){const why=unsafe(s);if(why)throw error(`${s.cwd} can't be deleted: ${why}. Nothing was deleted.`,409);
+   if(!store.projects.some(p=>p.id===s.projectId))throw error(`This session's project is no longer in the panel, so its ${isCopy(s)?'folder copy':'worktree and branch'} can't be removed. Nothing was deleted.`,409);}
+  const held=terminalHolder(s);if(held)throw error(`${held} Nothing was deleted.`,409);
+  const others=store.sessions.filter(x=>x!==s&&!x.worktreeRemoved&&!x.deleted&&sameTranscript(x,s));
+  const blocker=others.find(x=>!x.hidden||ownFolder(x));
+  if(blocker)throw error(`The session “${blocker.title}” uses the same ${engineName(s)} transcript. Delete it first. Nothing was deleted.`,409);
+  return others;
+ }
+ // What deleting would remove and keep, for the confirmation both clients show: {title, removes, warnings, keeps}.
+ async function deletePlan(s){
+  deletable(s);
+  const removes=[`The conversation “${s.title}” and its transcript in the companion`],warnings=[],keeps=[],files=s.copying?[]:await engineFiles(s);
+  if(store.drafts['session:'+s.id])removes.push('Its unsent draft and attachments');
+  for(const f of files)removes.push(within(f,dataDir)?`The companion’s session folder: ${f}`:`${engineName(s)}’s ${/\.(jsonl|db)$/.test(f)?'transcript':'files for it'}: ${f}`);
+  if(!files.length&&!s.copying)warnings.push(`No ${engineName(s)} transcript of it was found on disk, so only the companion's copy goes.`);
+  if(working(s))warnings.push('It is working now: the companion stops it and everything it runs first.');
+  const root=store.projects.find(p=>p.id===s.projectId)?.path;
+  if(ownFolder(s)&&s.copying)removes.push(`The folder copy being made at ${s.cwd} (copying stops)`);
+  else if(ownFolder(s)){
+   const st=await worktreeStatus(s,{light:true}).catch(e=>({problem:e.message}));
+   if(isCopy(s)){removes.push(`The folder copy ${s.cwd}`);const n=st.changed?.length||0;if(n)warnings.push(`${n} ${n===1?'change':'changes'} in the copy ${n===1?'is':'are'} not applied to ${s.copyOf||root||'the project folder'} and will be lost.`);}
+   else{removes.push(`The worktree folder ${s.cwd} and its branch ${s.branch}`);
+    if(st.ahead)warnings.push(`${st.ahead} ${st.ahead===1?'commit is':'commits are'} not in ${st.base||'the project branch'} and will be lost unless pushed.`);
+    if(st.dirty)warnings.push(`${st.dirty} uncommitted ${st.dirty===1?'change':'changes'} will be lost.`);}
+   if(st.problem)warnings.push(`${st.problem} Whatever it holds will be lost.`);
+   keeps.push(root?`The project folder ${root} is not touched.`:'The project folder is not touched.');
+  }
+  else keeps.push(`The project folder ${s.cwd} and its files are not touched.`);
+  return {id:s.id,title:s.title,engine:s.engine||'omp',removes,warnings,keeps};
+ }
+ async function deleteConversation(s){
+  const others=deletable(s),title=s.title,all=[s,...others];
+  for(const x of all)x._deleting=true;
+  let moved=[],folder=ownFolder(s);
+  try{
+   await Promise.allSettled([...enhanceJobs.values()].filter(j=>all.some(x=>x.id===j.sessionId)).map(stopEnhance));
+   for(const x of all)ctx.cancelResume?.(x,'session deleted');
+   // A folder copy still being made stops; one that finished meanwhile is removed below like any other.
+   if(s.copying){const job=copyJobs.get(s.id);if(job){job.ac.abort();const res=await job.done;folder=!!res.ok;if(res.ok){const why=unsafe(s);if(why)throw error(`${s.cwd} can't be deleted: ${why}. Nothing was deleted.`,409);}}}
+   for(const x of all){
+    const ok=await releaseFolder(x,{folder:folder&&x===s}).catch(e=>{console.error(`Could not stop what runs for ${x.title}:`,e.message);return false;});
+    if(!ok||runners.get(x.id)?.alive)throw error(`Some of what the companion runs for “${x.title}” did not stop, so nothing was deleted. Try again in a moment.`,409);
+   }
+   // Work a command started before the delete settles first; later commands find the session deleting or gone.
+   return await ctx.lock(s.id,async()=>{
+    const files=[...new Set((await Promise.all(all.map(engineFiles))).flat())];
+    moved=await setAside(files,s.id);
+    let pending=false;
+    if(folder)try{pending=!!(await deleteWorktree(s,worktreeRoot(s))).pending;}catch(e){await restore(moved);moved=[];throw e;}
+    const keys=new Set(all.map(x=>'s:'+x.id));for(const x of all)if(x.sessionFile)keys.add('f:'+x.sessionFile);for(const [p] of moved)keys.add('f:'+p);
+    store.archived=store.archived.filter(k=>!keys.has(k));store.pinned=store.pinned.filter(k=>!keys.has(k));
+    for(const k of keys)dropDraft(k.startsWith('s:')?'session:'+k.slice(2):'native:'+k.slice(2));
+    const at=now();
+    for(const x of all){
+     const mark={id:x.id,at,...(x.sessionFile?{file:path.resolve(x.sessionFile)}:{}),...(x.claudeSessionId?{claude:x.claudeSessionId}:{}),...(x.codexThreadId?{codex:x.codexThreadId}:{}),...(x.agySessionId?{agy:x.agySessionId}:{})};
+     store.deletedSessions=[...(store.deletedSessions||[]),mark].slice(-2000);
+     x.deleted=at;delete x._deleting;
+     if(x===s&&folder&&store.sessions.includes(x)){x.hidden=true;x.messages=[];for(const k of ['sessionFile','fileSeen','claudeSessionId','codexThreadId','codexRollout','agySessionId','queuedMessages','draft'])delete x[k];}
+     else{const i=store.sessions.indexOf(x);if(i>=0)store.sessions.splice(i,1);}
+    }
+    activity(null,`Deleted the conversation ${title}`,'done');
+    await persist(s);
+    void purge(moved);
+    return {deleted:true,id:s.id,...(pending?{pending:true}:{})};
+   });
+  }finally{for(const x of all)if(!x.deleted)delete x._deleting;}
+ }
  // Pending removals (removePending), tried again in the background: after 2 s, then twice as long each round up to once a
  // minute. Startup calls it for the ones the last run left; reset restarts the short waits after a new one.
  const removing=new Set(),RETRY_FIRST=2000,RETRY_MAX=60000;let retryTimer=null,retryRound=null,retryDelay=RETRY_FIRST;
@@ -429,5 +566,5 @@ export function createWorkspaces(ctx){
   });
   return {path:dir,files:files.slice(0,cap),truncated:truncated||files.length>cap};
  }
- return {sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,retryRemovals,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
+ return {sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,deletePlan,deleteConversation,wasDeleted,refuseDeleted,keepHistoryRow,retryRemovals,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
 }

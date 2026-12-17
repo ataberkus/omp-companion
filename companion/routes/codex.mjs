@@ -30,9 +30,11 @@ const takeoverNote = t => `Taken over from Codex CLI in a terminal${t.pid ? ` (P
 export async function openCodexInPanel(ctx, idOrFile, { model: asked, thinking = '', takeover } = {}) {
  const id = codexThreadOf(idOrFile);
  const { store, ensureProject, createSession, persist } = ctx;
- // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
- const existing = store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id && !s.hidden) ||
-  store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id && !s.worktreeRemoved);
+ // A deleted conversation is never brought back, nor a session deleted with its worktree or folder copy (its folder is
+ // gone or being removed).
+ ctx.refuseDeleted?.({ codex: id, file: ctx.isCodexFile?.(idOrFile) ? idOrFile : undefined });
+ const existing = store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id && !s.hidden && !s.deleted) ||
+  store.sessions.find(s => s.engine === 'codex' && s.codexThreadId === id && !s.worktreeRemoved && !s.deleted);
  if (existing) {
   existing.hidden = false;
   if (asked && CODEX_MODEL_RE.test(asked)) { existing.codexModel = asked; existing.model = asked; }
@@ -192,6 +194,7 @@ export function codexRoutes(ctx) {
   'POST /api/codex-sessions/import': async ({ body, json }) => {
    if (!ctx.importCodex) throw error('Codex CLI history is not read here.', 503);
    const file = body.file && ctx.isCodexFile?.(body.file) ? ctx.codexFileParam(body.file) : await ctx.codexFileFor(threadOf(body));
+   if (file) ctx.refuseDeleted?.({ file, codex: codexIdOf(file) || undefined });
    if (!file) throw error('Codex CLI session not found.', 404);
    json({ file: await ctx.importCodex(file) }, 201);
   },

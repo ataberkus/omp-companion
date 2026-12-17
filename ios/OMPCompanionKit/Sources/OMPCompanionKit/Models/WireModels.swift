@@ -2785,6 +2785,23 @@ public struct WorktreeFinishResponse: Codable, Hashable, Sendable {
     public var problem: String?
 }
 
+/// What Delete conversation would remove and keep (`POST /api/sessions/delete`, preview), in the companion's words.
+public struct DeleteConversationPlan: Codable, Hashable, Sendable {
+    public var id: String
+    public var title: String
+    public var engine: String?
+    public var removes: [String]
+    public var warnings: [String]
+    public var keeps: [String]
+}
+
+/// Delete conversation's answer: pending while Windows still holds the session's worktree or folder copy.
+public struct DeleteConversationResult: Codable, Hashable, Sendable {
+    public var deleted: Bool
+    public var id: String?
+    public var pending: Bool?
+}
+
 public struct ChangesWorktreeResponse: Codable, Hashable, Sendable {
     public var cwd: String
     public var base: String

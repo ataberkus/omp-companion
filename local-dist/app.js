@@ -747,7 +747,7 @@
       <button class="item ${it.status === 'history' ? 'history' : ''} ${it.key === sel ? 'sel' : ''}${it.unseen ? ' unseen' : ''}" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd + (it.live?.name ? '\nIn terminal: ' + it.live.name : ''))}"${it.key === sel ? ' aria-current="page"' : ''}>
         <span class="dot ${it.needsReview ? 'review' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.at))}</span>
         <span></span><span class="m">${meta}</span>${workTime(it)}
-      </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${!it.key.startsWith('s:') ? '' : it.copying ? `<button type="button" class="del" data-copycancel="${esc(it.key.slice(2))}" title="Cancel copying the folder (removes the session)" aria-label="Cancel copying the folder: ${esc(it.title)}">✕</button>` : it.isolated && (it.isolation === 'copy' || it.branch?.startsWith('omp-web/')) ? `<button type="button" class="del" data-wtdelete="${esc(it.key.slice(2))}" title="${it.isolation === 'copy' ? 'Delete folder copy (frees its disk space)' : 'Delete worktree and branch (frees its disk space)'}" aria-label="${it.isolation === 'copy' ? 'Delete folder copy' : 'Delete worktree and branch'}: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}`}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
+      </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${it.key.startsWith('s:') && it.copying ? `<button type="button" class="del" data-copycancel="${esc(it.key.slice(2))}" title="Cancel copying the folder (removes the session)" aria-label="Cancel copying the folder: ${esc(it.title)}">✕</button>` : ''}`}${it.key.startsWith('s:') && !it.copying ? `<button type="button" class="del" data-convdelete="${esc(it.key.slice(2))}" data-wt="${it.isolated && (it.isolation === 'copy' || it.branch?.startsWith('omp-web/')) ? it.isolation === 'copy' ? 'copy' : 'worktree' : ''}" title="Delete conversation" aria-label="Delete conversation: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
   }
   // The sessions the sidebar shows: search (`in:<text>` words limit it to workspaces whose name or folder contains <text>),
   // focus, the status / engine filters, and shelved (archived, hidden workspace) rows.
@@ -5242,7 +5242,6 @@
   // What deleting an isolated session's worktree loses, from its worktree_status: unmerged commits and uncommitted changes.
   // Unknown when git could not read them (st.problem), or when worktree_status failed (st has only the branch).
   const wtDeleteText = st => `Delete the worktree folder and branch ${st.branch}?${st.ahead ? `\n\n${st.ahead} ${st.ahead === 1 ? 'commit is' : 'commits are'} not in ${st.base || 'the project branch'} and will be lost unless pushed.` : ''}${st.dirty ? `\n\n${st.dirty} uncommitted ${st.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}${st.problem || st.ahead === undefined ? `\n\n${st.problem || 'Git could not read the worktree.'} Any commits not in the project branch and any uncommitted changes in it will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`;
-  // Sidebar row trash button: the same delete as Finish worktree › Delete, confirmed with what it would lose.
   // Stops a folder copy still being made and removes its session (copy_cancel); the project folder is not touched.
   async function cancelCopy(id) {
     if (!confirm('Stop copying the folder? The partial copy and this session are removed; the project folder is not touched.')) return;
@@ -5251,6 +5250,8 @@
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
     await refresh();
   }
+  // Sidebar row menu's Delete worktree and branch (Delete folder copy): the same delete as Finish worktree › Delete,
+  // confirmed with what it would lose. The transcript stays in history.
   async function deleteRowWorktree(id) {
     const path = `/sessions/${encodeURIComponent(id)}/command`;
     const sess = S.store?.sessions.find(x => x.id === id), copy = isCopyS(sess);
@@ -5258,6 +5259,27 @@
     if (!confirm(copy || st.mode === 'copy' ? copyDeleteText(st) : wtDeleteText(st))) return;
     try { await api(path, { type: 'worktree_finish', action: 'delete' }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
     toast(copy || st.mode === 'copy' ? 'Deleted the folder copy' : `Deleted the worktree and ${st.branch}`);
+    if (current().kind === 'session' && current().id === id) location.hash = '#/new';
+    await refresh();
+  }
+  // Delete conversation (the sidebar row's trash button, its ⋯ menu and right-click menu): POST /sessions/delete, the
+  // iOS app's path too. The companion first says what it would remove and keep (preview), which the confirmation lists;
+  // nothing is deleted until that is confirmed. A running session is stopped first; one that does not stop is refused.
+  async function deleteConversation(id) {
+    let plan;
+    try { plan = await api('/sessions/delete', { id, preview: true }, { timeout: 120000 }); } catch (e) { return toast(e.message, 'err'); }
+    const list = a => a.map(x => '  • ' + x).join('\n');
+    if (!confirm(`Delete the conversation “${plan.title}”?\n\nThis removes:\n${list(plan.removes)}${plan.warnings.length ? '\n\n' + plan.warnings.join('\n') : ''}${plan.keeps.length ? '\n\n' + plan.keeps.join('\n') : ''}\n\nThis can’t be undone.`)) return;
+    let r;
+    try { r = await api('/sessions/delete', { id }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
+    // Its draft goes with it: nothing here may save it again, nor bring it back to New session (rescueDraft).
+    const view = 'session:' + id;
+    S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view);
+    clearTimeout(draftTimers.get(view)); draftTimers.delete(view); draftRetry.delete(view); draftSynced.delete(view);
+    Map.prototype.delete.call(drafts, view); S.attachments = S.attachments.filter(a => a.view !== view);
+    toast(r.pending ? `Deleted “${plan.title}”. Windows still holds its folder; it is removed once Windows lets go of it.` : `Deleted “${plan.title}”`);
+    // Its history row (the engine's transcript, now erased) leaves at once, and the history list is read again.
+    S.native = (S.native || []).filter(n => n.managedId !== id); S.nativeAt = 0;
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
     await refresh();
   }
@@ -8585,6 +8607,8 @@
     if (cx) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); cancelCopy(cx.dataset.copycancel); return; }
     const wd = t.closest('[data-wtdelete]');
     if (wd) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); deleteRowWorktree(wd.dataset.wtdelete); return; }
+    const cd = t.closest('[data-convdelete]');
+    if (cd) { e.preventDefault(); if (t.closest('#ctxMenu')) closeCtx(); deleteConversation(cd.dataset.convdelete); return; }
     const nt = t.closest('[data-newtab]');
     if (nt) { closeCtx(); openItemTab(nt.dataset.newtab); return; }
     closeCtx();
@@ -8822,7 +8846,7 @@
   });
   document.addEventListener('auxclick', e => {
     const item = e.button === 1 && e.target.closest('.item[data-key]');
-    if (item && !e.target.closest('[data-archive],[data-pin],[data-wtdelete],[data-copycancel]')) { e.preventDefault(); openItemTab(item.dataset.key); }
+    if (item && !e.target.closest('[data-archive],[data-pin],[data-wtdelete],[data-convdelete],[data-copycancel]')) { e.preventDefault(); openItemTab(item.dataset.key); }
   });
   document.addEventListener('contextmenu', e => {
     closeCtx();
@@ -8831,7 +8855,8 @@
     e.preventDefault();
     const m = document.createElement('div');
     m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu'; m._item = item;
-    m.innerHTML = `<button data-newtab="${esc(item.dataset.key)}">Open in new tab</button>`;
+    const cd = item.closest('.item-row')?.querySelector('[data-convdelete]');
+    m.innerHTML = `<button data-newtab="${esc(item.dataset.key)}">Open in new tab</button>` + (cd ? `<button class="danger" data-convdelete="${esc(cd.dataset.convdelete)}">Delete conversation…</button>` : '');
     document.body.appendChild(m);
     // The keyboard context-menu key reports no pointer position: anchor to the row instead.
     const at = e.clientX || e.clientY ? { left: e.clientX, top: e.clientY } : item.getBoundingClientRect();
@@ -8843,15 +8868,19 @@
   addEventListener('resize', closeCtx);
   document.addEventListener('scroll', closeCtx, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ctxMenu')) { const item = $('#ctxMenu')._item; closeCtx(); if (item?.isConnected) item.focus(); } });
-  // Touch screens cannot hover a row to reveal its pin and archive buttons: the row's ⋯ (a pin when pinned) lists them.
+  // Touch screens cannot hover a row to reveal its pin, archive and delete buttons: the row's ⋯ (a pin when pinned) lists
+  // them. Delete worktree and branch (Delete folder copy) stays its own action: it keeps the transcript in history, while
+  // Delete conversation also erases the conversation and its engine's transcript.
   function openRowMenu(btn) {
-    const key = btn.dataset.rowmenu, row = btn.closest('.item-row'), pin = row?.querySelector('[data-pin]'), arch = row?.querySelector('[data-archive]'), del = row?.querySelector('[data-wtdelete]');
+    const key = btn.dataset.rowmenu, row = btn.closest('.item-row'), pin = row?.querySelector('[data-pin]'), arch = row?.querySelector('[data-archive]'), del = row?.querySelector('[data-convdelete]');
+    const wt = arch && del?.dataset.wt;
     const m = document.createElement('div');
     m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu row-menu'; m._item = btn; m._row = key; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', btn.getAttribute('aria-label'));
     m.innerHTML = (pin ? `<button role="menuitem" data-pin="${esc(key)}" data-unpin="${esc(pin.dataset.unpin)}">${esc(pin.title)}</button>` : '')
       + (arch ? `<button role="menuitem" data-archive="${esc(key)}" data-restore="${esc(arch.dataset.restore)}">${esc(arch.title)}</button>` : '')
       + `<button role="menuitem" data-newtab="${esc(key)}">Open in new tab</button>`
-      + (del ? `<button role="menuitem" class="danger" data-wtdelete="${esc(del.dataset.wtdelete)}">${del.title.startsWith('Delete folder copy') ? 'Delete folder copy…' : 'Delete worktree and branch…'}</button>` : '')
+      + (wt ? `<button role="menuitem" class="danger" data-wtdelete="${esc(del.dataset.convdelete)}" title="Frees its disk space; the transcript stays in history">${wt === 'copy' ? 'Delete folder copy…' : 'Delete worktree and branch…'}</button>` : '')
+      + (del ? `<button role="menuitem" class="danger" data-convdelete="${esc(del.dataset.convdelete)}">Delete conversation…</button>` : '')
       + (row?.querySelector('[data-copycancel]') ? `<button role="menuitem" class="danger" data-copycancel="${esc(row.querySelector('[data-copycancel]').dataset.copycancel)}">Cancel folder copy…</button>` : '');
     document.body.appendChild(m);
     const r = btn.getBoundingClientRect(), h = m.offsetHeight;

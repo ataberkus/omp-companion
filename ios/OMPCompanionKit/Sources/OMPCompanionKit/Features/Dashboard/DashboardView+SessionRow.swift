@@ -122,6 +122,16 @@ extension DashboardView {
                 }
                 .tint(palette.cyan)
                 .disabled(!store.canPerformMutatingActions)
+
+                // Asks first (requestDelete): never the full swipe, and not a destructive role, so the row stays
+                // until the delete is confirmed and done.
+                Button {
+                    requestDelete(session)
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+                .tint(palette.red)
+                .disabled(!store.canPerformMutatingActions)
             } else if item.nativeSummary != nil {
                 Button {
                     archive(item)
@@ -250,6 +260,7 @@ extension DashboardView {
                 renameDraft = session.title
                 renamingSession = session
             }
+            Button(String(localized: "Delete Conversation", bundle: .main)) { requestDelete(session) }
         } else if item.nativeSummary != nil {
             Button(item.isArchived ? String(localized: "Restore", bundle: .main) : String(localized: "Archive", bundle: .main)) { archive(item) }
         }
@@ -319,6 +330,12 @@ extension DashboardView {
                 }
                 .disabled(!store.canPerformMutatingActions)
             }
+            Button(role: .destructive) {
+                requestDelete(session)
+            } label: {
+                Label("Delete Conversation…", systemImage: "trash")
+            }
+            .disabled(!store.canPerformMutatingActions)
         } else if let native = item.nativeSummary {
             Button {
                 store.selectedNativeSessionFile = native.file
@@ -433,6 +450,17 @@ extension DashboardView {
         }
     }
 
+    /// Delete Conversation, from the row's swipe, context menu or accessibility actions: the companion says what it would
+    /// remove and keep, and DashboardView's alert shows that for confirmation. Nothing is deleted before it is confirmed.
+    func requestDelete(_ session: SessionSummary) {
+        store.notificationManager.triggerHaptic(.warning)
+        Task {
+            if let plan = await store.deleteConversationPlan(session) {
+                deleteRequest = DeleteConversationRequest(session: session, plan: plan)
+            }
+        }
+    }
+
     private func rowStatusLabel(for item: DashboardItem) -> String? {
         guard let status = item.status else { return nil }
         if !(item.session?.uiRequests?.isEmpty ?? true) {
@@ -525,5 +553,22 @@ extension DashboardView {
             .padding(.leading, 10)
             .padding(.top, 2)
         }
+    }
+}
+
+/// A Delete Conversation waiting for its confirmation (DashboardView's alert).
+struct DeleteConversationRequest: Identifiable {
+    let session: SessionSummary
+    let plan: DeleteConversationPlan
+    var id: String { session.id }
+
+    /// Everything the delete removes, its warnings, what it leaves, and that it can't be undone, in the companion's
+    /// words (the same lines the dashboard's confirmation lists).
+    var confirmationText: String {
+        var parts = [String(localized: "This removes:", bundle: .main) + "\n" + plan.removes.map { "• \($0)" }.joined(separator: "\n")]
+        if !plan.warnings.isEmpty { parts.append(plan.warnings.joined(separator: "\n")) }
+        if !plan.keeps.isEmpty { parts.append(plan.keeps.joined(separator: "\n")) }
+        parts.append(String(localized: "This can’t be undone.", bundle: .main))
+        return parts.joined(separator: "\n\n")
     }
 }

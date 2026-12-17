@@ -18,9 +18,10 @@ export async function createDrafts(ctx){
  const pdfFields=({id,name,tokens,pages,bytes,title})=>({id,name,tokens,pages,bytes,...(title?{title}:{})});
  // Every attachment file a draft refers to.
  const fileIds=d=>[...(d?.images??[]),...(d?.pdfs??[])].map(i=>i.id);
- // A session view whose session was removed (a discarded draft session) or lost its folder (worktree deleted) has no
- // composer left: a draft for it would only hold its attachments on disk until 200 newer drafts pushed it out.
- const draftGone=key=>{const id=/^session:(.+)$/.exec(key)?.[1];if(id===undefined)return false;const s=store.sessions.find(x=>x.id===id);return !s||!!s.worktreeRemoved;};
+ // A session view whose session was removed (a discarded draft session, a deleted conversation) or lost its folder
+ // (worktree deleted) has no composer left: a draft for it would only hold its attachments on disk until 200 newer drafts
+ // pushed it out.
+ const draftGone=key=>{const id=/^session:(.+)$/.exec(key)?.[1];if(id===undefined)return false;const s=store.sessions.find(x=>x.id===id);return !s||!!s.worktreeRemoved||!!s.deleted||!!s._deleting;};
  const alive=pid=>{try{process.kill(pid,0);return true;}catch(e){return e.code==='EPERM';}};
  {const files=new Set(await fs.readdir(draftDir).catch(()=>[]));
   store.drafts=Object.fromEntries(Object.entries(store.drafts&&typeof store.drafts==='object'?store.drafts:{}).flatMap(([k,v])=>{

@@ -57,6 +57,9 @@ export async function openStore(ctx){
  store.archived=Array.isArray(store.archived)?store.archived.filter(k=>typeof k==='string'):[];
  // Sidebar keys the user pinned to the top; a key is never both pinned and archived.
  store.pinned=Array.isArray(store.pinned)?store.pinned.filter(k=>typeof k==='string'&&!store.archived.includes(k)):[];
+ // Conversations removed with Delete conversation (workspaces.mjs deleteConversation): their session IDs and engine
+ // transcript keys, so no history list, resume or import brings one back. The newest 2,000.
+ store.deletedSessions=Array.isArray(store.deletedSessions)?store.deletedSessions.filter(d=>d&&typeof d.id==='string'&&typeof d.at==='string').slice(-2000):[];
  // Enhance follows the composer's reasoning level now; drop the old Settings-page level.
  delete store.enhanceThinking;
  // Migrate saved Design and Game choices to Max without accepting retired modes in new requests.

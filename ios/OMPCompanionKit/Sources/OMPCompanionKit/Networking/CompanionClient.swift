@@ -931,6 +931,19 @@ public struct CompanionClient: Sendable {
         let _: [String: JSONValue] = try await sessionCommand(sessionId: sessionId, payload: ["type": "copy_cancel"], timeout: 60)
     }
 
+    /// What Delete conversation would remove and keep (`POST /api/sessions/delete` with preview), for its confirmation.
+    /// Changes nothing.
+    public func deleteConversationPlan(sessionId: String) async throws -> DeleteConversationPlan {
+        try await post("/api/sessions/delete", jsonObject: ["id": sessionId, "preview": true], timeout: 120)
+    }
+
+    /// Delete conversation, the same companion path the dashboard uses: stops what runs for the session, erases its
+    /// engine's transcript and its worktree or folder copy, and removes it from the panel. Refused (nothing deleted)
+    /// when the session cannot be stopped.
+    public func deleteConversation(sessionId: String) async throws -> DeleteConversationResult {
+        try await post("/api/sessions/delete", jsonObject: ["id": sessionId], timeout: 150)
+    }
+
     // MARK: - History, Subagent Transcripts, Logs & Tool Images
 
     public func fetchOmpSessions(etag: String? = nil) async throws -> PollResult<NativeSessionsResponse> {

@@ -21,8 +21,10 @@ export const OMP_TERMINAL_HOLDS='This session is open in OMP in a terminal. Take
 export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:rawLaunch,takeover}={}){
  const {store,lock,command,persist,runners,syncFromFile,ensureProject,createSession,modelChoice,stashImages}=ctx;
  const note=takeover?`Taken over from OMP in a terminal${takeover.pid?` (PID ${takeover.pid})`:''}.${takeover.cut?' A tool call that was still running there was cut off.':''}`:'';
- // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
- const onFile=store.sessions.filter(s=>s.sessionFile&&!s.worktreeRemoved&&samePath(s.sessionFile,file)),existing=onFile.find(s=>!s.hidden)||onFile[0];
+ // A deleted conversation is never brought back, nor a session deleted with its worktree or folder copy (its folder is
+ // gone or being removed).
+ ctx.refuseDeleted?.({file});
+ const onFile=store.sessions.filter(s=>s.sessionFile&&!s.worktreeRemoved&&!s.deleted&&samePath(s.sessionFile,file)),existing=onFile.find(s=>!s.hidden)||onFile[0];
  if(existing){
   existing.hidden=false;
   await lock(existing.id,()=>syncFromFile(existing)).catch(()=>{});
@@ -86,7 +88,7 @@ function useAgy(s,model,thinking){
  const archiveOrPin=async({url,body,json})=>{
     const field=url.pathname==='/api/pin'?'pinned':'archived',other=field==='pinned'?'archived':'pinned',on=body[field]!==false;
     const key=typeof body.key==='string'?body.key:'';if(!/^[sf]:./.test(key)||key.length>4096)throw error('Invalid session key.');
-    if(key.startsWith('s:')){const s=store.sessions.find(s=>s.id===key.slice(2));if(!s)throw error('Session not found.',404);
+    if(key.startsWith('s:')){const s=store.sessions.find(s=>s.id===key.slice(2));if(!s||s.deleted)throw error('Session not found.',404);
      if(field==='archived'&&on&&['running','queued'].includes(s.status))throw error('Stop the session before archiving it.');
      // Archiving a session that is ready for review completes it and stops its OMP process.
      if(field==='archived'&&on&&s.status==='review'){await lock(s.id,()=>command(s,{type:'complete'}));runners.get(s.id)?.kill();}}
@@ -102,7 +104,7 @@ function useAgy(s,model,thinking){
     // Draft texts can be large: polls carry only their timestamps, and the dashboard fetches a changed draft by key.
     const drafts=Object.fromEntries(Object.entries(store.drafts).map(([k,v])=>[k,v.at]));
     // Without ?session: the whole store, every transcript included (read for this reply only when nothing has read it yet).
-    if(!url.searchParams.has('session')){json({...store,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),sessions:store.sessions.map(s=>unread(s)?{...s,messages:readTranscript(s)}:s)});return;}
+    if(!url.searchParams.has('session')){json({...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),sessions:store.sessions.map(s=>unread(s)?{...s,messages:readTranscript(s)}:s)});return;}
     // ?session=<id> (the dashboard's polls): messages and /btw answers only for that session, no activity log; ETag so unchanged polls send nothing.
     // A viewed session with no OMP process running gets what a terminal OMP added to its file since (syncFromFile), and its
     // prompts' entry IDs from the session file (live ones from refresh).
@@ -116,7 +118,7 @@ function useAgy(s,model,thinking){
     // Image reads saved before their cards showed images get them now (images.mjs backfillImages).
     if(s&&ctx.backfillImages?.(s))scheduleSave(s);}
     const id=url.searchParams.get('session'),since=url.searchParams.get('since'),od=url.searchParams.get('od')==='1',viewed=store.sessions.find(s=>s.id===id);
-    const top={...store,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),activity:undefined};
+    const top={...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),activity:undefined};
     // store=<epoch>.<rev>, or empty while it holds none: the session list and the rest of the store as changes (storeDelta),
     // the viewed transcript as changes after since=<epoch>.<rev> (transcriptDelta; with od=1, a changed order as an edit of
     // the one held) or whole in tx.messages, its /btw answers in btw.
@@ -198,6 +200,12 @@ function useAgy(s,model,thinking){
     json(submitted?await lock(s.id,()=>command(s,{type:created||s.status!=='running'?'prompt':'follow_up',message,images,pdfs:body.pdfs,preview:body.preview},images)):s,created?201:200);return;
    },
    'POST /api/archive':archiveOrPin,'POST /api/pin':archiveOrPin,
+   // Delete conversation, the one path the dashboard and the iOS app use (workspaces.mjs deleteConversation). {id,
+   // preview: true} answers what it would remove and keep, for the confirmation, and changes nothing; {id} deletes.
+   'POST /api/sessions/delete':async({body,json})=>{
+    const s=typeof body.id==='string'&&store.sessions.find(s=>s.id===body.id);if(!s)throw error('Session not found.',404);
+    json(body.preview===true?await ctx.deletePlan(s):await ctx.deleteConversation(s));return;
+   },
    'POST /api/sessions/:id/command':async({url,body,json})=>{
    const match=url.pathname.match(/^\/api\/sessions\/([^/]+)\/command$/);
    // Answers, auto-approve, ghost text, side questions, subagent controls and read-only git views must get through while a command holds the lock.
@@ -205,7 +213,7 @@ function useAgy(s,model,thinking){
    // Commands answer with the session; one whose transcript nothing has read yet gets it read for the reply only (deferTranscript).
    // ?lean=1 (the dashboard, whose polls carry the transcript) leaves out the transcript and /btw answers and reads nothing:
    // every prompt sent got the whole transcript back (600 messages: ~0.7-0.9 MB gzipped) before the dashboard polled.
-   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved)throw error('Session not found.',404);ctx.noteActive(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
+   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved||s.deleted)throw error('Session not found.',404);ctx.noteActive(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
     json(r!==s?r:url.searchParams.get('lean')==='1'?{...s,messages:undefined,_btw:undefined}:unread(s)?{...s,messages:readTranscript(s)}:r);return;}
    },
  };

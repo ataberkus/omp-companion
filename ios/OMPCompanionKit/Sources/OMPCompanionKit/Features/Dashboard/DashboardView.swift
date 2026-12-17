@@ -20,6 +20,8 @@ public struct DashboardView: View {
     @State var searchText: String = ""
     @State var renamingSession: SessionSummary?
     @State var renameDraft: String = ""
+    /// Delete Conversation waiting for its confirmation, with what the companion said it would remove and keep.
+    @State var deleteRequest: DeleteConversationRequest?
     @State private var editingActiveHost: HostProfile?
     @State var expandedSubagentSessions: Set<String> = []
     @State var treeViewingSession: SessionSummary?
@@ -190,6 +192,21 @@ public struct DashboardView: View {
                 renamingSession = nil
             }
             Button("Cancel", role: .cancel) { renamingSession = nil }
+        }
+        .alert(
+            Text("Delete “\(deleteRequest?.plan.title ?? "")”?"),
+            isPresented: Binding(
+                get: { deleteRequest != nil },
+                set: { if !$0 { deleteRequest = nil } }
+            ),
+            presenting: deleteRequest
+        ) { request in
+            Button("Delete Conversation", role: .destructive) {
+                Task { await store.deleteConversation(request.session) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { request in
+            Text(verbatim: request.confirmationText)
         }
     }
 

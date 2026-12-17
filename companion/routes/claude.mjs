@@ -89,10 +89,12 @@ async function writeSettings(base,next){
 // {s, created}. model/thinking: the history row's picks; none keeps the transcript's model or the Settings default.
 export async function openClaudeInPanel(ctx,file,{model:asked,thinking='',takeover}={}){
  const {store,lock,persist,ensureProject,createSession}=ctx;
+ ctx.refuseDeleted?.({file});
  const row=await ctx.claudePreview(file);
+ ctx.refuseDeleted?.({claude:row.id});
  const note=takeover?`Taken over from Claude Code in a terminal${takeover.pid?` (PID ${takeover.pid})`:''}.${takeover.cut?' A tool call that was still running there was cut off.':''}`:'';
  // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
- const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.worktreeRemoved);
+ const existing=store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.hidden&&!s.deleted)||store.sessions.find(s=>s.engine==='claude'&&s.claudeSessionId===row.id&&!s.worktreeRemoved&&!s.deleted);
  if(existing){
   existing.hidden=false;
   if(!ctx.runners?.get(existing.id)?.alive)await lock(existing.id,()=>ctx.syncClaudeSession?.(existing)).catch(()=>{});
@@ -200,7 +202,7 @@ export function claudeRoutes(ctx){
     const {s,created}=await openClaudeInPanel(ctx,file,{model:body.model,thinking});
     json(submitted?await send(s):s,created?201:200);return;},
    // Imports a Claude Code transcript into OMP's own session history; the dashboard opens the new OMP file.
-   'POST /api/claude-sessions/import':async({body,json})=>{json({file:await ctx.importClaude(ctx.claudeFileParam(body.file))},201);return;},
+   'POST /api/claude-sessions/import':async({body,json})=>{const file=ctx.claudeFileParam(body.file);ctx.refuseDeleted?.({file,claude:path.basename(file,'.jsonl')});json({file:await ctx.importClaude(file)},201);return;},
    // Continue in OMP: the Claude Code (or Codex CLI) session's transcript is imported into OMP, and the panel session switches to OMP on it.
    'POST /api/sessions/continue-omp':async({body,json})=>{
    const s=findSession(body.id);if(!['claude','agy','codex'].includes(s.engine))throw error('This is already an OMP session.');idle(s);

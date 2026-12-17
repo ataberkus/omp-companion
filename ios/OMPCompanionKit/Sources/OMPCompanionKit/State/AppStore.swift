@@ -1853,6 +1853,63 @@ public final class AppStore {
         }
     }
 
+    /// Delete Conversation's confirmation: what the companion would remove and keep, in its own words. Nil (with a toast)
+    /// when it refuses, e.g. a session open in a terminal.
+    public func deleteConversationPlan(_ session: SessionSummary) async -> DeleteConversationPlan? {
+        guard canPerformMutatingActions, let client = activeClient else { return nil }
+        do {
+            return try await client.deleteConversationPlan(sessionId: session.id)
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+            return nil
+        }
+    }
+
+    /// Delete Conversation (the row's swipe and context menu): the companion's one delete for any session on any engine
+    /// (`POST /api/sessions/delete`, as on the dashboard). It stops the session first and refuses, deleting nothing, when
+    /// that fails. Once deleted, the phone forgets it at once: its row, selection, local draft, kept enhance and waiting
+    /// outbox messages, so nothing here sends to it or saves for it again.
+    public func deleteConversation(_ session: SessionSummary) async {
+        guard canPerformMutatingActions, let client = activeClient else { return }
+        do {
+            let result = try await client.deleteConversation(sessionId: session.id)
+            await forgetDeletedSession(session.id)
+            notificationManager.triggerHaptic(.success)
+            showToast(result.pending == true
+                ? String(localized: "Deleted “\(session.title)”. Windows still holds its folder; it is removed once Windows lets go of it.", bundle: .main)
+                : String(localized: "Deleted “\(session.title)”", bundle: .main))
+            await pollOnce()
+            await refreshNativeSessions(force: true)
+        } catch {
+            notificationManager.triggerHaptic(.error)
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func forgetDeletedSession(_ id: String) async {
+        var mutable = snapshot
+        mutable.sessions.removeAll { $0.id == id }
+        mutable.archived.removeAll { $0 == "s:\(id)" }
+        mutable.pinned.removeAll { $0 == "s:\(id)" }
+        mutable.drafts?["session:\(id)"] = nil
+        snapshot = mutable
+        lastEtag = nil
+        // A poll sent before the delete still lists the session: drop it.
+        pollGeneration &+= 1
+        cachedDiffsBySession[id] = nil
+        if selectedSessionID == id {
+            selectedSessionID = nil
+            isDetailActiveOnCompact = false
+        }
+        setLocalDraft("", sessionID: id)
+        setPendingEnhance(nil, scope: "session:\(id)")
+        if let hostID = activeHost?.id {
+            for item in promptOutbox.items(hostID: hostID, sessionID: id) where item.state != .sending {
+                await promptOutbox.remove(item.id, hostID: hostID)
+            }
+        }
+    }
+
     public func renameSession(_ session: SessionSummary, to name: String) async {
         guard let client = activeClient else { return }
         do {

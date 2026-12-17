@@ -25,9 +25,11 @@ function agyIdOf(raw) {
 export async function openAgyInPanel(ctx, idOrFile, { model: asked, thinking = '', takeover } = {}) {
  const id = agyIdOf(idOrFile);
  const { store, ensureProject, createSession, persist } = ctx;
- // A session deleted with its worktree or folder copy is never brought back (its folder is gone or being removed).
- const existing = store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id && !s.hidden) ||
-  store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id && !s.worktreeRemoved);
+ // A deleted conversation is never brought back, nor a session deleted with its worktree or folder copy (its folder is
+ // gone or being removed).
+ ctx.refuseDeleted?.({ agy: id });
+ const existing = store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id && !s.hidden && !s.deleted) ||
+  store.sessions.find(s => s.engine === 'agy' && s.agySessionId === id && !s.worktreeRemoved && !s.deleted);
  if (existing) {
   existing.hidden = false;
   if (asked && AGY_MODEL_RE.test(asked)) { existing.agyModel = asked; existing.model = asked; }
@@ -124,6 +126,8 @@ export function agyRoutes(ctx) {
   },
   'GET /api/agy-sessions/preview': async ({ url, json }) => {
    const id = agyIdOf(url.searchParams.get('id') || url.searchParams.get('file'));
+   // Antigravity's own search index keeps a deleted conversation's text, which the companion does not edit: not shown.
+   ctx.refuseDeleted?.({ agy: id });
    const pv = await (ctx.agyTranscript ? ctx.agyTranscript(id, 150) : agyTranscript(id, 150));
    json(pv);
   },
