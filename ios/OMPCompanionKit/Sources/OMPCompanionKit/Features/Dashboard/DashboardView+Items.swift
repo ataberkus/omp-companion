@@ -46,13 +46,7 @@ extension DashboardView {
         }
 
         func formattedModelLabel(_ selector: String?, thinking: String?) -> String? {
-            guard let selector, !selector.isEmpty else { return nil }
-            let name = modelsBySelector[selector]?.name
-                ?? (selector.split(separator: "/").dropFirst().first.map(String.init) ?? selector)
-            if let thinking, !thinking.isEmpty, thinking != "off" {
-                return "\(name) · \(thinking)"
-            }
-            return name
+            ModelLabel.format(selector, thinking: thinking) { modelsBySelector[$0]?.name }
         }
 
         func forkTip(for native: NativeSessionSummary?) -> String? {

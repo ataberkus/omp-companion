@@ -215,13 +215,13 @@ public struct SubagentsView: View {
         if let agent = job.agent, !agent.isEmpty {
             OMPTag(agent, systemImage: "cpu", tint: palette.accent, monospaced: true)
         }
-        if let model = job.model, !model.isEmpty {
-            Text(model)
+        if let label = modelLabel(job) {
+            Text(label)
                 .font(OMPFont.monoMicro)
                 .foregroundStyle(palette.muted)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .ompFullValue(model, title: String(localized: "Model", bundle: .main))
+                .ompFullValue(label, title: String(localized: "Model", bundle: .main))
         }
         if let cost = job.cost, cost > 0 {
             Text(verbatim: (job.isCostEstimated ? "≈" : "") + CompanionFormatters.formatCost(cost))
@@ -235,6 +235,10 @@ public struct SubagentsView: View {
                 .foregroundStyle(palette.muted)
                 .fixedSize()
         }
+    }
+
+    private func modelLabel(_ job: BackgroundJob) -> String? {
+        ModelLabel.format(job.model, thinking: job.thinking) { sel in store.availableModels.first { $0.selector == sel }?.name }
     }
 
     @ViewBuilder
@@ -401,6 +405,19 @@ private struct SubagentTranscriptSheet: View {
                     .padding(.vertical, OMPSpace.sm)
                     .background(palette.redSoft)
                     .accessibilityElement(children: .combine)
+                }
+                if let label = ModelLabel.format(job.model, thinking: job.thinking, name: { sel in store.availableModels.first { $0.selector == sel }?.name }) {
+                    Label(label, systemImage: "diamond.fill")
+                        .font(OMPFont.monoMicro)
+                        .foregroundStyle(palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, OMPSpace.md)
+                        .padding(.vertical, OMPSpace.xs)
+                        .background(palette.surface)
+                        .overlay(alignment: .bottom) { Rectangle().fill(palette.border).frame(height: 1) }
+                        .ompFullValue(label, title: String(localized: "Model", bundle: .main))
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: density.transcriptSpacing) {

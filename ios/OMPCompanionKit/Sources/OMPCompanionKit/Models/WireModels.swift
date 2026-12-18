@@ -2179,6 +2179,13 @@ public struct SubagentInfo: Codable, Identifiable, Hashable, Sendable {
         return v
     }
 
+    /// The model, from the field or the live progress record (`/history` sends `''` when there is none).
+    var modelSelector: String? { (model?.isEmpty == false ? model : nil) ?? progressString("model") }
+
+    /// The thinking level, never `thinking` (the subagent's thought text). `/history` sends `thinkingLevel: ''` when
+    /// the level is unknown, so an empty one falls back to the progress record's `effort`.
+    var effortLevel: String? { (thinkingLevel?.isEmpty == false ? thinkingLevel : nil) ?? progressString("effort") }
+
     func progressNumber(_ key: String) -> Double? { progress?[key]?.doubleValue }
 
     public var isActive: Bool {
@@ -2421,8 +2428,8 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                 if mappedStatus == "running" && isLive { result[idx].status = "running" }
                 result[idx].liveAgent = a
                 if result[idx].transcript == nil, let sf = a.sessionFile, !sf.isEmpty { result[idx].transcript = sf }
-                if result[idx].model == nil, let m = a.model ?? a.progressString("model"), !m.isEmpty { result[idx].model = m }
-                if result[idx].thinking == nil, let th = a.thinkingLevel ?? a.progressString("effort"), !th.isEmpty { result[idx].thinking = th }
+                if result[idx].model == nil, let m = a.modelSelector { result[idx].model = m }
+                if result[idx].thinking == nil, let th = a.effortLevel { result[idx].thinking = th }
             } else {
                 result.append(BackgroundJob(
                     id: a.id,
@@ -2436,8 +2443,8 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                     status: isLive || (a.steerable == false && !a.status.isEmpty && mappedStatus != "running") ? mappedStatus : "stale",
                     transcript: a.sessionFile?.isEmpty == false ? a.sessionFile : nil,
                     logFile: nil,
-                    model: (a.model?.isEmpty == false ? a.model : nil) ?? a.progressString("model"),
-                    thinking: (a.thinkingLevel?.isEmpty == false ? a.thinkingLevel : nil) ?? a.progressString("effort"),
+                    model: a.modelSelector,
+                    thinking: a.effortLevel,
                     cost: (a.cost ?? 0) > 0 ? a.cost : a.progressNumber("cost"),
                     durationMs: mappedStatus == "running" ? nil : a.progressNumber("durationMs").map { Int($0) },
                     output: nil,
