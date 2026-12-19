@@ -47,6 +47,7 @@ export const HOST_FILES = [
  'tools/path-utils.ts', 'prompts/system/plan-mode-approved.md', 'prompts/system/plan-mode-compact-instructions.md',
  // login-host.mjs, session-host.mjs, live-host.mjs, loop-host.mjs, vibe-host.mjs
  'slash-commands/helpers/logout.ts', 'cli/oauth-terminal.ts', 'modes/rpc/rpc-live.ts', 'live/settings.ts', 'session/power-assertion-backend.ts',
+ 'live/controller.ts', 'live/devices.ts', 'live/routes.ts', 'live/remote-audio.ts', 'live/voices.ts', 'tts/vocalizer.ts',
  'modes/loop-limit.ts', 'modes/loop-condition.ts', 'vibe/runtime.ts', 'goals/guided-interview.ts',
  // mcp-config.mjs
  'mcp/config-writer.ts', 'extensibility/settings.ts', 'mcp/settings.ts',

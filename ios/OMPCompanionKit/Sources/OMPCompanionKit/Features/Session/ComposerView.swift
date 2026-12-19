@@ -142,6 +142,66 @@ public struct ComposerView: View {
             .contentShape(Rectangle())
     }
 
+    @State private var confirmingLiveVoice = false
+
+    private func voiceAction(_ action: String) {
+        guard store.canPerformMutatingActions, let client = store.activeClient else { return }
+        let id = session.id
+        Task {
+            do {
+                let next: SessionSummary
+                if action == "stop" {
+                    next = try await client.stopCommands(sessionId: id, runKey: "live")
+                } else {
+                    next = try await client.sendSessionPrompt(sessionId: id, type: "prompt", message: "/live \(action)")
+                }
+                store.integrateSession(next)
+                if action == "start" { store.startPolling() }
+            } catch {
+                store.showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private func voiceBar(_ call: LiveVoiceCall) -> some View {
+        let lines = session._widgets?["live"] ?? []
+        return VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            Text(lines.first ?? call.phase)
+                .font(OMPFont.meta.weight(.semibold))
+                .lineLimit(1)
+            Text(lines.dropFirst().first ?? "Audio on the companion computer")
+                .font(OMPFont.meta)
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
+                .truncationMode(.head)
+            HStack(spacing: OMPSpace.xs) {
+                VStack(spacing: OMPSpace.xs) {
+                    ProgressView(value: min(1, sqrt(call.input * 5))).accessibilityLabel("Microphone level")
+                    ProgressView(value: min(1, sqrt(call.output * 5))).tint(palette.green).accessibilityLabel("Speaker level")
+                }
+                .frame(maxWidth: 100)
+                Spacer(minLength: 0)
+                Button { voiceAction("mic") } label: { toolbarGlyph("mic") }
+                    .accessibilityLabel("Choose microphone: \(call.microphone ?? "System default")")
+                    .disabled(!call.ready)
+                Button { voiceAction("speaker") } label: { toolbarGlyph("speaker.wave.2") }
+                    .accessibilityLabel("Choose speaker: \(call.speaker ?? "System default")")
+                    .disabled(!call.ready)
+                Button { voiceAction(call.muted ? "unmute" : "mute") } label: {
+                    toolbarGlyph(call.muted ? "mic.fill" : "mic.slash")
+                }
+                .accessibilityLabel(call.muted ? "Unmute" : "Mute")
+                Button { voiceAction("stop") } label: {
+                    Image(systemName: "phone.down.fill").foregroundStyle(palette.red).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("End call")
+            }
+            .buttonStyle(.plain)
+            .disabled(!store.canPerformMutatingActions)
+        }
+        .padding(.horizontal, OMPSpace.md)
+    }
+
     private var commands: [SlashCommandInfo] {
         store.commandsBySession[session.id] ?? []
     }
@@ -377,6 +437,7 @@ public struct ComposerView: View {
 
             // Main composer card
             VStack(spacing: OMPSpace.xs) {
+                if let call = session._live { voiceBar(call) }
                 // Top chip row: Model, Modes, Context
                 if showsSecondaryRows {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -404,6 +465,21 @@ public struct ComposerView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .disabled(!store.canPerformMutatingActions)
+
+                                if session._live == nil && session._unhosted?.contains("live") != true {
+                                    Button { confirmingLiveVoice = true } label: {
+                                        Label("Live", systemImage: "mic").modifier(ComposerChip())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(!store.canPerformMutatingActions)
+                                    .accessibilityLabel("Start live voice on the companion computer")
+                                    .alert("Start live voice?", isPresented: $confirmingLiveVoice) {
+                                        Button("Start call") { voiceAction("start") }
+                                        Button("Cancel", role: .cancel) {}
+                                    } message: {
+                                        Text("The call uses the companion computer’s microphone and speakers, not this phone’s.")
+                                    }
+                                }
 
                                 Button(action: onOpenModes) {
                                     HStack(spacing: OMPSpace.xs) {

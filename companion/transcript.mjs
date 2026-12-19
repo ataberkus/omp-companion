@@ -22,6 +22,16 @@ export function biliMessage(m,id,at){
  const text=contentText(m.content).trim();
  return text?{id,role:'system',text:text.slice(-100000),at}:null;
 }
+// Spoken turns are UI-only. They must not count as a typed prompt (branch/regenerate) or an agent answer.
+export function liveMessage(m,id,at){
+ if(m.customType==='live-delegation'&&m.display!==false){
+  const text=contentText(m.content).trim();
+  return text?{id,role:'live-delegation',text:text.slice(-100000),at}:null;
+ }
+ if(m.customType!=='live-transcript')return null;
+ const role=m.type==='custom'?m.data?.role:m.details,text=m.type==='custom'?m.data?.text:m.content;
+ return (role==='user'||role==='assistant')&&typeof text==='string'&&text.trim()?{id,role:`live-${role}`,text:text.trim().slice(-100000),at}:null;
+}
 // A collab guest's prompt as OMP stores it on the host (a `collab-prompt` custom message): a user message with its author.
 export const collabPrompt=(m,id,at)=>{if(m?.customType!=='collab-prompt')return null;const own=splitPdfRefs(contentText(m.content).trim()),text=own.text.trim(),hasImage=Array.isArray(m.content)&&m.content.some(c=>c?.type==='image');return text||hasImage||own.pdfs.length?{id,role:'user',text:attachedText(text.slice(-100000),hasImage,own.pdfs),hasImage,...(own.pdfs.length?{pdfs:own.pdfs}:{}),at,from:String(m.details?.from||'Guest').slice(0,80)}:null;};
 // Transcripts keep only their newest messages; a long autonomous run can push the user's prompt out of that window.
@@ -188,6 +198,7 @@ export function entryMessages(frames,limit=400,stash,info={}){
  for(const f of frames){
   // OMP's /clear: the model's context starts after the latest boundary, and so does the transcript (as in OMP's TUI).
   if(f?.type==='reset_boundary'){out.length=0;tools.clear();shots.clear();out.push({id:f.id||randomUUID(),role:'system',text:'Context reset (/clear): earlier messages are no longer in the model’s context; the session file keeps them.',at:f.timestamp||now()});continue;}
+  if(f?.type==='custom'&&f.customType==='live-transcript'){const turn=liveMessage(f,f.id||randomUUID(),f.timestamp||now());if(turn)out.push(turn);continue;}
   if(f?.type!=='message'&&f?.type!=='custom_message')continue;const m=f.type==='custom_message'?f:f.message||{};const at=f.timestamp||now();
   // A prompt's PDFs are its trailing "Attached PDF:" lines (pdfs.mjs): shown as chips, not as text.
   if(m.role==='user'){const agent=m.synthetic&&m.attribution==='agent',raw=contentText(m.content).trim(),own=agent?{text:raw,pdfs:[]}:splitPdfRefs(raw),v=own.text.trim(),hasImage=Array.isArray(m.content)&&m.content.some(c=>c?.type==='image');if(v||hasImage||own.pdfs.length){out.push({id:f.id||randomUUID(),role:agent?'advisor-update':'user',text:attachedText(v.slice(-100000),hasImage,own.pdfs),hasImage,...(own.pdfs.length?{pdfs:own.pdfs}:{}),at,...(f.type==='message'&&f.id&&!agent?{entryId:String(f.id)}:{})});if(hasImage&&stash)asks.set(out.at(-1),m.content);}}
@@ -196,7 +207,7 @@ export function entryMessages(frames,limit=400,stash,info={}){
    const v=contentText(m.content).trim();if(v)out.push({id:f.id||randomUUID(),role:'assistant',text:v.slice(-100000),at,model:m.provider&&m.model?`${m.provider}/${m.model}`:undefined});
    for(const c of Array.isArray(m.content)?m.content:[])if(c?.type==='toolCall'){const tool=toolRecord(c.name,c.arguments,c.intent);tool.status='done';const msg={id:'tool-'+c.id,role:'tool',tool,text:toolSummary(tool),at};tools.set(c.id,msg);out.push(msg);}
   }
-  else if(f.type==='custom_message'||m.role==='custom'){const card=collabPrompt(m,f.id||randomUUID(),at)||advisorMessage(m,f.id||randomUUID(),at)||tanMessage(m,f.id||randomUUID(),at)||biliMessage(m,f.id||randomUUID(),at);if(card)out.push(card);}
+  else if(f.type==='custom_message'||m.role==='custom'){const id=f.id||randomUUID(),card=liveMessage(m,id,at)||collabPrompt(m,id,at)||advisorMessage(m,id,at)||tanMessage(m,id,at)||biliMessage(m,id,at);if(card)out.push(card);}
   else if(m.role==='toolResult'){const msg=tools.get(m.toolCallId);if(msg){msg.tool.result=clip(contentText(m.content),8000);msg.tool.status=m.isError?'error':'done';const files=editFiles(m.details);if(files)msg.tool.files=files;msg.text=toolSummary(msg.tool);if(stash)shots.set(msg,m.content);}}
   else if(m.role==='bashExecution'){const tool=shellRecord(m.command,m);out.push({id:'tool-'+(f.id||randomUUID()),role:'tool',tool,text:toolSummary(tool),at});}
  }

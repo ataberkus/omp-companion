@@ -66,7 +66,7 @@ extension DashboardView {
             let normCwd = SidebarLayoutHelper.normalizePathKey(cwd)
             let folder = proj?.name ?? SidebarLayoutHelper.baseName(cwd)
             let color = proj?.color ?? SidebarLayoutHelper.pathColor(cwd)
-            let working = s.isWorking
+            let working = s.isWorking || s._live != nil
             let title = (native?.named == true && s.renamed != true) ? (native?.title ?? s.title) : s.title
             let fresher = native != nil && !working && (native!.updatedAt > s.updatedAt)
             // Rows sort by the last interaction (activeAt: a message sent, a question answered, an Enhance started, the
@@ -90,6 +90,7 @@ extension DashboardView {
             let taskText: String? = {
                 if let t = s._task, !t.isEmpty { return t }
                 if let b = s._bash, !b.isEmpty { return "Running a shell command" }
+                if let call = s._live { return "Live voice · \(call.phase)" }
                 return nil
             }()
 

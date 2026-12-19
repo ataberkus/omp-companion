@@ -758,7 +758,8 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .composer-wrap>*{flex-shrink:0}
   .composer-wrap>.composer{position:sticky;bottom:0;z-index:var(--z-raised)}
   .composer-wrap>.composer>.attach-preview{max-height:min(30dvh,216px)}
-  .composer-wrap:has(>.slash:not([hidden]))>:is(.btw,.extras,.questions,.queued-messages){display:none}
+  .composer-wrap:has(>.slash:not([hidden]))>:is(.btw,.extras:not(:has(.live-call)),.questions,.queued-messages),
+  .composer-wrap:has(>.slash:not([hidden]))>.extras>:not(.live-call){display:none}
   .composer-bar .hint:not(:has(.check)){display:none}
   /* New session's options (Advisor, Auto-approve, Isolated git worktree) wrap; each box and its label stays a 44 px target. */
   .composer-bar .hint .check{min-height:44px}
@@ -1233,6 +1234,25 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 .extra-loop .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .extra-loop .loop-prompt{color:var(--muted)}
 .extra-loop .btn{flex:none}
+.live-call{display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--accent-line);border-radius:10px;background:var(--panel)}
+.live-call:focus-visible{outline:2px solid var(--accent)}
+.live-state{display:grid;flex:1;min-width:0;font-size:13px}
+.live-state>*{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.live-state span{color:var(--muted);font-size:12px}
+.live-call .btn{flex:none;min-height:36px}
+.live-meters{display:grid;gap:3px;width:72px}
+.live-meters meter{display:block;width:100%;height:12px;--meter-color:var(--accent)}
+.live-meters meter+meter{--meter-color:var(--green)}
+.live-meters meter::-webkit-meter-optimum-value{background:var(--meter-color)}
+.live-meters meter::-moz-meter-bar{background:var(--meter-color)}
+.spoken .bubble,.live-request{white-space:pre-wrap;overflow-wrap:anywhere}
+.live-request{color:var(--muted);font-size:13px}
+@media(max-width:650px){
+ .live-call{flex-wrap:wrap;gap:4px;padding:6px}
+ .live-state{flex-basis:calc(100% - 80px)}
+ .live-call .btn{min-height:44px;min-width:44px}
+ .live-call [data-voice="stop"]{margin-left:auto}
+}
 .extra-widget{margin:0;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);font:12px/1.5 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:160px;overflow-y:auto}
 /* The collab room's QR code (collab-host.mjs): half-block rows must touch to scan, so no line gap, wrap or height cap. */
 .extra-widget[title="collab-qr"]{width:max-content;max-width:100%;max-height:none;overflow-x:auto;line-height:1;white-space:pre;color:var(--fg)}

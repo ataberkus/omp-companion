@@ -476,6 +476,18 @@ public enum SessionStatus: String, Codable, Hashable, Sendable {
     }
 }
 
+/// Ephemeral controls for the host computer's microphone and speakers. The live widget carries the text.
+public struct LiveVoiceCall: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var phase: String
+    public var muted: Bool
+    public var ready: Bool
+    public var microphone: String?
+    public var speaker: String?
+    public var input: Double
+    public var output: Double
+}
+
 public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var projectId: String?
@@ -566,6 +578,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var _overlaps: [SessionOverlap]?
     public var _status: [String: String]?
     public var _widgets: [String: [String]]?
+    public var _live: LiveVoiceCall?
     public var _commandRuns: [String: String]?
     public var _notices: [SessionNotice]?
     /// Codex CLI's startup diagnostics for this session (problems in the user's own config.toml, agent roles, MCP
@@ -655,6 +668,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         _overlaps: [SessionOverlap]? = nil,
         _status: [String: String]? = nil,
         _widgets: [String: [String]]? = nil,
+        _live: LiveVoiceCall? = nil,
         _commandRuns: [String: String]? = nil,
         _notices: [SessionNotice]? = nil,
         _retry: RetryState? = nil,
@@ -751,6 +765,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         self._overlaps = _overlaps
         self._status = _status
         self._widgets = _widgets
+        self._live = _live
         self._commandRuns = _commandRuns
         self._notices = _notices
         self._retry = _retry
@@ -868,6 +883,7 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         _overlaps = c.lossyArray(SessionOverlap.self, forKey: ._overlaps)
         _status = c.lenient([String: String].self, forKey: ._status)
         _widgets = c.lenient([String: [String]].self, forKey: ._widgets)
+        _live = c.lenient(LiveVoiceCall.self, forKey: ._live)
         _commandRuns = c.lenient([String: String].self, forKey: ._commandRuns)
         _notices = c.lossyArray(SessionNotice.self, forKey: ._notices)
         _codexDiag = c.lenient(CodexDiagnostics.self, forKey: ._codexDiag)
@@ -1166,6 +1182,9 @@ public enum MessageRole: String, Codable, Hashable, Sendable {
     case tool
     case advisor
     case advisorUpdate = "advisor-update"
+    case liveUser = "live-user"
+    case liveAssistant = "live-assistant"
+    case liveDelegation = "live-delegation"
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -2930,6 +2949,11 @@ public struct SettingItem: Codable, Identifiable, Hashable, Sendable {
     public var type: String // boolean | number | string | array | record | enum
     public var group: String
     public var options: [String]?
+    public struct Choice: Codable, Hashable, Sendable {
+        public var value: String
+        public var label: String
+    }
+    public var choices: [Choice]?
     public var description: String
     public var sensitive: Bool
     public var value: JSONValue?

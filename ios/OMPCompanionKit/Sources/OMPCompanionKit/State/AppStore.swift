@@ -992,8 +992,10 @@ public final class AppStore {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.pollOnce()
-                let anyWorking = self.snapshot.sessions.contains { $0.isWorking || !(self.selectedSession?.uiRequests?.isEmpty ?? true) }
-                try? await Task.sleep(nanoseconds: Self.pollDelay(failures: self.consecutivePollFailures, anyWorking: anyWorking))
+                let selected = self.selectedSession
+                let anyWorking = !(selected?.uiRequests?.isEmpty ?? true) || self.snapshot.sessions.contains { $0.isWorking }
+                let voice = self.consecutivePollFailures == 0 && selected?._live != nil
+                try? await Task.sleep(nanoseconds: voice ? 200_000_000 : Self.pollDelay(failures: self.consecutivePollFailures, anyWorking: anyWorking))
             }
         }
     }
@@ -1030,6 +1032,13 @@ public final class AppStore {
     }
 
     public func selectSession(_ sessionID: String?, tab: SessionInspectorTab? = nil, openDetail: Bool = true) async {
+        if let previous = selectedSession, previous.id != sessionID, previous._live != nil,
+           canPerformMutatingActions, let client = activeClient {
+            Task {
+                do { _ = try await client.stopCommands(sessionId: previous.id, runKey: "live") }
+                catch { showToast(error.localizedDescription, isError: true) }
+            }
+        }
         selectedSessionID = sessionID
         if let sessionID {
             unseenSessionIDs.remove(sessionID)

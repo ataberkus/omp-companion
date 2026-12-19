@@ -427,6 +427,13 @@ private struct SettingValueEditorSheet: View {
                                 }
                             }
                         } else {
+                            if let choices = item.choices, !choices.isEmpty {
+                                Menu(item.key == "live.voice" ? "Choose voice" : "Choose device") {
+                                    ForEach(choices, id: \.value) { choice in
+                                        Button(choice.label) { draftText = choice.value }
+                                    }
+                                }
+                            }
                             TextField("Value", text: $draftText)
                                 .font(OMPFont.mono)
                                 .keyboardType(item.type == "number" ? .decimalPad : .default)

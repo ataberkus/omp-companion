@@ -469,6 +469,16 @@ public struct TranscriptView: View {
             )
         case .advisor, .advisorUpdate:
             advisorCard(msg)
+        case .liveUser, .liveAssistant, .liveDelegation:
+            VStack(alignment: msg.role == .liveUser ? .trailing : .leading, spacing: OMPSpace.xs) {
+                Text(msg.role == .liveUser ? "You · live" : msg.role == .liveAssistant ? "Live voice" : "Delegated to agent")
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+                Text(verbatim: msg.text)
+                    .italic(msg.role != .liveAssistant)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: msg.role == .liveUser ? .trailing : .leading)
         case .system:
             systemCard(msg)
         }

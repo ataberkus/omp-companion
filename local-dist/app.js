@@ -478,9 +478,9 @@
 
   // ---------- data model ----------
   const panelSessions = () => (S.store?.sessions || []).filter(s => !s.hidden);
-  // Work that holds "Shut down PC when all work is done" (the companion's workPending): a turn, or a compaction, handoff
-  // or shell command in progress. Queued messages of a stopped session wait for the user's next message, so they don't.
-  const isWorking = s => s.status === 'running' || s.status === 'queued' || !!s._task || !!s._bash;
+  // Work that holds "Shut down PC when all work is done" (the companion's workPending). A live call
+  // counts even between agent turns. Queued messages of a stopped session wait for the user's next message.
+  const isWorking = s => s.status === 'running' || s.status === 'queued' || !!s._task || !!s._bash || !!s._live;
   // Sidebar renders look up a project for every row (~1,400 with OMP's history): index each projects array once instead of
   // scanning it per row. Arrays are replaced, never edited in place (mergeStore keeps an unchanged one across polls).
   const index = (arr, key) => { const m = new Map(); for (const x of arr) { const k = key(x); if (!m.has(k)) m.set(k, x); } return m; };
@@ -525,7 +525,8 @@
       const fresher = !!n && !working && n.updatedAt > s.updatedAt;
       const at = activeAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
-      return { engine: s.engine === 'claude' ? 'claude' : s.engine === 'agy' ? 'agy' : s.engine === 'codex' ? 'codex' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task: s._task || (s._bash ? 'Running a shell command' : ''), needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      const task = s._task || (s._bash ? 'Running a shell command' : s._live ? 'Live voice · ' + s._live.phase : '');
+      return { engine: s.engine === 'claude' ? 'claude' : s.engine === 'agy' ? 'agy' : s.engine === 'codex' ? 'codex' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task, needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
@@ -901,6 +902,11 @@
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
+      // Stop only the call, never a delegated agent turn, when moving to another conversation.
+      if (prev?.startsWith('session:') && ['session', 'native', 'home'].includes(c.kind)) {
+        const id = prev.slice(8);
+        if (S.store?.sessions.some(s => s.id === id && s._live)) void api(`/sessions/${encodeURIComponent(id)}/command?lean=1`, { type: 'stop_commands', run: 'live' }).catch(e => toast('Could not end live voice: ' + e.message, 'err'));
+      }
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
       if (prev === 'screen:') leaveScreen();
       // Per-file caches only matter for recently viewed sessions; keep them bounded. The viewed preview moves to the newest end
@@ -2552,6 +2558,7 @@
           ${idle ? '<button data-act="compact">Compact context…</button>' : ''}
           <button data-act="tree">Session tree…</button>
           <button data-act="lastReply">Copy last reply</button>
+          ${voiceAvailable(s) ? `<button data-act="voice" data-voice="${s._live ? 'stop' : 'start'}">${s._live ? 'End live voice call' : 'Start live voice on the companion computer'} (/live)</button>` : ''}
           <button data-act="btwOpen">Ask a side question (/btw)…</button>
           <button data-act="cycleModel">Next model (OMP cycle)</button>
           <button data-act="cycleThinking">Next thinking level</button>
@@ -2688,7 +2695,7 @@
     if (a?.error && a.error.at !== autoShutdownSeen) { autoShutdownSeen = a.error.at; try { localStorage.setItem('omp-auto-shutdown-error', a.error.at); } catch {} toast(a.error.message, 'err'); }
     if (!el) return;
     setIfChanged(el, a?.firing ? '<span>Shutting down the PC…</span>'
-      : a?.on ? `<span title="Waits until no session is running or queued and no compaction, handoff or shell command is in progress. Queued messages of a stopped session wait for your next message and don't hold it.">PC shuts down when all work is done${n ? ` · ${n} ${n === 1 ? 'session' : 'sessions'} working` : ''}</span><button type="button" class="link" data-act="autoShutdownOff">Cancel</button>` : '');
+      : a?.on ? `<span title="Waits until no session is running or queued and no live call, compaction, handoff or shell command is in progress. Queued messages of a stopped session wait for your next message and don't hold it.">PC shuts down when all work is done${n ? ` · ${n} ${n === 1 ? 'session' : 'sessions'} working` : ''}</span><button type="button" class="link" data-act="autoShutdownOff">Cancel</button>` : '');
     el.hidden = !a?.on && !a?.firing;
   }
   // Rebuilding a container via innerHTML detaches a native <select>, which immediately closes its open popup even when
@@ -3249,7 +3256,7 @@
     const last = messages[messages.length - 1];
     // Advisor reviews sort by time and can land after a running tool; the live tail is the last main-agent message. Steers OMP
     // hasn't read wait at the end of the thread, below the activity that is still streaming into the tail.
-    const mainEnd = messages.findLastIndex(m => !m.adv && !unreadSteer(m)), tail = messages[mainEnd];
+    const mainEnd = messages.findLastIndex(m => !m.adv && !unreadSteer(m) && !m.role?.startsWith('live-')), tail = messages[mainEnd];
     const runningTools = messages.reduce((n, m) => n + (m.tool?.status === 'running' ? 1 : 0), 0);
     // Tool images can land on a finished row (a transcript reload) without any other change.
     const toolImages = messages.reduce((n, m) => n + (m.tool?.images?.length || 0), 0);
@@ -3269,7 +3276,10 @@
       else lastUser = -1;
     }
     const sig = [ownerId, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
-    if (sig === S.lastSig) return;
+    // A spoken reply can still be streaming above a delegation, a typed command or its agent reply.
+    const spoken = messages.findLast(m => m.role === 'live-assistant')?.text;
+    if (sig === S.lastSig && spoken === S.lastSpoken) return;
+    S.lastSpoken = spoken;
     const scroller = $('#scroller');
     // Near the bottom, the thread follows new output, unless the user's thumb or wheel is moving it (userScrolling).
     const nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160 && !userScrolling()) || !$('#thread').children.length;
@@ -3297,6 +3307,15 @@
         // The live group changes on every poll: it goes to setKeyed with its rows as parts, to be patched in place.
         if (live) { const a = activityParts(group, true); add('act:' + group[0].id, a.html, a); }
         else add('act:' + group[0].id, () => cachedPart(groupParts, group, groupCtx(group), () => activityBlock(group, false)));
+        continue;
+      }
+      if (m.role === 'live-delegation') {
+        add('msg:' + m.id, () => `<div class="live-request"><b>Delegated to agent</b> · <em>${esc(m.text)}</em></div>`);
+        continue;
+      }
+      if (m.role === 'live-user' || m.role === 'live-assistant') {
+        const user = m.role === 'live-user';
+        add('msg:' + m.id, () => `<div class="msg ${user ? 'user' : 'assistant'} spoken"><div class="who">${user ? 'You · live' : 'Live voice'}<time>${esc(clock(m.at))}</time></div><div class="bubble">${esc(m.text)}</div></div>`);
         continue;
       }
       // Codex config diagnostics an older companion wrote into the chat one card each: one folded line here.
@@ -4063,7 +4082,7 @@
   const keyName = k => { k = KEY_ALIAS[k] || k; return /^[a-z0-9]$|^f([1-9]|1[0-2])$|^[-=[\]\\;',./`]$/.test(k) || NAMED_KEYS.has(k) ? k : null; };
   const normCombo = s => { const p = s.toLowerCase().split('+').map(x => x.trim()), key = keyName(p.pop() || ''); if (!key || p.some(x => !MODS[x])) return null; const m = new Set(p.map(x => MODS[x])); return m.has('ctrl') || m.has('alt') || m.has('meta') ? [...['ctrl', 'alt', 'shift', 'meta'].filter(x => m.has(x)), key].join('+') : null; };
   // The dashboard's own shortcuts always win, so they can't be saved as composer hotkeys.
-  const RESERVED_KEYS = new Set(['ctrl+p', 'ctrl+shift+p', 'meta+p', 'meta+shift+p', 'alt+shift+p', 'alt+arrowup', 'alt+arrowdown', 'alt+n', 'alt+shift+n', 'ctrl+shift+e', 'meta+shift+e', 'ctrl+k', 'meta+k', 'alt+j', 'alt+k']);
+  const RESERVED_KEYS = new Set(['ctrl+p', 'ctrl+shift+p', 'meta+p', 'meta+shift+p', 'alt+shift+p', 'alt+shift+l', 'alt+arrowup', 'alt+arrowdown', 'alt+n', 'alt+shift+n', 'ctrl+shift+e', 'meta+shift+e', 'ctrl+k', 'meta+k', 'alt+j', 'alt+k']);
   // The typed character wins when it is an ASCII letter or digit (AZERTY Ctrl+A stays select-all); otherwise fall back to
   // the physical key, so Option+Q on a Mac ('œ'), Cyrillic layouts and Shift+1 ('!') still match.
   const keyChar = e => { const k = e.key.toLowerCase(); return /^[a-z0-9]$/.test(k) ? k : /^(?:Key|Digit)(.)$/.exec(e.code || '')?.[1].toLowerCase() || k; };
@@ -4807,7 +4826,7 @@
     const nAdv = !s && native ? S.nativeAdv.get(current().file) ?? S.advCfg?.enabled : undefined;
     const nAdvChip = !s && native ? `<button class="model-chip adv-chip ${nAdv ? 'on' : ''}" data-act="nativeAdv" title="Advisor for this session once it starts"><span aria-hidden="true">⚑</span> <span>Advisor ${nAdv === undefined ? 'default' : nAdv ? 'on' : 'off'}</span></button>` : '';
     // Claude Code: its own model menu and no OMP chips (fast mode, advisor); auto-approve answers its permission asks.
-    setIfChanged($('#modelSlot'), s ? (isClaude(s) ? claudeModelChip(s.claudeModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isAgy(s) ? agyModelChip(s.agyModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isCodex(s) ? codexModelChip(s.codexModel ?? s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
+    setIfChanged($('#modelSlot'), s ? (isClaude(s) ? claudeModelChip(s.claudeModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isAgy(s) ? agyModelChip(s.agyModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isCodex(s) ? codexModelChip(s.codexModel ?? s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + voiceChip(s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
       : claudeRow(native) ? claudeModelChip(choice?.model || native.model, choice?.thinking)
       : agyRow(native) ? agyModelChip(choice?.model || native.model, choice?.thinking)
       : codexRow(native) ? codexModelChip(choice?.model || native.model, choice?.thinking)
@@ -4890,6 +4909,29 @@
 
   // ---------- extension UI: links, widgets, status, notifications ----------
   const plain = v => String(v).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
+  const voiceAvailable = s => !!s && !isClaude(s) && !isAgy(s) && !isCodex(s) && !s.copying && !s._unhosted?.includes('live') && !cliLiveOfSession(s);
+  const voiceSession = () => {
+    const c = current();
+    return c.kind === 'session' && S.store?.sessions.find(s => s.id === c.id && (s._live || voiceAvailable(s)));
+  };
+  const voiceIcon = kind => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${kind === 'mic' ? '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>' : '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>'}</svg>`;
+  const voiceChip = s => !voiceAvailable(s) || s._live ? '' : `<button class="model-chip" data-act="voice" data-voice="start" aria-label="Start live voice on the companion computer" title="Start a voice call using the companion computer’s microphone and speakers (/live)">${voiceIcon('mic')} Live</button>`;
+  // Never send a toggle from a button: an out-of-date End button must not open a new microphone.
+  function voiceAction(action) {
+    if (!voiceSession()) return;
+    return sessionAction(action === 'stop' ? { type: 'stop_commands', run: 'live' } : { type: 'prompt', message: '/live ' + action });
+  }
+  function voiceBar(s) {
+    const call = s._live, [title, heard] = s._widgets.live;
+    const device = (kind, label, name) => `<button type="button" class="btn sm ghost" data-act="voice" data-voice="${kind}" ${call.ready ? '' : 'disabled'} title="${esc(label)}: ${esc(name || 'System default')}" aria-label="Choose ${label}: ${esc(name || 'System default')}">${voiceIcon(kind)}</button>`;
+    return `<div class="live-call" role="group" tabindex="0" aria-label="Live voice on the companion computer">
+      <div class="live-state"><strong role="status">${esc(title)}</strong><span>${esc(heard || 'Audio on the companion computer')}</span></div>
+      <div class="live-meters"><meter data-level="input" aria-label="Microphone level"></meter><meter data-level="output" aria-label="Speaker level"></meter></div>
+      ${device('mic', 'microphone', call.microphone)}${device('speaker', 'speaker', call.speaker)}
+      <button type="button" class="btn sm" data-act="voice" data-voice="${call.muted ? 'unmute' : 'mute'}">${call.muted ? 'Unmute' : 'Mute'}</button>
+      <button type="button" class="btn sm danger" data-act="voice" data-voice="stop">End call</button>
+    </div>`;
+  }
   // Alerts (open-link request, /loop, file overlaps) in order of importance. The first one is always a full row with its
   // buttons; the rest go in one list under it that holds a few rows and scrolls in itself. Phones fold that list behind a
   // "+N" button on the first row (S.alertsOpen), and every alert there is one line. Nothing here is a live region (each
@@ -4934,6 +4976,8 @@
     for (const a of fresh) alertSaid.add(s.id + '\0' + a.key);
     const live = $('#alertLive');
     if (live && fresh.length) live.textContent = fresh.map(a => a.say).join('. ');
+    // The call controls must remain reachable even on a phone with all plugin widgets folded.
+    if (s?._live) parts.push(voiceBar(s));
     // Phones: plugins take one sideways-scrolling row of pills (status) and folded cards (widgets); the full text is in the
     // Plugins sheet. Plugins hidden there ("Show in strip" off) leave the row and the cards, not the sheet. Widgets and
     // status lines share one box that scrolls in itself (.extra-plugins), so they never squeeze the alerts.
@@ -4949,7 +4993,7 @@
       const all = plugins.length > 1 || (plugins.length && !pills.length) ? `<button type="button" class="ext-pill ext-all" data-act="plugins" aria-haspopup="dialog" aria-label="All plugins (${plugins.length})">Plugins (${plugins.length})</button>` : '';
       if (pills.length || all) parts.push(`<div class="extra-strip" data-key="strip" role="group" aria-label="Plugin status">${pills.map(p => `<button type="button" class="ext-pill" data-plugin-open="${esc(p.key)}" aria-haspopup="dialog" aria-label="${esc(p.key)}: ${esc(p.status)}" title="${esc(p.status)}"><b>${esc(p.key)}</b><span class="ext-val">${barText(p.status)}</span></button>`).join('')}${all}</div>`);
     } else {
-      const out = Object.entries(s?._widgets || {}).map(([key, lines]) => `<pre class="extra-widget" title="${esc(key)}">${esc(plain(lines.join('\n')))}</pre>`);
+      const out = Object.entries(s?._widgets || {}).filter(([key]) => key !== 'live' || !s._live).map(([key, lines]) => `<pre class="extra-widget" title="${esc(key)}">${esc(plain(lines.join('\n')))}</pre>`);
       const status = Object.entries(s?._status || {});
       if (status.length) out.push(`<div class="extra-status">${status.map(([k, v]) => `<span title="${esc(k)}">${esc(plain(v))}</span>`).join('')}</div>`);
       if (out.length) parts.push(`<div class="extra-plugins">${out.join('')}</div>`);
@@ -4957,6 +5001,8 @@
     el.hidden = !parts.length;
     const html = parts.join(''), resized = el._html !== html;
     setIfChanged(el, html);
+    // Keep focused controls mounted as the levels change. The square-root boost matches OMP's voiceEnergy.
+    if (s?._live) for (const meter of el.querySelectorAll('meter[data-level]')) meter.value = Math.min(1, Math.sqrt(5 * s._live[meter.dataset.level]));
     // The draft's height cap leaves room for what sits on the composer: re-fit it (and the stack's budget) when that changes.
     if (resized && mobile) { const input = $('#input'); if (input) autosize(input); }
     // A changed status flashes its pill once (a still highlight with reduced motion).
@@ -4972,7 +5018,7 @@
   // Plugin output by extension key: status text (ANSI and empty values dropped) and widget lines, for the strip and the sheet.
   function pluginsOf(s) {
     const status = new Map(Object.entries(s?._status || {}).map(([k, v]) => [k, plain(v).trim()]).filter(([, v]) => v));
-    const widgets = new Map(Object.entries(s?._widgets || {}).map(([k, lines]) => [k, plain([].concat(lines).join('\n'))]).filter(([, v]) => v.trim()));
+    const widgets = new Map(Object.entries(s?._widgets || {}).filter(([key]) => key !== 'live' || !s._live).map(([k, lines]) => [k, plain([].concat(lines).join('\n'))]).filter(([, v]) => v.trim()));
     return [...new Set([...status.keys(), ...widgets.keys()])].map(key => ({ key, status: status.get(key) || '', widget: widgets.get(key) || '' }));
   }
   const pillPrev = new Map(); // session id + NUL + key → status text last shown, to flash pills whose text changed
@@ -7734,6 +7780,11 @@
   }
   function settingControl(x) {
     const k = esc(x.key), v = x.value, lb = `aria-labelledby="${setId(x.key)}-name"`;
+    if (x.choices?.length) {
+      const options = x.choices.map(o => `<option value="${esc(o.value)}"${v === o.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+      if (x.key === 'live.voice') return `<input data-set="${k}" data-kind="string" ${lb} value="${esc(v ?? '')}" placeholder="Account default" list="liveVoices" spellcheck="false"><datalist id="liveVoices">${options}</datalist>`;
+      return `<select data-set="${k}" data-kind="string" ${lb}>${v && !x.choices.some(o => o.value === v) ? `<option selected>${esc(v)}</option>` : ''}${options}</select>`;
+    }
     if (x.sensitive) return `<input type="password" data-set="${k}" data-kind="string" ${lb} placeholder="${x.isSet ? '•••••• set. Type to replace' : x.type === 'record' || x.type === 'array' ? 'Not set (JSON)' : 'Not set'}" autocomplete="new-password">`;
     if (x.type === 'boolean') return `<label class="switch"><input type="checkbox" data-set="${k}" data-kind="boolean" ${lb} ${v ? 'checked' : ''}><span></span></label>`;
     if (x.type === 'enum' || x.options) {
@@ -8224,6 +8275,11 @@
       if ([...attn.unseen.keys()].join() === unseen) return;
     }
     await renderFrame();
+    // An explicit /live start refresh can land while the idle poll is still seconds away.
+    if (!poll && !looping && !document.hidden && voiceSession()?._live) {
+      clearTimeout(loopTimer);
+      loopTimer = setTimeout(loop, VOICE_POLL_MS);
+    }
   }
   // One render per frame: refreshes that land together (a poll, a send's own refresh, the page shown again, the network
   // back) render once, at the next frame, from the newest state then, instead of each laying the page out in turn. A
@@ -8255,6 +8311,7 @@
   // Something works: polls come every 1.2 s and each renders.
   const busyNow = () => panelSessions().some(s => s.status === 'running' || s.status === 'queued' || s._btw?.some(r => btwLatest(r).status === 'running') || s.uiRequests?.some(q => q.method === 'custom'));
   // loopTimer: the next poll's timer, so the network coming back (resync) can bring a long offline backoff forward.
+  const VOICE_POLL_MS = 180;
   let loopTimer = 0, looping = false;
   async function loop() {
     looping = true;
@@ -8265,7 +8322,7 @@
       const busy = busyNow();
       // Back off while the companion is unreachable instead of hammering it every second. Hidden: every 8 s for the title
       // badge and notifications; a lean screen (a phone) 30 s, which shows neither while hidden and resyncs when shown.
-      loopTimer = setTimeout(loop, S.online === false ? Math.min(30000, 1000 * 2 ** S.fails) : document.hidden ? (lean() ? 30000 : 8000) : busy ? 1200 : liveAny() ? 2000 : 3500);
+      loopTimer = setTimeout(loop, S.online === false ? Math.min(30000, 1000 * 2 ** S.fails) : document.hidden ? (lean() ? 30000 : 8000) : voiceSession()?._live ? VOICE_POLL_MS : busy ? 1200 : liveAny() ? 2000 : 3500);
     }
   }
   // The page shown again, the network back (Wi-Fi ↔ cellular, Tailscale reconnecting) or restored from the back/forward
@@ -8747,6 +8804,7 @@
     else if (act === 'dismissUrl') { S.urlDismissed = a.dataset.id; update(); }
     else if (act === 'loginCancel') sessionAction({ type: 'login_cancel' });
     else if (act === 'loginTo') sessionAction({ type: 'login', provider: a.dataset.provider });
+    else if (act === 'voice') { closeMenus(); voiceAction(a.dataset.voice); }
     else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off' });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
     else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
@@ -8941,8 +8999,11 @@
   function paletteActions() {
     const go = h => () => { location.hash = h; };
     const on = (cur, v) => cur === v ? 'current' : '';
+    const voice = voiceSession();
     return [
       { label: 'New session', keywords: 'start create launch', kbd: 'Alt+N', run: () => newSession() },
+      ...(voice ? [{ label: voice._live ? 'End live voice call' : 'Start live voice on the companion computer', keywords: '/live call microphone speaker', kbd: 'Alt+Shift+L', run: () => voiceAction(voice._live ? 'stop' : 'start') }] : []),
+      ...(voice?._live ? [{ label: voice._live.muted ? 'Unmute live microphone' : 'Mute live microphone', keywords: '/live call audio', run: () => voiceAction(voice._live.muted ? 'unmute' : 'mute') }] : []),
       { label: 'Next session that needs you', keywords: 'attention waiting review jump', kbd: 'Alt+J', run: () => stepAttention(1) },
       { label: 'Show all sessions', keywords: 'filter all', hint: on(S.filter, 'all'), run: () => setFilter('all') },
       { label: 'Show active sessions', keywords: 'filter active working review', hint: on(S.filter, 'active'), run: () => setFilter('active') },
@@ -9023,6 +9084,8 @@
     ]) + sec('In a session', [
       ['Previous / next prompt in the thread', 'Alt+↑, Alt+↓'],
       ['Plan mode on or off', 'Alt+Shift+P'],
+      ['Start or end live voice on the companion computer', 'Alt+Shift+L'],
+      ['Live controls focused: mute, microphone, speaker, end call', 'Space, I, O, Esc'],
     ]) + sec('Message box', [
       ['Send (steers a running turn)', 'Enter'],
       ['New line', 'Shift+Enter'],
@@ -9780,6 +9843,20 @@
       // Enter in the search box picks the highlighted row; focused buttons (rows, providers, levels, ★) activate natively.
       if (e.key === 'Enter' && t.id === 'pickerQ') { e.preventDefault(); pickModel(S.picker.hi); return; }
       return;
+    }
+    // The browser reserves Ctrl+L. The call bar takes OMP's other keys without stealing draft text or Copy.
+    if (!overlayOpen() && current().kind === 'session') {
+      const toggle = e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'l');
+      const bar = t.closest?.('.live-call');
+      if (toggle || bar || (e.key === 'Escape' && t.id === 'input' && !t.value)) {
+        const s = voiceSession(), call = s?._live;
+        const plainKey = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+        const action = toggle && s ? (call ? 'stop' : 'start') : !call ? null
+          : e.key === 'Escape' || (bar && e.ctrlKey && keyIs(e, 'c') && !window.getSelection()?.toString()) ? 'stop'
+          : plainKey && bar && keyIs(e, 'i') ? 'mic' : plainKey && bar && keyIs(e, 'o') ? 'speaker'
+          : plainKey && t === bar && e.key === ' ' ? (call.muted ? 'unmute' : 'mute') : null;
+        if (action) { e.preventDefault(); if (!e.repeat) voiceAction(action); return; }
+      }
     }
     // Software Return inserts a newline, even after a slash command. Send is a separate tap.
     if (t.id === 'input' && e.key === 'Enter' && phone() && coarseMq?.matches && !e.ctrlKey && !e.metaKey && !e.altKey) return;

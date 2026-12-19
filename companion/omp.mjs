@@ -177,6 +177,13 @@ export function ompHost(entry, { dataDir } = {}) {
     return rt.modelRegistry.getAvailable('chat').map(m => `${m.provider}/${m.id}`);
    } catch { return null; }
   },
+  /** Device IDs are opaque. Settings uses the SDK's display names, just like the live device picker. */
+  async liveChoices() {
+   if (!process.versions.bun) return {};
+   const rt = await load();
+   const [voices, devices] = await Promise.all([rt.optional('live/voices.ts'), rt.optional('live/devices.ts')]);
+   return { 'live.voice': voices?.LIVE_VOICE_OPTIONS, ...Object.fromEntries(devices?.liveDeviceSettingOptions() ?? []) };
+  },
   /** Returns the session at once; `ready` settles when it can take commands. */
   start({ cwd, args, onEvent, onExit }) { return new OmpSession(load, cwd, args, onEvent, onExit); },
   /** Configured MCP servers (mcp-config.mjs `list`): scopes [{ cwd, project? }]. */
@@ -413,7 +420,7 @@ class OmpSession {
    editor: (title, prefill, dialog, editorOptions) => raced('editor', { title, prefill }, dialog, d => rpc.requestRpcEditor(pending, out, title, prefill, d, editorOptions)),
    notify: (msg, type) => fire({ method: 'notify', message: msg, notifyType: type }),
    setStatus: (key, text) => fire({ method: 'setStatus', statusKey: key, statusText: text }),
-   setWidget: (key, content, options) => { if (content === undefined || Array.isArray(content)) fire({ method: 'setWidget', widgetKey: key, widgetLines: content, widgetPlacement: options?.placement }); },
+   setWidget: (key, content, options) => { if (content === undefined || Array.isArray(content)) fire({ method: 'setWidget', widgetKey: key, widgetLines: content, widgetPlacement: options?.placement, ...(key === 'live' && options?.live ? { widgetLive: options.live } : {}) }); },
    setEditorText: text => fire({ method: 'set_editor_text', text }),
    pasteToEditor: text => fire({ method: 'set_editor_text', text }),
    getEditorText: () => '',
@@ -697,7 +704,7 @@ class OmpSession {
  }
  /** Stop for one background run a hosted command reported (`command_run` frame key; every run when omitted): the TUI's Esc
   * on that command's panel. The turn and other runs are not touched. */
- stopCommands(run) { return this.#call('stop_commands', 30000, async () => this.#eachHost(h => h.stopRun?.(run))); }
+ stopCommands(run) { return this.#call('stop_commands', 30000, async () => { for (const h of this.#hosted) await h.stopRun?.(run); }); }
  removeQueued(text, queue) {
   return this.#serial('remove_queued_message', 30000, async () => {
    const removed = this.#session.takeQueuedMessage(text, queue);

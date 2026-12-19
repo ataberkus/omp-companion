@@ -1,27 +1,27 @@
-// /live: OMP's TUI (modes/controllers/live-command-controller.ts) toggles a Codex realtime voice call (live/controller.ts:
-// the computer's microphone and speakers through native AudioCapture, a CodexLiveTransport WebRTC call on the user's
-// openai-codex login) whose delegated requests run as ordinary turns of this session. The companion drives it through
-// RpcLiveBridge, the piece OMP's RPC host uses for live_start/live_mute/live_stop, so the audio is that of the machine
-// running the companion, not the browser's. The TUI's visualizer becomes a widget (phase, speech heard so far); final
-// transcripts and delegated requests go into the chat. Stop, closing the session and any session change end the call
-// (in the TUI the visualizer holds the keyboard, so a session only changes under it through a switch, which ends it).
-// As the TUI, a connected call holds a power assertion per live.sleepPrevention so the computer does not sleep mid-call.
+// /live runs on the companion computer, through the same controller as OMP's TUI. RpcLiveBridge owns the
+// call, throttles the meters and supplies visible assistant text to the controller. The controller alone sends
+// delegated requests to this AgentSession and returns the agent's progress and answers to the voice service.
+import { randomUUID } from 'node:crypto';
 import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'live',
  async load({ at, m }) {
-  const [{ RpcLiveBridge }, messages, liveSettings, power] = await Promise.all([
-   at('modes/rpc/rpc-live.ts'), at('session/messages.ts'), at('live/settings.ts'), at('session/power-assertion-backend.ts'),
+  const [{ RpcLiveBridge }, { LiveSessionController }, settings, devices, routes, remote, power, tts] = await Promise.all([
+   at('modes/rpc/rpc-live.ts'), at('live/controller.ts'), at('live/settings.ts'), at('live/devices.ts'), at('live/routes.ts'),
+   at('live/remote-audio.ts'), at('session/power-assertion-backend.ts'), at('tts/vocalizer.ts'),
   ]);
   const entry = {
-   ...builtinEntry(m.builtinRegistry, 'live'), input: { hint: '[start|stop|mute|unmute]' },
+   ...builtinEntry(m.builtinRegistry, 'live'), input: { hint: '[start|stop|mute|unmute|mic|speaker]' },
+   description: 'Toggle live voice on the companion computer (microphone and speakers)',
    subcommands: [
     { name: 'start', description: 'Start a live voice call' }, { name: 'stop', description: 'End the live voice call' },
     { name: 'mute', description: 'Mute the microphone' }, { name: 'unmute', description: 'Unmute the microphone' },
+    { name: 'mic', description: 'Choose the microphone' }, { name: 'speaker', description: 'Choose the speaker' },
    ],
   };
-  const sdk = { RpcLiveBridge, delegation: messages.LIVE_DELEGATION_MESSAGE_TYPE, cfgLiveSleepPrevention: liveSettings.cfgLiveSleepPrevention, startPowerAssertion: power.startPowerAssertion };
+  const sdk = { RpcLiveBridge, LiveSessionController, settings, routes, listDevices: devices.listHostAudioDevices,
+   remote: remote.remoteAudioEndpoints, startPowerAssertion: power.startPowerAssertion, vocalizer: tts.vocalizer };
   for (const [name, value] of Object.entries(sdk)) if (value === undefined) throw new Error(`OMP's ${name} for /live was not found`);
   return io => new LiveCommand(io, entry, sdk);
  },
@@ -29,91 +29,161 @@ export const host = {
 
 class LiveCommand {
  names = ['live'];
- #io; #entry; #bridge; #delegation; #sdk; #power;
- // #on: from /live until its call ends; late frames of an ended call never redraw the widget.
- #on = false; #starting = false; #phase; #heard = {};
- constructor(io, entry, sdk) {
-  this.#io = io; this.#entry = entry; this.#sdk = sdk; this.#delegation = sdk.delegation;
-  this.#bridge = new sdk.RpcLiveBridge(io.session, frame => this.#frame(frame));
- }
+ #io; #entry; #sdk; #call; #closing;
+ constructor(io, entry, sdk) { this.#io = io; this.#entry = entry; this.#sdk = sdk; }
  commands() { return [this.#entry]; }
 
  async run(parsed) {
-  const action = parsed.args.trim().toLowerCase();
-  const active = this.#bridge.active;
-  if (action === 'start' || (!action && !active)) return this.#start();
-  if (action === 'stop' || !action) {
-   if (!active) throw new Error('No live session is active.');
-   await this.#bridge.stop();
+  const action = parsed.args.trim().toLowerCase() || (this.#call ? 'stop' : 'start');
+  if (!this.#entry.subcommands.some(x => x.name === action)) throw new Error(`Usage: /live ${this.#entry.input.hint}`);
+  if (action === 'start') {
+   if (this.#closing) await this.#closing;
+   if (this.#call) throw new Error('A live session is already active. Use /live stop to end it.');
+   const call = this.#call = { id: randomUUID(), phase: 'connecting', muted: false, userTurn: 0, replyTurn: 0 };
+   // Neither a microphone permission prompt nor a device picker may hold the session's command lock:
+   // Stop, another /live, session changes and dialog answers must still get through.
+   this.#io.track(this.#connect(call));
    return;
   }
+  const call = this.#call;
+  if (!call) throw new Error('No live session is active.');
+  if (action === 'stop') return this.#stop();
   if (action === 'mute' || action === 'unmute') {
-   const { muted } = this.#bridge.setMuted(action === 'mute');
-   this.#io.output(muted ? 'Live microphone muted; the call stays connected.' : 'Live microphone unmuted.');
+   call.muted = action === 'mute';
+   if (call.bridge?.active) call.bridge.setMuted(call.muted);
+   this.#render(call);
    return;
   }
-  throw new Error('Usage: /live [start|stop|mute|unmute]');
+  if (!call.controller?.route || !call.connected || call.switching) throw new Error('Wait for the call to connect before changing audio devices.');
+  call.picker?.abort();
+  call.picker = new AbortController();
+  this.#io.track(this.#pick(call, action === 'mic' ? 'input' : 'output', call.picker.signal));
  }
 
- async #start() {
-  if (this.#bridge.active) throw new Error('A live session is already active. Use /live stop to end it.');
-  this.#on = true; this.#starting = true; this.#heard = {};
+ async #connect(call) {
+  const { session } = this.#io, sdk = this.#sdk;
   try {
-   const { voice } = await this.#bridge.start();
-   // The call may already have ended during start; only a live one holds the computer awake.
-   if (this.#on) this.#acquirePower();
-   this.#io.output(`Live voice call started (voice ${voice}) on the microphone and speakers of the computer running the companion. Speak to talk; it asks this session's agent to do the work. /live mute, /live unmute, and /live or Stop ends the call.`);
-  } catch (e) {
-   this.#clear();
-   throw new Error(`Live voice could not start: ${e instanceof Error ? e.message : e}`);
-  } finally { this.#starting = false; }
- }
-
- #frame(f) {
-  if (f.type === 'live_phase') { this.#phase = f.phase; this.#render(); }
-  else if (f.type === 'live_transcript') {
-   this.#heard[f.role] = f.final ? undefined : f.text;
-   if (f.final) this.#io.output(f.role === 'user' ? `🎙 You (live): ${f.text}` : f.text);
-   this.#render();
-  } else if (f.type === 'live_end') {
-   this.#clear();
-   // A failed start is reported by /live itself.
-   if (!this.#starting) this.#io.notice(f.error ? 'error' : 'info', f.error ? `Live voice call ended: ${f.error}` : 'Live voice call ended.');
+   call.resume = sdk.vocalizer.suspend();
+   this.#render(call);
+   // Sessions clone the watched settings. Pick up changes made in Settings since this session opened.
+   await session.settings.reloadFromDisk({ includeParents: true });
+   if (call !== this.#call) return;
+   call.bridge = new sdk.RpcLiveBridge(session, frame => this.#frame(call, frame), options => {
+    // RPC's frames omit onRoute and switchRoute. Keep the bridge's real controller, not a second call.
+    options.callbacks.onRoute = route => this.#route(call, route);
+    return call.controller = new sdk.LiveSessionController(options);
+   });
+   const started = call.bridge.start();
+   if (call.muted && call.bridge.active) call.bridge.setMuted(true);
+   await started;
+   if (call !== this.#call) return;
+   call.connected = true;
+   const mode = sdk.settings.cfgLiveSleepPrevention.get(session.settings);
+   if (mode !== 'off') call.power = sdk.startPowerAssertion({ reason: 'omp live call', idle: true, display: mode === 'display', system: false, user: false });
+   this.#render(call);
+  } catch (error) {
+   if (call === this.#call) await this.#stop(error.message);
   }
  }
 
- #render() {
-  if (!this.#on) return;
-  const lines = [`🎙 Live voice — ${this.#phase ?? 'connecting'} · microphone and speakers of the companion's computer`];
-  if (this.#heard.user) lines.push(`You: ${this.#heard.user}`);
-  if (this.#heard.assistant) lines.push(`Live: ${this.#heard.assistant}`);
-  lines.push('/live mute · /live unmute · /live or Stop ends the call');
-  this.#io.ui.setWidget('live', lines);
+ #route(call, route) {
+  if (call !== this.#call) return;
+  const devices = this.#sdk.listDevices();
+  const name = (list, id) => route.kind === 'remote' ? `Remote: ${route.label}`
+   : (list.find(d => d.id === id) ?? list.find(d => d.isDefault))?.name ?? 'System default';
+  call.microphone = name(devices.inputs, route.inputDevice);
+  call.speaker = name(devices.outputs, route.outputDevice);
+  // The controller records the actual service-selected voice and model just before onRoute.
+  const entry = this.#io.session.sessionManager.getLeafEntry();
+  if (entry?.customType === 'live-call' && entry.data?.event === 'route') {
+   call.model = entry.data.model;
+   call.voice = entry.data.voice;
+  }
+  this.#render(call);
  }
- #clear() {
-  this.#releasePower();
-  if (!this.#on) return;
-  this.#on = false; this.#phase = undefined; this.#heard = {};
+
+ async #pick(call, kind, signal) {
+  const { routes, remote, listDevices, settings } = this.#sdk, scope = this.#io.session.settings;
+  try {
+   const { items, current } = routes.liveDevicePickerItems(kind, listDevices(), remote.state(), call.controller.route);
+   const label = kind === 'input' ? 'microphone' : 'speaker';
+   if (!items.length) throw new Error(`No ${label} is available on the companion computer.`);
+   // Device names need not be unique. Use the selected row, never the device name, as its identity.
+   const options = items.map((item, i) => `${i + 1}. ${item.label}${current.includes(item.id) ? ' (in use)' : ''}`);
+   const answer = await this.#io.ui.select(`Choose ${label}`, options.map((label, i) => ({ label, description: items[i].detail })), { signal });
+   const item = items[options.indexOf(answer)];
+   if (!item || signal.aborted || call !== this.#call) return;
+   const host = listDevices(), endpoints = remote.state();
+   if (!routes.liveDevicePickerItems(kind, host, endpoints, call.controller.route).items.some(d => d.id === item.id)) throw new Error(`That ${label} is no longer available.`);
+   const change = routes.liveRouteChange(kind, item.id, call.controller.route, endpoints, host, settings.liveHostDeviceChoice(scope));
+   if (change?.device !== undefined) (kind === 'input' ? settings.cfgLiveInputDevice : settings.cfgLiveOutputDevice).set(scope, change.device);
+   if (change?.route) {
+    call.switching = true;
+    this.#render(call);
+    try { await call.controller.switchRoute(change.route); }
+    finally { call.switching = false; this.#render(call); }
+   }
+  } catch (error) {
+   // A failed reconnect already ends the call and reports the error via live_end.
+   if (!signal.aborted && call === this.#call) this.#io.notice('error', error.message);
+  }
+ }
+
+ #frame(call, frame) {
+  if (call !== this.#call) {
+   if (call.stopping && frame.type === 'live_end' && frame.error) this.#io.notice('error', `Live voice cleanup failed: ${frame.error}`);
+   return;
+  }
+  if (frame.type === 'live_end') { void this.#stop(frame.error); return; }
+  if (frame.type === 'live_levels') { this.#io.emit(frame); return; }
+  if (frame.type === 'live_phase') { call.phase = frame.phase; this.#render(call); return; }
+  if (frame.type !== 'live_transcript') return;
+  const { role, turn, text, final } = frame;
+  if (role === 'user') {
+   if (turn <= call.userTurn) return;
+   call.heard = final ? undefined : text;
+   this.#render(call);
+   if (!final) return;
+   call.userTurn = turn;
+   // A user's transcription can settle after the spoken reply to it has started streaming.
+   this.#io.emit({ ...frame, id: randomUUID(), before: call.reply });
+  } else {
+   if (turn < call.replyTurn || (turn === call.replyTurn && !call.reply)) return;
+   if (turn > call.replyTurn) { call.replyTurn = turn; call.reply = randomUUID(); }
+   this.#io.emit({ ...frame, id: call.reply });
+   if (final) call.reply = undefined;
+  }
+ }
+
+ #render(call) {
+  if (call !== this.#call) return;
+  const { id, muted, microphone, speaker } = call;
+  const phase = call.switching ? 'reconnecting' : call.phase;
+  const lines = [`Live voice · ${phase} · ${call.model ? `${call.model} · ${call.voice || 'default'} voice` : 'companion computer'}`];
+  if (call.heard) lines.push(`You: ${call.heard.slice(-490)}`);
+  this.#io.ui.setWidget('live', lines, { live: { id, phase, muted, microphone, speaker, ready: !!call.connected && !call.switching } });
+ }
+
+ #stop(error) {
+  const call = this.#call;
+  if (!call) return this.#closing;
+  this.#call = undefined;
+  call.stopping = true;
+  call.picker?.abort();
+  call.power?.stop();
+  call.resume?.();
   this.#io.ui.setWidget('live', undefined);
+  if (error) {
+   const login = /No Codex OAuth credential|needs an OpenAI Codex login/i.test(error);
+   this.#io.emit({ type: 'notice', level: 'error', message: `Live voice ${call.connected ? 'ended' : 'could not start'}: ${error}${login ? ' Use /login openai-codex to sign in.' : ''}`, ...(login ? { kind: 'live-login' } : {}) });
+  } else this.#io.notice('info', 'Live voice call ended.');
+  this.#closing = Promise.resolve(call.bridge?.stop()).catch(e => this.#io.notice('error', `Live voice cleanup failed: ${e.message}`))
+   .finally(() => { this.#closing = undefined; });
+  return this.#closing;
  }
- // LiveCommandController#acquirePowerAssertion / #releasePowerAssertion.
- #acquirePower() {
-  if (this.#power) return;
-  const mode = this.#sdk.cfgLiveSleepPrevention.get(this.#io.session.settings);
-  if (mode === 'off') return;
-  this.#power = this.#sdk.startPowerAssertion({ reason: 'omp live call', idle: true, display: mode === 'display', system: false, user: false });
- }
- #releasePower() { const power = this.#power; this.#power = undefined; power?.stop(); }
-
- // What the live call asked the agent to do, as the TUI shows the delegation message in its chat.
- observe(event) {
-  const msg = event.type === 'message_end' ? event.message : undefined;
-  if (msg?.role === 'custom' && msg.customType === this.#delegation && typeof msg.content === 'string') this.#io.output(`🎙 Live asked the agent: ${msg.content}`);
- }
-
- #end() { this.#releasePower(); return this.#bridge.stop().catch(e => console.error('Live voice cleanup failed:', e)); }
- abort() { void this.#end(); }
- beforeSessionChange() { return this.#end(); }
- beforeSwitch() { return this.#end(); }
- dispose() { return this.#end(); }
+ stopRun(key) { if (key === undefined || key === 'live') return this.#stop(); }
+ abort() { void this.#stop(); }
+ beforeSessionChange() { return this.#stop(); }
+ beforeSwitch() { return this.#stop(); }
+ dispose() { return this.#stop(); }
 }

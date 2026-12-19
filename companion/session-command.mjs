@@ -15,12 +15,14 @@ import { codexUsage, CODEX_EFFORTS } from './codex-cli.mjs';
 import { codexTodoReminder, codexModeLabel } from './codex-runner.mjs';
 // Session commands a Claude Code, Antigravity CLI or Codex CLI session refuses (OMP-only features), and OMP slash commands it does not send as text.
 const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history'];
-const OMP_ONLY_SLASH=['goal','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking'];
+const OMP_ONLY_SLASH=['goal','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking','live'];
 // /login and /logout in a Claude Code, Antigravity CLI or Codex CLI session: they sign in to OMP's providers, which that
 // engine does not use; its own sign-in is where claude-runner.mjs, agy-cli.mjs and codex-cli.mjs send the user.
 const ENGINE_NAME={claude:'Claude Code',agy:'Antigravity CLI',codex:'Codex CLI'};
 const ENGINE_SIGNIN={claude:'Claude Code signs in on its own: run "claude" once in a terminal to log in.',agy:'Antigravity CLI signs in on its own: run `agy` once in a terminal to sign in.',codex:'Codex CLI signs in on its own: run `codex login` in a terminal, then press Re-check in Settings › Codex CLI.'};
-const engineSlash=(slash,engine)=>['login','logout'].includes(slash)
+const engineSlash=(slash,engine)=>slash==='live'
+ ?'/live runs its voice call through an OMP session. Use ⋯ › Continue in OMP to start one on this conversation.'
+ :['login','logout'].includes(slash)
  ?`/${slash} logs in to OMP's providers, which this ${ENGINE_NAME[engine]} session does not use, so it was not sent to the model. ${ENGINE_SIGNIN[engine]} To use /${slash} here, switch the session's engine to OMP.`
  :`/${slash} is an OMP command; this is ${engine==='agy'?'an':'a'} ${ENGINE_NAME[engine]} session.`;
 import { addAntigravityCliUsage, antigravityCliReports } from './antigravity-usage.mjs';
@@ -293,8 +295,6 @@ async function providerUsage(s){
   const said=typeof body.message==='string'?body.message.trim():'';
   const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
   if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(engineSlash(slash,'codex'),409);
-  // The voice call (live-host.mjs) delegates its requests to an OMP session's agent: ⋯ › Continue in OMP first.
-  if(slash==='live')throw error('/live runs its voice call through an OMP session. Use ⋯ › Continue in OMP to start one on this conversation.',409);
   if(body.type==='permission_mode'){
    const modes=CODEX_PERMISSION_MODES,current=s._codexMode||s.codexPermission||codexPermissionMode(s.launch,false)||'acceptEdits';
    const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
@@ -620,7 +620,7 @@ async function providerUsage(s){
   if(body.type==='login_cancel'){const runner=runners.get(s.id);if(runner?.alive)await runner.cancelLogin();delete s._login;delete s._openUrl;return s;}
   if(['hide','complete'].includes(body.type)&&s.queuedMessages?.length)throw error('Send or remove queued messages before closing this session.');
   if(body.type==='hide'){if(s.status==='running')throw error('Stop the session before removing it from the panel.');runners.get(s.id)?.kill();s.hidden=true;await persist(s);return s;}
-  if(body.type==='complete'){if(!['review','paused','done','error'].includes(s.status))throw error('Stop or finish the session before marking it complete.');s.status='done';cancelResume(s,'session marked complete');activity(s,`Completed ${s.title}`,'done');await persist(s);return s;}
+  if(body.type==='complete'){if(!['review','paused','done','error'].includes(s.status))throw error('Stop or finish the session before marking it complete.');if(s._live)await runners.get(s.id)?.stopCommands('live');s.status='done';cancelResume(s,'session marked complete');activity(s,`Completed ${s.title}`,'done');await persist(s);return s;}
   if(prompting){if(typeof body.message!=='string')throw error('Prompt is required.');body.message=(images.length||pdfs.length)&&!body.message.trim()?'':text(body.message,'Prompt',200000);const full=contextError(s,body.message,images,pdfs);if(full)throw error(full);}
   if(prompting&&/^\/usage(?:\s+show)?$/.test(body.message)){
    if(images.length)throw error('Remove image attachments before checking /usage.');
@@ -661,7 +661,8 @@ async function providerUsage(s){
    for(const p of [...own.pdfs,...stored])if(!byId.has(p.id))byId.set(p.id,p);
    attachedPdfs=[...byId.values()];shown=own.text;body.message=withPdfRefs(shown,attachedPdfs);
   }
-  if(body.type==='follow_up'&&['running','queued'].includes(s.status)){
+  // Never queue a microphone toggle for a future turn. Live controls apply to the current call.
+  if(body.type==='follow_up'&&slashName!=='live'&&['running','queued'].includes(s.status)){
    const item={id:randomUUID(),text:shown,hasImage:!!images.length,imagePreview:images.length?body.preview:undefined,...(attachedPdfs.length?{pdfs:attachedPdfs}:{}),at:now()};
    const refs=promptImages(images,ctx.stashImages);if(refs.length)item.images=refs;
    if(images.length){await fs.mkdir(path.dirname(queuedImageFile(item.id)),{recursive:true,mode:0o700});await fs.writeFile(queuedImageFile(item.id),JSON.stringify(images),{mode:0o600});}

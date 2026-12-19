@@ -531,6 +531,9 @@ private struct SubagentTranscriptSheet: View {
         case .advisor, .advisorUpdate: return String(localized: "Advisor", bundle: .main)
         case .thinking: return String(localized: "Thinking", bundle: .main)
         case .tool: return String(localized: "Tool", bundle: .main)
+        case .liveUser: return String(localized: "You · live", bundle: .main)
+        case .liveAssistant: return String(localized: "Live voice", bundle: .main)
+        case .liveDelegation: return String(localized: "Delegated to agent", bundle: .main)
         }
     }
 

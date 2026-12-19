@@ -48,9 +48,10 @@ export function createSettings(ctx){
  const settingsFile=()=>configPath??=execOmp(['config','path'],{timeout:15000,windowsHide:true}).then(r=>r.stdout.trim()).catch(e=>{configPath=undefined;throw e;});
  async function listSettings(){
   const [{schema,meta},defaults,file]=await Promise.all([configList(),settingDefaults().catch(()=>({})),settingsFile().catch(()=>'')]);
+  const choices=schema['live.voice']&&ctx.omp?.liveChoices?await ctx.omp.liveChoices().catch(()=>({})):{};
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
   const settings=Object.entries(schema).map(([key,e])=>{const sensitive=!!e.redacted||isSecret(key);const d=defaults[key];const m=meta.get(key)||{};
-   return {key,type:e.type,group:m.group||'other',options:m.options,description:e.description||'',sensitive,value:sensitive?undefined:e.value,isSet:e.value!==undefined&&e.value!==''&&e.value!==null,default:sensitive?undefined:d?.value,modified:d?!same(e.value,d.value):e.value!==undefined};});
+   return {key,type:e.type,group:m.group||'other',options:m.options,...(choices[key]?{choices:choices[key]}:{}),description:e.description||'',sensitive,value:sensitive?undefined:e.value,isSet:e.value!==undefined&&e.value!==''&&e.value!==null,default:sensitive?undefined:d?.value,modified:d?!same(e.value,d.value):e.value!==undefined};});
   return {file,settings};
  }
  async function changeSetting(body,reset){

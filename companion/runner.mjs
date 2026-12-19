@@ -7,7 +7,7 @@ import { now, error, contentText, samePath, clip, antigravityFailure } from './u
 import { toolImages, cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView } from './session-views.mjs';
-import { advisorMessage, tanMessage, biliMessage, collabPrompt, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
+import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { createClaudeRunner } from './claude-runner.mjs';
 import { createAgyRunner } from './agy-runner.mjs';
@@ -235,6 +235,18 @@ export function createRunner(ctx){
   }
  }
 function event(s,f){
+  // Meter samples update only the ephemeral widget, never the session's activity clock or disk writes.
+  if(f.type==='live_levels'){
+   if(s._live){s._live.input=s._live.muted?0:f.input;s._live.output=f.output;}
+   return;
+  }
+  if(f.type==='live_transcript'){
+   const turn=append(s,`live-${f.role}`,f.text,f.id);
+   if(f.before&&turn){
+    const index=s.messages.findIndex(m=>m.id===f.before);
+    if(index>=0){s.messages.splice(s.messages.indexOf(turn),1);s.messages.splice(index,0,turn);}
+   }
+  }
   // /btw side questions stream outside the transcript: kept on the session for the dashboard only (not persisted).
   if(f.type==='btw_record'&&f.record?.id){const r=btwView(f.record);s._btw=[r,...(s._btw||[]).filter(x=>x.id!==r.id)].slice(0,20);return;}
   if(typeof f.type==='string'&&f.type.startsWith('claude_')){claudeFrame(s,f);return;}
@@ -299,7 +311,10 @@ function event(s,f){
    if(prompt){const own=f.mirrored&&[...s.messages].reverse().find(x=>x.role==='user'&&!x.from&&!x.entryId&&!x.ompAt&&x.text.trim()===prompt.text.trim());
     if(own){own.from=prompt.from;if(own.steer){s.messages.splice(s.messages.indexOf(own),1);delete own.steer;own.at=now();place(s,own);}}
     else{const msg=append(s,'user',prompt.text,prompt.id);if(msg){msg.from=prompt.from;if(prompt.hasImage)msg.hasImage=true;if(prompt.pdfs)msg.pdfs=prompt.pdfs;}}}
-   else if(m.role==='custom'){const card=advisorMessage(m,randomUUID(),now());if(card){const saved=append(s,'advisor',card.text,card.id);saved.notes=card.notes;}const tan=tanMessage(m,randomUUID(),now());if(tan)append(s,'system',tan.text,tan.id);const bili=biliMessage(m,randomUUID(),now());if(bili)append(s,'system',bili.text,bili.id);}
+   else if(m.role==='custom'){
+    const id=randomUUID(),at=now(),card=liveMessage(m,id,at)||advisorMessage(m,id,at)||tanMessage(m,id,at)||biliMessage(m,id,at);
+    if(card){const saved=append(s,card.role,card.text,card.id);if(card.notes)saved.notes=card.notes;}
+   }
   }
   if(f.type==='tool_execution_start'){const tool=toolRecord(f.toolName,f.args,f.intent);const msg=append(s,'tool',toolSummary(tool),'tool-'+(f.toolCallId||randomUUID()));if(msg){msg.tool=tool;msg.startedAt=now();}}
   if(f.type==='tool_execution_end'){let msg=s.messages.find(m=>m.id==='tool-'+f.toolCallId);if(!msg){msg=append(s,'tool','tool','tool-'+(f.toolCallId||randomUUID()));msg.tool=toolRecord(f.toolName,{},'');}
@@ -363,7 +378,18 @@ function event(s,f){
    }else if(f.method==='notify')notice(s,f.notifyType,f.message);
    else if(f.method==='setStatus'){s._status??={};const key=String(f.statusKey||'').slice(0,80);if(f.statusText)s._status[key]=String(f.statusText).slice(0,300);else delete s._status[key];}
    // collab-qr (collab-host.mjs) is a QR code: cut short it would not scan, and the largest one (version 40) needs 94 lines.
-   else if(f.method==='setWidget'){s._widgets??={};const key=String(f.widgetKey||'').slice(0,80);if(Array.isArray(f.widgetLines)&&f.widgetLines.length)s._widgets[key]=f.widgetLines.slice(0,key==='collab-qr'?100:40).map(l=>String(l).slice(0,500));else delete s._widgets[key];}
+   else if(f.method==='setWidget'){
+    s._widgets??={};const key=String(f.widgetKey||'').slice(0,80);
+    if(Array.isArray(f.widgetLines)&&f.widgetLines.length)s._widgets[key]=f.widgetLines.slice(0,key==='collab-qr'?100:40).map(l=>String(l).slice(0,500));else delete s._widgets[key];
+    if(key==='live'){
+     if(!s._widgets.live)delete s._live;
+     else if(f.widgetLive){
+      const {id,phase,muted,microphone,speaker,ready}=f.widgetLive,prev=s._live?.id===id?s._live:undefined;
+      s._live={id,phase,muted,microphone,speaker,ready,input:muted?0:prev?.input??0,output:prev?.output??0};
+      if(s._loginNeeded?.live)delete s._loginNeeded;
+     }
+    }
+   }
    else if(f.method==='set_editor_text')s._editorText={id:f.id,text:String(f.text??'').slice(0,200000)};
    // Login flows: the browser can't be opened for the user without a click, so the dashboard shows the link.
    else if(f.method==='open_url'){const url=[f.launchUrl,f.url].find(u=>typeof u==='string'&&/^https?:\/\//i.test(u));if(url)s._openUrl={id:f.id,url:url.slice(0,4000),instructions:String(f.instructions||'').slice(0,1000)};}
@@ -373,6 +399,7 @@ function event(s,f){
   let neutral=false;
   if(f.type==='tool_execution_update'){const msg=s.messages.find(m=>m.id==='tool-'+f.toolCallId);const out=contentText(f.partialResult?.content);neutral=true;if(msg?.tool?.status==='running'){if(out){const r=out.length>8000?'…'+out.slice(-8000):out;if(r!==msg.tool.result){msg.tool.result=r;neutral=false;}}const images=toolImages(f.partialResult?.content);if(images.length){msg.tool.images=stashImages(images);neutral=false;}}}
   if(f.type==='extension_error')notice(s,'error',`Extension ${path.basename(String(f.extensionPath||'extension'))} failed${f.event?` in ${f.event}`:''}: ${f.error}`);
+  if(f.type==='notice'&&f.kind==='live-login'&&!s._loginNeeded)s._loginNeeded={provider:'openai-codex',name:'OpenAI Codex',live:true};
   if(f.type==='notice')notice(s,f.level,f.source?`${f.source}: ${f.message}`:f.message,{chat:f.chat!==false,kind:f.kind});
   // A hosted command replaced the transcript outside a command (a collab room ended or resynced): show it as OMP has it.
   if(f.type==='session_replaced')void lock(s.id,async()=>{const runner=runners.get(s.id);if(!runner?.alive)return;await reload(s,runner);if(f.note)append(s,'system',String(f.note).slice(0,2000));scheduleSave(s);}).catch(e=>notice(s,'error',`Could not reload the session: ${e.message}`));
@@ -493,7 +520,7 @@ async function start(s){
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_live','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).

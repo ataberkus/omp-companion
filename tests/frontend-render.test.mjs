@@ -97,6 +97,49 @@ test('Connect probes a pasted token without adopting it; a wrong one keeps the f
   assert.ok(app.calls.some(c => c.url.startsWith('/api/state?session=') && c.auth === 'Bearer good'));
 });
 
+test('live controls work on a phone without sending a draft or aborting a delegation', async () => {
+  const commands = [], messages = [
+    { role: 'live-user', id: 'u', text: 'Could you check?', at: at() },
+    { role: 'live-assistant', id: 'a', text: 'Sure', at: at() },
+    { role: 'live-delegation', id: 'd', text: 'Check <code>', at: at() },
+  ];
+  const s = session('s1', messages);
+  const app = boot({ phone: true, respond(url, opts) {
+    if (url.startsWith('/api/state')) return { body: store([s, session('s2', [])]) };
+    if (url.startsWith('/api/sessions/s1/command')) { commands.push(JSON.parse(opts.body)); return { body: s }; }
+  } });
+  await flush();
+  assert.match(app.els.get('modelSlot').innerHTML, /data-voice="start"/);
+  const click = async voice => {
+    const act = { dataset: { act: 'voice', voice }, closest: () => null };
+    app.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } });
+    await flush();
+  };
+  app.els.get('input').value = 'unsent draft';
+  await click('start');
+  assert.equal(commands.at(-1).message, '/live start');
+  s.status = 'running';
+  s._live = { id: 'call', phase: 'listening', ready: true, muted: false, microphone: 'USB <input>', input: 0.12, output: 0 };
+  s._widgets = { live: ['Live voice · listening', 'You: <partial>'] };
+  await app.poll();
+  const controls = () => app.els.get('extras').innerHTML;
+  assert.match(controls(), /data-voice="mute"/);
+  assert.match(controls(), /USB &lt;input&gt;/);
+  assert.equal(controls().split('&lt;partial&gt;').length, 2);
+  assert.match(app.thread(), /Could you check\?/);
+  assert.match(app.thread(), /Delegated to agent.*Check &lt;code&gt;/);
+  await click('mute');
+  assert.equal(commands.at(-1).message, '/live mute');
+  s._live.muted = true;
+  messages[1].text = 'Sure thing.';
+  await app.poll();
+  assert.match(controls(), /data-voice="unmute"/);
+  assert.match(app.thread(), /Sure thing\./, 'an earlier partial may change after the delegation arrives');
+  assert.equal(app.els.get('input').value, 'unsent draft');
+  await app.go('#/s/s2');
+  assert.deepEqual(commands.at(-1), { type: 'stop_commands', run: 'live' });
+});
+
 test('Restart companion saves the pending draft, then reloads once the new companion answers, so its dashboard is the one running', async () => {
   let instance = 'old';
   const drafts = [];

@@ -7,9 +7,10 @@ import { shutdownHost } from './system.mjs';
 // counts as working until they finish, and a restart pauses and resumes it so they go on (runner.mjs resumeAfterRestart).
 const subagentsWorking=s=>!!s.subagentList?.some(a=>/run|pend|start|queue/i.test(a.status));
 const working=s=>s.status==='running'||s.status==='queued'||subagentsWorking(s);
-// Sessions the desktop app's quit and update prompts count as still working: the dashboard's "In panel" set (not hidden),
-// with a turn running or queued, or subagents at work. review and paused wait for the user, so they don't count otherwise.
-export const busySessions=sessions=>sessions.filter(s=>!s.hidden&&working(s)).length;
+// Calls keep the host busy even while listening. They're not interrupted turns to resume on restart:
+// starting a microphone again takes an explicit /live.
+const busy=s=>!!s._live||working(s);
+export const busySessions=sessions=>sessions.filter(s=>!s.hidden&&busy(s)).length;
 export function createLifecycle(ctx){
  const {options,store,refresh,locks,persist,scheduleSave,runners,launches,canRestart}=ctx;
  // "Shut down PC when all work is done" (⋯ menu). Process-local, never saved: a restarted companion does not turn the PC off by itself.
@@ -39,7 +40,7 @@ export function createLifecycle(ctx){
  // messages of a running session are covered by its status (and by the session lock while settle() dispatches them); those
  // of a stopped session only go out with the user's next message, so they must not hold the shutdown forever. The panel's
  // isWorking matches, bar subagents (the panel has only the viewed session's roster).
- const workPending=()=>store.sessions.some(s=>working(s)||s._task||s._bash);
+ const workPending=()=>store.sessions.some(s=>busy(s)||s._task||s._bash);
  // Runs after every settled turn and every background refresh (which catches stops, failures and exits). A held lock or a
  // starting runner means a prompt is mid-flight, so it waits for the next check. Fires at most once per arming.
  function checkAutoShutdown(){
