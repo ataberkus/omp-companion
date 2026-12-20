@@ -44,9 +44,28 @@ async function runInstall({env=process.env,timeout=10*60*1000,command,...setup})
  return {status:'installed',path:file,output:cleanUpdateOutput(output,`Installed OMP: ${file}`)};
 }
 const lastLine=text=>cleanUpdateOutput(text).split('\n').map(l=>l.trim()).filter(Boolean).pop()?.slice(0,300);
+// OMP_UPDATE_COMMAND: a JSON argv array run instead of `omp update` (at startup and from Settings), for an OMP the user
+// builds or manages elsewhere, e.g. omp-enhanced's ["bun","…/bin/omp-enhanced.ts","update","--omp","…/oh-my-pi","--fetch","--target","latest"].
+// undefined when unset; throws on a value that is not a non-empty array of strings.
+export function updateCommand(env=process.env){
+ const raw=env.OMP_UPDATE_COMMAND?.trim();
+ if(!raw)return undefined;
+ let argv;try{argv=JSON.parse(raw);}catch{argv=null;}
+ if(!Array.isArray(argv)||!argv.length||!argv.every(a=>typeof a==='string'&&a))throw new Error('OMP_UPDATE_COMMAND must be a JSON array of strings, e.g. ["bun","/path/to/updater.ts","update"].');
+ return argv;
+}
 // `omp update` checks the release channel and installs only when a newer build exists. entry: native executable or a source checkout's cli.ts.
 // The default `omp` missing from PATH (and its install folders) is installed instead: Settings › Update installs OMP.
+// With OMP_UPDATE_COMMAND set, that command runs instead (updateCommand).
 export async function updateOmp(entry,{cwd=os.homedir(),timeout=20*60*1000,env=process.env,setup={}}={}){
+ let custom;
+ try{custom=updateCommand(env);}catch(e){return {status:'error',exitCode:null,output:e.message};}
+ if(custom){
+  try{
+   const {stdout,stderr}=await exec(custom[0],custom.slice(1),{cwd,env,timeout,maxBuffer:8*1024*1024,windowsHide:true});
+   return {status:'done',output:cleanUpdateOutput(stdout,stderr)||'OMP update finished without output.'};
+  }catch(e){return {status:'error',exitCode:typeof e.code==='number'?e.code:null,output:cleanUpdateOutput(e.stdout,e.stderr,e.killed?'Update timed out.':e.message)||'OMP update failed.'};}
+ }
  if(entry==='omp'&&!findOmp(env,setup)){
   const r=await installOmp({env,timeout,...setup});
   return r.status==='installed'?{status:'done',output:r.output}:r;
@@ -90,7 +109,12 @@ export async function startupUpdate({entry=process.env.OMP_BIN||'omp',timeout=10
  const sdkSync=prune=>syncOmpSdk({entry,dataDir,prune,env});
  const state=ompSetup(entry,{env,...setup});
  if(state==='missing'){if(skipCli)return {status:'skipped'};const output=`OMP_BIN is set to ${entry}, which does not exist. Point OMP_BIN at the omp executable or a checkout's cli.ts, or unset it to use (or install) omp from PATH.`;log(output);return {status:'error',output};}
- if(/\.ts$/i.test(entry)){if(skipCli)return {status:'skipped'};log('OMP runs from a source checkout; skipping omp update.');return {status:'skipped'};}
+ if(/\.ts$/i.test(entry)){
+  if(skipCli)return {status:'skipped'};
+  // Sessions load the checkout's own SDK, so a custom update (OMP_UPDATE_COMMAND) needs no SDK install after it.
+  if(env.OMP_UPDATE_COMMAND?.trim()){log('Checking for OMP updates (OMP_UPDATE_COMMAND)…');const r=await updateOmp(entry,{timeout,env,setup});log(r.status==='done'?r.output:`OMP update failed; starting with the installed version.\n${r.output}`);return r;}
+  log('OMP runs from a source checkout; skipping omp update.');return {status:'skipped'};
+ }
  if(state==='opted-out'){if(skipCli)return {status:'skipped'};const output=`omp was not found on PATH, and OMP_WEB_NO_INSTALL=1 turns off installing it. Updates, usage and the Tools page need it. ${manualInstall(platform)}`;log(output);return {status:'skipped',output};}
  let result={status:'skipped'};
  if(state==='install'){

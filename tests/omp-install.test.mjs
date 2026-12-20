@@ -124,3 +124,22 @@ test('one install at a time: Settings\' update joins the running install of a mi
   assert.match(updated.output, /Installed OMP: /);
   assert.equal(await s.installs(), 1);
 });
+
+test('OMP_UPDATE_COMMAND replaces `omp update` for a source checkout at startup and from Settings', async t => {
+  const s = await sandbox(t);
+  const entry = join(s.dir, 'omp', 'packages', 'coding-agent', 'src', 'cli.ts');
+  await mkdir(dirname(entry), { recursive: true });
+  await writeFile(entry, '');
+  const runs = join(s.dir, 'update-runs.txt');
+  const script = `require('node:fs').appendFileSync(${JSON.stringify(runs)}, 'update\\n'); console.log('updated')`;
+  const env = { ...s.env, OMP_UPDATE_COMMAND: JSON.stringify([process.execPath, '-e', script]) };
+  const started = await startupUpdate({ entry, env, setup: s.setup(), log: s.log, dataDir: s.dataDir, timeout: 60000 });
+  assert.equal(started.status, 'done');
+  assert.match(started.output, /updated/);
+  assert.equal((await updateOmp(entry, { env, setup: s.setup() })).status, 'done');
+  assert.equal((await readFile(runs, 'utf8')).split('\n').filter(Boolean).length, 2);
+  assert.equal(await s.installs(), 0);
+  const bad = await updateOmp(entry, { env: { ...s.env, OMP_UPDATE_COMMAND: '"bun update"' }, setup: s.setup() });
+  assert.equal(bad.status, 'error');
+  assert.match(bad.output, /JSON array of strings/);
+});
