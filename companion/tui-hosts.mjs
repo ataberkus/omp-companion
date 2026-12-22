@@ -15,7 +15,7 @@ export const tan = {
    // The TUI draws a card for the dispatch while its agent is named; the dashboard lists the tan once its job runs.
    const ctx = tuiContext(io, kit, { dispatchTangent: () => ({ start() {}, [Symbol.dispose]() {} }) });
    const controller = new TanCommandController(ctx);
-   return { names: ['tan'], commands: () => entries, run: parsed => ctx.command(() => controller.start(parsed.args)) };
+   return { names: ['tan'], commands: () => entries, run: (parsed, { images } = {}) => ctx.command(() => controller.start(parsed.args, images?.length ? images : undefined)) };
   };
  },
 };

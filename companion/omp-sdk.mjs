@@ -58,6 +58,8 @@ export const HOST_FILES = [
  'modes/controllers/omfg-controller.ts', 'ui/overlays/panels/cleanse-panel.tsx', 'utils/render-utils.ts', 'utils/text-width.ts',
  'cleanse/checkers.ts', 'cleanse/loop.ts', 'cleanse/agent.ts', 'cleanse/balance.ts', 'collab/controller.ts', 'collab/guest.ts',
  'collab/registry.ts', 'extensibility/inventory/display-text.ts', 'ui/transcript/figures/qr.ts',
+ // form-dialog.mjs
+ 'tools/html-form/parse.ts', 'tools/html-form/data.ts',
  'modes/view-model/overlays/ask-dialog.ts', 'modes/view-model/overlays/hook-editor.ts',
  // claude-import.mjs, codex-import.mjs, omp-live.mjs
  'session/claude-session-store.ts', 'session/codex-session-store.ts', 'session/foreign-session-import.ts', 'session/session-storage.ts',

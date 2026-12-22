@@ -213,7 +213,7 @@ function useAgy(s,model,thinking){
    // Commands answer with the session; one whose transcript nothing has read yet gets it read for the reply only (deferTranscript).
    // ?lean=1 (the dashboard, whose polls carry the transcript) leaves out the transcript and /btw answers and reads nothing:
    // every prompt sent got the whole transcript back (600 messages: ~0.7-0.9 MB gzipped) before the dashboard polled.
-   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved||s.deleted)throw error('Session not found.',404);ctx.noteActive(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
+   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved||s.deleted)throw error('Session not found.',404);ctx.noteActive(s,body.type);ctx.releaseDialogs(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
     json(r!==s?r:url.searchParams.get('lean')==='1'?{...s,messages:undefined,_btw:undefined}:unread(s)?{...s,messages:readTranscript(s)}:r);return;}
    },
  };

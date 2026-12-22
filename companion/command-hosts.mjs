@@ -12,6 +12,7 @@
 //   run(parsed, call): result      parsed = { name, args, text }; call = { images, signal }; result as OMP's
 //                                  SlashCommandResult (undefined | { consumed, agentInvoked?, failed? } | { prompt }),
 //                                  plus sessionChanged: true when the session's transcript was replaced
+//   copyText?(what): { kind, text } (/copy on the user's device), queueItems?(text): string[] (/queue's messages)
 //   observe?(event), state?(): object merged into get_state, dispose?(), abort?() (the user's Stop / Stop & send)
 //   stopRun?(key):                 the dashboard's Stop on a background run the host announced with a
 //                                  { type: 'command_run', key, label, active } frame (key undefined: all its runs);
@@ -45,9 +46,15 @@ import { host as modes } from './vibe-host.mjs';
 import { host as loop } from './loop-host.mjs';
 import { host as collab } from './collab-host.mjs';
 import { tan, omfg, cleanse, seance } from './tui-hosts.mjs';
+import { host as precise } from './precise-host.mjs';
+import { host as schedule } from './schedule-host.mjs';
+import { host as secrets } from './secrets-host.mjs';
+import { host as skills } from './skills-host.mjs';
+import { host as debug } from './debug-host.mjs';
+import { local, remove, copy, queue, move } from './session-tools-host.mjs';
 
 // collab first: while a guest, its intercept takes the session's input before any other host sees it.
-const HOSTS = [collab, fork, login, pause, live, todoEdit, modes, loop, tan, omfg, cleanse, seance];
+const HOSTS = [collab, fork, login, pause, live, todoEdit, modes, precise, loop, schedule, queue, local, remove, copy, move, secrets, skills, debug, tan, omfg, cleanse, seance];
 
 export async function loadCommandHosts(env) {
  const loaded = await Promise.all(HOSTS.map(async h => {
@@ -75,11 +82,15 @@ const ELSEWHERE = {
  new: 'Use “Start a fresh OMP session (/new)…” in the session’s ⋯ menu', resume: 'Use “Switch to another saved session…” in the session’s ⋯ menu',
  branch: 'Use “Branch from an earlier message…” in the session’s ⋯ menu', rewind: 'Use “Branch from an earlier message…” in the session’s ⋯ menu',
  tree: 'Use “Session tree…” in the session’s ⋯ menu',
+ skills: 'Use the Tools page (skills registry)', copy: 'Use “Copy last reply” in the session’s ⋯ menu',
  // Provider setup also covers web search providers, which the companion leaves to OMP's settings; sign-in is /login.
  setup: 'Use /login (or “Log in to a provider…” in the session’s ⋯ menu) to sign in to a provider, and Settings for the rest', providers: 'Use /login (or “Log in to a provider…” in the session’s ⋯ menu) to sign in to a provider, and Settings for the rest',
- settings: 'Use Settings in the sidebar', extensions: 'Use Settings in the sidebar (plugins)', skills: 'Use the Tools page (skills registry)',
- agents: 'Use the Tools page (agents)', hub: 'Use the background tasks panel', subagents: 'Use the background tasks panel', copy: 'Use “Copy last reply” in the session’s ⋯ menu',
- git: 'Use “Commit changes in this folder…” or “Branch & recent commits” in the session’s ⋯ menu', restart: 'Use “Restart companion…” in the session’s ⋯ menu',
+ settings: 'Use Settings in the sidebar', extensions: 'Use Settings in the sidebar: plugins and MCP servers have their own switches, and “disabledExtensions” turns off any other extension, skill, rule or tool',
+ status: 'Use Settings in the sidebar: plugins and MCP servers have their own switches, and “disabledExtensions” turns off any other extension, skill, rule or tool',
+ agents: 'Search Settings for “task.” : agentModelOverrides, agentPrewalk, agentAdvisor and disabledAgents hold what its hub changes', hub: 'Use the background tasks panel', subagents: 'Use the background tasks panel',
+ git: 'Use the Changes view, “Commit changes in this folder…” or “Branch & recent commits” in the session’s ⋯ menu', restart: 'Use “Restart companion…” in the session’s ⋯ menu',
+ hotkeys: 'Press ? (or pick “Keyboard shortcuts” in Ctrl+K) for the dashboard’s shortcuts', record: 'It records the terminal screen, which a panel session does not have; “Export as HTML” in the session’s ⋯ menu saves the conversation',
+ exit: 'Close the session with “Remove from panel” or “Mark done” in its ⋯ menu', quit: 'Close the session with “Remove from panel” or “Mark done” in its ⋯ menu', q: 'Close the session with “Remove from panel” or “Mark done” in its ⋯ menu',
 };
 /** The 409 text for a built-in OMP runs only in its terminal UI and the companion does not host. */
 export function unhostedMessage(name) {

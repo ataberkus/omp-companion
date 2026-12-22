@@ -1399,6 +1399,13 @@ public struct AskQuestion: Codable, Identifiable, Hashable, Sendable {
     public var header: String?
     public var recommended: Int?
     public var options: [AskOption]
+    /// A form's question (OMP's `ask` forms) may come with the text around it, take no answer, offer no free text, or be a
+    /// text field.
+    public var context: String?
+    public var optional: Bool?
+    public var required: Bool?
+    public var noOther: Bool?
+    public var text: AskTextField?
 
     public init(id: String, question: String, multi: Bool? = nil, header: String? = nil, recommended: Int? = nil, options: [AskOption]) {
         self.id = id
@@ -1410,11 +1417,21 @@ public struct AskQuestion: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct AskTextField: Codable, Hashable, Sendable {
+    public var type: String?
+    public var multiline: Bool?
+    public var value: String?
+    public var placeholder: String?
+}
+
 public struct AskOption: Codable, Hashable, Identifiable, Sendable {
     public var id: String { label }
     public var label: String
     public var description: String?
     public var preview: String?
+    /// Preselected, and listed but not choosable (a form's options).
+    public var checked: Bool?
+    public var disabled: Bool?
 
     public init(label: String, description: String? = nil, preview: String? = nil) {
         self.label = label

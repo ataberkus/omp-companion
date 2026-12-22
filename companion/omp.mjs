@@ -15,6 +15,7 @@ import { loadPlanMode } from './plan-host.mjs';
 import { loadCommandHosts, unhostedMessage } from './command-hosts.mjs';
 import { RUNTIME_FILES, RUNTIME_PACKAGES, ompSources, preheat, setAside, versionAt } from './omp-sdk.mjs';
 import { loadCustomUI, customUI } from './custom-ui.mjs';
+import { loadFormDialog } from './form-dialog.mjs';
 import { loadMcpConfig } from './mcp-config.mjs';
 import { scopeIrc, treeRoot } from './irc-scope.mjs';
 
@@ -98,10 +99,12 @@ async function loadRuntime(src) {
  // it, custom() resolves undefined as in OMP's RPC host, and bash runs without a PTY as OMP's headless hosts do.
  const custom = await loadCustomUI({ at, pkg }).catch(e => { console.error(`Custom extension UI is unavailable with this OMP build: ${e.message}`); return null; });
  if (!custom) process.env.PI_NO_PTY = '1';
+ // ui.formDialog (form-dialog.mjs): the `ask` tool's forms as one question card. Without it OMP asks field by field.
+ const form = await loadFormDialog(at).catch(e => { console.error(`Question forms are asked one field at a time with this OMP build: ${e.message}`); return null; });
  // Settings › MCP servers: OMP's MCP config modules, loaded on first use so a build that moved them still runs sessions.
  let mcp;
  const mcpConfig = () => mcp ??= loadMcpConfig({ at, pkg, settings }).catch(e => { mcp = undefined; throw e; });
- return { src, ...m, oauth, theme, plan, ...goal, mcpReauth, isSettled: m.sessionSettle.isSessionSettled, restore, commandHosts, custom, settings, authStorage, modelRegistry, mcpConfig, optional };
+ return { src, ...m, oauth, theme, plan, ...goal, mcpReauth, isSettled: m.sessionSettle.isSessionSettled, restore, commandHosts, custom, form, settings, authStorage, modelRegistry, mcpConfig, optional };
 }
 
 // OMP starts a stdio MCP server without its own `cwd` in the process's project folder (getProjectDir), which in this one
@@ -406,13 +409,19 @@ class OmpSession {
   const custom = this.#custom = rt.custom ? customUI(rt.custom, rt.theme, out) : null;
   // A host may race a dialog against another answerer (a collab host's guests, as OMP's TUI does): its raceUi returns
   // the first answer, the loser cancelled; `local(signal)` shows the dashboard's dialog bound to that signal.
+  // dialog.private: a command's own dialog about this PC's files or process, which no room guest is shown.
   const raced = (method, args, dialog, local) => {
-   for (const h of this.#hosted) { const r = h.raceUi?.(method, args, dialog?.signal, signal => local({ ...dialog, signal })); if (r) return r; }
+   if (!dialog?.private) for (const h of this.#hosted) { const r = h.raceUi?.(method, args, dialog?.signal, signal => local({ ...dialog, signal })); if (r) return r; }
    return local(dialog);
   };
   return {
    supportsEditor: true,
    get askDialog() { return (questions, options) => raced('askDialog', { questions }, options, d => rpc.requestRpcAskDialog(pending, out, questions, d)); },
+   get formDialog() { return rt.form ? (html, options) => this.#askForm(rt.form(html), options, (questions, d) => {
+    const local = o => rpc.requestRpcDialog(pending, out, o, undefined, { method: 'ask', questions }, r => r.cancelled ? undefined : { kind: 'submit', results: r.answers ?? [] });
+    // A room's guests answer by picking options; a form with text fields is the dashboard's alone.
+    return questions.some(q => q.text) ? local(d) : raced('askDialog', { questions }, d, local);
+   }) : undefined; },
    select: (title, options, dialog) => raced('select', { title, options, dialog }, dialog, d => rpc.requestRpcSelect(pending, out, title, options, d)),
    confirm: (title, msg, dialog) => rpc.requestRpcDialog(pending, out, dialog, false, { method: 'confirm', title, message: msg, timeout: dialog?.timeout }, r => {
     if (r.cancelled) { if (r.timedOut) dialog?.onTimeout?.(); return false; }
@@ -699,10 +708,18 @@ class OmpSession {
     e => { done(); this.#lateError(id, 'abort_and_prompt')(e); this.#results.fail(ticket, message(e)); });
   }).catch(e => { done(); throw e; });
  }
+ // One ui.formDialog: the countdown submits the form as it was sent, as OMP's own dialog does with untouched fields.
+ async #askForm(form, options, ask) {
+  let timedOut = false;
+  const answer = await ask(form.questions, { ...options, onTimeout: () => { timedOut = true; options?.onTimeout?.(); } });
+  if (timedOut) return { data: form.defaults, timedOut: true };
+  return answer?.kind === 'submit' ? { data: form.data(answer.results) } : undefined;
+ }
  abort() {
   this.#accept('abort');
   return this.#call('abort', 30000, async () => {
    this.#plan?.cancel(); this.#goal.stopForHostAbort(); this.#abortBuiltins('RPC command aborted by host');
+   this.#session.abortBranchSummary?.();
    await this.#session.abort({ reason: this.#rt.messages.USER_INTERRUPT_LABEL });
   });
  }
@@ -769,6 +786,50 @@ class OmpSession {
  // before the dashboard reads it; false when the file is not the roster's. Not serialized: the host's reply may take seconds.
  subagentTranscript(file) { return this.#call('subagent_transcript', 30000, async () => (await this.#roster()?.transcript?.(file)) ?? false); }
  lastAssistantText() { return this.#serial('get_last_assistant_text', 30000, async () => ({ text: this.#session.getLastAssistantText() })); }
+ /** What /copy takes (`last`, `code`, `cmd`, `link`, `local`): { kind, text }. */
+ copyText(what) { return this.#call('copy_text', 30000, async () => {
+  const h = this.#hosted.find(x => typeof x.copyText === 'function');
+  if (!h) throw new Error(unhostedMessage('copy'));
+  return h.copyText(what);
+ }); }
+ /** /queue's messages: a numbered or lettered list is one message per item, as in OMP's TUI. */
+ queueItems(text) { return this.#call('queue', 30000, async () => {
+  // The room's host runs a guest's prompts, so there is no turn here to queue behind.
+  this.#guard('session');
+  const h = this.#hosted.find(x => typeof x.queueItems === 'function');
+  if (!h) throw new Error(unhostedMessage('queue'));
+  return h.queueItems(text);
+ }); }
+ /** Moves the conversation to another entry of the session tree in this same session file, as OMP's RPC `navigate_tree`:
+  *  { cancelled, aborted, editorText }. `summarize` has the model summarise the branch being left (Stop aborts it). */
+ navigate(entryId, { summarize = false, instructions } = {}) {
+  return this.#serial('navigate_tree', 0, async () => {
+   const s = this.#session, m = s.sessionManager;
+   this.#guard('session'); this.#planIdle();
+   if (!m.getEntry(entryId)) throw new Error('That entry is no longer in this session.');
+   if (s.isBusyForSnapshot) throw new Error('Wait for OMP to finish or stop it before moving in the session tree.');
+   const release = this.#settle.hold();
+   try {
+    await this.#btw.close(); await this.#goal.beginSessionChange();
+    let r;
+    try { r = await s.navigateTree(entryId, { summarize, customInstructions: instructions, allowAskReopen: true, requireIdle: true }); }
+    finally { await this.#goal.endSessionChange({ detachedRun: false }); await this.#goal.settled(); }
+    if (r.reopenAsk) throw new Error('OMP can answer that question again only in its terminal UI. Pick another entry.');
+    // OMP keeps the new position in memory until the next entry: recorded, a restart before then resumes from it too.
+    if (!r.cancelled && !r.aborted && !r.summaryEntry) m.appendCustomEntry('companion_tree_position', {});
+    return plain({ cancelled: r.cancelled === true, aborted: r.aborted === true, editorText: r.editorText, images: r.editorImages?.length ?? 0 });
+   } finally { release(); }
+  });
+ }
+ /** Names an entry of the session tree; an empty label removes its name. */
+ setLabel(entryId, label) {
+  return this.#serial('set_label', 30000, async () => {
+   this.#guard('session');
+   const m = this.#session.sessionManager;
+   if (!m.getEntry(entryId)) throw new Error('That entry is no longer in this session.');
+   m.appendLabelChange(entryId, label || undefined);
+  });
+ }
  sessionStats() { return this.#serial('get_session_stats', 30000, async () => plain(this.#session.getSessionStats())); }
  branchMessages() { return this.#serial('get_branch_messages', 30000, async () => plain({ messages: this.#session.getUserMessagesForBranching() })); }
  exportHtml(outputPath) { return this.#serial('export_html', 120000, async () => ({ path: await this.#session.exportToHtml(outputPath) })); }

@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { now, error, contentText, samePath, clip, antigravityFailure } from './util.mjs';
 import { toolImages, cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
-import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView } from './session-views.mjs';
+import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView, EDITOR_MAX } from './session-views.mjs';
 import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { createClaudeRunner } from './claude-runner.mjs';
@@ -370,7 +370,8 @@ function event(s,f){
       const off=Array.isArray(f.disabledIndices)?f.disabledIndices.filter(i=>Number.isInteger(i)&&i>=0&&i<q.options.length):[];if(off.length)q.disabled=off;}
      if(f.method==='confirm')q.message=String(f.message||'').slice(0,2000);
      if(f.method==='input'){q.placeholder=String(f.placeholder||'').slice(0,500);if(f.secret===true)q.secret=true;}
-     if(f.method==='editor')q.prefill=String(f.prefill||'').slice(0,20000);
+     // Cut short, the text would be saved cut short: a longer one is not shown at all.
+     if(f.method==='editor'){q.prefill=String(f.prefill||'');if(q.prefill.length>EDITOR_MAX){try{runners.get(s.id)?.answer(f.id,{cancelled:true});}catch{}notice(s,'error',`“${q.title}” holds over ${EDITOR_MAX.toLocaleString('en-US')} characters, too much to edit here; it was left unchanged.`);return;}}
      // Kept so turning auto-approve on later can answer it; decided here from the untruncated title.
      if(approval)q._approval=approval;
      (s.uiRequests??=[]).push(q);attention(s,'question',q.title);
@@ -404,6 +405,14 @@ function event(s,f){
   // A hosted command replaced the transcript outside a command (a collab room ended or resynced): show it as OMP has it.
   if(f.type==='session_replaced')void lock(s.id,async()=>{const runner=runners.get(s.id);if(!runner?.alive)return;await reload(s,runner);if(f.note)append(s,'system',String(f.note).slice(0,2000));scheduleSave(s);}).catch(e=>notice(s,'error',`Could not reload the session: ${e.message}`));
   if(f.type==='loop_state'){const v=loopView(f.loop);if(v)s._loop=v;else delete s._loop;}
+  // Prompts waiting for their time (/schedule, schedule.mjs); one OMP sends starts its turn with a message of the user's.
+  if(f.type==='schedule_state')ctx.scheduleChanged(s,f.prompts);
+  if(f.type==='scheduled_prompt'&&typeof f.text==='string'){delete s._streamId;delete s._thinkId;const own=splitPdfRefs(f.text),msg=append(s,'user',attachedText(own.text,false,own.pdfs));if(msg&&typeof f.timestamp==='number')msg.ompAt=f.timestamp;}
+  // /move: OMP now works in another folder, with its session file in OMP's own store for it.
+  if(f.type==='session_moved'&&typeof f.cwd==='string'){
+   s.cwd=f.cwd;s.native=true;if(typeof f.sessionFile==='string')s.sessionFile=f.sessionFile;
+   void ctx.ensureProject(f.cwd).then(p=>{if(s.cwd!==f.cwd)return;s.projectId=p.id;s.branch=p.branch;return persist(s);}).catch(e=>notice(s,'error',`The session moved, but its folder could not be added as a project: ${e.message}`));
+  }
   // /loop re-sends its prompt as the next user message; loop.mode = reset first started a fresh (empty) OMP session.
   if(f.type==='loop_iteration'&&typeof f.text==='string'){
    if(f.fresh){s.messages=[];delete s.promptTrimmed;s.todos=[];s.subagentList=[];delete s.contextTokens;delete s.contextPercent;delete s._entryCursor;append(s,'system',String(f.note||'').slice(0,2000));const runner=runners.get(s.id);if(runner?.alive)void refresh(s,runner);}
@@ -521,6 +530,8 @@ async function start(s){
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
   const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_live','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+    // Its scheduled prompts outlive it: shown still, and the session is opened again when one is due.
+    ctx.showSchedule(s);ctx.armSchedule(s,ctx.scheduleRetryMs);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
     if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
     // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
@@ -610,6 +621,16 @@ function adoptEntries(s,before,r){
  s.messages=capMessages(s,[...rebuilt,...(before||[]).filter(m=>m.role==='system')].sort((a,b)=>t(a)-t(b)));delete s._entryCursor;scheduleSave(s);
  return true;
 }
+// The transcript after a move inside the session tree: OMP's active path from the running OMP alone (its file's last entry
+// may be on the branch left), without the branch it left or the notes that belonged to it.
+async function showPath(s,runner){
+ const r=await runner.entries(),entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
+ for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
+ const info={};s.messages=entryMessages(entries.filter(e=>path.has(e?.id)),400,stashImages,info);
+ if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
+ s._backfilled=true;delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;
+ await refresh(s,runner);
+}
 // Whether the file moved since the companion last ran or read it (syncFromFile has something to read).
 async function fileMoved(s){
  const file=s.sessionFile;if(!file||runners.get(s.id)?.alive||['running','queued'].includes(s.status))return false;
@@ -665,5 +686,5 @@ async function syncFromFile(s){
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};
- return {start,lock,refresh,autoApprove,reload,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,syncFromFile,fileMoved,retriesStopped,offerLogin};
+ return {start,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,syncFromFile,fileMoved,retriesStopped,offerLogin};
 }

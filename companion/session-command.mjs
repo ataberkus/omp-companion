@@ -7,15 +7,20 @@ import { unhostedMessage } from './command-hosts.mjs';
 import { now, error, text, samePath } from './util.mjs';
 import { textTokens, imagesTokens, chatImages, promptImages } from './images.mjs';
 import { chatPdfs, storePdfs, splitPdfRefs, withPdfRefs, pdfTokens, attachedText } from './pdfs.mjs';
-import { finishWork, askAnswers, btwView, modelUsage, modelUsageText, todoPhases } from './session-views.mjs';
+import { finishWork, askAnswers, btwView, modelUsage, modelUsageText, todoPhases, EDITOR_MAX } from './session-views.mjs';
 import { THINKING, toolSummary, shellRecord, readSessionHead, treeView, userPrompt } from './transcript.mjs';
 import { worktreeChanges, gitLog, gitCommit } from './git.mjs';
 import { launchOptions, agySessionArgs, CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES, claudePermissionMode, AGY_MODEL_RE, CODEX_MODEL_RE, CODEX_PERMISSION_MODES, codexPermissionMode } from './launch.mjs';
 import { codexUsage, CODEX_EFFORTS } from './codex-cli.mjs';
-import { codexTodoReminder, codexModeLabel } from './codex-runner.mjs';
+import { CODEX_COMMANDS, codexTodoReminder, codexModeLabel } from './codex-runner.mjs';
 // Session commands a Claude Code, Antigravity CLI or Codex CLI session refuses (OMP-only features), and OMP slash commands it does not send as text.
-const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history'];
+const CLAUDE_UNSUPPORTED=['advisor','plan_mode','plan_review','plan_approve','pref','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','navigate_tree','set_label','copy_text','switch_session','cycle_model','cycle_thinking','btw','btw_cancel','btw_history'];
 const OMP_ONLY_SLASH=['goal','plan-review','advisor','handoff','fork','tree','session','btw','login','logout','export','share','skill','branch','resume','new','loop','slow','fast','thinking','live'];
+// The rest of OMP's built-ins. Some names are other engines' commands (or a skill of the user's) too: refused only where
+// the session's engine has no command of that name, so none of them reaches its model as text.
+const OMP_SLASH=new Set(('security settings setup providers plan vibe precise guided-goal queue model models switch ultrafast skillful extended-context computer ratchet prewalk modelpreset sampling effort collab join leave browser copy open '
+ +'secrets schedule todo jobs stats perf changelog hotkeys tools context extensions status agents git local hub subagents rewind mcp commit ssh fresh delete shake pin unpin tan omfg cleanse retry debug memory rename move cd wt worktree add-dir remove-dir dirs '
+ +'exit quit q reload reload-plugins restart skills marketplace plugins force forget-approvals record pause trace dump').split(' '));
 // /login and /logout in a Claude Code, Antigravity CLI or Codex CLI session: they sign in to OMP's providers, which that
 // engine does not use; its own sign-in is where claude-runner.mjs, agy-cli.mjs and codex-cli.mjs send the user.
 const ENGINE_NAME={claude:'Claude Code',agy:'Antigravity CLI',codex:'Codex CLI'};
@@ -27,10 +32,27 @@ const engineSlash=(slash,engine)=>slash==='live'
  :`/${slash} is an OMP command; this is ${engine==='agy'?'an':'a'} ${ENGINE_NAME[engine]} session.`;
 import { addAntigravityCliUsage, antigravityCliReports } from './antigravity-usage.mjs';
 import { claudeTodoReminder } from './claude-runner.mjs';
-import { AGY_EFFORTS, AGY_PERMISSION_MODES, agyPermissionMode, agyTodoReminder } from './agy-runner.mjs';
+import { AGY_EFFORTS, AGY_PERMISSION_MODES, AGY_COMMANDS, agyPermissionMode, agyTodoReminder } from './agy-runner.mjs';
 import { agyUsageReport } from './agy-cli.mjs';
 export function createSessionCommand(ctx){
- const {start,append,notice,store,refresh,dataDir,execOmp,activity,persist,scheduleSave,runners,accountsChanged,autoApprove,cancelResume,dropSteers,reload,advisorStatus,titleSession,retriesStopped}=ctx;
+ const {start,append,notice,store,refresh,dataDir,execOmp,activity,persist,scheduleSave,runners,accountsChanged,autoApprove,cancelResume,dropSteers,reload,showPath,advisorStatus,titleSession,retriesStopped,commands}=ctx;
+ // Whether an OMP built-in typed in another engine's session is refused: unless that engine (what it announced, or the
+ // companion's own list for it) has a command of the name. Claude Code answers an unknown one itself, so one it has not
+ // announced yet passes.
+ const ompSlash=(s,name)=>{
+  if(OMP_ONLY_SLASH.includes(name))return true;
+  if(!OMP_SLASH.has(name))return false;
+  const announced=commands.get(s.id),own=s.engine==='agy'?AGY_COMMANDS:s.engine==='codex'?CODEX_COMMANDS:[];
+  if(!announced&&s.engine==='claude')return false;
+  return ![...(announced||[]),...own].some(c=>c.name===name||c.aliases?.includes(name));
+ };
+ // Stop, Remove and Mark done while a slash command waits for an answer: its dialogs are cancelled first, since the
+ // command holds the session's lock until they are gone. A running turn's own questions are left to Stop.
+ function releaseDialogs(s,type){
+  const runner=runners.get(s.id);if(!s._slashing||!runner?.alive||!(type==='abort'||(['hide','complete'].includes(type)&&s.status!=='running')))return;
+  for(const q of s.uiRequests||[])runner.answer(q.id,{cancelled:true});
+  delete s.uiRequests;
+ }
  // Defined by modules created after this one: called through ctx once they exist.
  const sent=(...args)=>ctx.sent(...args);
  const discardDraft=(...args)=>ctx.discardDraft(...args);
@@ -211,7 +233,7 @@ async function providerUsage(s){
    if(['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.claudeLive?.terminalHolds(s.claudeSessionId))throw error('This session is open in Claude Code in a terminal. Take it over to write here.',409);
    const said=typeof body.message==='string'?body.message.trim():'';
    const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
-   if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(engineSlash(slash,'claude'),409);
+   if(slash&&ompSlash(s,slash))throw error(engineSlash(slash,'claude'),409);
    if(body.type==='permission_mode'){
     const modes=CLAUDE_PERMISSION_MODES,current=s._claudeMode||s.claudePermission||claudePermissionMode(s.launch,false)||'default';
     const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
@@ -249,7 +271,7 @@ async function providerUsage(s){
   if(['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.agyLive?.terminalHolds(s.agySessionId))throw error('This session is open in Antigravity CLI in a terminal. Take it over to write here.',409);
   const said=typeof body.message==='string'?body.message.trim():'';
   const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
-  if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(engineSlash(slash,'agy'),409);
+  if(slash&&ompSlash(s,slash))throw error(engineSlash(slash,'agy'),409);
   if(body.type==='permission_mode'){
    const modes=AGY_PERMISSION_MODES,current=s._agyMode||s.agyPermission||agyPermissionMode(s.launch,false)||'default';
    const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
@@ -294,7 +316,7 @@ async function providerUsage(s){
   if(['prompt','steer','follow_up','interrupt','send_follow_up','compact'].includes(body.type)&&ctx.codexLive?.terminalHolds(s.codexThreadId))throw error('This session is open in Codex CLI in a terminal. Take it over to write here.',409);
   const said=typeof body.message==='string'?body.message.trim():'';
   const slash=['prompt','steer','follow_up','interrupt'].includes(body.type)?said.match(/^\/([^\s:]+)/)?.[1]:undefined;
-  if(slash&&OMP_ONLY_SLASH.includes(slash))throw error(engineSlash(slash,'codex'),409);
+  if(slash&&ompSlash(s,slash))throw error(engineSlash(slash,'codex'),409);
   if(body.type==='permission_mode'){
    const modes=CODEX_PERMISSION_MODES,current=s._codexMode||s.codexPermission||codexPermissionMode(s.launch,false)||'acceptEdits';
    const mode=body.cycle===true?modes[(modes.indexOf(current)+1)%modes.length]:body.mode;
@@ -410,7 +432,7 @@ async function providerUsage(s){
    if(body.cancelled===true)reply.cancelled=true;
    else if(q.method==='ask')reply.answers=askAnswers(q,body.answers);
    else if(q.method==='confirm'){if(typeof body.confirmed!=='boolean')throw error('Choose Yes, No, or Cancel.');reply.confirmed=body.confirmed;}
-   else{if(typeof body.value!=='string'||body.value.length>20000)throw error('Answer must be text under 20,000 characters.');if(q.method==='select'&&!q.options.includes(body.value))throw error('Choose one of the listed options.');if(q.method==='select'&&q.disabled?.includes(q.options.indexOf(body.value)))throw error('That option is not available; choose another.');reply.value=body.value;}
+   else{const max=q.method==='editor'?EDITOR_MAX:20000;if(typeof body.value!=='string'||body.value.length>max)throw error(`Answer must be text under ${max.toLocaleString('en-US')} characters.`);if(q.method==='select'&&!q.options.includes(body.value))throw error('Choose one of the listed options.');if(q.method==='select'&&q.disabled?.includes(q.options.indexOf(body.value)))throw error('That option is not available; choose another.');reply.value=body.value;}
    runner.answer(id,reply);s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;
   }
   // Approves OMP's tool-approval prompts as they arrive (approvalPrompt); turning it on also approves the ones already waiting.
@@ -537,6 +559,25 @@ async function providerUsage(s){
   if(body.type==='abort_bash'){const runner=runners.get(s.id);if(runner?.alive)await runner.abortBash();return s;}
   if(body.type==='stop_commands'){const runner=runners.get(s.id);if(runner?.alive)await runner.stopCommands(typeof body.run==='string'?body.run:undefined);return s;}
   if(body.type==='tree'){const runner=await start(s);return treeView(await runner.tree());}
+  // Moves this session to another point of its tree, in the same session file. Outside the session lock like a compaction,
+  // so Stop reaches a branch summary while the model writes it.
+  if(body.type==='navigate_tree'){
+   busy();const entryId=text(body.entryId,'Entry',200),summarize=body.summarize===true,instructions=typeof body.instructions==='string'?body.instructions.trim().slice(0,5000):'';
+   const runner=await start(s);s._moving=true;s._task=summarize?'Summarizing the branch you leave…':'Moving in the session tree…';
+   runner.navigate(entryId,{summarize,instructions:instructions||undefined}).then(async r=>{
+    if(r?.cancelled||r?.aborted){append(s,'system',r.aborted?'Branch summary stopped; the conversation stays where it was.':'The conversation was not moved.');return;}
+    await showPath(s,runner);append(s,'system','Moved to another point of the session tree. The branch you left stays in the tree.');
+    // Its message goes to the composer of every client, behind whatever is typed there.
+    if(typeof r?.editorText==='string'&&r.editorText.trim())s._editorText={id:randomUUID(),text:r.editorText.slice(0,200000)};
+    if(r?.images)notice(s,'warning','The message you went back to had images; attach them again before sending it.');
+   }).catch(e=>append(s,'system',`Could not move in the session tree: ${e.message}`)).finally(()=>{delete s._task;delete s._moving;void persist(s);});
+   await persist(s);return s;
+  }
+  if(body.type==='set_label'){
+   const entryId=text(body.entryId,'Entry',200),label=body.label===undefined||body.label===''?'':text(body.label,'Label',80);
+   const runner=await start(s);try{await runner.setLabel(entryId,label);}catch(e){throw error(e.message,409);}return treeView(await runner.tree());
+  }
+  if(body.type==='copy_text'){const runner=await start(s);try{return await runner.copyText(typeof body.what==='string'?body.what.trim().toLowerCase():'');}catch(e){throw error(e.message,409);}}
   if(body.type==='last_reply'){const runner=await start(s);const r=await runner.lastAssistantText();return {text:typeof r?.text==='string'?r.text:''};}
   if(body.type==='cycle_model'||body.type==='cycle_thinking'){
    const runner=await start(s);const r=body.type==='cycle_model'?await runner.cycleModel():await runner.cycleThinking();
@@ -593,8 +634,8 @@ async function providerUsage(s){
    return {name:(s.title.replace(/[^\w.-]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'omp-session')+'.html',html:await fs.readFile(r?.path||path.join(dir,s.id+'.html'),'utf8')};
   }
   if(body.type==='branch_messages'){busy();const runner=await start(s);const r=await runner.branchMessages();return {messages:(Array.isArray(r?.messages)?r.messages:[]).map(m=>{const own=splitPdfRefs(String(m.text||''));return {entryId:String(m.entryId),text:attachedText(own.text,false,own.pdfs).slice(0,300)};}).reverse()};}
-  // OMP's host API has no in-place tree move (navigateTree is TUI and extension only): its `branch` copies the path up to just
-  // before a user message into a new session file, keeping the old file intact. Edit last / Regenerate rewind with it too.
+  // OMP's `branch` copies the path up to just before a user message into a new session file, keeping the old file intact
+  // (navigate_tree moves inside this one). Edit last / Regenerate rewind with it too.
   if(body.type==='branch'||body.type==='edit_last'||body.type==='regenerate'){
    busy();const runner=await start(s);const entryId=body.type==='branch'?text(body.entryId,'Message',200):undefined;
    const picked=userPrompt(await runner.entries(),entryId);
@@ -622,6 +663,21 @@ async function providerUsage(s){
   if(body.type==='hide'){if(s.status==='running')throw error('Stop the session before removing it from the panel.');runners.get(s.id)?.kill();s.hidden=true;await persist(s);return s;}
   if(body.type==='complete'){if(!['review','paused','done','error'].includes(s.status))throw error('Stop or finish the session before marking it complete.');if(s._live)await runners.get(s.id)?.stopCommands('live');s.status='done';cancelResume(s,'session marked complete');activity(s,`Completed ${s.title}`,'done');await persist(s);return s;}
   if(prompting){if(typeof body.message!=='string')throw error('Prompt is required.');body.message=(images.length||pdfs.length)&&!body.message.trim()?'':text(body.message,'Prompt',200000);const full=contextError(s,body.message,images,pdfs);if(full)throw error(full);}
+  // The move replaces the transcript: a message sent meanwhile would vanish from it.
+  if(prompting&&s._moving)throw error('Wait for the move in the session tree to finish, or stop it, before sending.',409);
+  // /queue: OMP's TUI queues the message (or each item of a numbered list) behind the running turn. Here they go to the
+  // session's own queue, which every client shows and can edit; the first one starts a turn when nothing runs.
+  if(prompting&&body.type!=='interrupt'&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&/^\/queue(?=\s|$)/.test(body.message)){
+   const own=splitPdfRefs(body.message.replace(/^\/queue\s*/,'')),runner=await start(s);
+   let items;try{items=await runner.queueItems(own.text);}catch(e){throw error(e.message,409);}
+   if(!items.length&&(images.length||pdfs.length||own.pdfs.length))items=[''];
+   if(!items.length)throw error('Usage: /queue <message>');
+   for(const [i,message] of items.entries()){
+    const r=await command(s,{type:'follow_up',message:i?message:withPdfRefs(message,own.pdfs),...(i?{}:{pdfs:body.pdfs,preview:body.preview})},i?[]:images);
+    if(r.status==='error')return r;
+   }
+   return s;
+  }
   if(prompting&&/^\/usage(?:\s+show)?$/.test(body.message)){
    if(images.length)throw error('Remove image attachments before checking /usage.');
    if(pdfs.length)throw error('Remove PDF attachments before checking /usage.');
@@ -644,6 +700,9 @@ async function providerUsage(s){
   // OMP built-ins that only its terminal UI runs, and the companion does not host: rejected, never sent as text.
   const slashName=prompting?body.message.match(/^\/([^\s:]+)/)?.[1]:undefined;
   if(slashName&&!['goal','plan','plan-review'].includes(slashName)){await start(s);if(s._unhosted?.includes(slashName))throw error(unhostedMessage(slashName),409);}
+  // A secret's value is only typed into the masked field /secrets add opens: one written after the name is never stored.
+  if(slashName==='secrets'&&/^\/secrets\s+\S+\s+\S+\s+\S/.test(body.message))throw error('Usage: /secrets add <name>. The value is asked for in a masked field; nothing was stored or sent.');
+  if((slashName==='move'||slashName==='cd')&&s.isolated)throw error(`This session works in its own ${s.isolation==='copy'?'folder copy':'worktree'}, which it cannot leave. Start a session in the other folder instead.`,409);
   // OMP's `/login <redirect URL>` (its hint): the address or code goes to the running login's masked paste field, never to
   // the transcript, a draft or the model. Without a login waiting for one it is refused before anything is stored.
   const pasted=slashName==='login'?body.message.match(/^\/login\s+(\S*(?::\/\/|[?&#]code=)\S*|\S{48,})\s*$/)?.[1]:undefined;
@@ -713,7 +772,10 @@ async function providerUsage(s){
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}
    const input={id,...(prompting?{message:body.message,...(slashCommand&&wasRunning?{streamingBehavior:'steer'}:{}),...(images.length?{images}:{})}:{})};
-   const result=kind==='prompt'?await runner.prompt(input,slashCommand?0:30000):kind==='steer'?await runner.steer(input):kind==='follow_up'?await runner.followUp(input):await runner.interrupt(input);
+   if(slashCommand)s._slashing=true;
+   let result;
+   try{result=kind==='prompt'?await runner.prompt(input,slashCommand?0:30000):kind==='steer'?await runner.steer(input):kind==='follow_up'?await runner.followUp(input):await runner.interrupt(input);}
+   finally{if(slashCommand)delete s._slashing;}
    // Local commands must not replace the active turn's result correlation.
    if(slashCommand&&(result?.agentInvoked===true||(!wasRunning&&result?.agentInvoked!==false)))s._promptId=id;
    if(kind==='prompt'&&result?.agentInvoked===false&&!slashCommand){s.status='review';delete s._promptMsg;}
@@ -779,5 +841,5 @@ async function providerUsage(s){
  // session lists, moves to now. Called by the HTTP routes before the command runs; a session created there starts with it.
  const ACTIVE_TYPES=new Set(['prompt','steer','follow_up','send_follow_up','interrupt','bash','answer','plan_review','plan_approve','edit_last','regenerate']);
  function noteActive(s,type){if(!ACTIVE_TYPES.has(type))return;s.activeAt=now();scheduleSave(s);}
- return {command,sendQueued,providerUsage,modelChoice,noteActive};
+ return {command,sendQueued,providerUsage,modelChoice,noteActive,releaseDialogs};
 }

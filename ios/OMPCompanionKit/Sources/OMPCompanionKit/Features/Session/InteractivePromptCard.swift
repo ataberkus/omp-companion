@@ -50,6 +50,8 @@ public struct InteractivePromptCard: View {
         self.session = session
         self.request = request
         self._textAnswer = State(initialValue: request.prefill ?? "")
+        self._selectedByQuestion = State(initialValue: Self.initialPicks(request))
+        self._customByQuestion = State(initialValue: Self.initialTexts(request))
     }
 
     public var body: some View {
@@ -125,8 +127,8 @@ public struct InteractivePromptCard: View {
         )
         .onChange(of: request.id) { _, _ in
             textAnswer = request.prefill ?? ""
-            selectedByQuestion = [:]
-            customByQuestion = [:]
+            selectedByQuestion = Self.initialPicks(request)
+            customByQuestion = Self.initialTexts(request)
             errorMessage = nil
         }
     }
@@ -213,6 +215,11 @@ public struct InteractivePromptCard: View {
                                 .font(OMPFont.micro)
                                 .foregroundStyle(palette.muted)
                         }
+                        if q.required == true {
+                            Text("Required")
+                                .font(OMPFont.micro)
+                                .foregroundStyle(palette.muted)
+                        }
                     }
 
                     Text(q.question)
@@ -220,6 +227,13 @@ public struct InteractivePromptCard: View {
                         .foregroundStyle(palette.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
+
+                    if let context = q.context, !context.isEmpty {
+                        Text(context)
+                            .font(OMPFont.meta)
+                            .foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
                     VStack(spacing: OMPSpace.xs) {
                         ForEach(Array(q.options.enumerated()), id: \.offset) { idx, opt in
@@ -279,28 +293,48 @@ public struct InteractivePromptCard: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .disabled(opt.disabled == true)
+                            .opacity(opt.disabled == true ? 0.55 : 1)
                             .accessibilityAddTraits(selected ? .isSelected : [])
                             .accessibilityValue(recommended ? Text("Recommended") : Text(verbatim: ""))
                         }
                     }
 
-                    TextField(
-                        "Other (type your own)",
-                        text: Binding(
-                            get: { customByQuestion[q.id] ?? "" },
-                            set: { val in
-                                customByQuestion[q.id] = val
-                                if q.multi != true && !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    selectedByQuestion[q.id] = []
-                                }
-                            }
+                    if let field = q.text {
+                        TextField(
+                            field.placeholder ?? "",
+                            text: Binding(
+                                get: { customByQuestion[q.id] ?? "" },
+                                set: { customByQuestion[q.id] = $0 }
+                            ),
+                            axis: field.multiline == true ? .vertical : .horizontal
                         )
-                    )
-                    .font(OMPFont.body)
-                    .padding(.horizontal, OMPSpace.md)
-                    .frame(minHeight: 44)
-                    .background(fieldBackground())
-                    .accessibilityLabel("Other answer for \(q.question)")
+                        .font(OMPFont.body)
+                        .lineLimit(field.multiline == true ? 3...10 : 1...1)
+                        .padding(.horizontal, OMPSpace.md)
+                        .padding(.vertical, OMPSpace.xs)
+                        .frame(minHeight: 44)
+                        .background(fieldBackground())
+                        .accessibilityLabel(q.question)
+                    } else if q.noOther != true {
+                        TextField(
+                            "Other (type your own)",
+                            text: Binding(
+                                get: { customByQuestion[q.id] ?? "" },
+                                set: { val in
+                                    customByQuestion[q.id] = val
+                                    if q.multi != true && !val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        selectedByQuestion[q.id] = []
+                                    }
+                                }
+                            )
+                        )
+                        .font(OMPFont.body)
+                        .padding(.horizontal, OMPSpace.md)
+                        .frame(minHeight: 44)
+                        .background(fieldBackground())
+                        .accessibilityLabel("Other answer for \(q.question)")
+                    }
                 }
             }
 
@@ -338,13 +372,29 @@ public struct InteractivePromptCard: View {
         selectedByQuestion[question.id] = current
     }
 
+    /// The options a form preselects and the text its fields hold before anything is typed.
+    private static func initialPicks(_ request: UIRequest) -> [String: Set<String>] {
+        Dictionary((request.questions ?? []).map { q in
+            (q.id, Set(q.options.filter { $0.checked == true && $0.disabled != true }.map(\.label)))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func initialTexts(_ request: UIRequest) -> [String: String] {
+        Dictionary((request.questions ?? []).map { q in (q.id, q.text?.value ?? "") }, uniquingKeysWith: { first, _ in first })
+    }
+
     private func submitAsk() async {
         let questions = request.questions ?? []
         var payloadAnswers: [[String: Any]] = []
         for q in questions {
+            // A text field answers with exactly what it holds.
+            if q.text != nil {
+                payloadAnswers.append(["id": q.id, "selectedOptions": [String](), "customInput": customByQuestion[q.id] ?? ""])
+                continue
+            }
             let picked = Array(selectedByQuestion[q.id] ?? [])
             let custom = (customByQuestion[q.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if picked.isEmpty && custom.isEmpty {
+            if picked.isEmpty && custom.isEmpty && q.optional != true {
                 errorMessage = "Please answer \"\(q.question)\"."
                 return
             }

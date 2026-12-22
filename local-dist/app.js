@@ -4411,10 +4411,18 @@
   // The recommended option is outlined and tagged; a "(Recommended)" its label carries (Claude Code's and Antigravity's
   // way of marking it) is shown once, as the tag. The value sent back stays the exact label.
   const recLabel = (label, rec) => rec ? label.replace(/^\s*\(recommended\)\s*|\s*\(recommended\)\s*$/i, '') || label : label;
-  const askForm = q => `<form data-askform="${esc(q.id)}">${q.questions.map((x, i) => `<fieldset class="ask-q" data-qid="${esc(x.id)}">
-      <legend>${x.header ? `<span class="ask-chip">${esc(x.header)}</span>` : ''}${esc(x.question)}${x.multi ? ' <span class="muted">· choose any</span>' : ''}</legend>
-      <div class="question-options">${x.options.map((o, j) => `<label class="ask-opt${j === x.recommended ? ' rec' : ''}"><input type="${x.multi ? 'checkbox' : 'radio'}" name="q${i}" value="${esc(o.label)}"><span>${esc(recLabel(o.label, j === x.recommended))}${j === x.recommended ? ' <em class="ask-rec">Recommended</em>' : ''}</span>${o.description ? `<small>${esc(o.description)}</small>` : ''}${o.preview ? `<pre class="ask-preview">${esc(o.preview)}</pre>` : ''}</label>`).join('')}</div>
-      <input name="c${i}" class="ask-other" maxlength="20000" placeholder="Other (type your own)" aria-label="Other answer: ${esc(x.question)}"${x.multi ? '' : ' data-single'}>
+  // A form's questions (companion/form-dialog.mjs) may come with text around them, preselected or unavailable options, no
+  // free text, or be a text field; none of them holds the answer back (novalidate).
+  const ASK_INPUT = new Set(['number', 'date', 'time', 'datetime-local', 'month', 'week', 'email', 'url', 'tel']);
+  const askField = (x, i) => {
+    const attrs = `name="c${i}" class="ask-text" maxlength="20000" placeholder="${esc(x.text.placeholder)}" aria-label="${esc(x.question)}"`;
+    return x.text.multiline ? `<textarea ${attrs} rows="3"${spell()}>${esc(x.text.value)}</textarea>`
+      : `<input ${attrs} type="${ASK_INPUT.has(x.text.type) ? x.text.type : 'text'}"${x.text.type === 'number' ? ' step="any"' : ''} value="${esc(x.text.value)}">`;
+  };
+  const askForm = q => `<form data-askform="${esc(q.id)}" novalidate>${q.questions.map((x, i) => `<fieldset class="ask-q" data-qid="${esc(x.id)}">
+      <legend>${x.header ? `<span class="ask-chip">${esc(x.header)}</span>` : ''}${esc(x.question)}${x.multi ? ' <span class="muted">· choose any</span>' : ''}${x.required ? ' <span class="muted">· required</span>' : ''}</legend>${x.context ? `<p class="ask-context">${esc(x.context)}</p>` : ''}
+      ${x.options.length ? `<div class="question-options">${x.options.map((o, j) => `<label class="ask-opt${j === x.recommended ? ' rec' : ''}${o.disabled ? ' off' : ''}"><input type="${x.multi ? 'checkbox' : 'radio'}" name="q${i}" value="${esc(o.label)}"${o.checked ? ' checked' : ''}${o.disabled ? ' disabled' : ''}><span>${esc(recLabel(o.label, j === x.recommended))}${j === x.recommended ? ' <em class="ask-rec">Recommended</em>' : ''}</span>${o.description ? `<small>${esc(o.description)}</small>` : ''}${o.preview ? `<pre class="ask-preview">${esc(o.preview)}</pre>` : ''}</label>`).join('')}</div>` : ''}
+      ${x.text ? askField(x, i) : x.noOther ? '' : `<input name="c${i}" class="ask-other" maxlength="20000" placeholder="Other (type your own)" aria-label="Other answer: ${esc(x.question)}"${x.multi ? '' : ' data-single'}>`}
     </fieldset>`).join('')}<div class="question-actions"><button class="btn sm primary" type="submit">${q.questions.length > 1 ? 'Submit answers' : 'Submit answer'}</button></div></form>`;
   const formKey = f => f.dataset.uiform ?? f.dataset.askform ?? f.dataset.uitext;
 
@@ -4429,7 +4437,7 @@
       ${q.method === 'ask' ? askForm(q) : `<strong>${esc(q.title)}</strong>`}
       ${q.method === 'select' ? `<div class="question-options">${q.options.map((option, i) => { const on = q.checked?.includes(i), off = q.disabled?.includes(i); return `<button type="button" data-uichoice="${esc(q.id)}" data-uivalue="${esc(option)}"${on ? ' class="checked" aria-pressed="true"' : ''}${off ? ' disabled' : ''}><span>${on ? '☑ ' : ''}${esc(option)}</span>${q.optionDetails?.[i]?.description ? `<small>${esc(q.optionDetails[i].description)}</small>` : ''}</button>`; }).join('')}</div>` : ''}
       ${q.method === 'confirm' ? `<p>${esc(q.message)}</p><div class="question-actions"><button type="button" class="btn sm primary" data-uiconfirm="${esc(q.id)}" data-confirmed="true">Yes</button><button type="button" class="btn sm" data-uiconfirm="${esc(q.id)}" data-confirmed="false">No</button></div>` : ''}
-      ${q.method === 'input' || q.method === 'editor' ? `<form data-uiform="${esc(q.id)}">${q.method === 'input' ? `<input name="answer" maxlength="20000"${q.secret ? ' type="password" autocomplete="off"' : ''} placeholder="${esc(q.placeholder || 'Your answer')}" aria-label="${esc(q.title)}">` : `<textarea name="answer" maxlength="20000" rows="3" aria-label="${esc(q.title)}"${spell()}>${esc(q.prefill || '')}</textarea>`}<div class="question-actions"><button class="btn sm primary" type="submit">Submit answer</button></div></form>` : ''}
+      ${q.method === 'input' || q.method === 'editor' ? `<form data-uiform="${esc(q.id)}">${q.method === 'input' ? `<input name="answer" maxlength="20000"${q.secret ? ' type="password" autocomplete="off"' : ''} placeholder="${esc(q.placeholder || 'Your answer')}" aria-label="${esc(q.title)}">` : `<textarea name="answer" maxlength="200000" rows="3" aria-label="${esc(q.title)}"${spell()}>${esc(q.prefill || '')}</textarea>`}<div class="question-actions"><button class="btn sm primary" type="submit">Submit answer</button></div></form>` : ''}
       ${q.method === 'custom' ? customPanel(q) : ''}
       <button type="button" class="btn sm ghost question-cancel" data-uicancel="${esc(q.id)}">${q.method === 'custom' ? 'Close panel' : 'Cancel question'}</button>
     </section>`).join('');
@@ -5521,6 +5529,31 @@
       toast('Branched into a new session');
     } catch (e) { toast(e.message, 'err'); buttons.forEach(b => { b.disabled = false; }); }
   }
+  // Moves the session itself to another entry of its tree. The companion carries on in the background (a branch summary
+  // takes a model call) and puts the message gone back to in the composer behind any draft (_editorText).
+  async function treeGo(entryId, summarize) {
+    const buttons = document.querySelectorAll('#modal .tree-actions button');
+    if ([...buttons].some(b => b.disabled)) return;
+    buttons.forEach(b => { b.disabled = true; });
+    try { await sessionApi({ type: 'navigate_tree', entryId, ...(summarize ? { summarize: true } : {}) }, { timeout: 70000 }); closeModal(); await refresh(); S.lastSig = ''; }
+    catch (e) { toast(e.message, 'err'); buttons.forEach(b => { b.disabled = false; }); }
+  }
+  // The actions of one tree entry open below it; one entry at a time.
+  function treeMenu(btn) {
+    const node = btn.closest('.tree-node'), open = node.nextElementSibling?.matches('.tree-actions');
+    document.querySelectorAll('#modal .tree-actions').forEach(x => x.remove());
+    document.querySelectorAll('#modal [data-treemenu]').forEach(x => x.setAttribute('aria-expanded', 'false'));
+    if (open) return;
+    btn.setAttribute('aria-expanded', 'true');
+    const id = esc(btn.dataset.treemenu), user = node.classList.contains('user');
+    node.insertAdjacentHTML('afterend', `<div class="tree-actions"><button type="button" class="btn sm" data-treego="${id}" title="${user ? 'Go back to before this message and put it in the composer' : 'Continue the conversation from here'}">${user ? 'Edit from here' : 'Continue here'}</button><button type="button" class="btn sm" data-treego="${id}" data-summarize title="The model summarises what you leave behind, and the summary joins the conversation">${user ? 'Edit' : 'Continue'} with a summary</button>${user ? `<button type="button" class="btn sm" data-branch="${id}" title="Start a new session from this message">New session</button>` : ''}<form data-treelabel="${id}"><input name="label" maxlength="80" value="${esc(node.querySelector('.tag')?.textContent || '')}" placeholder="Label" aria-label="Label for this entry"><button class="btn sm" type="submit">Save label</button></form></div>`);
+  }
+  async function treeLabel(form) {
+    const b = form.querySelector('button'), list = $('#modal .tree-list'), top = list?.scrollTop || 0;
+    b.disabled = true;
+    try { showTree(await sessionApi({ type: 'set_label', entryId: form.dataset.treelabel, label: form.elements.label.value.trim() })); const next = $('#modal .tree-list'); if (next) next.scrollTop = top; }
+    catch (e) { toast(e.message, 'err'); b.disabled = false; }
+  }
   // OMP's RPC branch is the only rewind it offers: a new session file holding everything before the last prompt.
   async function editLast() {
     if (($('#input')?.value.trim() || attached().length) && !confirm('Replace the draft in the composer with your last message?')) return;
@@ -5948,6 +5981,16 @@
       if (!await askBtw(c.id, q)) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } }
       return;
     }
+    // "/copy" (its code, cmd, link and local forms too) copies on this device, not on the companion's PC.
+    if (!retry && c.kind === 'session' && !attachment.length && /^\/copy(\s|$)/i.test(text)) {
+      const s = S.store?.sessions.find(x => x.id === c.id), what = text.slice(5).trim();
+      if (s && !isClaude(s) && !isAgy(s) && !isCodex(s)) {
+        input.value = ''; drafts.delete(S.view); autosize(input);
+        if (!what) { copyLastReply(); return; }
+        if (!await copyCommand(what)) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } }
+        return;
+      }
+    }
     // "/login" alone in an OMP session opens the provider picker; /login <provider> goes to the companion as typed.
     if (!retry && c.kind === 'session' && !attachment.length && /^\/login$/i.test(text)) {
       const s = S.store?.sessions.find(x => x.id === c.id);
@@ -6034,13 +6077,16 @@
   // ---------- session tools: compact, tree, new/switch session, cycling, launch options ----------
   const openCompact = () => modal('Compact context', `<form data-compact><p class="muted">OMP summarises the conversation so far and continues from the summary, freeing context space.</p><textarea name="instructions" rows="3" maxlength="5000" placeholder="Optional: what the summary should keep or focus on"${spell()}></textarea><div class="question-actions"><button class="btn sm primary" type="submit">Compact now</button></div></form>`);
   const TREE_ICON = { user: '›', assistant: '◆', compaction: '⇣', branch: '⑂' };
+  function showTree(r) {
+    const forks = r.nodes.filter(n => n.forks).length;
+    modal('Session tree', `<p class="muted">Every message OMP recorded, including earlier branches. The highlighted path is the conversation the session continues from${forks ? ` · ${forks} ${forks === 1 ? 'fork' : 'forks'}` : ''}. <b>Actions</b> moves this session to any entry (the branch you leave stays in the tree), starts a new session from one of your messages, or labels an entry.</p><div class="tree-list">${r.nodes.map(n => `<div class="tree-node ${n.onPath ? 'on' : ''} ${esc(n.kind)}" style="--d:${Math.min(n.depth, 12)}"><i aria-hidden="true">${TREE_ICON[n.kind] || '·'}</i><span class="tree-text" title="${esc(n.text)}">${n.label ? `<b class="tag">${esc(n.label)}</b> ` : ''}${esc(n.text || '(empty)')}</span>${n.forks ? `<small class="muted">${n.forks} branches</small>` : ''}<button type="button" class="btn sm ghost" data-treemenu="${esc(n.id)}" aria-expanded="false">Actions</button></div>`).join('')}${r.truncated ? '<div class="history-note">Showing the first 3,000 entries.</div>' : ''}</div>`);
+    $('#modal')?.classList.add('wide-modal');
+  }
   async function openTree() {
     try {
       const r = await sessionApi({ type: 'tree' });
       if (!r.nodes.length) return toast('This session has no messages yet.');
-      const forks = r.nodes.filter(n => n.forks).length;
-      modal('Session tree', `<p class="muted">Every message OMP recorded, including earlier branches. The highlighted path is the conversation the session continues from${forks ? ` · ${forks} ${forks === 1 ? 'fork' : 'forks'}` : ''}. <b>Branch</b> on one of your messages, on any path, starts a new session with everything before it and puts the message and its images back in the composer. OMP's RPC can't move this session back in place.</p><div class="tree-list">${r.nodes.map(n => `<div class="tree-node ${n.onPath ? 'on' : ''} ${esc(n.kind)}" style="--d:${Math.min(n.depth, 12)}"><i aria-hidden="true">${TREE_ICON[n.kind] || '·'}</i><span class="tree-text" title="${esc(n.text)}">${n.label ? `<b class="tag">${esc(n.label)}</b> ` : ''}${esc(n.text || '(empty)')}</span>${n.forks ? `<small class="muted">${n.forks} branches</small>` : ''}${n.kind === 'user' ? `<button class="btn sm ghost" data-branch="${esc(n.id)}" title="Start a new session from this message">Branch</button>` : ''}</div>`).join('')}${r.truncated ? '<div class="history-note">Showing the first 3,000 entries.</div>' : ''}</div>`);
-      $('#modal')?.classList.add('wide-modal');
+      showTree(r);
     } catch (e) { toast(e.message, 'err'); }
   }
   async function openSwitch() {
@@ -6065,6 +6111,15 @@
     if (last) return copy(last.text, 'Last reply copied');
     try { const { text } = await sessionApi({ type: 'last_reply' }); text ? copy(text, 'Last reply copied') : toast('OMP has not replied yet.'); }
     catch (e) { toast(e.message, 'err'); }
+  }
+  // /copy code, cmd, link, local: what OMP picks from its last reply. A browser that no longer lets this click reach the
+  // clipboard (the text came over the network) gets it in a dialog with its own Copy button.
+  async function copyCommand(what) {
+    let r;
+    try { r = await sessionApi({ type: 'copy_text', what }); } catch (e) { toast(e.message, 'err'); return false; }
+    const manual = () => { modal('Copy', `<textarea rows="8" readonly aria-label="Text to copy">${esc(r.text)}</textarea><div class="question-actions"><button type="button" class="btn sm primary" data-copytext>Copy</button></div>`); $('#modal textarea')?.select(); };
+    if (navigator.clipboard) navigator.clipboard.writeText(r.text).then(() => toast('Copied'), manual); else manual();
+    return true;
   }
   // Todo edits go straight to OMP (set_todos); clicking a task's marker advances its status.
   const NEXT_STATUS = { pending: 'in_progress', in_progress: 'completed', completed: 'pending', blocked: 'pending', abandoned: 'pending' };
@@ -8586,6 +8641,10 @@
       if ((t.id === 'modal' && !dirty) || t.closest('[data-modal-close]')) closeModal();
       const br = t.closest('[data-branch]'), lg = t.closest('[data-login]'), ac = t.closest('[data-account]');
       if (br) doBranch(br.dataset.branch);
+      const tm = t.closest('[data-treemenu]'), go = t.closest('[data-treego]');
+      if (tm) treeMenu(tm);
+      if (go) treeGo(go.dataset.treego, go.hasAttribute('data-summarize'));
+      if (t.closest('[data-copytext]')) { const field = $('#modal textarea'); field.select(); copy(field.value); }
       if (lg) { closeModal(); sessionAction({ type: 'login', provider: lg.dataset.login }); }
       if (ac) chooseAccount(ac.dataset.provider, ac.dataset.account);
       const sw = t.closest('[data-switch]');
@@ -9719,7 +9778,7 @@
     if (e.target.matches?.('[data-advreviews]')) { S.advReviews = e.target.checked; try { localStorage.setItem('omp-adv-reviews', S.advReviews ? '1' : '0'); } catch {} S.lastSig = ''; update(); return; }
     if (e.target.matches?.('[data-advimportant]')) { S.advImportant = e.target.checked; try { localStorage.setItem('omp-adv-important', S.advImportant ? '1' : '0'); } catch {} S.lastSig = ''; update(); return; }
     if (e.target.id === 'imageInput') { const files = [...(e.target.files || [])]; e.target.value = ''; files.forEach(attachFile); }
-    else if (e.target.matches?.('.ask-q input[type=radio]')) e.target.closest('fieldset').querySelector('.ask-other').value = '';
+    else if (e.target.matches?.('.ask-q input[type=radio]')) { const other = e.target.closest('fieldset').querySelector('.ask-other'); if (other) other.value = ''; }
     else if (e.target.dataset?.pluginToggle) savePlugin(e.target.checked ? 'enable' : 'disable', e.target.dataset.pluginToggle);
     else if (e.target.dataset?.mcpToggle) saveMcp(e.target.dataset.mcpToggle, e.target.checked);
     else if (e.target.dataset?.set) settingInput(e.target);
@@ -9841,10 +9900,11 @@
     if (e.target.hasAttribute('data-uiform')) { answerQuestion(e.target.dataset.uiform, { value: e.target.elements.answer.value }, e.target); return; }
     if (e.target.hasAttribute('data-uitext')) { const field = e.target.elements.text; panelInput(e.target.dataset.uitext, ...field.value); field.value = ''; return; }
     if (e.target.hasAttribute('data-askform')) {
-      const answers = [...e.target.querySelectorAll('fieldset[data-qid]')].map(fs => ({ id: fs.dataset.qid, selectedOptions: [...fs.querySelectorAll('input:checked')].map(x => x.value), customInput: fs.querySelector('.ask-other').value.trim() || undefined }));
+      const answers = [...e.target.querySelectorAll('fieldset[data-qid]')].map(fs => ({ id: fs.dataset.qid, selectedOptions: [...fs.querySelectorAll('.ask-opt input:checked:not(:disabled)')].map(x => x.value), customInput: fs.querySelector('.ask-text')?.value ?? (fs.querySelector('.ask-other')?.value.trim() || undefined) }));
       answerQuestion(e.target.dataset.askform, { answers }, e.target);
       return;
     }
+    if (e.target.hasAttribute('data-treelabel')) { treeLabel(e.target); return; }
     if (e.target.dataset.mmadd) { const name = e.target.querySelector('input').value.trim(); if (!/^[\w.-]{1,60}$/.test(name)) return toast('Use letters, numbers, dots, dashes or underscores', 'err'); pickMapModel(e.target.dataset.mmadd, name); return; }
     if (e.target.hasAttribute('data-plugininstall')) { const v = e.target.querySelector('input').value.trim(); if (v) savePlugin('install', v); return; }
     if (e.target.id === 'mkdirForm') { createFolder(); return; }

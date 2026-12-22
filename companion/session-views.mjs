@@ -4,25 +4,36 @@ import { now, error } from './util.mjs';
 // One work interval spans steering, questions, retries and queued continuations.
 export const startWork=s=>{if(!s.workStartedAt||s.workFinishedAt){s.workStartedAt=now();delete s.workFinishedAt;}};
 export const finishWork=(s,at=now())=>{if(s.workStartedAt&&!s.workFinishedAt)s.workFinishedAt=at;};
-// One `ask` dialog question from OMP; null when malformed, since replies must echo its ids and labels exactly.
+// What a dialog's editor holds, both ways: a longer text is refused, never shown or saved cut short.
+export const EDITOR_MAX=200000;
+// One `ask` dialog question from OMP; null when malformed, since replies must echo its ids and labels exactly. A form's
+// questions (form-dialog.mjs) may also carry the text around them (context), take any answer or none (optional), have
+// options preselected (checked) or unavailable (disabled), offer no free text (noOther), or be a text field (text).
 export function askQuestion(x){
  if(typeof x?.id!=='string'||!Array.isArray(x.options)||x.options.some(o=>typeof o?.label!=='string'))return null;
- const q={id:x.id,question:String(x.question||'Question').slice(0,2000),multi:x.multi===true,options:x.options.map(o=>({label:o.label,...(o.description?{description:String(o.description).slice(0,500)}:{}),...(o.preview?{preview:String(o.preview).slice(0,4000)}:{})}))};
+ const q={id:x.id,question:String(x.question||'Question').slice(0,2000),multi:x.multi===true,options:x.options.map(o=>({label:o.label,...(o.description?{description:String(o.description).slice(0,500)}:{}),...(o.preview?{preview:String(o.preview).slice(0,4000)}:{}),...(o.checked===true?{checked:true}:{}),...(o.disabled===true?{disabled:true}:{})}))};
  if(x.header)q.header=String(x.header).slice(0,60);
  if(Number.isInteger(x.recommended)&&x.recommended>=0&&x.recommended<q.options.length)q.recommended=x.recommended;
+ if(x.context)q.context=String(x.context).slice(0,8000);
+ for(const k of ['optional','required','noOther'])if(x[k]===true)q[k]=true;
+ if(x.text&&typeof x.text==='object')q.text={type:String(x.text.type||'text').slice(0,20),...(x.text.multiline===true?{multiline:true}:{}),value:String(x.text.value||'').slice(0,20000),placeholder:String(x.text.placeholder||'').slice(0,500)};
  return q;
 }
-// Mirrors OMP's ask validation, so a bad reply is a 400 here instead of a failed tool call; every question needs an answer.
+// Mirrors OMP's ask validation, so a bad reply is a 400 here instead of a failed tool call; every question needs an
+// answer, bar a form's: OMP reports a required one left empty to the model itself.
 export function askAnswers(q,answers){
  if(!Array.isArray(answers)||answers.length!==q.questions.length)throw error('Answer every question.');
  return q.questions.map((x,i)=>{
   const a=answers[i],name=x.question.length>80?x.question.slice(0,80)+'…':x.question;
   if(a?.id!==x.id)throw error('These answers belong to a different question.');
-  const picked=Array.isArray(a.selectedOptions)?a.selectedOptions:[],labels=x.options.map(o=>o.label);
+  const picked=Array.isArray(a.selectedOptions)?a.selectedOptions:[],labels=x.options.filter(o=>!o.disabled).map(o=>o.label);
   if(picked.some(l=>!labels.includes(l))||new Set(picked).size!==picked.length)throw error(`Choose listed options for “${name}”.`);
   if(a.customInput!==undefined&&(typeof a.customInput!=='string'||a.customInput.length>20000))throw error('Answer must be text under 20,000 characters.');
+  // A text field answers with exactly what it holds.
+  if(x.text)return {id:x.id,selectedOptions:[],customInput:a.customInput??''};
   const custom=a.customInput?.trim()||'';
-  if(!picked.length&&!custom)throw error(`Answer “${name}”.`);
+  if(custom&&x.noOther)throw error(`Choose listed options for “${name}”.`);
+  if(!picked.length&&!custom&&!x.optional)throw error(`Answer “${name}”.`);
   if(!x.multi&&(picked.length>1||(picked.length&&custom)))throw error(`“${name}” takes a single answer.`);
   return {id:x.id,selectedOptions:picked,...(custom?{customInput:custom}:{})};
  });

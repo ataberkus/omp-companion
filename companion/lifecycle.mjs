@@ -44,7 +44,8 @@ export function createLifecycle(ctx){
  // Runs after every settled turn and every background refresh (which catches stops, failures and exits). A held lock or a
  // starting runner means a prompt is mid-flight, so it waits for the next check. Fires at most once per arming.
  function checkAutoShutdown(){
-  if(!autoShutdown.on||autoShutdown.firing||ctx.closing||ctx.pausing||locks.size||launches.size||workPending())return;
+  // A prompt still scheduled in an open session (/schedule) is work left; a restart keeps it.
+  if(!autoShutdown.on||autoShutdown.firing||ctx.closing||ctx.pausing||locks.size||launches.size||workPending()||store.sessions.some(s=>!s.hidden&&!s.deleted&&s.scheduled?.length))return;
   autoShutdown.firing=true;
   void shutdownPc().catch(e=>{autoShutdown.error={message:e.message,at:now()};console.error('Automatic shutdown failed:',e.message);}).finally(()=>Object.assign(autoShutdown,{on:false,since:null,firing:false}));
  }

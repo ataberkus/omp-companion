@@ -31,6 +31,7 @@ import { createMessages } from './messages.mjs';
 import { createSlashCommands } from './slash-commands.mjs';
 import { createAccounts } from './accounts.mjs';
 import { createRateLimit } from './rate-limit.mjs';
+import { createSchedule } from './schedule.mjs';
 import { createRunner } from './runner.mjs';
 import { createSessionCommand } from './session-command.mjs';
 import { createSettings } from './settings.mjs';
@@ -119,6 +120,7 @@ export async function createCompanion(options={}){
  use(createSlashCommands(ctx));
  use(createAccounts(ctx));
  use(createRateLimit(ctx));
+ use(createSchedule(ctx));
  use(createRunner(ctx));
  use(createSessionCommand(ctx));
  use(createSettings(ctx));
@@ -181,6 +183,8 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
   ctx.retryRemovals(true);
   // An automatic resume (rate limit, lost connection) saved before a restart: re-armed; one already due fires right away.
   for(const s of store.sessions)if(s.rateLimitResume||s.connectionResume)armResume(s);
+  // Prompts scheduled in a session no OMP runs for now: shown, and sent when due.
+  for(const s of store.sessions)if(s.scheduled){ctx.showSchedule(s);ctx.armSchedule(s);}
   // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().
  ctx.claudeLive.start();ctx.agyLive.start();ctx.codexLive.start();ctx.ompLive.start();
   // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
