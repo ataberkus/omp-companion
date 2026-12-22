@@ -153,7 +153,7 @@ public struct ComposerView: View {
                 if action == "stop" {
                     next = try await client.stopCommands(sessionId: id, runKey: "live")
                 } else {
-                    next = try await client.sendSessionPrompt(sessionId: id, type: "prompt", message: "/live \(action)")
+                    next = try await client.sendSessionPrompt(sessionId: id, type: "prompt", message: "/live \(action)", control: true)
                 }
                 store.integrateSession(next)
                 if action == "start" { store.startPolling() }

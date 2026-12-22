@@ -1453,7 +1453,7 @@ public struct UsagePopoverSheet: View {
                     Button("Post /usage") {
                         Task {
                             if let client = store.activeClient,
-                               let updated = try? await client.sendSessionPrompt(sessionId: session.id, type: "prompt", message: "/usage") {
+                               let updated = try? await client.sendSessionPrompt(sessionId: session.id, type: "prompt", message: "/usage", control: true) {
                                 store.integrateSession(updated)
                                 dismiss()
                             }

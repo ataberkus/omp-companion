@@ -3250,8 +3250,9 @@
     try { threadPass(messages, status, ownerId, opts); } finally { heldDiffMode = ''; }
   }
   function threadPass(messages, status, ownerId, opts) {
-    // Drop hidden advisor messages up front so they don't split activity groups.
-    if (S.advHidden) messages = messages.filter(m => m.role !== 'advisor' && m.role !== 'advisor-update');
+    // Drop hidden advisor messages up front so they don't split activity groups, and the commands a button, menu or
+    // shortcut sent for the user (control): their output stays.
+    if (S.advHidden || messages.some(m => m.control)) messages = messages.filter(m => !m.control && (!S.advHidden || (m.role !== 'advisor' && m.role !== 'advisor-update')));
     const p = S.sending.get(S.view), pending = p && 'text' in p && !p.queued ? p : null;
     const last = messages[messages.length - 1];
     // Advisor reviews sort by time and can land after a running tool; the live tail is the last main-agent message. Steers OMP
@@ -4919,7 +4920,7 @@
   // Never send a toggle from a button: an out-of-date End button must not open a new microphone.
   function voiceAction(action) {
     if (!voiceSession()) return;
-    return sessionAction(action === 'stop' ? { type: 'stop_commands', run: 'live' } : { type: 'prompt', message: '/live ' + action });
+    return sessionAction(action === 'stop' ? { type: 'stop_commands', run: 'live' } : { type: 'prompt', message: '/live ' + action, control: true });
   }
   function voiceBar(s) {
     const call = s._live, [title, heard] = s._widgets.live;
@@ -8766,7 +8767,7 @@
     else if (act === 'codexDiagRemove') removeCodexMcpFromDiag(a.dataset.name);
     else if (act === 'permSet') { closeMenu(a.closest('.menu')); sessionAction({ type: 'permission_mode', mode: a.dataset.mode }); }
     else if (act === 'continueOmp' || act === 'continueClaude' || act === 'continueAgy' || act === 'continueCodex') { closeMenu(a.closest('.menu')); const s = S.store?.sessions.find(x => x.id === c.id); if (s) continueEngine(s, act === 'continueOmp' ? 'omp' : act === 'continueAgy' ? 'agy' : act === 'continueCodex' ? 'codex' : 'claude'); }
-    else if (act === 'codexReview') { closeMenu(a.closest('.menu')); sessionAction({ type: 'prompt', message: '/review' }).then(ok => { if (ok) toast('Codex is reviewing the uncommitted changes'); }); }
+    else if (act === 'codexReview') { closeMenu(a.closest('.menu')); sessionAction({ type: 'prompt', message: '/review', control: true }).then(ok => { if (ok) toast('Codex is reviewing the uncommitted changes'); }); }
     else if (act === 'claudeRecheck') { toast('Looking for the Claude Code CLI…'); loadClaude(true).then(d => toast(d.found ? `Found Claude Code${d.version ? ' ' + d.version : ''}` : 'Claude Code CLI not found', d.found ? undefined : 'err')); }
     else if (act === 'agyRecheck') { toast('Looking for the Antigravity CLI…'); loadAgy(true).then(d => toast(d.found ? `Found Antigravity CLI${d.version ? ' ' + d.version : ''}` : 'Antigravity CLI not found', d.found ? undefined : 'err')); }
     else if (act === 'claudeMcp') checkClaudeMcp();
@@ -8781,7 +8782,7 @@
     else if (act === 'claudeSettingsReload') { S.claudeRaw = undefined; loadClaudeSettings(true); }
     else if (act === 'codexImport') { closeMenu(a.closest('.menu')); toast('Importing into OMP…'); api('/codex-sessions/import', { file: c.file }, { timeout: 150000 }).then(async r => { await refreshNative(); toast('Imported into OMP history'); location.hash = itemHash('f:' + r.file); }).catch(err => toast(err.message, 'err')); }
     else if (act === 'claudeImport') { closeMenu(a.closest('.menu')); toast('Importing into OMP…'); api('/claude-sessions/import', { file: c.file }, { timeout: 150000 }).then(async r => { await refreshNative(); toast('Imported into OMP history'); location.hash = itemHash('f:' + r.file); }).catch(err => toast(err.message, 'err')); }
-    else if (act === 'usageChat') { closeUsage(); toast('Checking usage…'); sessionAction({ type: 'prompt', message: '/usage' }, { timeout: 70000 }); }
+    else if (act === 'usageChat') { closeUsage(); toast('Checking usage…'); sessionAction({ type: 'prompt', message: '/usage', control: true }, { timeout: 70000 }); }
     else if (act === 'notifyEnable') askNotify();
     else if (act === 'pairIos') openPairIos();
     else if (act === 'requestChanges') requestChanges(c.parent);
@@ -8805,7 +8806,7 @@
     else if (act === 'loginCancel') sessionAction({ type: 'login_cancel' });
     else if (act === 'loginTo') sessionAction({ type: 'login', provider: a.dataset.provider });
     else if (act === 'voice') { closeMenus(); voiceAction(a.dataset.voice); }
-    else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off' });
+    else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off', control: true });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
     else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
     else if (act === 'dismissOverlap') {

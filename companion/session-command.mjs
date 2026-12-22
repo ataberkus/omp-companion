@@ -628,7 +628,7 @@ async function providerUsage(s){
    // A Claude Code session needs no runner for it: its windows are saved on the session, and OMP's report is read here.
   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'){const runner=await start(s);await refresh(s,runner);}
    const report=modelUsageText(await providerUsage(s));
-   append(s,'user',body.message,queuedId||randomUUID());append(s,'assistant',report);s.updatedAt=now();
+   const asked=append(s,'user',body.message,queuedId||randomUUID());if(body.control===true)asked.control=true;append(s,'assistant',report);s.updatedAt=now();
    await persist(s);return s;
   }
   const slashCommand=prompting&&/^\/\S/.test(body.message);
@@ -706,7 +706,9 @@ async function providerUsage(s){
    const kind=slashCommand?'prompt':interrupt?'interrupt':body.type,wasRunning=['running','queued'].includes(s.status);
    // A message of the user's own supersedes a pending automatic resume; slash commands (say /usage) leave it armed. Only the
    // companion's own resend after a lost connection (rate-limit.mjs, body.resume) keeps counting resends in a row.
-   let msg;if(prompting){if(!slashCommand){cancelResume(s);if(!body.resume)delete s._connectionAttempt;if(body.type==='prompt'||interrupt){delete s._streamId;delete s._thinkId;}s.status='running';s.error=undefined;}msg=append(s,'user',attachedText(shown,images.length>0,attachedPdfs),queuedId||randomUUID());if(body.type==='steer'&&!slashCommand)msg.steer='pending';if(images.length){msg.hasImage=true;if(body.preview)msg.imagePreview=body.preview;const refs=promptImages(images,ctx.stashImages);if(refs.length)msg.images=refs;}if(attachedPdfs.length)msg.pdfs=attachedPdfs;}
+   // control: a slash command a button, menu or shortcut sent for the user (not typed in the composer). Its bubble is kept
+   // with this mark, which every client leaves out of the chat; the command's output, errors and live turns still show.
+   let msg;if(prompting){if(!slashCommand){cancelResume(s);if(!body.resume)delete s._connectionAttempt;if(body.type==='prompt'||interrupt){delete s._streamId;delete s._thinkId;}s.status='running';s.error=undefined;}msg=append(s,'user',attachedText(shown,images.length>0,attachedPdfs),queuedId||randomUUID());if(body.type==='steer'&&!slashCommand)msg.steer='pending';if(images.length){msg.hasImage=true;if(body.preview)msg.imagePreview=body.preview;const refs=promptImages(images,ctx.stashImages);if(refs.length)msg.images=refs;}if(attachedPdfs.length)msg.pdfs=attachedPdfs;if(slashCommand&&body.control===true)msg.control=true;}
    const id=randomUUID();
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}

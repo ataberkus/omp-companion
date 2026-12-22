@@ -1052,9 +1052,12 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
     public var sourceTimestamp: Double?
     /// PDFs a user message carries (the companion stores them and keeps their "Attached PDF:" lines out of `text`).
     public var pdfs: [MessagePdf]?
+    /// A slash command a button, menu or shortcut sent for the user (`control` on the send), not typed in the composer:
+    /// left out of the transcript, as on the web. Its output still shows.
+    public var control: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, role, text, at, startedAt, model, from, adv, hasImage, imagePreview, images, steer, entryId, ompAt, tool, notes, sourceTimestamp, pdfs
+        case id, role, text, at, startedAt, model, from, adv, hasImage, imagePreview, images, steer, entryId, ompAt, tool, notes, sourceTimestamp, pdfs, control
     }
 
     public init(
@@ -1075,7 +1078,8 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
         tool: ToolRecord? = nil,
         notes: [AdvisorNote]? = nil,
         sourceTimestamp: Double? = nil,
-        pdfs: [MessagePdf]? = nil
+        pdfs: [MessagePdf]? = nil,
+        control: Bool? = nil
     ) {
         self.id = id
         self.role = role
@@ -1095,6 +1099,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
         self.notes = notes
         self.sourceTimestamp = sourceTimestamp
         self.pdfs = pdfs
+        self.control = control
     }
 
     public init(from decoder: Decoder) throws {
@@ -1124,6 +1129,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
         notes = c.lossyArray(AdvisorNote.self, forKey: .notes)
         sourceTimestamp = c.lenient(Double.self, forKey: .sourceTimestamp)
         pdfs = c.lossyArray(MessagePdf.self, forKey: .pdfs)
+        control = c.lenientFlag(forKey: .control)
     }
 
     /// A user message's own text and its PDFs: the companion's `pdfs` when it sent them, otherwise the trailing

@@ -68,8 +68,11 @@ public struct TranscriptView: View {
         self.onRegenerate = onRegenerate
     }
 
+    /// The session's transcript without the commands a button, menu or shortcut sent for the user (`control`): the web
+    /// leaves them out too; their output stays.
     private var messages: [TranscriptMessage] {
-        session.messages ?? []
+        let all = session.messages ?? []
+        return all.contains(where: { $0.control == true }) ? all.filter { $0.control != true } : all
     }
 
     /// The transcript before the first poll for this session brought it: a spinner, or the connection error with Retry.

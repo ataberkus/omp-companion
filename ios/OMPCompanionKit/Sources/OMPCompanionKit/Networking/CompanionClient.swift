@@ -578,13 +578,17 @@ public struct CompanionClient: Sendable {
         images: [[String: Any]] = [],
         preview: [String]? = nil,
         pdfs: [[String: Any]] = [],
-        lean: Bool = true
+        lean: Bool = true,
+        // A slash command a button, menu or shortcut sends for the user: the host marks it so no client shows its bubble
+        // (its output still shows). Never for text the user typed.
+        control: Bool = false
     ) async throws -> SessionSummary {
         var payload: [String: Any] = ["type": type, "message": message]
         if !images.isEmpty { payload["images"] = images }
         if let preview, !preview.isEmpty { payload["preview"] = preview }
         // `[{data: base64, name}]`; the host stores each and adds the line naming it to the message.
         if !pdfs.isEmpty { payload["pdfs"] = pdfs }
+        if control { payload["control"] = true }
         return try await sessionCommand(sessionId: sessionId, payload: payload, lean: lean, timeout: 60)
     }
 
@@ -720,32 +724,34 @@ public struct CompanionClient: Sendable {
         return res.text
     }
 
+    // The preset commands below are the user's own message when they carry text the user typed (a goal, loop arguments),
+    // and a hidden control command otherwise.
     public func toggleVibeMode(sessionId: String, args: String = "") async throws -> SessionSummary {
         let trimmed = args.trimmingCharacters(in: .whitespacesAndNewlines)
         let msg = trimmed.isEmpty ? "/vibe" : "/vibe \(trimmed)"
-        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg)
+        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg, control: trimmed.isEmpty)
     }
 
     public func startGuidedGoal(sessionId: String, initial: String = "") async throws -> SessionSummary {
         let trimmed = initial.trimmingCharacters(in: .whitespacesAndNewlines)
         let msg = trimmed.isEmpty ? "/guided-goal" : "/guided-goal \(trimmed)"
-        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg)
+        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg, control: trimmed.isEmpty)
     }
 
     public func runGoalCommand(sessionId: String, args: String = "") async throws -> SessionSummary {
         let trimmed = args.trimmingCharacters(in: .whitespacesAndNewlines)
         let msg = trimmed.isEmpty ? "/goal" : "/goal \(trimmed)"
-        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg)
+        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg, control: trimmed.isEmpty)
     }
 
     public func runLoopCommand(sessionId: String, args: String = "") async throws -> SessionSummary {
         let trimmed = args.trimmingCharacters(in: .whitespacesAndNewlines)
         let msg = trimmed.isEmpty ? "/loop" : "/loop \(trimmed)"
-        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg)
+        return try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: msg, control: trimmed.isEmpty)
     }
 
     public func togglePauseMode(sessionId: String) async throws -> SessionSummary {
-        try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: "/pause")
+        try await sendSessionPrompt(sessionId: sessionId, type: "prompt", message: "/pause", control: true)
     }
 
     public func compactSession(sessionId: String, instructions: String? = nil) async throws -> SessionSummary {
