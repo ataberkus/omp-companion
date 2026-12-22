@@ -16,9 +16,9 @@
 
 /** Loads OMP's plan-mode pieces from one SDK copy; `text(rel)` reads an SDK src/ file. Returns { RpcPlanMode }. */
 export async function loadPlanMode({ at, pkg, text }) {
- const [compaction, catalog, utils, resolver, roles, local, approved, transition, autosave, files, planSettings, journal, messages, builtinNames, pathUtils, approvedPrompt, compactPrompt] = await Promise.all([
+ const [compaction, catalog, utils, resolver, roles, modelSettings, local, approved, transition, autosave, files, planSettings, journal, messages, builtinNames, pathUtils, approvedPrompt, compactPrompt] = await Promise.all([
   pkg('@oh-my-pi/pi-agent-core/compaction'), pkg('@oh-my-pi/pi-catalog/models'), pkg('@oh-my-pi/pi-utils'),
-  at('config/model-resolver.ts'), at('config/model-roles.ts'), at('internal-urls/local-protocol.ts'), at('plan-mode/approved-plan.ts'),
+  at('config/model-resolver.ts'), at('config/model-roles.ts'), at('config/model-settings.ts'), at('internal-urls/local-protocol.ts'), at('plan-mode/approved-plan.ts'),
   at('plan-mode/model-transition.ts'), at('plan-mode/plan-autosave.ts'), at('plan-mode/plan-files.ts'), at('plan-mode/settings.ts'),
   at('plan-mode/journal.ts'), at('session/messages.ts'), at('tools/builtin-names.ts'), at('tools/path-utils.ts'),
   text('prompts/system/plan-mode-approved.md'), text('prompts/system/plan-mode-compact-instructions.md'),
@@ -28,7 +28,7 @@ export async function loadPlanMode({ at, pkg, text }) {
   logger: utils.logger, prompt: utils.prompt, Snowflake: utils.Snowflake,
   resolveModelRoleValue: resolver.resolveModelRoleValue, formatModelStringWithRouting: resolver.formatModelStringWithRouting,
   resolveExactModelIdentity: resolver.resolveExactModelIdentity,
-  getKnownRoleIds: roles.getKnownRoleIds, copyLocalArtifacts: local.copyLocalArtifacts, resolveLocalRoot: local.resolveLocalRoot,
+  getKnownRoleIds: roles.getKnownRoleIds, cfgCycleOrder: modelSettings.cfgCycleOrder, copyLocalArtifacts: local.copyLocalArtifacts, resolveLocalRoot: local.resolveLocalRoot,
   humanizePlanTitle: approved.humanizePlanTitle, resolvePlanTitle: approved.resolvePlanTitle, resolvePlanModelTransition: transition.resolvePlanModelTransition,
   autosaveApprovedPlan: autosave.autosaveApprovedPlan, planSaveFileName: autosave.planSaveFileName, resolveToCwd: pathUtils.resolveToCwd,
   readPlanFile: files.readPlanFile, resolvePlanFilePath: files.resolvePlanFilePath, listPlanFiles: files.listPlanFiles,
@@ -42,6 +42,12 @@ export async function loadPlanMode({ at, pkg, text }) {
 }
 
 const stale = message => Object.assign(new Error(message), { code: 'stale_proposal' });
+
+// Extensions' plan review choices (PlanReviewChoice) and the host's own action for each; keeping the context is off past
+// this share of the model's window, as in the TUI.
+const CHOICE_ACTIONS = { execute: 'fresh', compact: 'compact', keep: 'preserve', refine: 'refine', save: 'save' };
+const ACTION_CHOICES = Object.fromEntries(Object.entries(CHOICE_ACTIONS).map(([choice, action]) => [action, choice]));
+const KEEP_CONTEXT_LIMIT_PERCENT = 95;
 
 function planModeClass(d) {
  const { CompactionCancelledError, routedModelsAreEqual, logger, prompt, Snowflake, USER_INTERRUPT_LABEL } = d;
@@ -97,11 +103,75 @@ function planModeClass(d) {
   /** The TUI's #getPlanFilePath. */
   #defaultPlanPath() { return this.session.getPlanReferencePath() || 'local://PLAN.md'; }
   #publish() { this.output({ type: 'plan_mode_changed', planMode: this.state }); }
-  #clearProposal() {
+  #clearProposal(choice, by = 'local') {
    if (!this.#proposal) return;
    const proposalId = this.#proposal.id;
    this.#proposal = undefined;
+   this.#answered = undefined;
    this.output({ type: 'plan_review_clear', proposalId });
+   this.#tellExtensions({ type: 'plan_review_resolved', reviewId: proposalId, sessionId: this.#sessionId, choice, by });
+  }
+
+  // What extensions see of a review (plan_review_requested, ctx.getPendingPlanReview, ctx.resolvePlanReview).
+  #answered; // the review an extension has answered while its answer is still being carried out
+  #told = Promise.resolve();
+  /** In order: a review's resolved event waits until its requested event was delivered. */
+  #tellExtensions(event) {
+   const runner = this.session.extensionRunner;
+   if (runner) this.#told = this.#told.then(() => runner.emit(event)).catch(error => this.#report(error));
+  }
+  #tiers() {
+   const models = this.session.getRoleModelCycle(d.cfgCycleOrder.get(this.session.settings))?.models;
+   return models?.length > 1 ? models : undefined;
+  }
+  #keepDisabled(model) {
+   const contextWindow = model?.contextWindow;
+   const usage = typeof contextWindow === 'number' ? this.session.getContextUsage({ contextWindow }) : this.session.getContextUsage();
+   return usage !== undefined && usage.percent > KEEP_CONTEXT_LIMIT_PERCENT;
+  }
+  #reviewRequest({ id, title, planFilePath, content }) {
+   const tiers = this.#tiers();
+   return {
+    type: 'plan_review_requested', reviewId: id, sessionId: this.#sessionId, title, planFilePath, planContent: content,
+    options: [
+     { id: 'execute', label: 'Approve and execute', disabled: false },
+     { id: 'compact', label: 'Approve and compact context', disabled: false },
+     { id: 'keep', label: 'Approve and keep context', disabled: this.#keepDisabled(this.#previousModel?.model) },
+     { id: 'refine', label: 'Refine plan', disabled: false },
+     { id: 'save', label: 'Save', disabled: false },
+    ],
+    ...(tiers ? { tiers: tiers.map(t => ({ role: t.role, provider: t.model.provider, model: t.model.id, ...(t.explicitThinkingLevel && t.thinkingLevel ? { thinkingLevel: t.thinkingLevel } : {}) })) } : {}),
+   };
+  }
+  /** ctx.getPendingPlanReview: the open review nobody has answered yet. */
+  pendingReview() {
+   const open = this.#proposal;
+   return open && !this.busy && this.#answered !== open.id ? this.#reviewRequest(open) : undefined;
+  }
+  /** ctx.resolvePlanReview: the approve_plan command for an extension's answer, or undefined when it does not apply. */
+  answer(reviewId, choice, input) {
+   const open = this.#proposal;
+   if (!open || open.id !== reviewId || this.busy || this.#answered === open.id || !Object.hasOwn(CHOICE_ACTIONS, choice)) return;
+   const feedback = input?.feedback, role = input?.role;
+   if (choice === 'refine' && !(typeof feedback === 'string' && feedback.trim())) return;
+   const tier = role === undefined ? undefined : this.#tiers()?.find(t => t.role === role);
+   if (role !== undefined && (!tier || choice === 'refine' || choice === 'save')) return;
+   if (choice === 'keep' && this.#keepDisabled(tier ? tier.model : this.#previousModel?.model)) return;
+   if (choice !== 'save') this.#answered = open.id;
+   return {
+    type: 'approve_plan', proposalId: open.id, action: CHOICE_ACTIONS[choice], by: 'extension',
+    ...(choice === 'refine' ? { feedback: feedback.trim() } : {}), ...(tier ? { executionModel: role } : {}),
+   };
+  }
+  /** An extension's answer could not be carried out: the review can be answered again. */
+  reopen(reviewId) { if (this.#answered === reviewId) this.#answered = undefined; }
+  /** ctx.openPlanReview: whether a review is open now. It never interrupts a turn. */
+  async openReview() {
+   if (!this.state.enabled || this.busy) return false;
+   if (this.#proposal) return this.#answered !== this.#proposal.id;
+   if (this.session.isStreaming || this.session.isCompacting) return false;
+   try { return !!await this.review(false); }
+   catch { return false; }
   }
 
   /** The host's Stop: invalidates pending review/approval before the asynchronous native abort starts. */
@@ -371,34 +441,39 @@ function planModeClass(d) {
    }
   }
 
-  async #captureReview(details, generation) {
+  /** `interrupt` ends the running turn first; without it, a turn that started meanwhile keeps the review closed. */
+  async #captureReview(details, generation, interrupt = true) {
    const current = () => generation === this.#generation && this.#sessionId === this.session.sessionId && this.state.enabled;
    if (!current()) return;
-   this.#acceptProposals = false;
-   const pendingState = this.session.getPlanModeState();
-   if (!pendingState.reviewPending) {
-    this.session.setPlanModeState({ ...pendingState, reviewPending: true });
-    this.#publish();
+   if (interrupt) {
+    this.#acceptProposals = false;
+    const pendingState = this.session.getPlanModeState();
+    if (!pendingState.reviewPending) {
+     this.session.setPlanModeState({ ...pendingState, reviewPending: true });
+     this.#publish();
+    }
+    // The TUI's #abortPlanApprovalTurnSilently, with queued input held until the review is answered.
+    this.session.markPlanInternalAbortPending();
+    try { await this.session.withQueueDrainPaused(() => this.session.abort({ goalReason: 'internal' })); }
+    finally { this.session.clearPlanInternalAbortPending(); }
+    if (!current()) return;
    }
-   // The TUI's #abortPlanApprovalTurnSilently, with queued input held until the review is answered.
-   this.session.markPlanInternalAbortPending();
-   try { await this.session.withQueueDrainPaused(() => this.session.abort({ goalReason: 'internal' })); }
-   finally { this.session.clearPlanInternalAbortPending(); }
-   if (!current()) return;
    const content = await this.#read(details.planFilePath);
    if (!content?.trim()) throw new Error(`Plan file not found at ${details.planFilePath}`);
-   if (!current()) return;
+   if (!current() || !interrupt && (this.session.isStreaming || this.session.isCompacting)) return;
+   this.#acceptProposals = false;
    // The reviewed path drives the next planning turn (the TUI promotes it into plan-mode state the same way).
-   this.session.setPlanModeState({ ...this.session.getPlanModeState(), planFilePath: details.planFilePath });
+   this.session.setPlanModeState({ ...this.session.getPlanModeState(), reviewPending: true, planFilePath: details.planFilePath });
    this.#persist();
    this.#clearProposal();
    this.#proposal = { id: String(Snowflake.next()), title: details.title, planFilePath: details.planFilePath, content };
    this.output({ type: 'plan_review', proposal: this.#proposal });
    this.#publish();
+   if (this.session.extensionRunner) this.#tellExtensions(this.#reviewRequest(this.#proposal));
   }
 
   /** `/plan-review` (the TUI's openPlanReview): the pending proposal, or a fresh one from the newest plan file. */
-  async review() {
+  async review(interrupt = true) {
    if (this.busy) throw new Error('Plan approval is being prepared');
    if (!this.state.enabled) throw new Error('Plan mode is not active.');
    await this.#reviewWork;
@@ -410,7 +485,7 @@ function planModeClass(d) {
    const planContent = await this.#read(planFilePath);
    if (!planContent?.trim()) throw new Error(noPlan);
    const { title } = d.resolvePlanTitle({ planContent, planFilePath });
-   await this.#captureReview({ planFilePath, title }, generation);
+   await this.#captureReview({ planFilePath, title }, generation, interrupt);
    if (!this.#proposal) throw new Error('Plan review was cancelled');
    return this.#proposal;
   }
@@ -429,6 +504,7 @@ function planModeClass(d) {
    await this.#reviewWork;
    const proposal = this.#proposal, generation = this.#generation;
    if (!this.state.enabled || !proposal || proposal.id !== command.proposalId) throw stale('Stale or missing plan proposal; review the plan again');
+   if (this.#answered === proposal.id && command.by !== 'extension') throw stale('An extension has already answered this plan review');
    const content = await this.#read(proposal.planFilePath);
    if (generation !== this.#generation || this.#proposal !== proposal) throw stale('Plan approval was cancelled');
    if (content !== proposal.content) { this.#clearProposal(); throw stale('Plan artifact changed; review the plan again before approving'); }
@@ -445,7 +521,7 @@ function planModeClass(d) {
    if (command.action === 'save') {
     try { destination = d.resolveToCwd(command.savePath?.trim() || d.planSaveFileName(proposal.title), this.session.sessionManager.getCwd()); }
     catch (error) { throw new Error(`Invalid plan save path: ${error instanceof Error ? error.message : String(error)}`); }
-   } else this.#clearProposal();
+   } else this.#clearProposal(ACTION_CHOICES[command.action], command.by);
    const reserved = Promise.withResolvers();
    this.#approvalWork = reserved.promise;
    return async () => {

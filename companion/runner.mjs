@@ -657,6 +657,12 @@ async function fileMoved(s){
  const seen=s.fileSeen;if(seen?seen.size===st.size&&seen.mtime===st.mtimeMs:st.mtimeMs<=(Date.parse(s.updatedAt)||0)+5000){if(!seen)s.fileSeen={size:st.size,mtime:st.mtimeMs};return false;}
  return st;
 }
+// A session whose transcript file was damaged (store.mjs) gets its messages back from OMP's own session file.
+async function restoreTranscript(s){
+ if(!s.sessionFile||['claude','agy','codex'].includes(s.engine)||runners.get(s.id)?.alive)return;
+ const before=s.messages;
+ if(adoptEntries(s,before,await fileEntries(s.sessionFile))===true)append(s,'system',"Its messages were read again from OMP's own session file.");
+}
 // A session the panel holds can be continued in a terminal (`omp --resume <file>`) while the companion runs no OMP on it:
 // the file then holds turns, a title and a model the panel never saw. Read again whenever the file moved since the companion
 // last ran or read it (s.fileSeen; for a session saved before that was kept, since its last activity). A title renamed in
@@ -705,5 +711,5 @@ async function syncFromFile(s){
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};
- return {start,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,syncFromFile,fileMoved,retriesStopped,offerLogin};
+ return {start,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,restoreTranscript,syncFromFile,fileMoved,retriesStopped,offerLogin};
 }

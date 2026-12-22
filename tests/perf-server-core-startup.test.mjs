@@ -61,12 +61,16 @@ test('full saves record each transcript\'s digest beside workspace.json, startup
   assert.deepEqual(['r', 's'].map(app.held), [false, false]);
   await app.close();
   await forge(['r']);
-  await assert.rejects(createCompanion({ dataDir: dir, omp: fakeOmp() }), /Cannot read the transcript of session r/);
+  app = await open(t, dir);
+  assert.match(app.store.sessions.find(s => s.id === 'r').messages[0].text, /damaged on disk/);
+  await app.close();
 
   // A file that no longer matches its digest is parsed as before.
   await writeFile(join(dir, 'transcripts', 'r.json'), JSON.stringify([edit('r1', 'x.js')]));
   await writeFile(join(dir, 'transcripts', 'a.json'), '[{"id":"a1",');
-  await assert.rejects(createCompanion({ dataDir: dir, omp: fakeOmp() }), /Cannot read the transcript of session a/);
+  app = await open(t, dir);
+  assert.deepEqual(app.store.sessions.map(s => [s.id, s.messages[0]?.role]).filter(([, role]) => role === 'system'), [['a', 'system']]);
+  assert.equal(await readFile(join(dir, 'transcripts', 'a.json.damaged'), 'utf8'), '[{"id":"a1",');
 });
 
 // Every start rewrote (and flushed) workspace.json, though after a clean quit the loaded store saves to the same bytes.

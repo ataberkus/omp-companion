@@ -1,6 +1,6 @@
 // Workspace persistence: workspace.json plus one transcript file per session under the data dir. Loads and
 // normalizes the store at startup, reads transcripts on first use, and serializes saves (persist, scheduleSave).
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
@@ -33,7 +33,7 @@ export async function openStore(ctx){
  // workspace.json key: there it made every save of 400 sessions ~28 KB bigger to serialize, write and flush.
  const digestFile=path.join(dataDir,'transcript-digests.json');let recorded={},digestText;
  try{digestText=await fs.readFile(digestFile,'utf8');const d=JSON.parse(digestText);if(d&&typeof d==='object'&&!Array.isArray(d))recorded=d;else digestText=undefined;}catch{digestText=undefined;}
- // Every transcript is read and checked at startup (one that does not parse stops the companion), eight at a time, but kept
+ // Every transcript is read and checked at startup (one that does not parse is set aside, below), eight at a time, but kept
  // only once something reads it: 400 sessions' transcripts held at once cost more memory than the rest of the companion
  // (~400 MB parsed for 160 MB of files) and slowed every garbage collection. Until then s.messages reads it from disk on
  // first use (deferTranscript). Parsing them all took most of a start (0.5-1 s for 100+ MB): a file whose bytes match the
@@ -48,11 +48,22 @@ export async function openStore(ctx){
  // transcript parsed here: one that matches its digest was written or parsed by a companion that already sets the flag.
  const trimmedBefore=(s,list)=>{if(s.promptTrimmed===undefined&&Array.isArray(list)&&list.length>=MESSAGE_LIMIT&&!list.some(m=>m?.role==='user'))s.promptTrimmed=true;};
  const editsAtStart=new WeakMap(),noteEdits=(s,list)=>{try{const out=[];for(const m of list||[])for(const f of m.tool?.files||[])if(typeof f?.path==='string'&&f.path)out.push({path:f.path});editsAtStart.set(s,out);}catch{}};
+ // A transcript that does not parse costs only its own session: the file is moved aside (a save would overwrite it) and the
+ // session opens with a note; an OMP session's messages are then read again from OMP's own file (restoreTranscript). One that
+ // could not be read or moved may be intact, so this run never writes it and the next start tries it again.
+ const damaged=[],unwritable=new Set(),asideFile=id=>`${transcriptFile(id)}.damaged`;
+ const setAside=async(s,e)=>{
+  let kept=transcriptFile(s.id);
+  if(e.code)unwritable.add(s.id);else try{await fs.rename(kept,asideFile(s.id));kept=asideFile(s.id);}catch{unwritable.add(s.id);}
+  console.error(`Cannot read the transcript of session ${s.id}: ${e.message} (kept at ${kept})`);
+  s.promptTrimmed=true;damaged.push(s);
+  s.messages=[{id:randomUUID(),role:'system',level:'warning',at:now(),text:`${e.code?`This session's saved messages could not be read (${e.message}).`:"This session's saved messages were damaged on disk."} The file is kept at ${kept}.${unwritable.has(s.id)?' Until OMP Companion restarts and can read it, new messages here are not saved to it.':''}`}];
+ };
  for(let i=0;i<store.sessions.length;i+=8)await Promise.all(store.sessions.slice(i,i+8).map(async s=>{if(Array.isArray(s.messages)){trimmedBefore(s,s.messages);return;}s.messages=[];
   try{const raw=await fs.readFile(transcriptFile(s.id)),sum=textDigest(raw);
-   if(sum!==recorded[s.id]||s.status==='review'){const list=JSON.parse(raw.toString('utf8'));trimmedBefore(s,list);if(s.status==='review')noteEdits(s,list);}
+   if(sum!==recorded[s.id]||s.status==='review'){const list=JSON.parse(raw.toString('utf8'));if(!Array.isArray(list))throw new Error('not a list of messages');trimmedBefore(s,list);if(s.status==='review')noteEdits(s,list);}
    savedTranscripts.set(s.id,sum);deferTranscript(s);}
-  catch(e){if(e.code!=='ENOENT')throw new Error(`Cannot read the transcript of session ${s.id}: ${e.message}`);}}));
+  catch(e){if(e.code!=='ENOENT')await setAside(s,e);}}));
  // Sidebar keys ('s:<id>' or 'f:<native file>') the user archived; archiving only hides, it never deletes.
  store.archived=Array.isArray(store.archived)?store.archived.filter(k=>typeof k==='string'):[];
  // Sidebar keys the user pinned to the top; a key is never both pinned and archived.
@@ -127,14 +138,14 @@ export async function openStore(ctx){
   const scoped=nextScope;nextSave=nextScope=undefined;
   try{
    const sessions=new Set(store.sessions),ids=new Set(store.sessions.map(s=>s.id)),changed=[];
-   for(const s of sessions)if(!unread(s)&&(scoped===true||scoped.has(s)||!savedTranscripts.has(s.id))){const text=JSON.stringify(s.messages||[],omit),sum=textDigest(text);if(sum!==savedTranscripts.get(s.id))changed.push([s.id,text,sum]);}
+   for(const s of sessions)if(!unread(s)&&!unwritable.has(s.id)&&(scoped===true||scoped.has(s)||!savedTranscripts.has(s.id))){const text=JSON.stringify(s.messages||[],omit),sum=textDigest(text);if(sum!==savedTranscripts.get(s.id))changed.push([s.id,text,sum]);}
    // Saves of everything (startup, quit, pause) record each transcript's digest as it is on disk once the save is done, for
    // the next startup's check: written after the save's own files, without flush (a lost file only means parsing), and only
    // when it changed. Other saves leave it, so a crash after them makes the transcripts they changed be parsed, as does any
    // digest that no longer matches its file (a failed write, another companion).
    let digests;if(scoped===true){const due=new Map(changed.map(([id,,sum])=>[id,sum])),o={};for(const id of ids){const d=due.get(id)??savedTranscripts.get(id);if(d)o[id]=d;}digests=JSON.stringify(o);}
    const snapshot=JSON.stringify(store,function(key,value){return key==='messages'&&sessions.has(this)?undefined:omit(key,value);});
-   const gone=[...savedTranscripts.keys()].filter(id=>!ids.has(id));
+   const gone=[...savedTranscripts.keys(),...unwritable].filter(id=>!ids.has(id));
    if(changed.length)await fs.mkdir(transcriptDir,{recursive:true,mode:0o700});
    // A few at a time: the first save after an upgrade writes every transcript (hundreds of flushed files). All settle
    // before a failure is reported, so no write of this save overlaps the next one's.
@@ -143,9 +154,9 @@ export async function openStore(ctx){
    const writeIndex=async()=>{if(snapshot!==lastSaved){await writeAtomic(stateFile,snapshot);lastSaved=snapshot;}};
    // A transcript reaches disk before workspace.json first lists its session; otherwise both are written at once.
    if(changed.some(([id])=>!savedTranscripts.has(id))){await writeTranscripts();await writeIndex();}else await settled([writeTranscripts(),writeIndex()]);
-   for(const id of gone){await fs.rm(transcriptFile(id),{force:true});savedTranscripts.delete(id);}
+   for(const id of gone){await fs.rm(transcriptFile(id),{force:true});await fs.rm(asideFile(id),{force:true});savedTranscripts.delete(id);unwritable.delete(id);}
    if(digests&&digests!==lastDigests){const tmp=`${digestFile}.${process.pid}.tmp`;try{await fs.writeFile(tmp,digests,{mode:0o600});await replaceFile(tmp,digestFile);lastDigests=digests;}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}}
   }catch(e){nextScope=widen(nextScope,scoped===true?undefined:[...scoped]);throw e;}
  });saveChain.catch(e=>console.error('Workspace save failed:',e.message));return saveChain;};
- return {store,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,get saveTimer(){return saveTimer;}};
+ return {store,damaged,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,get saveTimer(){return saveTimer;}};
 }

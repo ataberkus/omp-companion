@@ -370,6 +370,12 @@ class OmpSession {
   this.#subagents.setSubscriptionLevel('events');
   this.#gate = new rpc.RpcUserInputGate();
   setToolUIContext?.(this.#ui, true);
+  // OMP's initializeExtensions has no option for the plan review calls of an extension's context, so they are added here.
+  const extensions = session.extensionRunner;
+  if (rt.plan && extensions) {
+   const initialize = extensions.initialize;
+   extensions.initialize = (actions, contextActions, ...rest) => initialize.call(extensions, actions, { ...contextActions, ...this.#planReviewActions() }, ...rest);
+  }
   await rt.runtimeInit.initializeExtensions(session, {
    mode: 'rpc',
    wrapSessionChange: async (change, { detachesRun }) => {
@@ -1052,9 +1058,32 @@ class OmpSession {
     const sessionChanged = changed?.cancelled !== true;
     return { proposalId: request.proposalId, action: request.action, savedPath, sessionChanged, note: sessionChanged ? `Saved plan to ${savedPath}.` : `Saved plan to ${savedPath}, but could not start a new session.` };
    }
-   this.#track(new Promise(resolve => setImmediate(resolve)).then(run).catch(e => this.#emit({ type: 'notice', level: 'error', source: 'plan-mode', message: message(e) })));
+   this.#runPlan(run);
    return { proposalId: request.proposalId, action: request.action };
   });
+ }
+ #planNotice(level, text) { this.#emit({ type: 'notice', level, source: 'plan-mode', message: text }); }
+ #runPlan(run) { this.#track(new Promise(resolve => setImmediate(resolve)).then(run).catch(e => this.#planNotice('error', message(e)))); }
+ /** An extension's answer to the open plan review. Its "Save" keeps the review open, unlike the dashboard's save and quit. */
+ #answerPlan(request) {
+  return this.#serial('approve_plan', 0, async () => {
+   const run = await this.#needPlan().acceptApproval(request);
+   if (request.action === 'save') this.#planNotice('info', `Saved plan to ${(await run()).savedPath}.`);
+   else this.#runPlan(run);
+  }).catch(e => { this.#plan?.reopen?.(request.proposalId); if (this.alive) this.#planNotice('error', message(e)); });
+ }
+ /** ctx.resolvePlanReview, getPendingPlanReview and openPlanReview; #plan exists only once the extensions have started,
+  * and an SDK's own complete plan host may lack these calls. */
+ #planReviewActions() {
+  return {
+   resolvePlanReview: (reviewId, choice, input) => {
+    const request = this.#plan?.answer?.(reviewId, choice, input);
+    if (request) this.#track(this.#answerPlan(request));
+    return !!request;
+   },
+   getPendingPlanReview: () => this.#plan?.pendingReview?.(),
+   openPlanReview: async () => !!await this.#plan?.openReview?.(),
+  };
  }
 
  // An extension called pi.shutdown(): close once no command or background task still owes a result.

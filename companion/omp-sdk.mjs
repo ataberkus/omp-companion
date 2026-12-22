@@ -42,7 +42,7 @@ export const HOST_FILES = [
  // omp.mjs: /mcp reauth, `omp --restore`, MCP stdio servers in the session's folder; the companion's /goal host.
  'mcp/oauth-reauth.ts', 'task/restore.ts', 'mcp/manager.ts', 'goals/settings.ts', 'modes/view-model/chrome/format.ts',
  // plan-host.mjs
- 'config/model-resolver.ts', 'config/model-roles.ts', 'internal-urls/local-protocol.ts', 'plan-mode/approved-plan.ts', 'plan-mode/journal.ts',
+ 'config/model-resolver.ts', 'config/model-roles.ts', 'config/model-settings.ts', 'internal-urls/local-protocol.ts', 'plan-mode/approved-plan.ts', 'plan-mode/journal.ts',
  'plan-mode/model-transition.ts', 'plan-mode/plan-autosave.ts', 'plan-mode/plan-files.ts', 'plan-mode/settings.ts', 'tools/builtin-names.ts',
  'tools/path-utils.ts', 'prompts/system/plan-mode-approved.md', 'prompts/system/plan-mode-compact-instructions.md',
  // login-host.mjs, session-host.mjs, live-host.mjs, loop-host.mjs, vibe-host.mjs

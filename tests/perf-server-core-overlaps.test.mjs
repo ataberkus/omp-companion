@@ -63,7 +63,8 @@ test('the noted records follow the overlap check\'s own rules, and a transcript 
   });
   await c.call('/state?session=none&since=&store=');
   assert.deepEqual(c.app.store.sessions.map(s => [s.id, s._overlaps?.map(o => [o.id, o.count])]), [['a', [['b', 1]]], ['b', [['a', 1]]], ['e', undefined]]);
-  assert.deepEqual(['a', 'b', 'e'].map(c.held), [false, false, false]);
+  // A file that is not a list of messages (e) was set aside at startup, so its session holds only the note about it.
+  assert.deepEqual(['a', 'b', 'e'].map(c.held), [false, false, true]);
 
   const n = await start(t, [{ id: 'n', status: 'review' }], { n: '[null]' });
   await n.call('/state?session=none&since=&store=');

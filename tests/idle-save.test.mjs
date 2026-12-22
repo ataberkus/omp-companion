@@ -119,5 +119,7 @@ test('transcripts are held only once read; saves skip the unread ones; replies a
   assert.deepEqual(app.store.sessions.map(s => [s.title, s.messages.map(m => m.text)]), [['a', ['earlier in a', 'new in a']], ['b renamed', ['earlier in b']], ['c', ['earlier in c']]]);
   await app.close(); app = undefined;
   await writeFile(join(dir, 'transcripts', 'c.json'), '[{"id":"c1",');
-  await assert.rejects(createCompanion({ dataDir: dir, omp: fakeOmp() }), /Cannot read the transcript of session c/, 'a transcript that does not parse still stops the companion at startup');
+  await open();
+  assert.deepEqual(app.store.sessions.map(s => s.messages.map(m => m.role)), [['user', 'assistant'], ['user'], ['system']], 'only the damaged transcript is skipped');
+  assert.equal(await readFile(join(dir, 'transcripts', 'c.json.damaged'), 'utf8'), '[{"id":"c1",', 'its file is kept');
 });

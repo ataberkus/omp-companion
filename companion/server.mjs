@@ -168,6 +168,7 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  await ctx.recoverCopies().catch(e=>console.error('Folder copy cleanup failed:',e.message));
  stage('save');
  await persist();
+ for(const s of ctx.damaged)void ctx.lock(s.id,()=>ctx.restoreTranscript(s)).catch(e=>console.error(`Session ${s.id} was not restored from OMP's file:`,e.message));
  let started;
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
