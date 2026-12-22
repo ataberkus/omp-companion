@@ -62,11 +62,10 @@ class Loop {
   this.#limit = this.#limits.createLoopLimitRuntime(p.limit);
   this.#condition = p.condition;
   this.#sync();
-  const limitSuffix = p.limit ? ` Limited to ${this.#limits.describeLoopLimit(p.limit)}.` : '';
-  const remainingSuffix = this.#limit ? ` ${this.#limits.describeLoopLimitRuntime(this.#limit)}.` : '';
+  const limitSuffix = this.#limit ? ` ${this.#limits.describeLoopLimitRuntime(this.#limit)}.` : '';
   const conditionSuffix = p.condition ? ` Continuing ${this.#conditions.describeLoopCondition(p.condition)}.` : '';
   const tail = p.prompt ? 'Repeating it after each turn.' : 'Your next prompt will repeat after each turn.';
-  this.#io.output(`Loop mode enabled.${limitSuffix}${remainingSuffix}${conditionSuffix} ${tail} Stop pauses the ongoing loop; /loop again or /loop off disables it.`);
+  this.#io.output(`Loop mode enabled.${limitSuffix}${conditionSuffix} ${tail} Stop pauses the ongoing loop; /loop again or /loop off disables it.`);
   if (!p.prompt) return { consumed: true };
   this.#inline = p.prompt;
   return { prompt: p.prompt };
