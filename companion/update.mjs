@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { cliEnv, syncOmpSdk } from './omp-sdk.mjs';
 import { addInstallDirs, onPath } from './system.mjs';
-import { exec } from './util.mjs';
+import { execTree } from './util.mjs';
 export const cleanUpdateOutput=(...parts)=>parts.filter(Boolean).join('\n').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').trim().slice(-6000);
 // OMP's official installer (https://omp.sh, from github.com/can1357/oh-my-pi) in its prebuilt-binary mode, which needs
 // neither Bun nor git and installs where addInstallDirs looks: PI_INSTALL_DIR, else %LOCALAPPDATA%\omp\omp.exe (Windows,
@@ -37,8 +37,8 @@ async function runInstall({env=process.env,timeout=10*60*1000,command,...setup})
  const platform=setup.platform||process.platform,[cmd,args]=command||ompInstallCommand(platform);
  const fail=(why,...output)=>{const summary=`OMP could not be installed automatically (${why}). ${manualInstall(platform)}`;return {status:'error',summary,output:cleanUpdateOutput(...output,summary)};};
  let output;
- try{const {stdout,stderr}=await exec(cmd,args,{cwd:setup.home||os.homedir(),env,timeout,maxBuffer:8*1024*1024,windowsHide:true});output=cleanUpdateOutput(stdout,stderr);}
- catch(e){return fail(e.killed?'the installer timed out':lastLine(e.stderr)||lastLine(e.stdout)||lastLine(e.message),e.stdout,e.stderr);}
+ try{const {stdout,stderr}=await execTree(cmd,args,{cwd:setup.home||os.homedir(),env,timeout,maxBuffer:8*1024*1024,windowsHide:true});output=cleanUpdateOutput(stdout,stderr);}
+ catch(e){return fail(e.timedOut?'the installer timed out':lastLine(e.stderr)||lastLine(e.stdout)||lastLine(e.message),e.stdout,e.stderr);}
  const file=findOmp(env,setup);
  if(!file)return fail('the installer finished, but omp is still not on PATH',output);
  return {status:'installed',path:file,output:cleanUpdateOutput(output,`Installed OMP: ${file}`)};
@@ -54,6 +54,13 @@ export function updateCommand(env=process.env){
  if(!Array.isArray(argv)||!argv.length||!argv.every(a=>typeof a==='string'&&a))throw new Error('OMP_UPDATE_COMMAND must be a JSON array of strings, e.g. ["bun","/path/to/updater.ts","update"].');
  return argv;
 }
+// What a failed update printed. Node's own message for a non-zero exit repeats the command line and stderr, so it is used
+// only when the command never ran to its end.
+function updateFailure(e){
+ const exitCode=typeof e.code==='number'?e.code:null,printed=cleanUpdateOutput(e.stdout,e.stderr);
+ const why=e.timedOut?'Update timed out.':exitCode!==null?(printed?'':`The update exited with code ${exitCode}.`):e.signal?`The update was stopped (${e.signal}).`:e.message;
+ return {status:'error',exitCode,output:cleanUpdateOutput(printed,why)};
+}
 // `omp update` checks the release channel and installs only when a newer build exists. entry: native executable or a source checkout's cli.ts.
 // The default `omp` missing from PATH (and its install folders) is installed instead: Settings › Update installs OMP.
 // With OMP_UPDATE_COMMAND set, that command runs instead (updateCommand).
@@ -62,9 +69,9 @@ export async function updateOmp(entry,{cwd=os.homedir(),timeout=20*60*1000,env=p
  try{custom=updateCommand(env);}catch(e){return {status:'error',exitCode:null,output:e.message};}
  if(custom){
   try{
-   const {stdout,stderr}=await exec(custom[0],custom.slice(1),{cwd,env,timeout,maxBuffer:8*1024*1024,windowsHide:true});
+   const {stdout,stderr}=await execTree(custom[0],custom.slice(1),{cwd,env,timeout,maxBuffer:8*1024*1024,windowsHide:true});
    return {status:'done',output:cleanUpdateOutput(stdout,stderr)||'OMP update finished without output.'};
-  }catch(e){return {status:'error',exitCode:typeof e.code==='number'?e.code:null,output:cleanUpdateOutput(e.stdout,e.stderr,e.killed?'Update timed out.':e.message)||'OMP update failed.'};}
+  }catch(e){return updateFailure(e);}
  }
  if(entry==='omp'&&!findOmp(env,setup)){
   const r=await installOmp({env,timeout,...setup});
@@ -72,9 +79,9 @@ export async function updateOmp(entry,{cwd=os.homedir(),timeout=20*60*1000,env=p
  }
  const source=/\.ts$/i.test(entry);
  try{
-  const {stdout,stderr}=await exec(source?'bun':entry,[...(source?[path.resolve(entry)]:[]),'update'],{cwd,env:cliEnv(entry,env),timeout,maxBuffer:8*1024*1024,windowsHide:true});
+  const {stdout,stderr}=await execTree(source?'bun':entry,[...(source?[path.resolve(entry)]:[]),'update'],{cwd,env:cliEnv(entry,env),timeout,maxBuffer:8*1024*1024,windowsHide:true});
   return {status:'done',output:cleanUpdateOutput(stdout,stderr)||'OMP update finished without output.'};
- }catch(e){return {status:'error',exitCode:typeof e.code==='number'?e.code:null,output:cleanUpdateOutput(e.stdout,e.stderr,e.killed?'Update timed out.':e.message)||'OMP update failed.'};}
+ }catch(e){return updateFailure(e);}
 }
 /**
  * What startup does about the OMP CLI `entry`: 'ready' (it runs), 'missing' (OMP_BIN names something that does not exist:

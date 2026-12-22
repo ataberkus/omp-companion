@@ -6,6 +6,36 @@ import * as os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 export const exec=promisify(execFile);
+// Ends a child and everything it started, and resolves once they were told to stop. Killing only the child would leave
+// its own children running (and holding locks).
+async function killTree(child){
+ if(process.platform==='win32'){
+  // An exited child's PID may already belong to another process.
+  if(child.exitCode===null&&child.signalCode===null)await exec('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true}).catch(()=>child.kill());
+  return;
+ }
+ // Every process is paused before its children are listed, so none can start another one unseen.
+ const tree=new Set(),signal=(pid,name)=>{try{process.kill(pid,name);}catch{}};
+ for(let found=child.exitCode===null&&child.signalCode===null?[child.pid]:[];found.length;){
+  for(const pid of found){tree.add(pid);signal(pid,'SIGSTOP');}
+  const {stdout}=await exec('ps',['-A','-o','pid=,ppid=']).catch(()=>({stdout:''}));
+  found=stdout.trim().split('\n').map(l=>l.trim().split(/\s+/).map(Number)).filter(([pid,parent])=>tree.has(parent)&&!tree.has(pid)).map(([pid])=>pid);
+ }
+ for(const pid of tree)signal(pid,'SIGKILL');
+}
+/** exec whose timeout ends the whole process tree before it rejects, with timedOut set on the error. */
+export function execTree(cmd,args,{timeout,...options}){
+ return new Promise((resolve,reject)=>{
+  let timer,killing;
+  const child=execFile(cmd,args,options,async(e,stdout,stderr)=>{
+   clearTimeout(timer);
+   await killing;
+   if(e)reject(Object.assign(e,{stdout,stderr,timedOut:!!killing}));else resolve({stdout,stderr});
+  });
+  // Without a PID it never started; the callback reports why. Closing the pipes settles it even if something kept them open.
+  if(child.pid)timer=setTimeout(()=>{killing=killTree(child).finally(()=>{child.stdout?.destroy();child.stderr?.destroy();});},timeout);
+ });
+}
 export const now=()=>new Date().toISOString();
 export const error=(message,status=400)=>Object.assign(new Error(message),{status});
 // Whether p is dir or a path inside it (case-insensitively on Windows, as path.relative compares there).
