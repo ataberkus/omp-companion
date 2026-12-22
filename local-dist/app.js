@@ -2515,7 +2515,7 @@
       s.tokens || s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? `<span class="meta-usage">${[s.tokens ? fmtTokens(s.tokens) + ' tokens' : '', s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? sessionCostMeta(s) : ''].filter(Boolean).join(' · ')}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">${usd4(s.advisor.cost)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
       (cc || ag || cx) && s._turnCost > 0 ? `<span title="Cost of the last turn${cx ? ' (Codex’s own estimate)' : ''}">turn ${usd4(s._turnCost)}</span>` : '',
-      cx ? codexRatePill(s) + codexDiagPill(s) : '',
+      cx ? codexRatePill(s) + codexDiagPill(s) : cc || ag ? '' : ompWarnPill(s),
       s.fast?.active ? '<span class="pill" title="Fast mode is active">⚡ Fast</span>' : '',
       s.goal?.objective ? `<span class="goal" title="${esc(`Goal (${s.goal.status}): ${s.goal.objective}`)}">🎯 ${esc(s.goal.objective.slice(0, 60))}</span>` : '',
       offlinePill(), autoShutdownPill(), workTime(s),
@@ -5105,7 +5105,15 @@
     S.noticeSeen.set(s.id, list.length ? list[list.length - 1].id : '');
     if (seen === undefined) return;
     const from = list.findIndex(n => n.id === seen) + 1;
-    for (const n of list.slice(from)) toast(n.text, n.level === 'error' ? 'err' : n.level === 'warning' ? 'warn' : '', n.kind === 'codex-config' ? { label: 'Details', run: () => openCodexDiag(s.id) } : undefined);
+    const details = { 'codex-config': openCodexDiag, 'omp-config': openOmpWarnings };
+    for (const n of list.slice(from)) toast(n.text, n.level === 'error' ? 'err' : n.level === 'warning' ? 'warn' : '', details[n.kind] ? { label: 'Details', run: () => details[n.kind](s.id) } : undefined);
+  }
+  // The header's "OMP config: N warnings": what OMP reports wrong with its own configuration (its terminal UI's header).
+  const ompWarnPill = s => s._configWarnings?.length ? `<button type="button" class="btn-reset pill warn" data-act="ompWarnings" aria-haspopup="dialog" title="Problems in your OMP configuration">OMP config: ${plural(s._configWarnings.length, '1 warning', 'warnings')}</button>` : '';
+  function openOmpWarnings(id) {
+    const list = S.store?.sessions.find(x => x.id === id)?._configWarnings;
+    if (!list?.length) { toast('OMP reports no config problems for this session.'); return; }
+    modal(`OMP config: ${plural(list.length, '1 warning', 'warnings')}`, `<div class="cdiag"><p>OMP keeps running: these come from your own OMP configuration, not from this session.</p>${list.map(w => `<section class="cdiag-group"><p>${esc(w)}</p></section>`).join('')}<p class="muted">Fix them in Settings or in OMP's config files; sessions started afterwards use the change.</p></div>`);
   }
   // Card texts an older companion wrote for each Codex config diagnostic (before they were grouped and kept out of the chat).
   const LEGACY_CODEX_DIAG = /^(?:Codex: Ignoring malformed agent role definition|MCP server \S+ did not start)/;
@@ -8878,6 +8886,7 @@
     }
     else if (act === 'permMode') cyclePermission();
     else if (act === 'codexDiag') openCodexDiag(c.id);
+    else if (act === 'ompWarnings') openOmpWarnings(c.id);
     // The Codex config details' MCP server: Settings › Codex CLI › MCP servers, or remove it there and then.
     else if (act === 'codexDiagMcp') { closeModal(); location.hash = '#/settings/codex'; setTimeout(() => document.getElementById('cx-mcp-name')?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' }), 400); }
     else if (act === 'codexDiagRemove') removeCodexMcpFromDiag(a.dataset.name);

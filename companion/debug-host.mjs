@@ -38,7 +38,7 @@ class DebugCommand {
   const { ui, output } = this.#io;
   let id = parsed.args.trim();
   if (!id) {
-   const picked = await ui.select('Debug tools', this.#tools.map(t => ({ label: t.label, description: t.detail })), { signal, private: true });
+   const picked = await ui.select('Debug tools', this.#tools.map(t => ({ label: t.label, description: t.detail })), { signal });
    id = this.#tools.find(t => t.label === picked)?.id;
    if (!id) return { consumed: true };
   }

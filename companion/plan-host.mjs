@@ -160,6 +160,14 @@ function planModeClass(d) {
     this.#publish();
     return;
    }
+   const byDefault = context.mode !== 'plan' && context.messages.length === 0 && !this.session.sessionManager.getEntries().some(entry => entry.type === 'mode_change') && d.cfgPlanDefaultOnStartup.get(this.session.settings);
+   // #enter refuses a --no-tools session, which must still open: the TUI only warns, and leaves a journaled plan for a
+   // session that can run it.
+   if (this.session.restrictToolNames && (context.mode === 'plan' || byDefault)) {
+    this.output({ type: 'notice', level: 'warning', source: 'plan-mode', message: 'Plan mode is unavailable in a --no-tools session.' });
+    this.#publish();
+    return;
+   }
    if (context.mode === 'plan') {
     const prePlan = d.readPrePlanJournalData(data);
     const model = prePlan ? d.resolveExactModelIdentity(prePlan.identity, this.session.modelRegistry) : undefined;
@@ -169,9 +177,7 @@ function planModeClass(d) {
     if (data?.reviewPending === true) {
      try { await this.review(); } catch (error) { this.#report(error); }
     }
-   } else if (context.messages.length === 0 && !this.session.sessionManager.getEntries().some(entry => entry.type === 'mode_change') && d.cfgPlanDefaultOnStartup.get(this.session.settings)) {
-    await this.#enter('parallel');
-   }
+   } else if (byDefault) await this.#enter('parallel');
    this.#publish();
   }
 

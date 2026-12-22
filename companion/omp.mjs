@@ -236,7 +236,7 @@ const message = e => e instanceof Error ? e.message : String(e);
 class OmpSession {
  alive = true; stopping = false; startedAt = Date.now();
  #onEvent; #onExit; #rt; #session; #opened = false; #opening; #closed; #closeDone; #dead; #exitError; #shutdown = false; #tail = Promise.resolve(); #tasks = new Set(); #disposing = false; #exited = false;
- #pending; #ui; #gate; #predictor; #btw; #goal; #results; #settle; #scheduled; #subagents; #plan; #tracker; #persistFailure; #settings; #helperRoles = {}; #ownRoles = {};
+ #pending; #ui; #ownUi; #gate; #predictor; #btw; #goal; #results; #settle; #scheduled; #subagents; #plan; #tracker; #persistFailure; #settings; #helperRoles = {}; #ownRoles = {};
  // Hosted built-ins (command-hosts.mjs), the session's MCP manager and event buses, and the abort controllers of built-in
  // commands still running (OMP 18.12.6 RPC semantics: host abort and shutdown tear them down).
  #hosted = []; #unhosted = new Set(); #mcp; #buses; #builtinAborts = new Set(); #inputs = new Set();
@@ -343,6 +343,13 @@ class OmpSession {
   const { rpc } = rt;
   this.#pending = new rpc.RpcPendingExtensionRequests();
   this.#ui = this.#uiContext(rt);
+  // The dialogs of the user's own commands: the dashboard's alone. A shared session's guests get the agent's and the
+  // extensions' questions only, as in OMP's TUI; /pause's Resume, /logout's accounts or /todo edit are not theirs to answer.
+  const ui = this.#ui;
+  this.#ownUi = Object.create(ui, {
+   select: { value: (title, options, dialog) => ui.select(title, options, { ...dialog, private: true }) },
+   editor: { value: (title, prefill, dialog, ...rest) => ui.editor(title, prefill, { ...dialog, private: true }, ...rest) },
+  });
   this.#tracker = new rt.results.RpcExtensionUserMessageTracker();
   this.#predictor = new rpc.RpcWordPredictor();
   this.#btw = new rt.btw.RpcBtwController(session, out);
@@ -392,7 +399,8 @@ class OmpSession {
   session.setSessionBeforeSwitchReconciler?.(async () => { for (const h of this.#hosted) await h.beforeSwitch?.(); });
   session.setSessionSwitchReconciler?.(async () => { for (const h of this.#hosted) await Promise.resolve(h.afterSwitch?.()).catch(e => console.error('Companion command host failed:', e)); });
   session.subscribe(event => {
-   out(event);
+   // The event only says they changed.
+   out(event.type === 'config_warnings_changed' ? { ...event, warnings: [...(session.configWarnings ?? [])] } : event);
    // Goal first: a continuation decided at this agent_end must be scheduled before either report reads settlement.
    this.#goal.observe(event); this.#plan?.observe(event); this.#results.observe(event); this.#settle.observe(event);
    for (const h of this.#hosted) { try { h.observe?.(event); } catch (e) { console.error('Companion command host failed:', e); } }
@@ -533,7 +541,7 @@ class OmpSession {
  #hostIO() {
   const self = this;
   return {
-   rt: this.#rt, ui: this.#ui, buses: this.#buses,
+   rt: this.#rt, ui: this.#ownUi, buses: this.#buses,
    get session() { return self.#session; }, get mcpManager() { return self.#mcp; }, get goal() { return self.#goal; },
    /** Plan mode as the companion's plan host sees it ({ enabled, … }); undefined when this build has none. */
    get planMode() { return self.#plan?.state; },
@@ -650,7 +658,7 @@ class OmpSession {
      // Handled before #input (where hosts intercept slash commands), so a host may refuse it here.
      this.#guard('/goal');
      try {
-      const { objective } = await this.#rt.goalSlash.runRpcGoalSlash(goalArgs, this.#session, this.#goal, this.#ui, this.#plan?.state);
+      const { objective } = await this.#rt.goalSlash.runRpcGoalSlash(goalArgs, this.#session, this.#goal, this.#ownUi, this.#plan?.state);
       if (objective === undefined) { this.#results.discard(ticket); return { agentInvoked: false }; }
       command.message = objective;
       const outcome = await this.#input('prompt', command, ticket);
@@ -748,7 +756,7 @@ class OmpSession {
     queuedMessages: { steering: [...q.steering], followUp: [...q.followUp], liveSteered: q.liveSteered },
     todoPhases: s.getTodoPhases(), fastModeEnabled: s.isFastModeEnabled(), fastModeActive: s.isFastModeActive(),
     tokensPerSecond: this.#rt.tokenRate.calculateTokensPerSecond(s.messages, s.isStreaming),
-    usageLimit: s.getUsageLimitState?.(), messageCount: s.messages.length, contextUsage: s.getContextUsage(),
+    usageLimit: s.getUsageLimitState?.(), messageCount: s.messages.length, contextUsage: s.getContextUsage(), configWarnings: s.configWarnings ?? [],
     ...(this.#plan ? { planMode: this.#plan.state, planReview: this.#plan.proposal } : {}),
     // Images on /skill: commands reach the skill prompt (dispatchRpcSkillPrompt takes them).
     skillImages: true,

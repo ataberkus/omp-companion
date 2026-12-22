@@ -29,7 +29,7 @@ async function editLocal(io, sdk, name, signal) {
  if (!name) {
   const files = (await sdk.list(options)).slice(0, 100);
   if (!files.length) { output('No local:// files in this session yet.'); return { consumed: true }; }
-  const picked = await ui.select('Edit a local:// file', files.map(f => ({ label: f.url, description: `${f.size.toLocaleString('en-US')} bytes` })), { signal, private: true });
+  const picked = await ui.select('Edit a local:// file', files.map(f => ({ label: f.url, description: `${f.size.toLocaleString('en-US')} bytes` })), { signal });
   const entry = files.find(f => f.url === picked);
   if (!entry) return { consumed: true };
   // The listing is stale once the picker returns, so the entry is located again, inside the session's folder.
@@ -47,7 +47,7 @@ async function editLocal(io, sdk, name, signal) {
  const before = await read();
  // A browser's text field holds \n only: a file with Windows line ends gets them back.
  const crlf = /\r\n/.test(before) && !/(^|[^\r])\n/.test(before), shown = before.replace(/\r\n?/g, '\n');
- const edited = await ui.editor(`Edit ${file.url}`, shown, { signal, private: true });
+ const edited = await ui.editor(`Edit ${file.url}`, shown, { signal });
  if (edited === undefined || edited.replace(/\r\n?/g, '\n') === shown) { output(`${file.url} is unchanged.`); return { consumed: true }; }
  // The agent may have written it while the editor was open, or swapped the path for a link out of the session's folder.
  const now = await locate();

@@ -772,7 +772,7 @@ async function providerUsage(s){
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}
    const input={id,...(prompting?{message:body.message,...(slashCommand&&wasRunning?{streamingBehavior:'steer'}:{}),...(images.length?{images}:{})}:{})};
-   if(slashCommand)s._slashing=true;
+   if(slashCommand)s._slashing=slashName||true;
    let result;
    try{result=kind==='prompt'?await runner.prompt(input,slashCommand?0:30000):kind==='steer'?await runner.steer(input):kind==='follow_up'?await runner.followUp(input):await runner.interrupt(input);}
    finally{if(slashCommand)delete s._slashing;}

@@ -234,6 +234,15 @@ export function createRunner(ctx){
    scheduleSave(s);return;
   }
  }
+// What OMP reports wrong with its own configuration (its TUI's header lines): kept on the session for every client while
+// OMP runs, and announced once per companion run. Left out of the chat: it is not part of the conversation.
+const warned=new WeakMap();
+function configWarnings(s,list){
+ const all=[...new Set((Array.isArray(list)?list:[]).filter(w=>typeof w==='string'&&w.trim()).map(w=>w.trim().slice(0,1000)))].slice(0,50);
+ if(all.length)s._configWarnings=all;else delete s._configWarnings;
+ const seen=warned.get(s)||new Set(),fresh=all.filter(w=>!seen.has(w));for(const w of fresh)seen.add(w);warned.set(s,seen);
+ if(fresh.length)notice(s,'warning',fresh.length===1?`OMP config: ${fresh[0]}`:`OMP config: ${fresh.length} warnings. ${fresh[0]}`,{chat:false,kind:'omp-config'});
+}
 function event(s,f){
   // Meter samples update only the ephemeral widget, never the session's activity clock or disk writes.
   if(f.type==='live_levels'){
@@ -264,6 +273,15 @@ function event(s,f){
    s._compacting=!!f.willRetry;
    if(!f.willRetry)append(s,'system',f.aborted?'Context compaction stopped.':f.skipped?'Context compaction skipped.':f.errorMessage?`Context compaction failed: ${f.errorMessage}`:'Context compacted.');
   }
+  // A compaction asked for (/compact, an extension, a plan approved with a compacted context). The companion's own Compact
+  // (session-command.mjs) and the typed commands report their outcome themselves; any other is shown and noted here.
+  if(f.type==='manual_compaction_start'){s._compacting=true;if(!s._task){s._task='Compacting context…';s._eventTask=true;}}
+  if(f.type==='manual_compaction_end'){
+   s._compacting=false;
+   if(s._eventTask){delete s._task;delete s._eventTask;
+    if(!['compact','handoff'].includes(s._slashing))append(s,'system',f.aborted?'Context compaction stopped.':f.skipped?`Context compaction skipped${f.errorMessage?`: ${f.errorMessage}`:'.'}`:f.errorMessage?`Context compaction failed: ${f.errorMessage}`:'Context compacted.');}
+  }
+  if(f.type==='config_warnings_changed')configWarnings(s,f.warnings);
   if(f.type==='message_update'&&f.assistantMessageEvent?.type==='thinking_delta'){
    streamDelta(s,'thinking','_thinkId',f.assistantMessageEvent.delta);
   }
@@ -529,7 +547,7 @@ async function start(s){
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_live','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','uiRequests'])delete s[k];dropSteers(s);
+  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_live','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','_eventTask','_configWarnings','uiRequests'])delete s[k];dropSteers(s);
     // Its scheduled prompts outlive it: shown still, and the session is opened again when one is due.
     ctx.showSchedule(s);ctx.armSchedule(s,ctx.scheduleRetryMs);
     // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
@@ -590,6 +608,7 @@ function titleSession(s,runner){
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
   if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
+  if(Array.isArray(state?.configWarnings))configWarnings(s,state.configWarnings);
   // The header's total adds what the subagents cost (history.mjs refreshSubagentCost).
   ctx.refreshSubagentCost?.(s);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}

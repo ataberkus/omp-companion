@@ -9,15 +9,16 @@ import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'login',
- async load({ at, pkg, m }) {
-  const [oauth, logout, terminal] = await Promise.all([pkg('@oh-my-pi/pi-ai/oauth'), at('slash-commands/helpers/logout.ts'), at('cli/oauth-terminal.ts')]);
+ async load({ at, optional, pkg, m }) {
+  // Its sign-in window, for a provider that takes a browser session instead of a redirect (Perplexity's SSO).
+  const [oauth, logout, terminal, browser] = await Promise.all([pkg('@oh-my-pi/pi-ai/oauth'), at('slash-commands/helpers/logout.ts'), at('cli/oauth-terminal.ts'), Promise.resolve(optional('utils/browser-session.ts')).catch(() => null)]);
   const sdk = {
    getOAuthProviders: oauth.getOAuthProviders, isLoginListed: oauth.isLoginListed, listLogoutAccounts: logout.listLogoutAccounts,
    formatLoginIdentity: terminal.formatLoginIdentity, loginFollowUps: terminal.loginFollowUps,
   };
   for (const [name, value] of Object.entries(sdk)) if (value === undefined) throw new Error(`OMP's ${name} for /login was not found`);
   const entry = builtinEntry(m.builtinRegistry, 'login');
-  return io => new Login(io, entry, sdk);
+  return io => new Login(io, entry, sdk, browser?.captureBrowserSession);
  },
 };
 
@@ -27,11 +28,11 @@ const cancelledError = () => Object.assign(new Error('Login cancelled.'), { canc
 
 class Login {
  names = ['login'];
- #io; #entry; #sdk;
+ #io; #entry; #sdk; #browserSession;
  // The login in progress (one at a time, as OMP's TUI has one login dialog): { id, provider, abort, view }; provider is
  // undefined while the picker is open.
  #run;
- constructor(io, entry, sdk) { this.#io = io; this.#entry = entry; this.#sdk = sdk; }
+ constructor(io, entry, sdk, browserSession) { this.#io = io; this.#entry = entry; this.#sdk = sdk; this.#browserSession = browserSession; }
 
  // Provider ids complete after `/login ` (web and iOS composers), each with its logged-in state.
  commands() {
@@ -144,6 +145,10 @@ class Login {
     },
     onProgress: message => this.#state(run, { progress: String(message).slice(0, 500) }),
     onPrompt: prompt => this.#ask(run, prompt),
+    ...(this.#browserSession ? { onBrowserSession: (request, abort) => {
+     this.#state(run, { phase: 'waiting', message: `Finish signing in to ${provider.name} in the browser window that opens on the computer running the companion.` });
+     return this.#browserSession(request, abort ?? signal);
+    } } : {}),
     // The browser returns to OMP on this computer's loopback address; signed in on another device (a phone), it cannot:
     // the address it ended on (or the code it shows) is pasted here instead. Closed by OMP once the browser got through.
     onManualCodeInput: manual => this.#ask(run, { message: `If the browser could not return to OMP (say you signed in on another device), paste the address it ended on, or the code it shows.`, placeholder: 'Address or code', secret: true, manual: true }, manual),
