@@ -45,7 +45,7 @@ async function runInstall({env=process.env,timeout=10*60*1000,command,...setup})
 }
 const lastLine=text=>cleanUpdateOutput(text).split('\n').map(l=>l.trim()).filter(Boolean).pop()?.slice(0,300);
 // OMP_UPDATE_COMMAND: a JSON argv array run instead of `omp update` (at startup and from Settings), for an OMP the user
-// builds or manages elsewhere, e.g. omp-enhanced's ["bun","…/bin/omp-enhanced.ts","update","--omp","…/oh-my-pi","--fetch","--target","latest"].
+// builds or manages elsewhere, e.g. ["bun","/path/to/updater.ts","update"].
 // undefined when unset; throws on a value that is not a non-empty array of strings.
 export function updateCommand(env=process.env){
  const raw=env.OMP_UPDATE_COMMAND?.trim();
