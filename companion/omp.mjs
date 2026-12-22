@@ -29,6 +29,9 @@ const PANEL_WORKTREE_SETTINGS = [['task.isolation.enabled', false], ['worktree.o
 // whose only isolation is the one chosen on New session.
 const WORKTREE_COMMANDS = new Set(['wt', 'worktree']);
 const WORKTREE_REFUSED = 'OMP Control Room sessions never move into a worktree of their own: /wt would create a branch and worktree you did not ask for. To work isolated, start a new session with "Isolated git worktree" ticked; to use another branch, switch it yourself in a terminal.';
+// OMP 19.8.9's command catalog takes the features its own /plan, /goal and /loop handlers may use (older builds take a
+// file-command loader there, and only `session` is required). None: the companion's hosts run and list those commands.
+const HOST_FEATURES = { plan: false, loop: false, goal: false };
 
 // An SDK copy that fails to load (a newer OMP that moved files the companion imports, say) falls back to the next one;
 // onFail(src, error) hears of each that did. Each folder's files are read ahead first (preheat), so the import, which holds
@@ -465,7 +468,8 @@ class OmpSession {
 
  async #commands() {
   const s = this.#session, rt = this.#rt;
-  const list = await rt.available.buildAvailableSlashCommands(s);
+  const { buildAvailableSlashCommands: build } = rt.available;
+  const list = await (build.length > 1 ? build(s, HOST_FEATURES) : build(s));
   const hosted = this.#hosted.flatMap(h => h.commands());
   const own = new Set([...(this.#plan ? ['plan', 'plan-review'] : []), ...(rt.goalSlash ? ['goal'] : []), ...hosted.map(c => c.name)]);
   // OMP's /wt is left out (WORKTREE_COMMANDS): a panel session never moves into a worktree of its own.
