@@ -28,6 +28,7 @@
       <input id="search" class="search" placeholder="Search sessions…" aria-label="Search sessions" autocomplete="off"/>
       <kbd aria-hidden="true">/</kbd>
     </div>
+    <div class="list-tools">
     <div class="filters" id="filters" role="group" aria-label="Filter sessions">
       <button data-filter="all" class="on" aria-pressed="true">All</button>
       <button data-filter="active" aria-pressed="false">Active</button>
@@ -54,9 +55,11 @@
           <div class="view-sec"><span class="view-label" id="densityLabel">Density</span>
             <span class="seg sm" role="group" aria-labelledby="densityLabel"><button type="button" data-density="compact" aria-pressed="true">Compact</button><button type="button" data-density="comfortable" aria-pressed="false">Comfortable</button></span>
           </div>
+          <div class="view-sec phone-only"><button type="button" class="view-disconnect" data-act="disconnect">Disconnect this device</button></div>
         </div>
       </span>
       <span class="focus-chip" id="focusChip" hidden></span>
+    </div>
     </div>
     <div class="session-list" id="list"></div>
     <div class="sidebar-foot">
@@ -69,7 +72,6 @@
       <div class="foot-tools">
         <span class="menu math-size-trigger"><button type="button" class="link math-size-btn" data-act="mathSize" title="Formula size" aria-label="Formula size" aria-haspopup="dialog" aria-controls="mathSize" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 5H7l6 7-6 7h10"/></svg></button></span>
         <button type="button" class="link theme-btn" id="themeBtn" title="Theme" aria-label="Theme"></button>
-        <button type="button" class="link density-btn" id="densityBtn" data-act="density" title="Density: compact (click for comfortable)" aria-label="Density: compact"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 10h16M4 14h16M4 18h16"/></svg></button>
         <button type="button" class="link help-btn" data-act="help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></button>
         <button class="link" id="disconnect">Disconnect</button>
       </div>

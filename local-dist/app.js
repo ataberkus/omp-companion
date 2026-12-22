@@ -545,6 +545,9 @@
   // Waits for you: a question, a failure, finished work to review, or news since you last looked. Archived sessions and
   // hidden workspaces count only while a question is open, as in the sidebar.
   const needsYou = it => (reviewish(it) || !!it.unseen) && (!(it.archived || it.hiddenWs) || it.needsReview);
+  // A question holds up work that is under way, a failure needs a decision, finished work can wait: in that order. Stable.
+  const urgency = it => it.needsReview ? 0 : it.status === 'error' ? 1 : it.status === 'review' ? 2 : 3;
+  const byUrgency = arr => arr.sort((a, b) => urgency(a) - urgency(b));
   function current() {
     let h = location.hash.slice(1);
     try { h = decodeURIComponent(h); } catch { /* malformed %-escape: route on the raw hash */ }
@@ -571,7 +574,7 @@
     if (!Number.isFinite(start) || !Number.isFinite(end)) return '';
     const ms = Math.max(0, Math.floor((end - start) / 1000) * 1000);
     const title = `Started ${new Date(start).toLocaleString()}${s.workFinishedAt ? `; finished ${new Date(end).toLocaleString()}` : ''}`;
-    return `<span class="work-time" title="${esc(title)}">${s.workFinishedAt ? 'Last run' : 'Running'} ${ms ? fmtMs(ms) : '0s'}</span>`;
+    return `<span class="work-time"${s.workFinishedAt ? ' data-done' : ''} title="${esc(title)}">${s.workFinishedAt ? 'Last run' : 'Running'} ${ms ? fmtMs(ms) : '0s'}</span>`;
   }
 
   // ---------- sidebar ----------
@@ -676,8 +679,6 @@
     if (root?.dataset) root.dataset.density = d;
     if (save) try { localStorage.setItem('omp-density', d); } catch {}
     document.querySelectorAll('button[data-density]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.density === d)); b.classList.toggle('on', b.dataset.density === d); });
-    const b = $('#densityBtn');
-    if (b) { b.title = `Density: ${d} (click for ${d === 'compact' ? 'comfortable' : 'compact'})`; b.setAttribute('aria-label', 'Density: ' + d); }
     if (save && current().kind === 'settings') renderSettings();
     return d;
   }
@@ -746,8 +747,8 @@
     ].filter(Boolean).join(' · ');
     return [prefix + ':' + it.key, `<div class="item-row">
       <button class="item ${it.status === 'history' ? 'history' : ''} ${it.key === sel ? 'sel' : ''}${it.unseen ? ' unseen' : ''}" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd + (it.live?.name ? '\nIn terminal: ' + it.live.name : ''))}"${it.key === sel ? ' aria-current="page"' : ''}>
-        <span class="dot ${it.needsReview ? 'review' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.at))}</span>
-        <span></span><span class="m">${meta}</span>${workTime(it)}
+        <span class="dot ${it.needsReview ? 'ask' : it.live?.status === 'busy' ? 'running' : it.status}"></span><span class="t">${esc(it.title)}${it.unseen ? '<span class="sr-only"> (new)</span>' : ''}</span><span class="ago">${esc(ago(it.at))}</span>
+        <span class="row2"><span class="m">${meta}</span>${workTime(it)}</span>
       </button><span class="row-acts"><button type="button" class="pin${it.pinned ? ' on' : ''}" data-pin="${esc(it.key)}" data-unpin="${it.pinned ? '1' : ''}" title="${it.pinned ? 'Unpin' : 'Pin to top'}" aria-label="${it.pinned ? 'Unpin' : 'Pin to top'}: ${esc(it.title)}">${it.pinned ? ICON_UNPIN : ICON_PIN}</button>${it.status === 'running' || it.status === 'queued' ? '' : `<button type="button" class="arch" data-archive="${esc(it.key)}" data-restore="${it.archived ? '1' : ''}" title="${it.archived ? 'Restore to sidebar' : 'Archive'}" aria-label="${it.archived ? 'Restore to sidebar' : 'Archive'}: ${esc(it.title)}">${it.archived ? ICON_RESTORE : ICON_ARCHIVE}</button>${it.key.startsWith('s:') && it.copying ? `<button type="button" class="del" data-copycancel="${esc(it.key.slice(2))}" title="Cancel copying the folder (removes the session)" aria-label="Cancel copying the folder: ${esc(it.title)}">✕</button>` : ''}`}${it.key.startsWith('s:') && !it.copying ? `<button type="button" class="del" data-convdelete="${esc(it.key.slice(2))}" data-wt="${it.isolated && (it.isolation === 'copy' || it.branch?.startsWith('omp-web/')) ? it.isolation === 'copy' ? 'copy' : 'worktree' : ''}" title="Delete conversation" aria-label="Delete conversation: ${esc(it.title)}">${ICON_TRASH}</button>` : ''}<button type="button" class="row-more${it.pinned ? ' on' : ''}" data-rowmenu="${esc(it.key)}" aria-haspopup="menu" title="Session actions" aria-label="Session actions: ${esc(it.title)}${it.pinned ? ' (pinned)' : ''}">${it.pinned ? ICON_PIN : ICON_MORE}</button></span></div>`];
   }
   // The sessions the sidebar shows: search (`in:<text>` words limit it to workspaces whose name or folder contains <text>),
@@ -777,17 +778,16 @@
     const all = sidebarItems(every);
     const groups = [];
     const add = (label, arr) => arr.length && groups.push({ key: label, label, arr, kind: 'time' });
-    // Pinned sessions get their own group on top and are left out of the status/date groups, except while they work or
-    // wait for you: then they show only in "Working now" / "Needs your review", above the unpinned ones, and return to
-    // "Pinned" afterwards.
+    // What waits for you comes first, whatever else it is. Pinned sessions get their own group after it and are left out of
+    // the date groups; while one works or waits it shows only in "Working now" / "Needs your review", above the unpinned.
     const pinFirst = arr => arr.sort((a, b) => b.pinned - a.pinned); // stable: order otherwise kept
     const working = pinFirst(all.filter(it => !it.needsReview && it.working));
-    const review = pinFirst(all.filter(it => !working.includes(it) && reviewish(it)));
+    const review = byUrgency(pinFirst(all.filter(it => !working.includes(it) && reviewish(it))));
     const pinned = all.filter(it => it.pinned && !working.includes(it) && !review.includes(it));
     const rest = all.filter(it => !it.pinned && !working.includes(it) && !review.includes(it));
     if (S.groupBy === 'project') {
       // Above the projects: everything that waits for you, from every workspace, so grouping by project loses nothing.
-      const needs = S.filter === 'archived' ? [] : all.filter(needsYou);
+      const needs = S.filter === 'archived' ? [] : byUrgency(all.filter(needsYou));
       if (needs.length) groups.push({ key: '@attention', label: 'Needs you', arr: needs, kind: 'attention' });
       const by = new Map();
       for (const it of all) { const k = norm(it.cwd); (by.get(k) || by.set(k, []).get(k)).push(it); }
@@ -801,9 +801,9 @@
       const pos = g => g.kind === 'attention' ? -1 : rank.get(norm(g.cwd));
       groups.sort((a, b) => pos(a) - pos(b));
     } else {
+      add('Needs your review', review);
       add('Pinned', pinned);
       add('Working now', working);
-      add('Needs your review', review);
       const day = 86400000, startToday = new Date().setHours(0, 0, 0, 0);
       add('Today', rest.filter(it => new Date(it.at) >= startToday));
       add('Yesterday', rest.filter(it => { const t = new Date(it.at); return t < startToday && t >= startToday - day; }));
@@ -833,9 +833,9 @@
   function syncViewSummary() {
     const btn = $('#viewBtn'), out = $('#viewSummary');
     if (!btn || !out) return;
-    const eng = { omp: 'OMP', claude: 'Claude Code', agy: 'Antigravity CLI', codex: 'Codex CLI' }[S.engineFilter] || 'All engines';
-    out.textContent = `${eng}, by ${S.groupBy === 'project' ? 'project' : 'status'}`;
-    btn.classList.toggle('on', S.engineFilter === 'omp' || S.engineFilter === 'claude' || S.engineFilter === 'agy' || S.engineFilter === 'codex' || S.groupBy === 'project');
+    const eng = { omp: 'OMP', claude: 'Claude Code', agy: 'Antigravity CLI', codex: 'Codex CLI' }[S.engineFilter], custom = !!eng || S.groupBy === 'project';
+    out.textContent = `${eng || 'All engines'}, by ${S.groupBy === 'project' ? 'project' : 'status'}`;
+    btn.classList.toggle('on', custom); // off: the button shows its icon alone, beside the filters (app.css)
     btn.setAttribute('aria-label', 'View options: ' + out.textContent);
   }
   let listStale = false;
@@ -902,6 +902,7 @@
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
+      keepPlace(prev);
       // Stop only the call, never a delegated agent turn, when moving to another conversation.
       if (prev?.startsWith('session:') && ['session', 'native', 'home'].includes(c.kind)) {
         const id = prev.slice(8);
@@ -964,7 +965,7 @@
     fitComposer(input);
     railObserver.disconnect(); railObserver.observe($('#scroller')); railObserver.observe($('#thread'));
     stickObserver.disconnect(); stickObserver.observe($('#scroller'));
-    S.reading = false; scrollStuck = true; composerHold = false; fitStack();
+    S.reading = false; scrollStuck = true; fitStack();
     ghostObserver.disconnect(); ghostObserver.observe(input);
     if (c.kind === 'native') loadPreview(c.file);
     if (c.kind === 'sub') { $('.composer').hidden = true; const tools = $('#composerTools'); if (tools) tools.hidden = true; loadSub(c.file, true); return; }
@@ -1085,7 +1086,9 @@
     const vv = window.visualViewport, h = vv?.height || window.innerHeight, w = vv?.width || innerWidth;
     if (w !== vvWidth) { vvWidth = w; vvTall = 0; }
     vvTall = Math.max(vvTall, h);
-    return Math.round(h * (h < vvTall * 0.8 ? 0.5 : 0.35));
+    // A question is what the user is here for: the chat yields to it.
+    const asking = $('#questions')?.hidden === false;
+    return Math.round(h * (asking ? 0.7 : h < vvTall * 0.8 ? 0.5 : 0.35));
   }
   const autosize = el => {
     el.style.height = 'auto';
@@ -1155,33 +1158,29 @@
   // Crossing into or out of the phone layout changes the composer's buttons and the plugin strip's markup.
   phoneMq?.addEventListener?.('change', () => { refit(); syncLean(); S.lastSig = ''; update(); });
 
-  // ---------- phone composer: one row while OMP works ----------
-  // While a session runs, a phone shows the composer as one row (draft, send, stop) until it is used: focus, a draft or an
-  // image opens the full composer (chips, Queue, Stop & send). Classes on .composer-wrap switch the two; nothing is
-  // re-rendered. busy: the session runs with the preference on; compact: busy and not in use.
-  // composerHold: a tap inside the open composer stack keeps it open, so a chip tapped (iOS gives buttons no focus) is
-  // still there when its click lands; the next tap elsewhere lets it close.
-  let composerHold = false;
+  // ---------- phone composer: one row, so the chat keeps the screen ----------
+  // A phone shows the composer as one row (draft, options button, one or two actions) whether the session waits or works,
+  // typing or not; the chips (model, attach, enhance…) open under it with the options button and fold again on send. Classes
+  // on .composer-wrap switch it; nothing is re-rendered. reply: the row (not while OMP works with "Shrink the composer"
+  // off, nor during a shell command); folded: chips hidden; has-draft: which of the row's actions show.
   function composerMode(s) {
     const wrap = $('.composer-wrap'), input = $('#input');
     if (!wrap || !input) return;
     const running = s && (s.status === 'running' || s.status === 'queued');
-    const busy = phone() && S.compactComposer && !!running;
-    const reply = phone() && !!s && !running && !s._bash;
+    const reply = phone() && !!s && !s._bash && (!running || S.compactComposer);
     const draft = !!input.value.trim() || attached().length > 0;
-    const active = document.activeElement, inUse = !!active && !!$('.composer')?.contains?.(active);
-    const compact = busy && !draft && !inUse && !composerHold;
+    if (S.sending.has(S.view)) wrap._toolsOpen = false;
     const folded = reply && !wrap._toolsOpen;
-    const mode = `${busy}${compact}${draft}${reply}${folded}`;
+    const mode = `${draft}${reply}${folded}`;
     if (wrap._mode === mode) return;
     wrap._mode = mode;
     // The chat gives or takes the composer's change in height: one at the bottom stays there, others keep what they show.
     const sc = $('#scroller'), stuck = !!sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48;
-    wrap.classList.toggle('busy', busy); wrap.classList.toggle('compact', compact); wrap.classList.toggle('has-draft', draft);
+    wrap.classList.toggle('has-draft', draft);
     wrap.classList.toggle('reply', reply);
     wrap.classList.toggle('folded', folded);
     const tog = $('.composer-toggle');
-    if (tog) { const label = compact || folded ? 'Show model, attachments and more' : 'Hide composer options'; tog.setAttribute('aria-expanded', String(!compact && !folded)); tog.setAttribute('aria-label', label); tog.title = label; }
+    if (tog) { const label = folded ? 'Show model, attachments and more' : 'Hide composer options'; tog.setAttribute('aria-expanded', String(!folded)); tog.setAttribute('aria-label', label); tog.title = label; }
     autosize(input); pinStack();
     if (stuck) sc.scrollTop = sc.scrollHeight;
   }
@@ -1205,28 +1204,15 @@
     if (e.target.id === 'input') setTimeout(fitChatViewport, 0);
     if (e.target.closest?.('.composer')) setTimeout(syncComposerMode, 0);
   });
-  // Keep the keyboard and the reply row in place until the tap lands.
+  // Keep the keyboard and the row in place until the tap lands.
   document.addEventListener('mousedown', e => {
-    if (document.activeElement?.id === 'input' && e.target.closest?.('.reply .composer-toggle, .reply [data-act="send"]')) e.preventDefault();
+    if (document.activeElement?.id === 'input' && e.target.closest?.('.reply .composer-toggle, .reply .composer-send')) e.preventDefault();
   });
-  document.addEventListener('pointerdown', e => {
-    const wrap = $('.composer-wrap'), open = !!wrap?.classList.contains('busy') && !wrap.classList.contains('compact');
-    const hold = open && !!e.target.closest?.('.composer-wrap');
-    if (hold !== composerHold) { composerHold = hold; setTimeout(syncComposerMode, 0); }
-  }, true);
   function toggleComposer() {
-    const wrap = $('.composer-wrap'), input = $('#input');
+    const wrap = $('.composer-wrap');
     if (!wrap) return;
-    if (wrap.classList.contains('reply')) {
-      wrap._toolsOpen = !wrap._toolsOpen;
-      syncComposerMode();
-      return;
-    }
-    if (wrap.classList.contains('compact')) composerHold = true;
-    else { composerHold = false; if (document.activeElement && $('.composer')?.contains(document.activeElement)) document.activeElement.blur(); }
+    wrap._toolsOpen = !wrap._toolsOpen;
     syncComposerMode();
-    if (!wrap.classList.contains('compact')) $('#composerTools')?.querySelector('button:not([disabled])')?.focus({ preventScroll: true });
-    else input?.blur();
   }
 
   // ---------- phone reading mode: scrolled up, the stack steps aside ----------
@@ -1301,7 +1287,7 @@
       renderTopbarSession(s);
       // Another session's poll may still be in S.store; only the thread waits for this one's messages, the chrome renders now.
       if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = loadingThread('Loading…'); }
-      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task, history: !isClaude(s) && !isAgy(s) && !isCodex(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : isAgy(s) ? { speaker: 'Antigravity CLI' } : isCodex(s) ? { speaker: 'Codex CLI' } : {}) }); }
+      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined), history: !isClaude(s) && !isAgy(s) && !isCodex(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : isAgy(s) ? { speaker: 'Antigravity CLI' } : isCodex(s) ? { speaker: 'Codex CLI' } : {}) }); }
       renderExtras(s);
       renderBtw(s);
       showNotices(s);
@@ -1707,12 +1693,11 @@
   // `cwd` belongs to a workspace: its colour and name lead the meta line, so you know which project this is at a glance.
   function metaHtml(cwd, extra, ws) {
     const p = ws === false || !cwd ? null : projectAt(cwd), name = p?.name || (ws === false || !cwd ? '' : base(cwd));
-    return `<div class="meta">${name ? `<span class="ws-chip" style="--pc:${esc(p?.color || pathColor(cwd))}" title="${esc('Workspace ' + name)}">${esc(name)}</span>` : ''}<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(cwd)}" title="Copy ${esc(cwd)}" aria-label="Copy path ${esc(cwd)}">${esc(midPath(cwd))}</button>${extra}</div>`;
+    return `<div class="meta">${name ? `<span class="ws-chip" style="--pc:${esc(p?.color || pathColor(cwd))}" title="${esc('Workspace ' + name)}">${esc(name)}</span>` : ''}${extra}<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(cwd)}" title="Copy ${esc(cwd)}" aria-label="Copy path ${esc(cwd)}">${esc(midPath(cwd))}</button></div>`;
   }
   // The session has had a prompt of the user's: one in its transcript, or one the companion's 600-message cap trimmed out
   // of it (promptTrimmed) after a long autonomous run. Fresh sessions (nothing sent, a /btw only) have neither.
   const hasPrompt = s => !!s.promptTrimmed || !!s.messages?.some(m => m.role === 'user');
-  // Phone-only ⋯ items (CSS hides them wider): the plan mode switch whose idle strip phones hide, and the compact composer.
   // ---------- Claude Code ----------
   // The second engine (companion/claude-runner.mjs): a session with engine 'claude' runs the Claude Code CLI. S.claude is
   // GET /api/claude: { found, path, version, login, reason, prefs: { defaultEngine, model, permissionMode }, mcp }.
@@ -1835,7 +1820,9 @@
   function engineHtml() {
     const e = homeEngine(), claudeOff = S.claude && !S.claude.found, agyOff = S.agy && (!S.agy.found || S.agy.login?.loggedIn === false);
     const seg = (v, label, dis, tip) => `<button type="button" role="radio" class="seg${e === v ? ' on' : ''}" data-engine-pick="${v}" aria-checked="${e === v}" tabindex="${e === v ? 0 : -1}"${dis ? ` disabled title="${esc(tip || label + ' unavailable')}"` : ''}>${label}</button>`;
-    return `<div class="engine-pick"><span class="engine-label" id="engineLabel">Engine</span><div class="segmented" role="radiogroup" aria-labelledby="engineLabel">${seg('omp', 'OMP')}${seg('claude', 'Claude Code', claudeOff, 'Claude Code CLI not found')}${seg('agy', 'Antigravity CLI', agyOff, S.agy && !S.agy.found ? 'Antigravity CLI not found' : 'Antigravity CLI not signed in')}${seg('codex', 'Codex CLI', codexOff(S.codex), !S.codex?.found ? 'Codex CLI not found' : S.codex.outdated ? 'Codex CLI needs an update' : 'Codex CLI not signed in')}</div></div>${claudeNotice(S.claude)}${agyNotice(S.agy)}${codexNotice(S.codex)}`;
+    // The picked engine's problem shows in full; the others' fold into one line, so they don't stand between folder and prompt.
+    const notices = { claude: claudeNotice(S.claude), agy: agyNotice(S.agy), codex: codexNotice(S.codex) }, others = Object.entries(notices).filter(([k, h]) => h && k !== e);
+    return `<div class="engine-pick"><span class="engine-label" id="engineLabel">Engine</span><div class="segmented" role="radiogroup" aria-labelledby="engineLabel">${seg('omp', 'OMP')}${seg('claude', 'Claude Code', claudeOff, 'Claude Code CLI not found')}${seg('agy', 'Antigravity CLI', agyOff, S.agy && !S.agy.found ? 'Antigravity CLI not found' : 'Antigravity CLI not signed in')}${seg('codex', 'Codex CLI', codexOff(S.codex), !S.codex?.found ? 'Codex CLI not found' : S.codex.outdated ? 'Codex CLI needs an update' : 'Codex CLI not signed in')}</div></div>${notices[e] || ''}${others.length ? `<details class="engine-more" data-key="engines-off"><summary>${others.length === 1 ? '1 other engine needs' : others.length + ' other engines need'} setup</summary>${others.map(x => x[1]).join('')}</details>` : ''}`;
   }
   // Claude Code's --effort levels (claude-runner.mjs EFFORT; OMP's minimal is Claude's low). '' is the default: Settings ›
   // Claude Code › Default effort, else Claude Code's own.
@@ -1964,38 +1951,41 @@
   // A Claude Code / Antigravity CLI session's ⋯ menu: what only OMP has goes; permission modes and Continue/terminal items come in.
   const CLAUDE_HIDDEN_ACTS = ['tree', 'btwOpen', 'cycleModel', 'cycleThinking', 'editLast', 'regenerate', 'branch', 'handoff', 'switchSession', 'export', 'stats', 'share', 'login', 'accounts'];
   const CLAUDE_HIDDEN_PREFS = ['fast', 'autoCompaction', 'autoRetry', 'steeringMode', 'followUpMode', 'interruptMode', 'slowMode', 'cacheWarming'];
+  // Fills the session menu's per-engine places: the permission modes as a group named after the current one, and the resume,
+  // takeover and Continue items.
+  function engineMenu(html, word, modes, mode, resume, extra = '') {
+    const group = menuGroup(`${word}: ${esc(modes.find(([m]) => m === mode)?.[1] || mode)}`, modes.map(([m, label, tip]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}"${tip ? ` title="${esc(tip)}"` : ''}><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>${word}: ${esc(label)}</button>`).join(''));
+    return html.replace('<!--mode-->', () => extra + group).replace('<!--resume-->', () => resume);
+  }
   function claudeMenu(html, s, idle) {
     html = html.replace(/<button[^>]*\bdata-(act|pref)="(\w+)"[^>]*>[\s\S]*?<\/button>/g, (m, k, v) => (k === 'act' ? CLAUDE_HIDDEN_ACTS : CLAUDE_HIDDEN_PREFS).includes(v) ? '' : m)
       .replace('Start a fresh OMP session (/new)…', 'Start a fresh Claude Code session (/clear)…');
     const mode = claudeMode(s), resume = s.claudeSessionId ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : '', live = cliLiveOfSession(s);
-    const items = CLAUDE_MODES.map(([m, label]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}"><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>Permission: ${esc(label)}</button>`).join('')
-      + (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (claude --resume)</button>` : '')
+    return engineMenu(html, 'Permission', CLAUDE_MODES, mode,
+      (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (claude --resume)</button>` : '')
       + (live ? takeoverItems(live) : s.claudeSessionId ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
-      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button><button data-act="continueAgy">Continue in Antigravity CLI…</button><button data-act="continueCodex">Continue in Codex CLI…</button>' : '') + '<div class="menu-sep"></div>';
-    return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
+      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button><button data-act="continueAgy">Continue in Antigravity CLI…</button><button data-act="continueCodex">Continue in Codex CLI…</button>' : ''));
   }
   function agyMenu(html, s, idle) {
     html = html.replace(/<button[^>]*\bdata-(act|pref)="(\w+)"[^>]*>[\s\S]*?<\/button>/g, (m, k, v) => (k === 'act' ? CLAUDE_HIDDEN_ACTS : CLAUDE_HIDDEN_PREFS).includes(v) ? '' : m)
       .replace('Start a fresh OMP session (/new)…', 'Start a fresh Antigravity CLI session (/clear)…');
     const mode = agyMode(s), resume = s.agySessionId ? `cd "${s.cwd}" && agy --resume=${s.agySessionId}` : '', live = cliLiveOfSession(s);
-    const items = AGY_MODES.map(([m, label]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}"><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>Permission: ${esc(label)}</button>`).join('')
-      + (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (agy --resume)</button>` : '')
+    return engineMenu(html, 'Permission', AGY_MODES, mode,
+      (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (agy --resume)</button>` : '')
       + (live ? takeoverItems(live) : s.agySessionId ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
-      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button><button data-act="continueCodex">Continue in Codex CLI…</button>' : '') + '<div class="menu-sep"></div>';
-    return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
+      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button><button data-act="continueCodex">Continue in Codex CLI…</button>' : ''));
   }
   // A Codex CLI session's ⋯ menu: Codex's four modes, its terminal resume command, takeover and Continue items, /review.
   function codexMenu(html, s, idle) {
     html = html.replace(/<button[^>]*\bdata-(act|pref)="(\w+)"[^>]*>[\s\S]*?<\/button>/g, (m, k, v) => (k === 'act' ? CLAUDE_HIDDEN_ACTS : CLAUDE_HIDDEN_PREFS).includes(v) ? '' : m)
       .replace('Start a fresh OMP session (/new)…', 'Start a fresh Codex CLI thread (/clear)…');
     const mode = codexMode(s), id = s.codexThreadId, resume = id ? `cd "${s.cwd}" && codex resume ${id}` : '', live = cliLiveOfSession(s);
-    const items = CODEX_MODES.map(([m, label, tip]) => `<button data-act="permSet" data-mode="${m}" aria-pressed="${mode === m}" title="${esc(tip)}"><span class="check" aria-hidden="true">${mode === m ? '✓' : ''}</span>Mode: ${esc(label)}</button>`).join('')
-      + (idle && hasPrompt(s) ? '<button data-act="codexReview">Review uncommitted changes (/review)</button>' : '')
-      + (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (codex resume)</button>` : '')
+    return engineMenu(html, 'Mode', CODEX_MODES, mode,
+      (resume ? `<button data-copy-text="${esc(resume)}">Copy terminal resume command (codex resume)</button>` : '')
       + (id ? `<button data-copy-text="${esc(id)}">Copy Codex thread ID</button>` : '')
       + (live ? takeoverItems(live) : id ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
-      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button>' : '') + '<div class="menu-sep"></div>';
-    return html.replace('<div class="menu-pop">', '<div class="menu-pop">' + items);
+      + (idle && !live ? '<button data-act="continueOmp">Continue in OMP…</button>' : ''),
+      idle && hasPrompt(s) ? '<button data-act="codexReview">Review uncommitted changes (/review)</button>' : '');
   }
   // A turn's cost, tokens and time (claude-runner.mjs result frames), under a Claude Code reply.
   const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${[t.cost > 0 ? usd4(t.cost) : '', t.tokens > 0 ? fmtTokens(t.tokens) + ' tokens' : '', t.ms ? (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''].filter(Boolean).join(' · ')}</span>` : '';
@@ -2492,13 +2482,13 @@
     try { await api(engine === 'omp' ? '/sessions/continue-omp' : engine === 'agy' ? '/sessions/continue-agy' : engine === 'codex' ? '/sessions/continue-codex' : '/sessions/continue-claude', { id: s.id }, { timeout: 150000 }); await refresh(); refreshNative(); toast(engine === 'omp' ? 'Continues in OMP' : engine === 'agy' ? 'Continues in Antigravity CLI' : engine === 'codex' ? 'Continues in Codex CLI' : 'Continues in Claude Code'); }
     catch (e) { toast(e.message, 'err'); }
   }
-  function phoneMenuItems(s) {
+  const menuGroup = (label, items) => `<details class="menu-group" data-key="mg:${label}"><summary>${label}</summary>${items}</details>`;
+  function phonePlanItem(s) {
     const mode = s.planMode, supported = mode?.available === true;
     const plan = (supported || s._planSupported === true && mode?.available !== false) && s._planSupported !== false && mode?.available !== false;
     const busy = S.planBusy.has(s.id) || ['running', 'queued'].includes(s.status) || s._task || s._bash;
     const on = supported && !!mode.enabled;
-    return (plan ? `<button class="phone-only" data-plan-toggle="${esc(s.id)}" aria-pressed="${on}" title="Toggle native plan mode (Alt+Shift+P)" ${busy ? 'disabled' : ''}><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>Plan mode (read-only planning)</button>` : '')
-      + `<button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button><button class="phone-only" data-act="mathSize" aria-haspopup="dialog" aria-controls="mathSize">Formula size…</button><div class="menu-sep phone-only"></div>`;
+    return plan ? `<button class="phone-only" data-plan-toggle="${esc(s.id)}" aria-pressed="${on}" title="Toggle native plan mode (Alt+Shift+P)" ${busy ? 'disabled' : ''}><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>Plan mode (read-only planning)</button>` : '';
   }
   // The session's cost with what its subagents cost (subagentCost, companion/history.mjs: their transcripts, nested ones
   // included). Claude Code sessions have none: their turn cost already covers their subagents.
@@ -2509,7 +2499,8 @@
   }
   function renderTopbarSession(s) {
     const p = projectOf(s), cc = isClaude(s), ag = isAgy(s), cx = isCodex(s), live = cliLiveOfSession(s);
-    const state = `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`;
+    const asking = s.uiRequests?.length > 0;
+    const state = asking ? '<span class="pill ask">Waiting for answer</span>' : `<span class="pill ${s.status}">${s.status === 'running' ? '<span class="spinner" style="width:10px;height:10px"></span>' : ''}${esc(STATUS[s.status] || s.status)}</span>`;
     const extra = [
       state,
       live ? liveBadge(live, true) : '',
@@ -2527,7 +2518,7 @@
       cx ? codexRatePill(s) + codexDiagPill(s) : '',
       s.fast?.active ? '<span class="pill" title="Fast mode is active">⚡ Fast</span>' : '',
       s.goal?.objective ? `<span class="goal" title="${esc(`Goal (${s.goal.status}): ${s.goal.objective}`)}">🎯 ${esc(s.goal.objective.slice(0, 60))}</span>` : '',
-      offlinePill(), autoShutdownPill(),
+      offlinePill(), autoShutdownPill(), workTime(s),
     ].join('');
     const usage = `<button class="btn sm ghost" data-act="usage" title="Live provider quota for the selected model" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>`;
     const btn = [changesButton(s.messages || [], 's:' + s.id)];
@@ -2537,42 +2528,51 @@
     const engine = cc ? claudeBadge() : ag ? agyBadge() : cx ? codexBadge() : ompBadge();
     const summary = phone() ? `<div class="session-state">${engine}${offlinePill() || state}${s.planMode?.enabled ? '<span>Read-only plan</span>' : ''}</div>` : meta;
     if (live) btn.unshift(takeoverButton(live));
-    // Stop lives in the composer (■) while a turn runs; the ⋯ menu keeps it too, so the bar spends no room on a duplicate.
-    const stopItem = s.status === 'running' || s.status === 'queued' ? '<button class="danger" data-act="abort">■ Stop the current turn</button><div class="menu-sep"></div>' : '';
-    if (['review', 'paused', 'error'].includes(s.status) && hasPrompt(s)) btn.push(`<button class="btn sm" data-act="complete" aria-label="Mark done">✓ <span class="lbl">Mark done</span></button>`);
+    // Phones have Mark done under the thumb: in the empty composer, and first in this menu while a draft holds that place.
+    const done = completable(s);
+    if (done && !phone()) btn.push(`<button class="btn sm${s.status === 'review' ? ' primary' : ''}" data-act="complete" aria-label="Mark done">✓ <span class="lbl">Mark done</span></button>`);
     const idle = s.status !== 'running' && s.status !== 'queued';
     const pref = (key, on, label, yes = true, no = false) => `<button data-pref="${key}" data-value="${esc(JSON.stringify(on ? no : yes))}" aria-pressed="${!!on}"><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>${esc(label)}</button>`;
+    // Stop lives in the composer (■) while a turn runs; the menu keeps it too, so the bar spends no room on a duplicate.
+    // What is used often stays in the open; the rest folds into named groups. <!--mode--> and <!--resume--> are filled per engine.
     const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
       <div class="title-block"><div class="title-line">${phone() ? '' : engine}<h1 title="${esc(s.title)}">${esc(s.title)}</h1></div>${summary}</div>
       <div class="actions">${btn.join('')}
         <div class="menu"><button class="btn sm ghost" data-act="menu" aria-label="More" aria-expanded="false">⋯</button><div class="menu-pop">
-          ${stopItem}${phone() ? `${side ? '<button data-act="side">Background tasks and advisors</button>' : ''}<button data-act="usage" aria-haspopup="dialog">Provider usage</button>${s.planMode?.enabled ? `<button data-plan-review="${esc(s.id)}" ${S.planBusy.has(s.id) || !idle || s._task || s._bash ? 'disabled' : ''}>Reopen plan review</button>` : ''}` : ''}${phoneMenuItems(s)}
-          ${phone() ? `<div class="session-details">${meta}</div>` : ''}
-          ${cc || ag || cx ? '' : live ? takeoverItems(live) + '<div class="menu-sep"></div>' : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : ''}
+          ${idle ? '' : '<button class="danger" data-act="abort">■ Stop the current turn</button>'}
+          ${phone() && done ? '<button data-act="complete">✓ Mark done</button>' : ''}
+          <button data-act="rename">Rename session…</button>
+          <button data-act="lastReply">Copy last reply</button>
+          <button data-act="btwOpen">Ask a side question (/btw)…</button>
           <button data-act="newHere">New session in this folder</button>
-          <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
-          <button data-copy-text="${esc(s.cwd)}">Copy working directory</button>
-          ${s.sessionFile ? `<button data-copy-text="${esc(s.sessionFile)}">Copy OMP session file path</button>` : ''}
-          ${s.sessionFile ? `<button data-copy-text="omp --resume &quot;${esc(s.sessionFile)}&quot;">Copy terminal resume command</button>` : ''}
-          <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
+          ${phone() ? `${side ? '<button data-act="side">Background tasks and advisors</button>' : ''}<button data-act="usage" aria-haspopup="dialog">Provider usage</button>${s.planMode?.enabled ? `<button data-plan-review="${esc(s.id)}" ${S.planBusy.has(s.id) || !idle || s._task || s._bash ? 'disabled' : ''}>Reopen plan review</button>` : ''}` : ''}${phonePlanItem(s)}
+          ${phone() ? `<div class="session-details">${meta}</div>` : '<div class="menu-sep"></div>'}
+          <!--mode-->
+          ${menuGroup('Conversation', `
           ${idle ? '<button data-act="compact">Compact context…</button>' : ''}
           <button data-act="tree">Session tree…</button>
-          <button data-act="lastReply">Copy last reply</button>
-          ${voiceAvailable(s) ? `<button data-act="voice" data-voice="${s._live ? 'stop' : 'start'}">${s._live ? 'End live voice call' : 'Start live voice on the companion computer'} (/live)</button>` : ''}
-          <button data-act="btwOpen">Ask a side question (/btw)…</button>
-          <button data-act="cycleModel">Next model (OMP cycle)</button>
-          <button data-act="cycleThinking">Next thinking level</button>
-          ${idle ? `<button data-act="launch">Launch options…${launchCount(s.launch) ? ` <small>${launchCount(s.launch)} set</small>` : ''}</button>` : ''}
-          <button data-act="rename">Rename session…</button>
           ${idle && hasPrompt(s) ? '<button data-act="editLast">Edit last message…</button><button data-act="regenerate">Regenerate last reply</button>' : ''}
           ${idle ? '<button data-act="branch">Branch from an earlier message…</button><button data-act="handoff">Hand off to a fresh session…</button><button data-act="newSession">Start a fresh OMP session (/new)…</button><button data-act="switchSession">Switch to another saved session…</button>' : ''}
-          <button data-act="export">Export as HTML</button>
-          <button data-act="stats">Session stats</button>
-          ${s.sessionFile ? '<button data-act="share">Share session…</button>' : ''}
+          ${voiceAvailable(s) ? `<button data-act="voice" data-voice="${s._live ? 'stop' : 'start'}">${s._live ? 'End live voice call' : 'Start live voice on the companion computer'} (/live)</button>` : ''}`)}
+          ${menuGroup('Folder and git', `
           <button data-act="commit">Commit changes in this folder…</button>
           <button data-act="gitHistory">Branch &amp; recent commits</button>
           ${isCopyS(s) ? '<button data-act="worktree">Finish copy (apply, delete)…</button>' : s.isolated && s.branch?.startsWith('omp-web/') ? '<button data-act="worktree">Finish worktree (merge, push, delete)…</button>' : ''}
-          <div class="menu-sep"></div>
+          <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
+          <button data-copy-text="${esc(s.cwd)}">Copy working directory</button>`)}
+          ${menuGroup('Continue elsewhere', `<!--resume-->
+          ${cc || ag || cx ? '' : (live ? takeoverItems(live) : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
+            + (idle && s.provider === 'anthropic' && hasPrompt(s) ? '<button data-act="continueClaude">Continue in Claude Code…</button>' : '')
+            + (idle && hasPrompt(s) ? '<button data-act="continueAgy">Continue in Antigravity CLI…</button><button data-act="continueCodex">Continue in Codex CLI…</button>' : '')}
+          ${s.sessionFile ? `<button data-copy-text="omp --resume &quot;${esc(s.sessionFile)}&quot;">Copy terminal resume command</button><button data-copy-text="${esc(s.sessionFile)}">Copy OMP session file path</button>` : ''}`)}
+          ${menuGroup('Share and stats', `
+          <button data-act="export">Export as HTML</button>
+          ${s.sessionFile ? '<button data-act="share">Share session…</button>' : ''}
+          <button data-act="stats">Session stats</button>`)}
+          ${menuGroup('Model and options', `
+          <button data-act="cycleModel">Next model (OMP cycle)</button>
+          <button data-act="cycleThinking">Next thinking level</button>
+          ${idle ? `<button data-act="launch">Launch options…${launchCount(s.launch) ? ` <small>${launchCount(s.launch)} set</small>` : ''}</button>` : ''}
           ${pref('fast', s.fast?.enabled, 'Fast mode')}
           ${pref('autoCompaction', s.autoCompaction !== false, 'Auto-compact when context is full')}
           ${pref('autoRetry', s.prefs?.autoRetry !== false, 'Retry failed requests automatically')}
@@ -2580,20 +2580,23 @@
           ${pref('followUpMode', (s.modes?.followUp || s.prefs?.followUpMode) === 'all', 'Send all queued follow-ups together', 'all', 'one-at-a-time')}
           ${pref('interruptMode', s.modes?.interrupt === 'wait', 'Hold steers until the turn ends', 'wait', 'immediate')}
           ${s._slow?.supported ? pref('slowMode', s._slow.enabled, s._slow.scope === 'global' ? 'Slow mode: continue at low priority after the Claude session limit (all sessions)' : 'Slow mode: flex service tier') : ''}
-          ${s._cacheWarming ? [['off', 'Cache warming off'], ['streaming', 'Cache warming while tools run'], ['idle', 'Cache warming, also while idle']].map(([m, label]) => `<button data-pref="cacheWarming" data-value="${esc(JSON.stringify(m))}" aria-pressed="${s._cacheWarming === m}"><span class="check" aria-hidden="true">${s._cacheWarming === m ? '✓' : ''}</span>${esc(label)}</button>`).join('') : ''}
-          <div class="menu-sep"></div>
+          ${s._cacheWarming ? [['off', 'Cache warming off'], ['streaming', 'Cache warming while tools run'], ['idle', 'Cache warming, also while idle']].map(([m, label]) => `<button data-pref="cacheWarming" data-value="${esc(JSON.stringify(m))}" aria-pressed="${s._cacheWarming === m}"><span class="check" aria-hidden="true">${s._cacheWarming === m ? '✓' : ''}</span>${esc(label)}</button>`).join('') : ''}`)}
+          ${menuGroup('Display', `
+          <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
+          <button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button>
+          <button class="phone-only" data-act="mathSize" aria-haspopup="dialog" aria-controls="mathSize">Formula size…</button>`)}
+          ${menuGroup('Accounts, updates and PC', `
           <button data-act="login">Log in to a provider…</button>
           <button data-act="accounts">Choose provider accounts…</button>
           ${S.store?.canAppUpdate ? '<button data-act="appUpdate">Check for updates and update</button>' : ''}
           ${S.store?.canRestart ? '<button data-act="restartCompanion">Restart companion…</button>' : ''}
           <button class="danger" data-act="shutdownPc">Shut down PC…</button>
-          <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>
-          ${idle ? '<button class="danger" data-act="hide">Remove from panel</button>' : ''}
+          <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>`)}
+          ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
         </div></div>
       </div>`;
-    const ompContinue = (idle && s.provider === 'anthropic' && hasPrompt(s) ? '<button data-act="continueClaude">Continue in Claude Code…</button>' : '')
-      + (idle && hasPrompt(s) ? '<button data-act="continueAgy">Continue in Antigravity CLI…</button><button data-act="continueCodex">Continue in Codex CLI…</button>' : '');
-    setIfChanged($('#topbar'), cc ? claudeMenu(html, s, idle) : ag ? agyMenu(html, s, idle) : cx ? codexMenu(html, s, idle) : ompContinue ? html.replace('<div class="menu-sep"></div>', ompContinue + '<div class="menu-sep"></div>') : html);
+    // An engine that lacks everything in a group shows no empty group.
+    setIfChanged($('#topbar'), (cc ? claudeMenu(html, s, idle) : ag ? agyMenu(html, s, idle) : cx ? codexMenu(html, s, idle) : html).replace(/<!--\w+-->/g, '').replace(/<details class="menu-group"[^>]*><summary>[^<]*<\/summary>\s*<\/details>/g, ''));
   }
   // A fork's parent (OMP's resume list shows "Forked from"), a link to it when it is in the history list.
   const forkedFrom = n => {
@@ -3245,6 +3248,36 @@
     sc.scrollTop = v.top; userUpAt = Date.now();
     return true;
   }
+  // Where each view was left while reading above its end (view → its first part on screen and that part's offset), so coming
+  // back from another session, the diff or a page opens it there. Left at the bottom, a conversation opens at its latest.
+  const readPlaces = new Map();
+  function keepPlace(view) {
+    const sc = $('#scroller'), th = $('#thread');
+    if (sc?.getBoundingClientRect && th?.children.length && threadWin.view === view) {
+      readPlaces.delete(view);
+      const top = sc.getBoundingClientRect().top, i = [...th.children].findIndex(n => n.getBoundingClientRect().bottom > top);
+      if (i >= 0 && sc.scrollHeight - sc.scrollTop - sc.clientHeight >= 160) {
+        readPlaces.set(view, { i, part: th._parts?.[i]?.[0], y: th.children[i].getBoundingClientRect().top - top, top: sc.scrollTop, start: threadWin.start, pinned: threadWin.pinned });
+        trim(readPlaces, 50);
+      }
+    }
+    threadWin.view = null;
+  }
+  // Parts off screen have estimated heights (content-visibility) and images load late, so the part is held at its offset for
+  // the first frames; a scroll by the user ends that.
+  function restorePlace(v) {
+    const sc = $('#scroller'), th = $('#thread'), at = v.part == null ? v.i : (th._parts || []).findIndex(p => p[0] === v.part), n = th.children[at];
+    const t0 = Date.now(); let frames = 0;
+    scrollStuck = false; userUpAt = t0;
+    if (!n) { sc.scrollTop = v.top; return; }
+    const step = () => {
+      if (!n.isConnected || thumbDown || gestureAt > t0) return;
+      const off = n.getBoundingClientRect().top - sc.getBoundingClientRect().top - v.y;
+      if (Math.abs(off) >= 1) sc.scrollTop += off;
+      if (++frames < 20) requestAnimationFrame(step);
+    };
+    step();
+  }
   function renderThread(messages, status, ownerId, opts = {}) {
     heldDiffMode = diffMode(); useParts(ownerId);
     try { threadPass(messages, status, ownerId, opts); } finally { heldDiffMode = ''; }
@@ -3389,13 +3422,17 @@
     // Keep the in-progress steer edit across re-renders triggered by live events.
     const draft = $('#thread [data-steerinput]'), focused = draft && document.activeElement === draft;
     if (draft && S.editSteer) S.editSteer.text = draft.value;
-    const shown = windowParts(parts, ownerId, nearBottom).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
+    // Back in a conversation left while reading above its end: its window opens where it was, not at the latest.
+    const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
+    if (threadWin.view !== S.view) { threadWin.view = S.view; if (place) Object.assign(threadWin, { owner: ownerId, start: place.start, pinned: place.pinned }); }
+    const shown = windowParts(parts, ownerId, nearBottom && !place).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
     setKeyed($('#thread'), shown);
     S.lastSig = sig; // only once rendered: a throwing render retries on the next poll instead of claiming it is done
     showThreadImages($('#thread'));
     const fresh = $('#thread [data-steerinput]');
     if (fresh && S.editSteer) { if (fresh !== draft) fresh.value = S.editSteer.text; if (focused || S.editSteer.focus) { fresh.focus(); if (S.editSteer.focus) fresh.setSelectionRange(fresh.value.length, fresh.value.length); S.editSteer.focus = false; } }
-    if (!restoreScroll(ownerId, scroller) && nearBottom) scroller.scrollTop = scroller.scrollHeight;
+    if (place) restorePlace(place);
+    else if (!restoreScroll(ownerId, scroller) && nearBottom) scroller.scrollTop = scroller.scrollHeight;
     syncReading();
   }
 
@@ -3569,7 +3606,7 @@
         ${f.path && f.op !== 'delete' ? openLink(f.path, firstChange(f.diff), esc(name), 'fd-path') : `<span class="fd-path" title="${esc(f.path)}">${esc(name)}</span>`}
         <span class="fd-stat"><span class="plus">+${parsed.adds}</span> <span class="minus">−${parsed.dels}</span></span>
         ${opts.meta || ''}
-        ${created ? '' : `<span class="seg" role="group" aria-label="Diff layout"><button class="${mode === 'unified' ? 'on' : ''}" aria-pressed="${mode === 'unified'}" data-diffmode="unified" title="Inline">Unified</button><button class="${mode === 'split' ? 'on' : ''}" aria-pressed="${mode === 'split'}" data-diffmode="split" title="Side by side">Split</button></span>`}
+        ${created || opts.edit != null ? '' : `<span class="seg" role="group" aria-label="Diff layout"><button class="${mode === 'unified' ? 'on' : ''}" aria-pressed="${mode === 'unified'}" data-diffmode="unified" title="Inline">Unified</button><button class="${mode === 'split' ? 'on' : ''}" aria-pressed="${mode === 'split'}" data-diffmode="split" title="Side by side">Split</button></span>`}
         ${f.path ? `<button class="btn sm ghost" data-copy-text="${esc(f.path)}" title="Copy path" aria-label="Copy path">⧉</button>` : ''}
       </div>
       ${parsed.hunks.length ? diffTable(parsed, lang, mode, opts.review) : `<pre class="fd-raw">${esc(f.diff)}</pre>`}
@@ -3715,6 +3752,9 @@
             return fileDiff(f, { edit, review, reviewSig: review?.sig, meta: tree ? '' : list.length > 1 ? `<span class="muted fd-when">edit ${j + 1}/${list.length} · ${esc(clock(f.at))}</span>` : `<span class="muted fd-when">${esc(clock(f.at))}</span>` }); }).join('')) + '</section>'; }).join(''));
     S.lastSig = sig;
     $('#thread')?.querySelector?.('[data-noteform] textarea')?.focus();
+    const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
+    threadWin.view = S.view;
+    if (place) restorePlace(place);
   }
   function setViewed(parent, path, sig, on) {
     const k = parent + '|' + (S.changesMode === 'tree' && parent.startsWith('s:') ? 'tree' : 'edits'), m = viewedAll[k] ||= {};
@@ -4399,9 +4439,9 @@
       [...f.elements].forEach((x, i) => { if (x.type === 'checkbox' || x.type === 'radio') x.checked = values[i][1]; else if (x.name && x.value !== values[i][0]) x.value = values[i][0]; });
     }
     el.dataset.first = questions[0].id;
-    // Take focus for a new question, but never from a field the user is typing in.
-    const a = document.activeElement, typing = a && /INPUT|TEXTAREA/.test(a.tagName) && a.value && !el.contains(a);
-    if (first !== questions[0].id && !typing) el.querySelector('.question')?.querySelector('[data-uicustom],input,textarea,[data-uichoice],[data-uiconfirm]')?.focus();
+    // A new question never takes the focus from where the user is; with the focus nowhere, it goes to the first answer.
+    const a = document.activeElement, free = !a || a === document.body;
+    if (first !== questions[0].id && free) el.querySelector('.question')?.querySelector('[data-uicustom],input,textarea,[data-uichoice],[data-uiconfirm]')?.focus({ preventScroll: true });
     for (const id of panelSent.keys()) if (!questions.some(q => q.id === id)) panelSent.delete(id);
     if (questions.some(q => q.method === 'custom')) sizePanels();
   }
@@ -4809,6 +4849,9 @@
   addEventListener('beforeunload', e => { const d = $('#modal'); if (d?._qv && qvDirty(d)) { e.preventDefault(); e.returnValue = ''; } });
 
   const editorApplied = new Map(); // session id → last applied set_editor_text id
+  const SEND_ICON = '<svg class="send-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>';
+  // Work the user can sign off: finished, stopped or failed, with a prompt behind it.
+  const completable = s => ['review', 'paused', 'error'].includes(s.status) && hasPrompt(s);
   function renderComposer(s, native) {
     const input = $('#input'), hint = $('#hint'), buttons = $('#buttons'), line = $('#statusLine');
     // Open in Claude Code in a terminal: read-only here, the bar offers Take over instead of the composer.
@@ -4843,10 +4886,10 @@
       hintText = (command ? 'Enter runs command' + hotkeyHint('follow_up', 'queues for later') : 'Enter steers now' + hotkeyHint('interrupt', 'stops & sends') + hotkeyHint('follow_up', 'queues'));
       const queueBtn = `<button class="btn" data-act="follow_up" ${has && !busy ? '' : 'disabled'} title="Send after OMP finishes${esc(hotkeyList('follow_up').length ? ` (${hotkeyList('follow_up').join(', ')})` : '')}">Queue</button>`;
       const stopSendTitle = `Stop the current turn and send this instead${esc(hotkeyList('interrupt').length ? ` (${hotkeyList('interrupt').join(', ')})` : '')}`;
-      // Phones: one row beside the draft. Empty, it is an arrow and ■; in use, Queue and Steer with Stop & send and Stop
-      // under ⋯. CSS picks per state from the same buttons, so opening the composer re-renders nothing.
-      if (phone() && S.compactComposer) btns = `${queueBtn}<button class="btn primary composer-send" data-act="${command ? 'send' : 'steer'}" ${has && !busy ? '' : 'disabled'} aria-label="${command ? 'Run command' : 'Steer'}" title="${command ? 'Run this slash command now (Enter)' : 'Redirect the current work at the next tool or turn boundary (Enter)'}"><svg class="send-ico" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg><span class="send-lbl">${command ? 'Run ↵' : 'Steer ↵'}</span></button>`
-        + `<div class="menu composer-more"><button class="btn" type="button" data-act="menu" aria-label="More: Stop &amp; send, Stop" aria-haspopup="true" aria-expanded="false">⋯</button><div class="menu-pop">${has && !command && !busy ? `<button data-act="interrupt" title="${stopSendTitle}">■ Stop &amp; send</button>` : ''}<button class="danger" data-act="abort">■ Stop the current turn</button></div></div>`
+      // Phones: one row beside the draft. Empty: ■. With a draft: ⋯ (Queue, Stop & send, Stop) and the send arrow. CSS picks
+      // from the same buttons (.has-draft), so the row keeps its height while typing.
+      if (phone() && S.compactComposer) btns = `<div class="menu composer-more"><button class="btn ghost" type="button" data-act="menu" aria-label="More: Queue, Stop &amp; send, Stop" aria-haspopup="true" aria-expanded="false">⋯</button><div class="menu-pop">${queueBtn.replace(' class="btn"', '')}${has && !command && !busy ? `<button data-act="interrupt" title="${stopSendTitle}">■ Stop &amp; send</button>` : ''}<button class="danger" data-act="abort">■ Stop the current turn</button></div></div>`
+        + `<button class="btn primary composer-send" data-act="${command ? 'send' : 'steer'}" ${has && !busy ? '' : 'disabled'} aria-label="${command ? 'Run command' : 'Steer'}" title="${command ? 'Run this slash command now (Enter)' : 'Redirect the current work at the next tool or turn boundary (Enter)'}">${SEND_ICON}</button>`
         + `<button class="btn danger composer-abort" data-act="abort" title="Stop the current turn" aria-label="Stop the current turn">■</button>`;
       else btns = `${queueBtn}
         <button class="btn primary" data-act="${command ? 'send' : 'steer'}" ${has && !busy ? '' : 'disabled'} title="${command ? 'Run this slash command now (Enter)' : 'Redirect the current work at the next tool or turn boundary (Enter)'}">${command ? 'Run ↵' : 'Steer ↵'}</button>
@@ -4856,7 +4899,10 @@
       const fresh = s.messages ? !hasPrompt(s) : !s.prompt && !s.workStartedAt;
       placeholder = fresh ? 'What should OMP do?' : s.status === 'done' ? 'Send a message to reopen this session…' : 'Reply to continue…';
       hintText = 'Enter to send · Shift+Enter new line · / commands · !cmd shell';
-      btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : phone() ? 'Send' : 'Send ↵'}</button>`;
+      // Phones: the row holds one action. With nothing typed there is nothing to send, so work to sign off offers Mark done there.
+      btns = phone() && !has && !busy && completable(s) ? `<button class="btn composer-done${s.status === 'review' ? ' primary' : ''}" data-act="complete" aria-label="Mark done">✓ Done</button>`
+        : phone() ? `<button class="btn primary composer-send" data-act="send" aria-label="${sending ? 'Sending' : 'Send'}" ${has && !busy ? '' : 'disabled'}>${SEND_ICON}</button>`
+        : `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send ↵'}</button>`;
       // An automatic resume the companion scheduled (rate limit, lost connection; auto-approve) is shown with its time.
       const resume = s.connectionResume || s.rateLimitResume;
       // The turn's error card is already in the transcript just above: the bar points at it instead of saying it twice.
@@ -4897,7 +4943,7 @@
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.readOnly = !!enhancing;
     const slot = $('#enhanceSlot'); if (slot) setIfChanged(slot, enhanceButton(S.view, input.value));
-    const commitSlot = $('#commitSlot'); if (commitSlot) setIfChanged(commitSlot, s ? `<button class="btn sm ghost" data-act="commitRelated" type="button" title="Ask OMP to commit only the changes from its work in this session${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${sending ? 'disabled' : ''}>Commit related changes</button>${mergeButton(s)}` : '');
+    const commitSlot = $('#commitSlot'); if (commitSlot) setIfChanged(commitSlot, s ? `<button class="btn sm ghost" data-act="commitRelated" type="button" aria-label="Commit related changes" title="Ask OMP to commit only the changes from its work in this session${s.status === 'running' || s.status === 'queued' ? ' (queued until it finishes)' : ''}" ${sending ? 'disabled' : ''}>Commit</button>${mergeButton(s)}` : '');
     hint.textContent = hintText;
     setIfChanged(buttons, btns);
     line.className = 'status-line' + (s?.status === 'error' || (s?.draft && S.enhanceFail.has(S.view)) ? ' err' : '');
@@ -4958,21 +5004,21 @@
     if (s?._loginNeeded && !login) { const n = s._loginNeeded; alerts.push({ key: 'loginNeeded:' + n.provider, say: `${n.name} needs you to sign in`, cls: 'extra-link', body: `<span aria-hidden="true">⚠</span><span class="grow" title="${esc(n.name)} is not signed in, or its sign-in expired.">${esc(n.name)} is not signed in, or its sign-in expired.</span><button class="btn sm primary" data-act="loginTo" data-provider="${esc(n.provider)}">Log in to ${esc(n.name)}</button>` }); }
     // /loop: what it repeats and its budget; Stop pauses it (the next prompt resumes it), this turns it off.
     if (s?._loop) alerts.push({ key: 'loop', say: 'Loop: ' + s._loop.description, cls: 'extra-loop', body: `<span aria-hidden="true">↻</span><span class="grow">${esc(s._loop.description)}${s._loop.prompt ? ` · <span class="loop-prompt" title="${esc(s._loop.prompt)}">${esc(s._loop.prompt)}</span>` : ''}${s._loop.state === 'paused' ? ' · send a prompt to resume' : ''}</span><button class="btn sm ghost" data-act="loopOff" title="Turn loop mode off (/loop off)">Stop loop</button>` });
-    // Another active session in the same folder (no worktree) edited the same files: one may overwrite the other.
-    // Phones show one line (who + a file-count toggle); the explanation and paths appear only when expanded. ✕ hides one
-    // until its files change (S.overlapDismissed: session id → the file list it was dismissed at).
-    for (const o of s?._overlaps || []) {
-      if (S.overlapDismissed?.get(o.id) === ovSig(o)) continue;
-      const open = S.overlapOpen?.has(o.id), n = Math.max(o.count, o.files.length), files = `${n} file${n === 1 ? '' : 's'}`;
-      alerts.push({ key: 'ov:' + o.id, say: `Also edited by ${o.title}: ${files}`, cls: 'extra-overlap' + (open ? ' open' : ''), body: `<span aria-hidden="true">⚠</span><span class="grow">Also edited by <a href="#/s/${esc(o.id)}" title="${esc(o.title)}">${esc(o.title)}</a><span class="ov-why">, which works in the same folder without its own worktree:</span> <span class="ov-files">${o.files.map(f => openLink(f, '', esc(shortPath(f)))).join(', ')}${o.count > o.files.length ? ` and ${o.count - o.files.length} more` : ''}.</span></span><button class="ov-toggle" data-act="toggleOverlap" data-id="${esc(o.id)}" aria-expanded="${!!open}" aria-label="${open ? 'Hide' : 'Show'} the ${files} also edited by ${esc(o.title)}">${files} ${open ? '▴' : '▾'}</button><button class="ov-close" data-act="dismissOverlap" data-id="${esc(o.id)}" aria-label="Dismiss this overlap warning until its files change" title="Dismiss until the files change">✕</button>` });
-    }
     if (alerts.length) {
       const [first, ...rest] = alerts, folded = mobile && !S.alertsOpen;
       const more = mobile && rest.length ? `<button class="alerts-more" data-act="toggleAlerts" aria-expanded="${!folded}" aria-controls="alertMore" aria-label="${folded ? 'Show' : 'Hide'} ${rest.length} more alert${rest.length === 1 ? '' : 's'}">+${rest.length} ${folded ? '▾' : '▴'}</button>` : '';
       parts.push(`<div class="${first.cls} alert-head">${first.body}${more}</div>`);
       if (rest.length) parts.push(`<div class="alert-more" id="alertMore"${folded ? ' hidden' : ''}>${rest.map(a => `<div class="${a.cls}">${a.body}</div>`).join('')}</div>`);
     }
-    const fresh = alerts.filter(a => !alertSaid.has(s.id + '\0' + a.key));
+    // Other active sessions in the same folder (no worktree) edited the same files: one may overwrite the other. One line for
+    // all of them, on every screen; it opens to each session with its files, a link and ✕, which hides that one until its
+    // files change (S.overlapDismissed: session id → the file list it was dismissed at).
+    const overlaps = (s?._overlaps || []).filter(o => S.overlapDismissed?.get(o.id) !== ovSig(o));
+    if (overlaps.length) {
+      const open = !!S.overlapOpen?.has(s.id), one = overlaps.length === 1, names = [...new Set(overlaps.flatMap(o => o.files))], n = Math.max(names.length, ...overlaps.map(o => o.count));
+      parts.push(`<div class="extra-overlap${open ? ' open' : ''}"><button type="button" class="ov-toggle" data-act="toggleOverlap" data-id="${esc(s.id)}" aria-expanded="${open}"><span class="ov-mark" aria-hidden="true">⚠</span><span class="grow">${n === 1 && names.length ? esc(base(names[0])) : plural(n, '1 file', 'files')} also edited in ${one ? `“${esc(overlaps[0].title)}”` : overlaps.length + ' other sessions'}</span><span aria-hidden="true">${open ? '▴' : '▾'}</span></button>${open ? `<div class="ov-list"><p>${one ? 'It works in this folder without its own worktree' : 'They work in this folder without their own worktrees'}, so one session can overwrite the other.</p>${overlaps.map(o => `<div class="ov-row"><span class="grow"><a href="#/s/${esc(o.id)}">${esc(o.title)}</a><span class="ov-files">${o.files.map(f => openLink(f, '', esc(shortPath(f)))).join(', ')}${o.count > o.files.length ? ` and ${o.count - o.files.length} more` : ''}</span></span><button type="button" class="ov-close" data-act="dismissOverlap" data-id="${esc(o.id)}" aria-label="Dismiss this overlap warning until its files change" title="Dismiss until the files change">✕</button></div>`).join('')}</div>` : ''}</div>`);
+    }
+    const fresh = [...alerts, ...overlaps.map(o => ({ key: 'ov:' + o.id, say: `Also edited by ${o.title}: ${plural(Math.max(o.count, o.files.length), '1 file', 'files')}` }))].filter(a => !alertSaid.has(s.id + '\0' + a.key));
     for (const a of fresh) alertSaid.add(s.id + '\0' + a.key);
     const live = $('#alertLive');
     if (live && fresh.length) live.textContent = fresh.map(a => a.say).join('. ');
@@ -5969,8 +6015,14 @@
   }
   async function sessionCommand(type, extra) {
     const c = current();
-    try { await api(`/sessions/${c.id}/command?lean=1`, { type, ...extra }); await refresh(); if (type === 'complete') toast('Marked done'); return true; }
-    catch (e) { toast(e.message, 'err'); return false; }
+    try {
+      await api(`/sessions/${c.id}/command?lean=1`, { type, ...extra }); await refresh();
+      if (type === 'complete') {
+        const next = byUrgency(items().filter(it => it.key.startsWith('s:') && it.id !== c.id && needsYou(it)))[0];
+        toast('Marked done', '', next ? { label: `Next: ${next.title.length > 26 ? next.title.slice(0, 25).trimEnd() + '…' : next.title}`, run: () => { location.hash = '#/s/' + next.id; } } : undefined);
+      }
+      return true;
+    } catch (e) { toast(e.message, 'err'); return false; }
   }
   async function advisorCommand(action) {
     const c = current();
@@ -6336,12 +6388,12 @@
   function spendModelRows() {
     const words = S.spend.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     const shown = words.length ? spendModels.filter(([k]) => words.every(w => k.toLowerCase().includes(w))) : spendModels;
-    return shown.map(([k, v]) => `<tr><td class="model">${esc(k)}</td><td class="num">${usd4(v.today)}</td><td class="num">${usd4(v.month)}</td><td class="num">${usd4(v.all)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${words.length ? 'No model matches your search.' : 'No usage recorded yet.'}</td></tr>`;
+    return shown.map(([k, v]) => `<tr><td class="model">${esc(k).replaceAll('/', '/<wbr>')}</td><td class="num">${usd4(v.today)}</td><td class="num">${usd4(v.month)}</td><td class="num">${usd4(v.all)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${words.length ? 'No model matches your search.' : 'No usage recorded yet.'}</td></tr>`;
   }
   let spendPoll;
   function buildSpend() {
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>Spend</h1><div class="meta"><span>Dollar cost per model, from OMP's usage stats and the Claude Code, Codex CLI and Antigravity CLI sessions run here.</span></div></div>
+      <div class="title-block"><h1>Spend</h1><div class="meta"><span title="From OMP's usage stats and the Claude Code, Codex CLI and Antigravity CLI sessions run here">Dollar cost per model, all engines</span></div></div>
       <div class="actions"><button class="btn sm ghost" data-act="spendReload" title="Sync OMP usage stats again" aria-label="Reload spend">↻ <span class="lbl">Reload</span></button></div></div>
       <div class="settings"><div class="set-main" id="spend"></div></div>`;
     renderSpend(); loadSpend();
@@ -7429,6 +7481,7 @@
       <div class="actions">${cl || ag || cx ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div>
       <nav class="settings-engines" aria-label="Engine">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}${pick('agy', 'Antigravity CLI')}${pick('codex', 'Codex CLI')}</nav></div>
       <div class="settings"><nav class="set-nav" id="setNav"></nav>
+        ${cl || ag || cx ? '' : '<button class="btn sm set-update" data-act="ompUpdate">Update OMP</button>'}
         <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : ag ? 'Search Antigravity CLI settings' : cx ? 'Search Codex CLI settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : cx ? 'Search Codex CLI settings… (e.g. effort, sandbox, mcp)' : ag ? 'Search Antigravity CLI settings… (e.g. model, effort, permission)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
           <label class="check"><input type="checkbox" id="setChanged" ${S.set.changed ? 'checked' : ''}> Changed only</label></div>
           <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : ag ? 'Antigravity CLI' : cx ? 'Codex CLI' : 'OMP'} settings…</div>${SKEL_SET(8)}</div></div></div>`;
@@ -7438,7 +7491,7 @@
     const el = $('#updateStatus');
     if (!el) return;
     const u = S.ompUpdate;
-    const ub = $('[data-act="ompUpdate"]'); if (ub) ub.disabled = u.status === 'running';
+    for (const ub of document.querySelectorAll('[data-act="ompUpdate"]')) ub.disabled = u.status === 'running';
     el.hidden = u.status === 'idle';
     el.className = 'update-status' + (u.status === 'error' ? ' err' : '');
     if (!el.hidden) setIfChanged(el, u.status === 'running'
@@ -7519,7 +7572,7 @@
     const changed = d ? d.settings.filter(x => x.modified).length : 0;
     $('#setMeta').innerHTML = `${d ? `<span>${d.settings.length} settings · ${changed} changed</span>${d.file ? `<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(d.file)}" title="Copy path" aria-label="Copy path ${esc(d.file)}">${esc(d.file)}</button>` : ''}` : ''}${S.set.plugins ? `<span>${plug.length} plugins</span>` : ''}`;
     const mcp = S.set.mcp?.servers || [];
-    $('#setNav').innerHTML = `<a href="#sg-hotkeys" data-setgroup="hotkeys">Hotkeys</a><a href="#sg-dashboard" data-setgroup="dashboard">Notifications &amp; editor</a><a href="#sg-enhance" data-setgroup="enhance">Enhance</a><a href="#sg-plugins" data-setgroup="plugins">Plugins<span>${plug.filter(x => x.enabled).length}/${plug.length}</span></a><a href="#sg-mcp-servers" data-setgroup="mcp-servers">MCP servers<span>${mcp.filter(x => x.state === 'active').length}/${mcp.length}</span></a>` + (d ? settingGroups(d).filter(g => d.settings.some(x => x.group === g)).map(g => {
+    $('#setNav').innerHTML = `<a href="#sg-dashboard" data-setgroup="dashboard">Notifications &amp; editor</a><a href="#sg-hotkeys" data-setgroup="hotkeys">Hotkeys</a><a href="#sg-enhance" data-setgroup="enhance">Enhance</a><a href="#sg-plugins" data-setgroup="plugins">Plugins<span>${plug.filter(x => x.enabled).length}/${plug.length}</span></a><a href="#sg-mcp-servers" data-setgroup="mcp-servers">MCP servers<span>${mcp.filter(x => x.state === 'active').length}/${mcp.length}</span></a>` + (d ? settingGroups(d).filter(g => d.settings.some(x => x.group === g)).map(g => {
       const n = shown.filter(x => x.group === g).length, m = d.settings.filter(x => x.group === g && x.modified).length;
       return `<a href="#" data-setgroup="${esc(g)}" class="${n ? '' : 'dim'}">${esc(groupLabel(g))}<span>${m ? `<i title="${m} changed">●</i>` : ''}${n}</span></a>`;
     }).join('') : '');
@@ -7559,10 +7612,12 @@
       keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
       return;
     }
-    if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + agySection() + codexSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : `<div role="status" aria-label="Reading OMP settings">${SKEL_SET(8)}</div>`); }); return; }
+    if (!d && !S.set.plugins) { keepFocus($('#setList'), () => { $('#setList').innerHTML = dashboardSection() + hotkeysSection() + (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : `<div role="status" aria-label="Reading OMP settings">${SKEL_SET(8)}</div>`); }); return; }
     renderSettingsChrome();
     const groups = d ? (() => { const by = new Map(settingGroups(d).map(g => [g, []])); for (const x of settingsView()) (by.get(x.group) || by.set(x.group, []).get(x.group)).push(x); return [...by].filter(([, list]) => list.length).map(([g, list]) => `<section class="set-group" id="sg-${esc(g)}"><h2>${esc(groupLabel(g))}${g === 'internal' ? ' <small>used by OMP itself; change with care</small>' : ''}</h2>${list.map(settingRow).join('')}</section>`).join(''); })() : (S.set.error ? `<div class="msg system err"><div class="bubble">${esc(S.set.error)}</div></div>` : '');
-    keepFocus($('#setList'), () => { $('#setList').innerHTML = hotkeysSection() + dashboardSection() + claudeSection() + agySection() + codexSection() + enhanceSection() + pluginsSection() + mcpSection() + (groups || (d ? '<div class="history-note">No settings match.</div>' : '')); });
+    // The other engines have their own pages (the tabs above); here their rows show only as search or Changed only results.
+    const engines = S.set.q.trim() || S.set.changed ? claudeSection() + agySection() + codexSection() : '';
+    keepFocus($('#setList'), () => { $('#setList').innerHTML = dashboardSection() + hotkeysSection() + enhanceSection() + pluginsSection() + mcpSection() + (groups || (d ? '<div class="history-note">No settings match.</div>' : '')) + engines; });
   }
   function hotkeysSection() {
     const q = settingsQuery(), h = hotkeys();
@@ -7621,7 +7676,7 @@
       rowShown('dashboard Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
         <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div>` : '',
     ].join('');
-    return rows ? `<section class="set-group" id="sg-dashboard"><h2>Notifications &amp;amp; editor <small>dashboard</small></h2>${rows}</section>` : '';
+    return rows ? `<section class="set-group" id="sg-dashboard"><h2>Notifications &amp; editor <small>dashboard</small></h2>${rows}</section>` : '';
   }
   function qrSvg(text) {
     const bytes = new TextEncoder().encode(text);
@@ -7949,8 +8004,9 @@
   function renderFolderList() { const el = $('.folder-list'); if (el && S.home.listing) setIfChanged(el, folderListHtml()); }
   const homeRecentHtml = () => {
     const recent = items().filter(it => !it.archived && !it.hiddenWs).slice(0, 5);
-    return recent.length ? `<div class="section-label">Pick up where you left off</div><div class="session-list" style="margin:0">${recent.map(it => `
-        <button class="item ${it.status === 'history' ? 'history' : ''}" data-key="${esc(it.key)}"><span class="dot ${it.needsReview ? 'review' : it.status}"></span><span class="t">${esc(it.title)}</span><span class="ago">${esc(ago(it.at))}</span><span></span><span class="m"><span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>${it.model ? ` · <span class="mdl">${esc(modelLabel(it.model, it.thinking))}</span>` : ''}</span></button>`).join('')}</div>` : '';
+    const need = it => it.needsReview ? '<span class="st ask">Waiting for answer</span> · ' : ['running', 'queued', 'review', 'error'].includes(it.status) ? `<span class="st ${it.status}">${esc(STATUS[it.status] || it.status)}</span> · ` : '';
+    return recent.length ? `<div class="section-label">Pick up where you left off</div><div class="home-sessions">${recent.map(it => `
+        <button class="item ${it.status === 'history' ? 'history' : ''}" data-key="${esc(it.key)}"><span class="dot ${it.needsReview ? 'ask' : it.status}"></span><span class="t">${esc(it.title)}</span><span class="ago">${esc(ago(it.at))}</span><span class="row2"><span class="m">${need(it)}<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>${it.model ? ` · <span class="mdl">${esc(modelLabel(it.model, it.thinking))}</span>` : ''}</span></span></button>`).join('')}</div>` : '';
   };
   // Registered workspaces as cards (live branch, what works, what waits for you), most recently used first; folders known
   // only from OMP's history stay chips below.
@@ -7998,24 +8054,6 @@
       <div><h2>Where do you want to <em>work</em>?</h2></div>
       <p class="sub">Pick a workspace, say what to do, press Enter.<span class="kbd-hint"> <kbd>Ctrl</kbd> <kbd>K</kbd> jumps to any session or folder.</span></p>
       <div id="homeWs">${homeWsHtml()}</div>
-      <div class="folder-box">
-        <form class="folder-head" id="pathForm">
-          ${l?.parent ? `<button type="button" class="btn sm" data-go="${esc(l.parent)}" title="Parent folder">↑</button>` : ''}
-          <input id="pathInput" aria-label="Folder path" placeholder="Paste or type a folder path, e.g. C:\\Users\\you\\code\\app" value="${esc(h.path ?? l?.path ?? '')}" spellcheck="false">
-          <button class="btn sm">Open</button>
-          ${l ? `<button type="button" class="btn sm mkdir-btn${h.mkdirOpen ? ' on' : ''}" data-act="mkdirOpen" title="New folder inside ${esc(l.path)}" aria-label="New folder" aria-expanded="${h.mkdirOpen ? 'true' : 'false'}"><span aria-hidden="true">＋</span><span class="mkdir-label"> New folder</span></button>` : ''}
-        </form>
-        ${l && h.mkdirOpen ? `
-          <form class="folder-new" id="mkdirForm">
-            <input id="mkdirName" aria-label="New folder name" placeholder="New folder in ${esc(base(l.path))}" value="${esc(h.mkdirName || '')}" spellcheck="false" autocomplete="off" maxlength="255">
-            <button class="btn sm primary"${h.mkdirBusy ? ' disabled' : ''}>${h.mkdirBusy ? 'Creating…' : 'Create'}</button>
-            <button type="button" class="btn sm ghost" data-act="mkdirCancel">Cancel</button>
-          </form>` : ''}
-        ${l ? `
-          <input class="folder-filter" id="folderFilter" aria-label="Filter subfolders" placeholder="Filter ${l.dirs.length} subfolders…" value="${esc(h.filter)}">
-          <div class="folder-list">${folderListHtml()}</div>`
-        : `<div style="padding:10px 12px" class="chips">${(h.roots || []).map(r => `<button class="chip" data-go="${esc(r.path)}">${esc(r.name)}</button>`).join('')}</div>`}
-      </div>
       ${l ? `
       <div>
         <div class="picked" style="margin-bottom:8px"><span>Working in</span><b>${esc(base(l.path))}</b>${l.isGit ? '<span class="tag">git</span>' : ''}<span id="isoTag">${h.isolate ? `<span class="tag" title="${esc(isolateHint(cli, true, isoMode(l)))}">${isoMode(l) === 'copy' ? 'folder copy' : 'worktree'}</span>` : ''}</span></div>
@@ -8036,6 +8074,24 @@
         </div>
         <div class="iso-hint muted" id="isoHint"${h.isolate ? '' : ' hidden'}>${h.isolate ? isoHintHtml(l, cli) : ''}</div>
       </div>` : ''}
+      <div class="folder-box">
+        <form class="folder-head" id="pathForm">
+          ${l?.parent ? `<button type="button" class="btn sm" data-go="${esc(l.parent)}" title="Parent folder">↑</button>` : ''}
+          <input id="pathInput" aria-label="Folder path" placeholder="Paste or type a folder path, e.g. C:\\Users\\you\\code\\app" value="${esc(h.path ?? l?.path ?? '')}" spellcheck="false">
+          <button class="btn sm">Open</button>
+          ${l ? `<button type="button" class="btn sm mkdir-btn${h.mkdirOpen ? ' on' : ''}" data-act="mkdirOpen" title="New folder inside ${esc(l.path)}" aria-label="New folder" aria-expanded="${h.mkdirOpen ? 'true' : 'false'}"><span aria-hidden="true">＋</span><span class="mkdir-label"> New folder</span></button>` : ''}
+        </form>
+        ${l && h.mkdirOpen ? `
+          <form class="folder-new" id="mkdirForm">
+            <input id="mkdirName" aria-label="New folder name" placeholder="New folder in ${esc(base(l.path))}" value="${esc(h.mkdirName || '')}" spellcheck="false" autocomplete="off" maxlength="255">
+            <button class="btn sm primary"${h.mkdirBusy ? ' disabled' : ''}>${h.mkdirBusy ? 'Creating…' : 'Create'}</button>
+            <button type="button" class="btn sm ghost" data-act="mkdirCancel">Cancel</button>
+          </form>` : ''}
+        ${l ? `
+          <input class="folder-filter" id="folderFilter" aria-label="Filter subfolders" placeholder="Filter ${l.dirs.length} subfolders…" value="${esc(h.filter)}">
+          <div class="folder-list">${folderListHtml()}</div>`
+        : `<div style="padding:10px 12px" class="chips">${(h.roots || []).map(r => `<button class="chip" data-go="${esc(r.path)}">${esc(r.name)}</button>`).join('')}</div>`}
+      </div>
       <div id="homeRecent">${homeRecentHtml()}</div>`;
     // Late /browse or /models results re-render home: keep the typed path, the prompt's focus and its caret.
     // The attachment strip is part of this markup, not filled in afterwards: fitComposer below reads layout, and with the strip
@@ -8408,8 +8464,9 @@
     // Drawer layouts (narrow, or landscape phones) cover the page: keep it out of reach while open.
     if (m) m.inert = open && getComputedStyle($('#sidebar')).position === 'fixed';
     document.querySelectorAll('[data-act="nav"]').forEach(b => b.setAttribute('aria-expanded', String(open)));
-    // Back to the ☰ that is showing: on a landscape phone's Screen page that's the toolbar's, not the hidden header's.
-    if (moveFocus) (open ? $('#newBtn') : [...(m?.querySelectorAll('[data-act="nav"]') || [])].find(b => b.getClientRects().length))?.focus();
+    // Into the drawer: its first control (New session is the tab bar's there). Back: the ☰ that is showing (on a landscape
+    // phone's Screen page the toolbar's, not the hidden header's) or the Sessions tab.
+    if (moveFocus) (open ? (phone() ? $('#filters [aria-pressed="true"]') : $('#newBtn')) : [...(m?.querySelectorAll('[data-act="nav"]') || []), ...document.querySelectorAll('#tabbar [data-act="nav"]')].find(b => b.getClientRects().length))?.focus();
     if (open && listStale) renderList();
   }
   function pickerCtx() {
@@ -8701,7 +8758,6 @@
     const act = a.dataset.act, c = current();
     if (act === 'nav') { if (sideCollapsed() && !phone()) setSideCollapsed(false); else setNav(!$('#app').classList.contains('nav-open'), true); }
     else if (act === 'sideCollapse') setSideCollapsed(!sideCollapsed());
-    else if (act === 'density') setDensity(density() === 'compact' ? 'comfortable' : 'compact');
     else if (act === 'help') openHelp();
     // Formula size sheet (sidebar Σ, or ⋯ › Formula size… on phones): the drawer closes so the thread's formulas show
     // behind it and grow with the slider.
@@ -8737,7 +8793,8 @@
     else if (act === 'dismissKeyboard') $('#input')?.blur();
     else if (act === 'jumpLatest') jumpLatest();
     else if (act === 'threadEarlier') threadEarlier();
-    else if (act === 'compactPref') { closeMenu(a.closest('.menu')); S.compactComposer = !S.compactComposer; try { localStorage.setItem('omp-compact-composer', S.compactComposer ? '1' : '0'); } catch {} composerHold = false; update(); }
+    else if (act === 'compactPref') { closeMenu(a.closest('.menu')); S.compactComposer = !S.compactComposer; try { localStorage.setItem('omp-compact-composer', S.compactComposer ? '1' : '0'); } catch {} update(); }
+    else if (act === 'disconnect') setToken('');
     else if (act === 'plugins') openPlugins('', a);
     else if (act === 'homeLaunch') openLaunch('home');
     else if (act === 'clearTodos') { if (confirm('Clear the task plan for this session?')) editTodos(phases => { phases.length = 0; }); }
@@ -8810,7 +8867,7 @@
     else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
     else if (act === 'dismissOverlap') {
       const o = S.store?.sessions.find(x => x.id === current().id)?._overlaps?.find(x => x.id === a.dataset.id);
-      if (o) { (S.overlapDismissed ||= new Map()).set(o.id, ovSig(o)); update(); $('#input')?.focus(); }
+      if (o) { (S.overlapDismissed ||= new Map()).set(o.id, ovSig(o)); update(); if (!phone()) $('#input')?.focus(); } // on a phone the focus would raise the keyboard
     }
     else if (['rename', 'branch', 'editLast', 'regenerate', 'handoff', 'export', 'stats', 'login', 'accounts'].includes(act)) {
       closeMenu(a.closest('.menu'));
