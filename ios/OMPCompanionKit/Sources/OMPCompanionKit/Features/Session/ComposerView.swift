@@ -55,6 +55,8 @@ public struct ComposerView: View {
     // queueOpen), and the message open in the reader/editor sheet.
     @SceneStorage("expandedQueueSessions") private var expandedQueueSessions = ""
     @State private var queuedSheet: QueuedMessageSheetRequest?
+    /// Height of the expanded queue's rows, so its scroll view takes no more room than they need.
+    @State private var queueRowsHeight: CGFloat?
 
     /// Base branch of a session in a hidden workspace, keyed by session ID: the companion does not poll hidden
     /// workspaces' folders, so their sessions ask `worktree_status` once (the web's `S.wtBase`). "" while unknown.
@@ -1236,49 +1238,46 @@ public struct ComposerView: View {
         store.notificationManager.triggerHaptic(.selection)
     }
 
-    /// The bar above the composer: the count, then the next message to go out (or, expanded, all of them). A message's
-    /// preview opens it in full in the reader sheet; one cut short says how long it is.
+    /// The bar above the composer: the next message to go out in one compact row or, expanded, the count and all of
+    /// them. A message's preview opens it in full in the reader sheet; one cut short says how long it is.
     @ViewBuilder
     private func queuedMessagesBar(_ items: [QueuedMessage]) -> some View {
-        let expanded = isQueueExpanded && items.count > 1
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: OMPSpace.sm) {
-                Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                    .font(OMPFont.meta)
-                    .foregroundStyle(palette.amber)
-                    .accessibilityHidden(true)
-                Text(items.count == 1 ? String(localized: "1 message queued", bundle: .main) : String(localized: "\(items.count) messages queued", bundle: .main))
-                    .font(OMPFont.meta.weight(.semibold))
-                    .foregroundStyle(palette.foreground)
-                    .fixedSize()
-                Text(isWorkingForQueue ? String(localized: "Sends when OMP finishes", bundle: .main) : String(localized: "Sends after your next message", bundle: .main))
-                    .font(OMPFont.micro)
-                    .foregroundStyle(palette.muted)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if items.count > 1 {
-                    OMPIconButton(
-                        expanded ? "chevron.down" : "chevron.up",
-                        label: expanded
-                            ? String(localized: "Collapse queued messages", bundle: .main)
-                            : String(localized: "Expand queued messages", bundle: .main),
-                        tint: palette.muted
-                    ) {
-                        toggleQueueExpanded()
+        Group {
+            if isQueueExpanded && items.count > 1 {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: OMPSpace.sm) {
+                        queueIcon
+                        Text(queueCountLabel(items.count))
+                            .font(OMPFont.meta.weight(.semibold))
+                            .foregroundStyle(palette.foreground)
+                            .fixedSize()
+                        Text(queueTimingLabel)
+                            .font(OMPFont.micro)
+                            .foregroundStyle(palette.muted)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        queueToggle(expanded: true)
                     }
+                    // A long queue scrolls instead of pushing the composer off the screen. A scroll view fills whatever
+                    // height it is offered, so it is capped at its rows' own height.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { offset, q in
+                                queuedRow(q, number: offset + 1, count: items.count)
+                            }
+                        }
+                        .onGeometryChange(for: CGFloat.self) { proxy in
+                            proxy.size.height
+                        } action: { height in
+                            queueRowsHeight = height
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxHeight: min(queueRowsHeight ?? .infinity, isHeightCompact ? 120 : 260))
                 }
+            } else if let next = items.first {
+                queuedRow(next, number: nil, count: items.count)
             }
-            .frame(minHeight: 44)
-
-            let visibleItems = expanded ? items : Array(items.prefix(1))
-            // Expanded, a long queue scrolls instead of pushing the composer off the screen.
-            ViewThatFits(in: .vertical) {
-                queuedRows(visibleItems, numbered: expanded)
-                ScrollView {
-                    queuedRows(visibleItems, numbered: expanded)
-                }
-            }
-            .frame(maxHeight: isHeightCompact ? 120 : 260)
         }
         .padding(.leading, OMPSpace.md)
         .padding(.trailing, OMPSpace.xs)
@@ -1286,31 +1285,54 @@ public struct ComposerView: View {
         .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
     }
 
-    /// While OMP works a queued message goes when it finishes; otherwise with the user's next message.
-    private var isWorkingForQueue: Bool {
-        session.status == .running || session.status == .queued
+    private var queueIcon: some View {
+        Image(systemName: "text.line.first.and.arrowtriangle.forward")
+            .font(OMPFont.meta)
+            .foregroundStyle(palette.amber)
+            .accessibilityHidden(true)
     }
 
-    private func queuedRows(_ items: [QueuedMessage], numbered: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { offset, q in
-                queuedRow(q, number: numbered ? offset + 1 : nil)
-            }
+    private func queueCountLabel(_ count: Int) -> String {
+        count == 1 ? String(localized: "1 message queued", bundle: .main) : String(localized: "\(count) messages queued", bundle: .main)
+    }
+
+    /// While OMP works a queued message goes when it finishes; otherwise with the user's next message.
+    private var queueTimingLabel: String {
+        session.status == .running || session.status == .queued
+            ? String(localized: "Sends when OMP finishes", bundle: .main)
+            : String(localized: "Sends after your next message", bundle: .main)
+    }
+
+    private func queueToggle(expanded: Bool) -> some View {
+        OMPIconButton(
+            expanded ? "chevron.down" : "chevron.up",
+            label: expanded
+                ? String(localized: "Collapse queued messages", bundle: .main)
+                : String(localized: "Expand queued messages", bundle: .main),
+            tint: palette.muted
+        ) {
+            toggleQueueExpanded()
         }
     }
 
-    private func queuedRow(_ q: QueuedMessage, number: Int?) -> some View {
+    /// One queued message. Without a number it is the collapsed bar, which also carries the queue's count and when it
+    /// is sent.
+    private func queuedRow(_ q: QueuedMessage, number: Int?, count: Int) -> some View {
         let lines = q.text.isEmpty ? 0 : q.text.utf8.reduce(1) { $1 == 10 ? $0 + 1 : $0 }
         let clipped = number == nil ? (lines > 1 || q.text.count > 80) : (lines > 3 || q.text.count > 280)
+        let readAll = lines > 1 ? String(localized: "Read all · \(lines) lines", bundle: .main) : String(localized: "Read all", bundle: .main)
+        let status = "\(queueCountLabel(count)) · \(queueTimingLabel)"
         return HStack(alignment: .center, spacing: 0) {
             Button {
                 queuedSheet = QueuedMessageSheetRequest(item: q, startEditing: false)
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                HStack(alignment: number == nil ? .center : .firstTextBaseline, spacing: OMPSpace.sm) {
                     if let number {
                         Text("\(number)")
                             .font(OMPFont.monoMicro)
                             .foregroundStyle(palette.muted)
+                    } else {
+                        queueIcon
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(queuedPreview(q))
@@ -1318,8 +1340,21 @@ public struct ComposerView: View {
                             .foregroundStyle(q.text.isEmpty ? palette.muted : palette.foreground)
                             .lineLimit(number == nil ? 1 : 3)
                             .multilineTextAlignment(.leading)
-                        if clipped {
-                            Text(lines > 1 ? String(localized: "Read all · \(lines) lines", bundle: .main) : String(localized: "Read all", bundle: .main))
+                        if number == nil {
+                            HStack(spacing: OMPSpace.xs) {
+                                if clipped {
+                                    Text(readAll)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(palette.accent)
+                                        .layoutPriority(1)
+                                }
+                                Text(status)
+                                    .foregroundStyle(palette.muted)
+                            }
+                            .font(OMPFont.micro)
+                            .lineLimit(1)
+                        } else if clipped {
+                            Text(readAll)
                                 .font(OMPFont.micro.weight(.semibold))
                                 .foregroundStyle(palette.accent)
                         }
@@ -1330,7 +1365,7 @@ public struct ComposerView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(queuedPreview(q))
+            .accessibilityLabel(number == nil ? "\(status). \(queuedPreview(q))" : queuedPreview(q))
             .accessibilityHint(String(localized: "Opens the full queued message", bundle: .main))
 
             Group {
@@ -1345,6 +1380,9 @@ public struct ComposerView: View {
                 }
             }
             .disabled(!store.canPerformMutatingActions)
+            if number == nil && count > 1 {
+                queueToggle(expanded: false)
+            }
         }
     }
 
