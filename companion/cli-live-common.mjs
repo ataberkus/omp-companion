@@ -22,9 +22,9 @@ export async function windowsStarts(pids){
  return e&&!m.size?null:m;
 }
 // Windows: the processes a WQL filter selects, one PowerShell call for all of them: {pid, ppid, name, start (FILETIME),
-// cmd}. Null when PowerShell could not answer (the caller falls back to what the transcripts say).
+// cmd, its line breaks as spaces}. Null when PowerShell could not answer (the caller falls back to what the transcripts say).
 export async function windowsProcesses(wql){
- const {error:e,out}=await powershell(`Get-CimInstance Win32_Process -Filter "${wql}" | ForEach-Object { "$($_.ProcessId)\t$($_.ParentProcessId)\t$($_.Name)\t$($_.CreationDate.ToFileTimeUtc())\t$($_.CommandLine)" }`);
+ const {error:e,out}=await powershell(`Get-CimInstance Win32_Process -Filter "${wql}" | ForEach-Object { "$($_.ProcessId)\t$($_.ParentProcessId)\t$($_.Name)\t$($_.CreationDate.ToFileTimeUtc())\t$($_.CommandLine -replace '[\\r\\n]+',' ')" }`);
  if(e&&!out.trim())return null;
  const list=[];for(const l of out.split(/\r?\n/)){const [p,pp,name,t,...rest]=l.split('\t');if(!/^\d+$/.test(p||'')||!/^\d+$/.test(t||''))continue;list.push({pid:Number(p),ppid:Number(pp)||0,name:name||'',start:t,cmd:rest.join('\t').trim()});}
  return list;

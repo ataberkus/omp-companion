@@ -1,14 +1,17 @@
 // OMP sessions open outside the panel: an omp in a terminal. Unlike Claude Code, OMP keeps no record of its running
-// processes, so this puts one together from three things it can read:
+// processes, so this puts one together from what it can read:
 //  - the operating system's process list (one PowerShell CIM call on Windows, ps elsewhere): the omp processes, their
-//    start times and command lines. One started with --resume / --session / --restore <file or id> names its file; a
-//    PID reused by a later process is told apart by its start time.
-//  - the session files a plain omp writes: on macOS and Linux the process's folder (/proc/<pid>/cwd, lsof) matches the
-//    cwd in a session file's header; on Windows, which does not tell a process's folder, OMP's own session lease (the
-//    lock a writing omp holds until it exits, which omp gc probes too) says that some process writes a file, probed only
-//    right after the file grew (its writer holds the lease by then, so a probe never takes it from an omp starting up).
-//    Several omp processes that could own a file are matched by start order and marked uncertain: an uncertain process is
-//    never closed without the user confirming its PID.
+//    start times and command lines. A PID reused by a later process is told apart by its start time. An interactive omp is
+//    two processes, a launcher and its __omp_supervised child with the same arguments: only the child has the session.
+//  - the transcript each of them has open for writing (omp-files.mjs). It says which session an omp is on now, whether it
+//    is new, resumed or switched to, and whichever of omp and the companion started first. The command line does not: it
+//    keeps naming the session omp started with.
+//  - OMP's own session lease, for an omp that has no transcript open: OMP closes it while it rewrites it and opens it with
+//    the next entry only, but holds the lease until it moves to another session or exits. A leased file goes to the omp
+//    that had it open last or was started with it; one that only could be a process's is marked uncertain: an uncertain
+//    process is never closed without the user confirming its PID.
+//  - where the open files cannot be read: the file named by --resume / --session / --restore, else the files that grow
+//    while the companion watches, matched by folder (macOS, Linux) or lease (Windows) and start order.
 //  - the transcript's tail, read on from where the last read stopped: a turn is working (busy) while its last prompt has no
 //    answer yet, a tool call has no result, or the file was written in the last 5 s; a tool call that waits is shown.
 // It shows such a session as working or idle on the dashboards, keeps the panel from writing to it while the terminal
@@ -28,21 +31,28 @@ import { readSessionHead, toolRecord, toolSummary } from './transcript.mjs';
 import { ompSources, preheat } from './omp-sdk.mjs';
 import { openOmpInPanel } from './routes/sessions.mjs';
 import { PENDING_MS, DONE_MIN_MS, processAlive, iso, windowsProcesses, windowsStarts, unixProcesses, linuxArgv, sameStart, startMs, closeProcess, liveLoop, changeFeed, takeoverBook } from './cli-live-common.mjs';
+import { openTranscripts } from './omp-files.mjs';
 
 const WIN=process.platform==='win32';
-const TAIL_BYTES=256*1024,WRITE_BUSY_MS=5000,STALE_BUSY_MS=15*60000,TRACK_MS=60000,NO_PROCESS_MS=60000,WAIT_PUSH_MS=30000;
-const DISCOVER_MS=WIN?4000:2000,DISCOVER_QUIET_MS=10000,SWEEP_MS=60000,SWEEP_UNWATCHED_MS=10000,LEASE_REPROBE_MS=10000;
+const TAIL_BYTES=256*1024,TAIL_MAX=4*1024*1024,WRITE_BUSY_MS=5000,STALE_BUSY_MS=15*60000,TRACK_MS=60000,NO_PROCESS_MS=60000,WAIT_PUSH_MS=30000;
+const DISCOVER_MS=WIN?4000:2000,DISCOVER_QUIET_MS=10000,OPEN_MS=1500,LEASES_MS=4000,SWEEP_MS=60000,SWEEP_UNWATCHED_MS=10000,LEASE_REPROBE_MS=10000;
+// The argument OMP's launcher adds for the child that runs the session (restart-supervisor.ts), before its own path.
+const SUPERVISED='__omp_supervised';
 // OMP's subcommands (cli-commands.ts) and its worker: none of them writes an interactive session.
 const SUBCOMMANDS=new Set('launch acp auth auth-broker auth-gateway agents anonymize bench browser-relay cleanse collab commit completions __complete compress config dry-balance find gc grep gallery git grievances images if-bench install join login models plugin predict ps say clip play share session setup shell read render skill ssh stats stream update usage tiny-models token toks ttsr worktree search __omp_worker_daemon help version'.split(' '));
 const FILE_FLAGS=['--resume','-r','--session','--restore'];
 const NO_SESSION=new Set(['--no-session','--help','-h','--version','-v']);
 const key=f=>{const r=path.resolve(f);return WIN?r.toLowerCase():r;};
-// A command line split as a shell would (Windows: CommandLineToArgvW's quoting, enough for paths in double quotes).
+// The last answer was stopped by the user or failed.
+const stopped=st=>st.stop==='aborted'||st.stop==='error';
+// A command line split as a shell would (Windows: CommandLineToArgvW's quoting, enough for paths in double quotes). ps joins
+// arguments with spaces and no quotes: a quote there is part of an argument's text.
 function tokens(cmd){
+ if(!WIN)return String(cmd||'').split(/\s+/).filter(Boolean);
  const out=[];let cur='',q='',has=false;
  for(const ch of String(cmd||'')){
   if(q){if(ch===q)q='';else cur+=ch;continue;}
-  if(ch==='"'||(!WIN&&ch==="'")){q=ch;has=true;continue;}
+  if(ch==='"'){q=ch;has=true;continue;}
   if(/\s/.test(ch)){if(cur||has)out.push(cur);cur='';has=false;continue;}
   cur+=ch;
  }
@@ -100,12 +110,16 @@ export function createOmpLive(ctx){
  const injected=typeof options.ompProcessList==='function';
  const enabled=injected||!(options.ompSessionsDir||options.omp);
  const files=new Map();     // key -> {file,size,mtime,changedAt,growAt,offset,state,head,lease,leaseAt}
- const procs=new Map();     // pid -> {pid,ppid,start,startMs,cwd,file?,plain}
- const owners=new Map();    // key -> {pid,start,startMs,uncertain,cwd}: plain processes, kept while they run
+ // pid -> {pid,ppid,start,startMs,cwd,value?,file?,plain,asked,open?,home?,seen?,leased?}. open: the keys of the
+ // transcripts it has open (undefined: could not be asked), home: the last one, seen: it ever had one.
+ const procs=new Map();
+ const others=new Map();    // pid -> {pid,start,open?}: the companion and omps with no terminal session; their files are not a terminal's
+ const owners=new Map();    // key -> {pid,start,startMs,uncertain,cwd}: plain processes matched by growth, kept while they run
  const statusOf=new Map();  // key -> {status,since}
  const waitedOn=new Set();  // tool call ids a "waiting for you" push was sent for
  const book=takeoverBook(),feed=changeFeed('OMP live');
- let live=new Map(),procsOk=true,lastDiscover=0,lastSweep=0,leaseFn,changedNames=new Set(),discovering=null;
+ let live=new Map(),procsOk=true,lastDiscover=0,lastSweep=0,leaseFn,leasesFn,changedNames=new Set(),discovering=null;
+ let openAt=0,leases=null,leasesAt=0,leasesPause=0,silentSign='';
  const onFile=k=>(ctx.store?.sessions||[]).filter(s=>s.engine!=='claude'&&s.sessionFile&&key(s.sessionFile)===k);
  const panelOn=k=>{const all=onFile(k);return all.find(s=>!s.hidden)||all[0];};
  const panelRuns=k=>onFile(k).some(s=>ctx.runners?.get(s.id));
@@ -117,7 +131,7 @@ export function createOmpLive(ctx){
   leaseFn=null;
   if(!process.versions.bun||!enabled||injected)return leaseFn;
   try{const src=ompSources(ctx.ompEntry,ctx.dataDir)[0],f=path.join(src,'session','session-storage.ts');
-   if(existsSync(f)){await preheat(src);const m=await import(pathToFileURL(f).href);if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
+   if(existsSync(f)){await preheat(src);const m=await import(pathToFileURL(f).href);if(typeof m.probeSessionLeases==='function')leasesFn=m.probeSessionLeases;if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
   catch(e){console.error('OMP live: the session lease cannot be probed:',e.message);}
   return leaseFn;
  }
@@ -126,7 +140,10 @@ export function createOmpLive(ctx){
  async function probe(f){
   const fn=await lease();if(!fn||panelRuns(key(f.file)))return undefined;
   const head=await headOf(f);if(!head?.id)return undefined;
-  try{const h=fn(head.id);if(h){try{h.release();}catch{}return false;}return true;}catch{return undefined;}
+  try{
+   if(leasesFn){const r=leasesFn([head.id]);return r.unknown.length?undefined:r.held.length>0;}
+   const h=fn(head.id);if(h){try{h.release();}catch{}return false;}return true;
+  }catch{return undefined;}
  }
  async function headOf(f){if(f.head===undefined){f.head=null;try{f.head=await readSessionHead(f.file);}catch{}}return f.head;}
  // A file's size and time; changedAt when it changed since the last look, growAt when it grew (Windows can hold back a
@@ -151,10 +168,18 @@ export function createOmpLive(ctx){
   }));
   for(const k of [...files.keys()])if(!seen.has(k))files.delete(k);
  }
- // The transcript read on from the last read (the last TAIL_BYTES the first time): who spoke last, how the last answer
- // stopped, the tool calls with no result yet, whether OMP recorded its exit.
+ // The transcript read on from the last read. The first time its last TAIL_BYTES, or more when they hold no whole message
+ // (one long tool result can fill them): who spoke last, how the last answer stopped, the tool calls with no result yet,
+ // whether OMP recorded its exit.
  async function readTail(f){
-  if(!f.state||f.offset<0){f.state={lastRole:'',stop:'',open:new Map(),exited:false,lastAt:0};f.offset=Math.max(0,f.size-TAIL_BYTES);f.cut=f.offset>0;}
+  if(f.state&&f.offset>=0)return readOn(f);
+  for(let tail=TAIL_BYTES;;tail*=4){
+   f.state={lastRole:'',stop:'',open:new Map(),exited:false,lastAt:0};f.offset=Math.max(0,f.size-tail);f.cut=f.offset>0;
+   await readOn(f);
+   if(f.state.lastRole||tail>=f.size||tail>=TAIL_MAX)return;
+  }
+ }
+ async function readOn(f){
   if(f.offset>=f.size)return;
   let fh;
   try{fh=await fs.open(f.file,'r');const len=Math.min(f.size-f.offset,8*1024*1024),buf=Buffer.alloc(len);const {bytesRead}=await fh.read(buf,0,len,f.offset);
@@ -170,15 +195,18 @@ export function createOmpLive(ctx){
   const at=Date.parse(e?.timestamp)||Date.now();
   if(e?.type==='message'&&e.message){const m=e.message;st.lastAt=Math.max(st.lastAt,at);
    if(m.role==='user'){st.lastRole='user';st.stop='';st.open.clear();st.exited=false;}
-   else if(m.role==='assistant'){st.lastRole='assistant';st.stop=m.stopReason||'';for(const b of Array.isArray(m.content)?m.content:[])if(b?.type==='toolCall'&&b.id&&!st.open.has(b.id))st.open.set(b.id,{name:b.name,args:b.arguments,at});}
+   // An answer that was stopped or failed runs none of its tool calls (OMP writes placeholder results for them).
+   else if(m.role==='assistant'){st.lastRole='assistant';st.stop=m.stopReason||'';if(stopped(st))st.open.clear();else for(const b of Array.isArray(m.content)?m.content:[])if(b?.type==='toolCall'&&b.id&&!st.open.has(b.id))st.open.set(b.id,{name:b.name,args:b.arguments,at});}
    else if(m.role==='toolResult'){st.lastRole='toolResult';st.open.delete(m.toolCallId);}
    return;}
   if(e?.type==='custom'&&e.customType==='tool_execution_start'&&e.data?.toolCallId){const d=e.data,had=st.open.get(d.toolCallId);st.open.set(d.toolCallId,{name:d.toolName||had?.name,args:d.args||had?.args,intent:d.intent,at:Date.parse(d.startedAt)||had?.at||at});return;}
   if(e?.type==='custom'&&e.customType==='session_exit'){st.exited=true;st.open.clear();st.lastAt=Math.max(st.lastAt,at);}
  }
- function statusFrom(f){
+ // v.open: a running omp is known to have the file open, so a turn it began goes on however long nothing is written. An
+ // unfinished turn from before that process started, or with no such process, counts for STALE_BUSY_MS only.
+ function statusFrom(f,v){
   const st=f.state,wrote=Math.max(f.changedAt,st?.lastAt||0);
-  const turn=!!st&&!st.exited&&(st.lastRole==='user'||st.lastRole==='toolResult'||st.open.size>0||st.stop==='toolUse')&&Date.now()-wrote<STALE_BUSY_MS;
+  const turn=!!st&&!st.exited&&!stopped(st)&&(st.lastRole==='user'||st.lastRole==='toolResult'||st.open.size>0||st.stop==='toolUse')&&((v.open&&wrote>=v.startMs)||Date.now()-wrote<STALE_BUSY_MS);
   return turn||Date.now()-f.changedAt<WRITE_BUSY_MS?'busy':'idle';
  }
  // The oldest tool call still running: shown once it waited PENDING_MS (an ask at once).
@@ -193,47 +221,126 @@ export function createOmpLive(ctx){
   if(injected){try{return await options.ompProcessList();}catch{return null;}}
   if(WIN)return windowsProcesses("Name='omp.exe' OR ((Name='bun.exe' OR Name='node.exe') AND CommandLine LIKE '%coding-agent%')");
   const all=await unixProcesses();if(!all)return null;
-  return all.filter(p=>/(^|\/)(omp|bun|node)$/.test(p.cmd.split(/\s+/)[0])||/coding-agent/.test(p.cmd));
+  return all.filter(p=>{
+   if(/(^|\/)(omp|bun|node)$/.test(p.cmd.split(/\s+/)[0])||/coding-agent/.test(p.cmd))return true;
+   // An omp in a folder with a space in its name (Tern's own on macOS is in ~/Library/Application Support).
+   const exe=/^(\/.*?\/omp)(?=\s|$)/.exec(p.cmd)?.[1];if(!exe||!existsSync(exe))return false;
+   p.argv=[exe,...tokens(p.cmd.slice(exe.length))];return true;
+  });
  }
- // The omp processes now: which file each opens, or (plain) that it writes whatever session it started or switched to.
+ // The omp processes now, with the file their command line names (plain: none).
  async function discover(){
   const list=await listProcesses();lastDiscover=Date.now();
   if(!list){procsOk=false;return;}
   procsOk=true;
-  const next=new Map();
+  const next=new Map(),rest=new Map([[process.pid,{pid:process.pid}]]),byPid=new Map(list.map(p=>[p.pid,p]));
+  const launchers=new Set(list.filter(p=>ompArgs(p.argv||tokens(p.cmd))?.includes(SUPERVISED)).map(p=>p.ppid));
+  // What the companion started, a launcher's child included.
+  const ours=p=>{for(let i=0;p&&i<20;i++,p=byPid.get(p.ppid))if(p.pid===process.pid||p.ppid===process.pid)return true;return false;};
   for(const p of list){
-   if(!Number.isInteger(p.pid)||p.pid===process.pid||p.ppid===process.pid)continue;
-   const old=procs.get(p.pid);
-   if(old&&sameStart(old.start,String(p.start))){next.set(p.pid,old);continue;}
-   const argv=(process.platform==='linux'&&!injected?await linuxArgv(p.pid):null)||p.argv||tokens(p.cmd);
-   const args=ompArgs(argv);if(!args)continue;
-   const said=readArgs(args,p.cmd);if(said.skip)continue;
-   const cwd=p.cwd??(injected?'':await processCwd(p.pid));
-   const x={pid:p.pid,ppid:p.ppid,start:String(p.start),startMs:startMs(p.start),cwd,plain:true};
-   if(said.value){const file=await resolveValue(said.value,cwd);if(file){x.file=file;x.plain=false;}}
+   if(!Number.isInteger(p.pid)||launchers.has(p.pid)||ours(p))continue;
+   let x=procs.get(p.pid);
+   if(!x||!sameStart(x.start,String(p.start))){
+    const argv=(process.platform==='linux'&&!injected?await linuxArgv(p.pid):null)||p.argv||tokens(p.cmd);
+    const given=ompArgs(argv);if(!given)continue;
+    const at=given.lastIndexOf(SUPERVISED),said=readArgs(at<0?given:given.slice(0,at),p.cmd);
+    if(said.skip){rest.set(p.pid,{pid:p.pid,start:String(p.start)});continue;}
+    x={pid:p.pid,ppid:p.ppid,start:String(p.start),startMs:startMs(p.start),cwd:p.cwd??(injected?'':await processCwd(p.pid)),value:said.value,plain:true};
+   }
+   if(x.value&&!x.file){const file=await resolveValue(x.value,x.cwd);if(file){x.file=file;x.plain=false;}}
    next.set(p.pid,x);
   }
   procs.clear();for(const [k,v] of next)procs.set(k,v);
+  others.clear();for(const [k,v] of rest)others.set(k,v);
+ }
+ // A path in the sessions folder that is a session's: <project folder>/<file>.jsonl (a subagent's transcript sits a level
+ // deeper).
+ const isSession=rel=>!!rel&&!rel.startsWith('..')&&!path.isAbsolute(rel)&&rel.endsWith('.jsonl')&&rel.split(/[\\/]/).length===2;
+ // The key of a transcript a process has open; '' for one that is not a session. The system names it by its real path: with
+ // a sessions folder behind a link it is found by its name, which has the session's id.
+ async function keyOfOpen(name){
+  const k=key(name);if(files.has(k))return k;
+  const rel=path.relative(root(),name);
+  if(isSession(rel))return await look(name)?k:'';
+  if(!rel.startsWith('..')&&!path.isAbsolute(rel))return '';
+  const base=path.basename(name),same=[...files.entries()].filter(([,f])=>path.basename(f.file)===base);
+  return same.length===1?same[0][0]:'';
+ }
+ // Which transcripts the processes have open now.
+ async function readOpen(){
+  if(injected)return;
+  const list=[...procs.values(),...others.values()];
+  if(!procs.size||(Date.now()-openAt<OPEN_MS&&list.every(p=>p.asked)))return;
+  const map=await openTranscripts(list);openAt=Date.now();
+  for(const p of list){
+   p.asked=true;const names=map.get(p.pid);
+   if(!names){p.open=undefined;continue;}
+   const open=new Set();for(const n of names){const k=await keyOfOpen(n);if(k)open.add(k);}
+   p.open=open;
+   if(open.size){p.seen=true;if(open.size===1||!open.has(p.home))p.home=[...open][0];}
+  }
+ }
+ // The session files some process holds the lease of, asked for all at once without taking any; null when unknown.
+ function leasedKeys(force){
+  if(leaseFn===undefined){void lease().then(()=>{if(!loop.stopped())void loop.tick();});return null;}
+  if(!leasesFn||Date.now()<leasesPause)return null;
+  if(!force&&Date.now()-leasesAt<LEASES_MS)return leases;
+  const ids=new Map();for(const [k,f] of files)ids.set(path.basename(f.file,'.jsonl').split('_').pop(),k);
+  leases=null;leasesAt=Date.now();
+  try{const r=leasesFn([...ids.keys()]);if(!r.unknown.length)leases=new Set(r.held.map(id=>ids.get(id)));}catch{}
+  // The probe holds the event loop until OMP's daemon answers: one that hangs is left alone for a while.
+  if(Date.now()-leasesAt>1000)leasesPause=Date.now()+5*60000;
+  return leases;
+ }
+ const newest=list=>list.reduce((a,b)=>!a||(b.startMs||0)>(a.startMs||0)?b:a,null);
+ const sameFolder=(head,p)=>!!head?.cwd&&!!p.cwd&&samePath(path.resolve(head.cwd),path.resolve(p.cwd));
+ // key -> {p, uncertain, fd, unknown}: the sessions of the processes whose open files could be read. fd: the file itself is
+ // open; unknown: it was, or the command line names it, and no lease can tell whether the process is still on it.
+ async function holdings(foreign){
+  const held=new Map(),asked=[...procs.values()].filter(p=>p.open);
+  for(const p of asked)for(const k of p.open){const had=held.get(k);held.set(k,{p:had?newest([had.p,p]):p,uncertain:!!had||p.open.size>1,fd:true});}
+  const silent=asked.filter(p=>!p.open.size),sign=silent.map(p=>p.pid+' '+(p.home||'')).sort().join();
+  // Also asked until each process was seen with a lease: only then does a missing one say that it moved on (with no OMP
+  // daemon running, nothing is leased).
+  if(!silent.length&&asked.every(p=>p.leased)){silentSign=sign;return held;}
+  const got=leasedKeys(sign!==silentSign);silentSign=sign;
+  const keys=got&&new Set([...got].filter(k=>files.has(k)&&!foreign.has(k)&&!panelRuns(k)));
+  if(keys)for(const p of asked)for(const k of p.open)if(keys.has(k))p.leased=true;
+  const free=new Set();
+  for(const p of silent){
+   const k=p.home||(!p.seen&&p.file?key(p.file):'');
+   if(!k||held.has(k)||foreign.has(k)||!files.has(k)||panelRuns(k)){free.add(p);continue;}
+   if(keys?.has(k))held.set(k,{p,uncertain:silent.length>1});
+   else if(keys&&(keys.size||p.leased)){p.home=undefined;free.add(p);}
+   else held.set(k,{p,uncertain:true,unknown:true});
+  }
+  // A leased file no known process has open belongs to one of those left; which one is a guess.
+  if(keys)for(const k of keys){
+   if(!free.size)break;if(held.has(k))continue;
+   const head=WIN?null:await headOf(files.get(k)),p=newest([...free].filter(p=>WIN||sameFolder(head,p)));
+   if(p){free.delete(p);held.set(k,{p,uncertain:true});}
+  }
+  return held;
  }
  // --resume's value: a session file (inside the sessions folder) or an id (prefix), as OMP resolves it.
  async function resolveValue(v,cwd){
   if(/[\\/]|\.jsonl$/i.test(v)){
    const file=path.isAbsolute(v)?path.resolve(v):cwd?path.resolve(cwd,v):'';
-   if(!file)return '';const rel=path.relative(root(),file);if(!rel||rel.startsWith('..')||path.isAbsolute(rel))return '';
+   if(!file||!isSession(path.relative(root(),file)))return '';
    const f=files.get(key(file))||await look(file);return f?.file||'';
   }
   if(!/^[\w-]{4,}$/.test(v))return '';
   let best=null;for(const f of files.values()){const id=path.basename(f.file,'.jsonl').split('_').pop()||'';if(id.toLowerCase().startsWith(v.toLowerCase())&&(!best||f.mtime>best.mtime))best=f;}
   return best?.file||'';
  }
- // Plain processes to the files they write: a file that grew after the process started (on macOS and Linux one whose
- // header cwd is the process's folder; on Windows one whose lease another process holds). The process started last
- // before the file grew wins; more than one candidate (or no lease to ask) marks the match uncertain.
- async function matchPlain(){
-  const plain=[...procs.values()].filter(p=>p.plain);
-  for(const [k,o] of owners){const p=procs.get(o.pid);if(!p||!p.plain||!sameStart(p.start,o.start)||!files.has(k))owners.delete(k);}
+ // Plain processes whose open files cannot be read, to the files they write: a file that grew after the process started
+ // (on macOS and Linux one whose header cwd is the process's folder; on Windows one whose lease another process holds).
+ // The process started last before the file grew wins; more than one candidate (or no lease to ask) marks the match
+ // uncertain. taken: the files whose process is known.
+ async function matchPlain(taken){
+  const plain=[...procs.values()].filter(p=>p.plain&&!p.open);
   if(!plain.length)return;
-  const explicit=new Set([...procs.values()].filter(p=>p.file).map(p=>key(p.file)));
+  const explicit=new Set([...taken,...[...procs.values()].filter(p=>p.file&&!p.open).map(p=>key(p.file))]);
   const fresh=[...files.entries()].filter(([k,f])=>!explicit.has(k)&&f.growAt&&!f.byPanel&&!panelRuns(k)&&Date.now()-f.growAt<TRACK_MS).sort((a,b)=>a[1].growAt-b[1].growAt);
   for(const [k,f] of fresh){
    // Matched already and not grown since: kept.
@@ -241,7 +348,7 @@ export function createOmpLive(ctx){
    const cands=[];
    for(const p of plain){
     if(Number.isFinite(p.startMs)&&f.growAt<p.startMs-2000)continue;
-    if(!WIN){const h=await headOf(f);if(!h?.cwd||!p.cwd||!samePath(path.resolve(h.cwd),path.resolve(p.cwd)))continue;}
+    if(!WIN&&!sameFolder(await headOf(f),p))continue;
     cands.push(p);
    }
    if(!cands.length)continue;
@@ -252,9 +359,8 @@ export function createOmpLive(ctx){
     if(f.lease===false)continue;
     if(f.lease!==true)certain=false;
    }
-   const latest=list=>list.sort((a,b)=>(b.startMs||0)-(a.startMs||0))[0];
    const busy=new Set([...owners.entries()].filter(([ok])=>ok!==k).map(([,o])=>o.pid));
-   const pick=latest(cands.filter(p=>!busy.has(p.pid)))||latest(cands);
+   const pick=newest(cands.filter(p=>!busy.has(p.pid)))||newest(cands);
    // A process writes one session at a time: a newer file it grew moves it there.
    for(const [ok,o] of owners)if(ok!==k&&o.pid===pick.pid)owners.delete(ok);
    owners.set(k,{pid:pick.pid,start:pick.start,startMs:pick.startMs,cwd:pick.cwd,uncertain:!certain});
@@ -269,34 +375,41 @@ export function createOmpLive(ctx){
   const names=changedNames;changedNames=new Set();
   if(!lastSweep||Date.now()-lastSweep>(loop.watching()?SWEEP_MS:SWEEP_UNWATCHED_MS)){await sweep(!lastSweep);lastSweep=Date.now();}
   else{
-   // Session files only: <project folder>/<file>.jsonl (a subagent's transcript sits a level deeper).
-   for(const n of names){const p=path.resolve(root(),n),rel=path.relative(root(),p);if(p.endsWith('.jsonl')&&!rel.startsWith('..')&&rel.split(/[\\/]/).length===2)await look(p);}
+   for(const n of names){const p=path.resolve(root(),n);if(isSession(path.relative(root(),p)))await look(p);}
    // The files that count now are looked at every tick, whatever the watch says.
    const watchList=new Set([...live.keys(),...owners.keys(),...[...procs.values()].filter(p=>p.file).map(p=>key(p.file))]);
    for(const [k,f] of files)if(f.changedAt&&Date.now()-f.changedAt<TRACK_MS)watchList.add(k);
    for(const k of watchList){const f=files.get(k);if(f)await look(f.file);}
   }
-  const grew=[...files.entries()].some(([k,f])=>f.growAt>lastDiscover&&!f.byPanel&&!panelRuns(k));
+  // A file whose process is known can grow without another look at the process list.
+  const grew=[...files.entries()].some(([k,f])=>f.growAt>lastDiscover&&!live.get(k)?.fd&&!f.byPanel&&!panelRuns(k));
   const quiet=!live.size&&!grew;
   if(!lastDiscover||grew||Date.now()-lastDiscover>=(quiet?DISCOVER_QUIET_MS:DISCOVER_MS)){
    if(!discovering)discovering=discover().finally(()=>{discovering=null;});
    await discovering;
   }
   // A process gone between listings drops out at once.
-  for(const pid of [...procs.keys()])if(!processAlive(pid))procs.delete(pid);
-  if(procsOk)await matchPlain();else owners.clear();
+  for(const m of [procs,others])for(const pid of [...m.keys()])if(!processAlive(pid))m.delete(pid);
+  await readOpen();
+  const foreign=new Set([...others.values()].flatMap(p=>[...(p.open||[])])),held=await holdings(foreign);
+  for(const [k,o] of owners){const p=procs.get(o.pid);if(!p||!p.plain||p.open||!sameStart(p.start,o.start)||!files.has(k)||held.has(k)||foreign.has(k))owners.delete(k);}
+  // While the process list cannot be read, the processes known from before still count.
+  if(procsOk)await matchPlain([...held.keys(),...foreign]);
   const prev=live,next=new Map();
   const add=(k,x)=>{const f=files.get(k);if(f)next.set(k,{file:f.file,...x});};
-  for(const p of procs.values())if(p.file){const k=key(p.file),had=next.get(k);if(had&&(had.startMs||0)>=(p.startMs||0))continue;add(k,{pid:p.pid,start:p.start,startMs:p.startMs,startedAt:iso(p.startMs),cwd:p.cwd||undefined});}
-  for(const [k,o] of owners)if(!next.has(k))add(k,{pid:o.pid,start:o.start,startMs:o.startMs,startedAt:iso(o.startMs),cwd:o.cwd||undefined,uncertain:o.uncertain});
-  if(!procsOk)for(const [k,f] of files)if(f.changedAt&&Date.now()-f.changedAt<NO_PROCESS_MS&&!f.byPanel&&!panelRuns(k)){
+  const by=(p,x)=>({pid:p.pid,start:p.start,startMs:p.startMs,startedAt:iso(p.startMs),cwd:p.cwd||undefined,...x});
+  for(const [k,h] of held)add(k,by(h.p,{uncertain:h.uncertain,open:!h.unknown,fd:h.fd}));
+  // Named by the command line only: the process may have moved to another session since.
+  for(const p of procs.values())if(p.file&&!p.open){const k=key(p.file),had=next.get(k);if(held.has(k)||foreign.has(k)||(had&&(had.startMs||0)>=(p.startMs||0)))continue;add(k,by(p,{uncertain:true}));}
+  for(const [k,o] of owners)if(!next.has(k))add(k,by(o,{uncertain:o.uncertain}));
+  if(!procsOk)for(const [k,f] of files)if(!next.has(k)&&!foreign.has(k)&&f.changedAt&&Date.now()-f.changedAt<NO_PROCESS_MS&&!f.byPanel&&!panelRuns(k)){
    if(Date.now()-f.growAt<3000&&(f.leaseAt===undefined||Date.now()-f.leaseAt>LEASE_REPROBE_MS)){f.lease=await probe(f);f.leaseAt=Date.now();}
    add(k,{noProcess:true,held:f.lease===true});
   }
   const changed=[];
   for(const [k,v] of next){
    const f=files.get(k);await readTail(f);
-   v.status=statusFrom(f);
+   v.status=statusFrom(f,v);
    const lastAt=Math.max(f.changedAt,f.state?.lastAt||0,f.mtime||0);v.lastWrite=iso(lastAt);
    const s=statusOf.get(k);if(!s||s.status!==v.status)statusOf.set(k,{status:v.status,since:s?now():iso(v.status==='busy'?(f.state?.lastAt||lastAt):lastAt)||now()});
    v.since=statusOf.get(k).since;
@@ -315,7 +428,7 @@ export function createOmpLive(ctx){
    if(p.status==='busy'&&v&&v.status!=='busy'&&Date.now()-Date.parse(p.since)>=DONE_MIN_MS)void notify(k,'omp-done').catch(()=>{});
    if(!v)changed.push(k);
   }
-  for(const [k,t] of book.pending)if(t.state==='idle'&&next.get(k)?.status!=='busy')void takeNow(k,t.file,true).catch(()=>{});
+  for(const [k,t] of book.pending)if(t.state==='idle'&&next.get(k)?.status!=='busy')void takeNow(k,t.file,{auto:true}).catch(()=>{});
   for(const k of changed)syncPanel(k);
   bump();
  }
@@ -341,7 +454,8 @@ export function createOmpLive(ctx){
  }
  // Closes the terminal omp (asked, then after 5 s by force; on Windows at once) and opens the file in the panel. auto: a
  // takeover that waited for the turn to end; its failure stays on the row (takeoverError) until cancelled or tried again.
- function takeNow(k,file,auto=false){
+ // confirmed: the PID the user confirmed; without it a process that is not certain is never closed.
+ function takeNow(k,file,{auto=false,confirmed}={}){
   return ctx.lock('omp-takeover:'+k,async()=>{
    const pending=book.get(k);if(auto&&pending?.state!=='idle')return panelOn(k);
    book.set(k,{file,requestedAt:pending?.requestedAt||now(),state:'running'});bump();
@@ -349,6 +463,11 @@ export function createOmpLive(ctx){
     const v=live.get(k);let pid,cut=false;
     if(v?.pid&&processAlive(v.pid)){
      if(!injected&&!await stillSame(v.pid,v.start))throw error('PID '+v.pid+' now belongs to another process: OMP in the terminal already quit. Try again.',409);
+     if(v.uncertain&&confirmed!==v.pid)throw error('Which terminal process has this session is not certain: take it over now and confirm PID '+v.pid+' to close it.',409);
+     // It can have moved to another session since the last look: that one is not to be closed.
+     const names=injected?null:(await openTranscripts([{pid:v.pid,start:v.start}])).get(v.pid);
+     if(names){const open=new Set();for(const n of names){const o=await keyOfOpen(n);if(o)open.add(o);}
+      if(!open.has(k)&&(open.size||v.fd))throw error('OMP in the terminal (PID '+v.pid+') no longer has this session open. Try again.',409);}
      pid=v.pid;cut=v.status==='busy';
      if(!await closeProcess(pid))throw error('Could not close OMP in the terminal (PID '+pid+'). Quit it there and try again.',500);
     }
@@ -372,7 +491,7 @@ export function createOmpLive(ctx){
    if(Number(pid)!==v.pid)throw error('Which terminal process has this session is not certain: confirm PID '+v.pid+' to close it.',409);
   }
   if(v?.pid&&when==='idle'&&v.status==='busy'){book.set(k,{file:v.file,requestedAt:now(),state:'idle'});bump();return {pending:true,live:view(k)};}
-  return {session:await takeNow(k,v?.file||file),...(v?.noProcess?{noProcess:true}:{})};
+  return {session:await takeNow(k,v?.file||file,{confirmed:Number(pid)}),...(v?.noProcess?{noProcess:true}:{})};
  }
  async function cancelTakeover(file){
   const k=key(file),t=book.get(k);
@@ -383,7 +502,7 @@ export function createOmpLive(ctx){
  const fileOf=k=>live.get(k)?.file||book.get(k)?.file||files.get(k)?.file||k;
  return {ompLive:{
   start:()=>loop.start(),
-  stop(){loop.stop();feed.clear();procs.clear();owners.clear();files.clear();live=new Map();statusOf.clear();for(const [k,t] of [...book.pending])if(t.state!=='running')book.delete(k);},
+  stop(){loop.stop();feed.clear();procs.clear();others.clear();owners.clear();files.clear();live=new Map();leases=null;leasesAt=0;statusOf.clear();for(const [k,t] of [...book.pending])if(t.state!=='running')book.delete(k);},
   tick:()=>loop.tick(),
   takeover,cancelTakeover,
   enabled:()=>enabled,
