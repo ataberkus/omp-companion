@@ -114,7 +114,7 @@ const fatal = message => { clearInterval(heartbeat); send({ event: 'fatal', mess
 // {"res":N,…} on stdin. The app update is the first: the dashboard says what it found, then the app restarts.
 let asked = 0;
 const answers = new Map();
-function askShell(what, timeout = 60000) {
+function askShell(what, timeout = 60000, more = {}) {
   const req = ++asked;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { answers.delete(req); reject(new Error('The app did not answer. Try again.')); }, timeout);
@@ -122,7 +122,7 @@ function askShell(what, timeout = 60000) {
       resolve: msg => { clearTimeout(timer); resolve(msg); },
       reject: error => { clearTimeout(timer); reject(error); },
     });
-    send({ req, what });
+    send({ ...more, req, what });
   });
 }
 // The app's own version, from the shell at launch: after an update it differs, and the dashboard says the update worked.
@@ -413,8 +413,9 @@ async function main() {
   const appUpdate = () => askShell('app-update');
   // Its steps report as their own stages (files, sessions, setup, cleanup, save). Loading OMP's SDK, resuming the sessions
   // of the resume note and discarding drafts wait for start() after ready (deferStart): none of them holds up the window.
-  // sessionHost: the app ends every process it started when it restarts, so none could keep sessions running.
-  try { companion = await createCompanion({ desktop: true, sessionHost: false, deferStart: true, onStage: progress, onAttention, screen, onScreen, onScreenNote, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
+  // On Windows everything Bun starts ends with it (the shell's job object), so the shell starts the session host.
+  const sessionHost = process.platform === 'win32' ? { launch: o => askShell('start-session-host', 15_000, o) } : undefined;
+  try { companion = await createCompanion({ desktop: true, sessionHost, deferStart: true, onStage: progress, onAttention, screen, onScreen, onScreenNote, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
   const { server } = companion;
   // Network access comes back as it was left (desktop-network.json) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no

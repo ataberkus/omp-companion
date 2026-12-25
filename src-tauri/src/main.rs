@@ -342,12 +342,23 @@ fn on_request(app: AppHandle) -> impl Fn(Value, host::Reply) + Send + 'static {
             let id = msg["req"].clone();
             let mut res = match msg["what"].as_str() {
                 Some("app-update") => update::auto(&app),
+                Some("start-session-host") => match start_session_host(&app, &msg) {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(e) => json!({ "ok": false, "error": e }),
+                },
                 other => json!({ "ok": false, "error": format!("Unknown request: {}", other.unwrap_or_default()) }),
             };
             res["res"] = id;
             reply(res);
         });
     }
+}
+
+// The program is always the app's own: the request only names its data folder, its log and its settings.
+fn start_session_host(app: &AppHandle, msg: &Value) -> Result<(), String> {
+    let (bun, script) = paths(app)?;
+    let root = script.parent().and_then(|desktop| desktop.parent()).ok_or("The app's files were not found.")?;
+    host::spawn_session_host(&bun, &root.join("companion").join("session-host-main.mjs"), msg)
 }
 
 fn main_url(shell: &Shell) -> Url {

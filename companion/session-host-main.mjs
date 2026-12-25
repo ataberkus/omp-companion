@@ -192,6 +192,8 @@ export function createSessionHost({ token, build = '', engines, endpoint, idleMs
 /** The four engines as the companion starts them itself (runner.mjs). OMP is one per process, so every session shares it. */
 export async function realEngines({ ompEntry, dataDir }) {
  const [{ ompHost }, { createClaudeRunner }, { createCodexRunner }, { createAgyRunner }] = await Promise.all([import('./omp.mjs'), import('./claude-runner.mjs'), import('./codex-runner.mjs'), import('./agy-runner.mjs')]);
+ // As the companion does (server.mjs): the CLIs may be installed where this process's PATH does not look.
+ (await import('./system.mjs')).addInstallDirs();
  const omp = ompHost(ompEntry, { dataDir });
  return (engine, { prefs, claudeFileFor, claudeProjectsDir, lastTodos } = {}) =>
   engine === 'claude' ? createClaudeRunner({ prefs, history: { claudeFileFor, claudeProjectsDir } })

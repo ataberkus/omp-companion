@@ -275,6 +275,17 @@ pub fn spawn(
                     watch.lock().alive();
                 }
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
+                if msg["req"].is_u64() {
+                    // The companion asking the shell for what only it can do (an app update; the session host, also while it is
+                    // still starting). The handler replies from whatever thread it finishes on; a slow one must not hold this
+                    // loop, which also reads quit replies.
+                    let stdin = reply_stdin.clone();
+                    on_request(msg, Box::new(move |reply: Value| {
+                        let mut out = stdin.lock();
+                        let _ = writeln!(&mut *out, "{reply}").and_then(|_| out.flush());
+                    }));
+                    continue;
+                }
                 if let Some(tx) = &ready_tx {
                     match msg["event"].as_str() {
                         // A new stage (or a heartbeat repeating the current one).
@@ -321,14 +332,6 @@ pub fn spawn(
                     if let Some(tx) = pending.lock().remove(&id) {
                         let _ = tx.send(msg);
                     }
-                } else if msg["req"].is_u64() {
-                    // The companion asking the shell for what only it can do (an app update). The handler replies from
-                    // whatever thread it finishes on; a slow one must not hold this loop, which also reads quit replies.
-                    let stdin = reply_stdin.clone();
-                    on_request(msg, Box::new(move |reply: Value| {
-                        let mut out = stdin.lock();
-                        let _ = writeln!(&mut *out, "{reply}").and_then(|_| out.flush());
-                    }));
                 } else if msg["event"].is_string() {
                     // Unsolicited events after ready (e.g. "attention").
                     on_event(msg);
@@ -399,6 +402,24 @@ pub fn spawn(
     }
 }
 
+/// Starts the session host (companion/session-host-main.mjs): the process that keeps sessions running while the companion
+/// restarts. It is started here because it must not be in Bun's `Tree`, and with a hidden console, which the commands its
+/// agents run share instead of opening windows. It ends itself: on the companion's request (Quit, an update), or when no
+/// companion has come for a while.
+pub fn spawn_session_host(bun: &Path, script: &Path, msg: &Value) -> Result<(), String> {
+    let field = |name: &str| msg[name].as_str().ok_or_else(|| format!("The request has no {name}."));
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(field("logFile")?).map_err(|e| format!("Could not open the session host's log: {e}"))?;
+    let err = log.try_clone().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(bun);
+    cmd.arg(script).env("OMP_SESSION_HOST", field("config")?).current_dir(field("dataDir")?);
+    cmd.stdin(Stdio::null()).stdout(log).stderr(err);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Could not start the session host: {e}"))
+}
+
 impl Host {
     fn write(&self, msg: &Value) -> Result<(), String> {
         let mut stdin = self.stdin.lock();
@@ -455,5 +476,28 @@ impl Host {
             }
         }
         self.tree.end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The real program is Bun; cargo itself stands in for it with a script-shaped argument, as any program would do here:
+    // what matters is that a request missing a field starts nothing and that the output reaches the named log.
+    #[test]
+    fn session_host_starts_with_its_log_and_refuses_an_incomplete_request() {
+        let dir = std::env::temp_dir().join(format!("omp-session-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("host.log");
+        let program = Path::new(env!("CARGO"));
+        assert!(spawn_session_host(program, Path::new("--version"), &json!({ "logFile": log, "dataDir": dir })).is_err());
+        spawn_session_host(program, Path::new("--version"), &json!({ "logFile": log, "dataDir": dir, "config": "{}" })).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !std::fs::read_to_string(&log).unwrap_or_default().contains("cargo") {
+            assert!(Instant::now() < deadline, "its output did not reach the log");
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,6 +7,7 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { processAlive } from './cli-live-common.mjs';
 import { PROTOCOL, fromWire, handoffFile, hostDir, readLines } from './host-protocol.mjs';
 
 /** Every method a runner may have. Known before the host answers; 'started' drops the ones this engine does not have. */
@@ -19,6 +20,8 @@ const METHODS = ['prompt', 'steer', 'followUp', 'interrupt', 'abort', 'stopComma
 const HIDDEN = new Set(['messages', 'uiRequests', 'queuedMessages', 'subagentList', 'updatedAt', 'activeAt', 'lastActivityAt', 'status', 'error']);
 const START_MS = 60_000;
 const later = ms => new Promise(r => setTimeout(r, ms));
+/** Waits (5 s at most) for a host that said it stops to have exited. */
+const gone = async pid => { for (let i = 0; i < 100 && pid && pid !== process.pid && processAlive(pid); i++) await later(50); };
 
 /** The fields of a session a runner gets, each as JSON (compared to send only what changed). */
 function fieldsOf(s, engine) {
@@ -169,6 +172,8 @@ class Conn {
   if (this.dead) return;
   await Promise.race([new Promise(r => { this.#closed = r; this.send({ t: 'shutdown' }); this.#leaving = true; }), new Promise(r => setTimeout(r, 20_000).unref())]);
   this.#socket?.destroy();
+  // Gone for good before this process goes: an update replaces the files it runs from.
+  await gone(this.record?.pid);
  }
  // After detach the calls still open never settle here: the next companion gets their results.
  lost(e = new Error('The session host stopped.')) {
@@ -182,27 +187,38 @@ class Conn {
  }
 }
 
-/** Starts a host process that outlives this one, and resolves with its record once it listens. */
-export function spawnSessionHost({ dataDir, ompEntry }) {
+const HOST_MAIN = fileURLToPath(new URL('./session-host-main.mjs', import.meta.url));
+
+/**
+ * Starts the host's process so that it outlives this one. On Windows it also needs a console, a hidden one: a detached
+ * process has none, and every command an agent runs would open a window. Bun ends its own children with it but lets theirs
+ * go, so cmd starts it (`start /b`: in cmd's hidden console) and exits.
+ */
+function launchHost({ config, dataDir, logFile }) {
+ const bun = process.versions.bun ? process.execPath : 'bun', log = openSync(logFile, 'a', 0o600);
+ try {
+  const common = { windowsHide: true, cwd: dataDir, stdio: ['ignore', log, log], env: { ...process.env, OMP_SESSION_HOST: config } };
+  const child = process.platform === 'win32' ? spawn('cmd.exe', ['/d', '/s', '/c', `"start "" /b "${bun}" "${HOST_MAIN}""`], { ...common, windowsVerbatimArguments: true }) : spawn(bun, [HOST_MAIN], { ...common, detached: true });
+  child.unref();
+  return new Promise((resolve, reject) => {
+   child.once('error', reject);
+   child.once('spawn', resolve);
+  });
+ } finally { closeSync(log); }
+}
+
+/** Resolves with a new host's record once it listens. launch: how its process is started (the Windows app starts it itself). */
+export function spawnSessionHost({ dataDir, ompEntry, launch = launchHost }) {
  return async build => {
   const dir = hostDir(dataDir), id = randomUUID(), token = randomBytes(32).toString('hex');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const log = openSync(path.join(dir, 'host.log'), 'a', 0o600);
-  let ended = null, child;
-  try {
-   child = spawn(process.versions.bun ? process.execPath : 'bun', [fileURLToPath(new URL('./session-host-main.mjs', import.meta.url))], { detached: true, windowsHide: true, cwd: dataDir, stdio: ['ignore', log, log],
-    env: { ...process.env, OMP_SESSION_HOST: JSON.stringify({ id, token, build, dataDir, ompEntry }) } });
-  } finally { closeSync(log); }
-  child.once('error', e => { ended = e; });
-  child.once('exit', code => { ended ??= new Error(`The session host ended while starting (code ${code}). See ${path.join(dir, 'host.log')}.`); });
-  child.unref();
+  const logFile = path.join(dir, 'host.log');
+  await launch({ config: JSON.stringify({ id, token, build, dataDir, ompEntry }), dataDir, logFile });
   const record = path.join(dir, `${id}.json`);
   for (const end = Date.now() + START_MS; Date.now() < end; await later(50)) {
-   if (ended) throw ended;
    try { return JSON.parse(await fs.readFile(record, 'utf8')); } catch {}
   }
-  child.kill();
-  throw new Error('The session host did not start in time.');
+  throw new Error(`The session host did not start in time. See ${logFile}.`);
  };
 }
 
@@ -290,7 +306,7 @@ async function stopRecord(file) {
  let record;
  try { record = JSON.parse(await fs.readFile(file, 'utf8')); } catch { return void await fs.rm(file, { force: true }); }
  // Another companion on this data folder is using it.
- try { await new Conn({}).open(record, { stop: true }); } catch (e) { if (e.reason === 'busy') return; }
+ try { await new Conn({}).open(record, { stop: true }); await gone(record.pid); } catch (e) { if (e.reason === 'busy') return; }
  await fs.rm(file, { force: true });
 }
 

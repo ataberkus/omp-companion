@@ -13,16 +13,17 @@ const companionDir = import.meta.dirname;
 
 /**
  * Before the modules that start agents exist: replaces ctx.omp and the CLI runners with the host's when the setting is on.
- * options.sessionHost: false (this shell cannot keep a process alive) or, in tests, { spawnHost, build }.
+ * options.sessionHost: false (this shell cannot keep a process alive) { launch } (the Windows app starts the
+ * process outside the job that ends with it), or, in tests, { spawnHost, build }.
  */
 export async function openSessionHost(ctx) {
  const { options, dataDir, store, ompEntry } = ctx, given = options.sessionHost;
  const possible = given !== false && (!options.omp || !!given) && ctx.canRestart;
- const wanted = () => possible && (!!given || store.sessionHost === true || process.env.OMP_WEB_SESSION_HOST === '1');
+ const wanted = () => possible && (!!given?.spawnHost || store.sessionHost === true || process.env.OMP_WEB_SESSION_HOST === '1');
  Object.assign(ctx, { hosts: null, hostPids: () => ctx.hosts?.pids() ?? [], keepsSessions: () => !!ctx.hosts && wanted(), sessionHostView: () => possible ? { on: wanted(), active: !!ctx.hosts, fixed: process.env.OMP_WEB_SESSION_HOST === '1' } : undefined });
  const left = await readHandoff(dataDir);
  if (!left && !wanted() && !(await fs.readdir(hostDir(dataDir)).catch(() => [])).some(n => n.endsWith('.json'))) return;
- const client = createHostClient({ dataDir, build: given?.build ?? buildId(companionDir, ompEntry + (ompSources(ompEntry, dataDir)[0] ?? '')), spawnHost: given?.spawnHost ?? spawnSessionHost({ dataDir, ompEntry }),
+ const client = createHostClient({ dataDir, build: given?.build ?? buildId(companionDir, ompEntry + (ompSources(ompEntry, dataDir)[0] ?? '')), spawnHost: given?.spawnHost ?? spawnSessionHost({ dataDir, ompEntry, launch: given?.launch }),
   prefs: () => store.claude, onOrphan: (s, m) => { if (s) ctx.orphanResult(s, m); },
   lookups: { claudeFileFor: id => ctx.claudeFileFor?.(id), claudeProjectsDir: () => ctx.claudeProjectsDir?.(), lastTodos: (engine, id) => engine === 'codex' ? ctx.codexLastTodos?.(id) : ctx.agyLastTodos?.(id) } });
  const found = await client.attach(possible ? left?.hosts : []);
