@@ -529,7 +529,7 @@ extension DashboardView {
 
         if isExpanded, let subs = session.subagentList, !subs.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(subs.prefix(8)) { sub in
+                ForEach(subs.sorted(by: SubagentInfo.latestActivityFirst).prefix(8)) { sub in
                     Button {
                         Task { await store.selectSession(session.id, tab: .subagents, openDetail: true) }
                     } label: {

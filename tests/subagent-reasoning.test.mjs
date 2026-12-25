@@ -208,3 +208,26 @@ test('background marks async subagents finished when the transcript completes th
   assert.equal(stopped.live, false);
   assert.deepEqual(Object.fromEntries(stopped.tasks.map(j => [j.id, j.status])), { Killed: 'stale', Finished: 'done', Working: 'stale' });
 });
+
+test('subagent progress moves its last activity, though OMP frames carry no time', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-subagent-activity-'));
+  let app;
+  t.after(async () => { if (app) await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const entry = { id: 'Child', index: 0, agent: 'task', status: 'running', lastUpdate: 1000 };
+  const omp = fakeOmp(() => ({
+    subagents: () => ({ subagents: [entry] }),
+    prompt() { this.emit({ type: 'agent_start' }); return {}; },
+    steer() { this.emit({ type: 'subagent_progress', payload: { index: 0, agent: 'task', progress: { id: 'Child', status: 'running', toolCount: 1 } } }); return {}; },
+  }));
+  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'p', path: dir, name: 'Project' }], sessions: [{ id: 's', projectId: 'p', title: 'Parent', status: 'paused', cwd: dir, messages: [], todos: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }], activity: [] }));
+  app = await createCompanion({ dataDir: dir, ompSessionsDir: join(dir, 'sessions'), omp });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const command = body => fetch(`http://127.0.0.1:${app.server.address().port}/api/sessions/s/command`, { method: 'POST', headers: { Authorization: 'Bearer ' + app.token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const child = () => app.store.sessions[0].subagentList?.find(a => a.id === 'Child');
+  const before = Date.now();
+  await command({ type: 'prompt', message: 'go' });
+  assert.equal(child()?.lastUpdate, 1000);
+  await command({ type: 'steer', message: 'work' });
+  assert.ok(child().lastUpdate >= before, `lastUpdate ${child().lastUpdate}`);
+});

@@ -57,29 +57,11 @@ public struct SubagentsView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             } else {
-                // Split as on the web: background bash jobs apart from subagents.
-                let agents = jobs.filter { $0.type != "bash" }
-                let tasks = jobs.filter { $0.type == "bash" }
-                if !agents.isEmpty {
-                    Section {
-                        ForEach(agents) { job in
-                            jobRow(job)
-                                .ompListRow(palette, density: density)
-                        }
-                    } header: {
-                        jobsHeader(String(localized: "Subagents", bundle: .main), jobs: agents)
-                    }
-                }
-                if !tasks.isEmpty {
-                    Section {
-                        ForEach(tasks) { job in
-                            jobRow(job)
-                                .ompListRow(palette, density: density)
-                        }
-                    } header: {
-                        jobsHeader(String(localized: "Background tasks", bundle: .main), jobs: tasks)
-                    }
-                }
+                // As on the web: running ones on top, then finished subagents apart from background bash jobs.
+                let all = jobs
+                jobsSection(String(localized: "Running", bundle: .main), jobs: all.filter(\.isRunning))
+                jobsSection(String(localized: "Subagents", bundle: .main), jobs: all.filter { !$0.isRunning && $0.type != "bash" })
+                jobsSection(String(localized: "Background tasks", bundle: .main), jobs: all.filter { !$0.isRunning && $0.type == "bash" })
             }
         }
         .listStyle(.plain)
@@ -157,6 +139,20 @@ public struct SubagentsView: View {
             .buttonStyle(.borderless)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private func jobsSection(_ title: String, jobs: [BackgroundJob]) -> some View {
+        if !jobs.isEmpty {
+            Section {
+                ForEach(jobs) { job in
+                    jobRow(job)
+                        .ompListRow(palette, density: density)
+                }
+            } header: {
+                jobsHeader(title, jobs: jobs)
+            }
+        }
     }
 
     private func jobsHeader(_ title: String, jobs: [BackgroundJob]) -> some View {

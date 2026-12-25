@@ -361,13 +361,13 @@ class ClaudeSession {
  #subView(r){
   const u=r.usage,tokens=Math.max(r.totalTokens,u.input+u.output+u.cacheRead+u.cacheWrite5m+u.cacheWrite1h),cost=this.#subCost(r);
   const running=SUB_RUNNING.test(r.status);
-  return {id:r.id,agent:r.agent||'task',description:r.description,status:r.status,sessionFile:r.sessionFile,parentToolCallId:r.id,steerable:false,lastUpdate:Date.now(),
+  return {id:r.id,agent:r.agent||'task',description:r.description,status:r.status,sessionFile:r.sessionFile,parentToolCallId:r.id,steerable:false,lastUpdate:r.updatedAt||r.startedAt,
    progress:{id:r.id,status:r.status,agentId:r.agentId,model:r.model,effort:this.#effort(),tokens,inputTokens:u.input+u.cacheRead+u.cacheWrite5m+u.cacheWrite1h,outputTokens:u.output,
     toolCount:r.toolCount,...(running&&r.currentTool?{currentTool:r.currentTool}:{}),...(running&&r.lastIntent?{lastIntent:r.lastIntent}:{}),
     durationMs:r.durationMs||((r.endedAt||Date.now())-r.startedAt),startedAt:new Date(r.startedAt).toISOString(),...(cost!==undefined?{cost,costEstimated:true}:{}),
     ...(r.summary?{summary:r.summary}:{}),...(r.background?{background:true}:{})}};
  }
- #subEmit(r){this.#emit({type:'subagent_lifecycle',payload:this.#subView(r)});}
+ #subEmit(r){r.updatedAt=Date.now();this.#emit({type:'subagent_lifecycle',payload:this.#subView(r)});}
  // Its transcript path (subagents/agent-<agent id>.jsonl beside the session's), once both ids are known.
  async #subFile(r){
   if(r.sessionFile||!r.agentId)return;
@@ -946,7 +946,7 @@ class ClaudeSession {
   const win=Object.values(j.modelUsage&&typeof j.modelUsage==='object'?j.modelUsage:{}).map(x=>Number(x?.contextWindow)||0).reduce((a,b)=>Math.max(a,b),0);if(win)this.#contextWindow=win;
   // Subagent cost estimates for models this result priced (learnPrices).
   const priced=new Set([...UNIT_PRICE.keys()]);learnPrices(j.modelUsage);
-  for(const r of this.#subs.values())if(r.model&&UNIT_PRICE.has(r.model)&&(!priced.has(r.model)||SUB_RUNNING.test(r.status)||r.endedAt>=Date.now()-60000))this.#subEmit(r);
+  for(const r of this.#subs.values())if(r.model&&UNIT_PRICE.has(r.model)&&(!priced.has(r.model)||SUB_RUNNING.test(r.status)||r.endedAt>=Date.now()-60000))this.#emit({type:'subagent_lifecycle',payload:this.#subView(r)});
   // costState: the totals a later process of this session carries on from, when Claude Code restores them (#costFirst).
   this.#emit({type:'claude_result',cost,model:this.model,charges,...(hasModels&&this.sessionId?{costState:{sessionId:this.sessionId,total,models}}:{}),usage:{input:u.input_tokens||0,output:u.output_tokens||0,cacheRead:u.cache_read_input_tokens||0,cacheWrite:u.cache_creation_input_tokens||0},contextTokens:this.#contextTokens,contextWindow:this.#contextWindow,durationMs:j.duration_ms,turns:j.num_turns,sessionId:this.sessionId});
   const turn=this.#turn;

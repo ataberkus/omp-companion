@@ -2230,6 +2230,13 @@ public struct SubagentInfo: Codable, Identifiable, Hashable, Sendable {
 
     func progressNumber(_ key: String) -> Double? { progress?[key]?.doubleValue }
 
+    /// Sort order: running ones first, then the latest activity first.
+    static func latestActivityFirst(_ a: SubagentInfo, _ b: SubagentInfo) -> Bool {
+        if a.isActive != b.isActive { return a.isActive }
+        let (x, y) = (a.lastUpdate ?? 0, b.lastUpdate ?? 0)
+        return x == y ? a.id < b.id : x > y
+    }
+
     public var isActive: Bool {
         let lower = status.lowercased()
         return lower.contains("run") || lower.contains("pend") || lower.contains("start") || lower.contains("queue")
@@ -2369,6 +2376,7 @@ public struct BackgroundJob: Identifiable, Hashable, Sendable {
     public var summary: String?
     public var startedAt: String?
     public var finishedAt: String?
+    public var updatedAt: String?
     public var liveAgent: SubagentInfo?
 
     public var isRunning: Bool { status == "running" }
@@ -2376,6 +2384,16 @@ public struct BackgroundJob: Identifiable, Hashable, Sendable {
     public var isSteerable: Bool { liveAgent?.steerable != false }
     /// The cost is the companion's estimate (Claude Code reports no per-subagent cost).
     public var isCostEstimated: Bool { liveAgent?.progress?["costEstimated"]?.boolValue == true }
+
+    /// When it finished, or when it last did something. `startedAt` only counts when nothing better is known.
+    var lastActivity: Date {
+        if !isRunning, let end = SidebarLayoutHelper.parseISODate(finishedAt) { return end }
+        let known: [Date?] = [
+            SidebarLayoutHelper.parseISODate(updatedAt),
+            liveAgent?.lastUpdate.map { Date(timeIntervalSince1970: $0 / 1000) }
+        ]
+        return known.compactMap { $0 }.max() ?? SidebarLayoutHelper.parseISODate(startedAt) ?? .distantPast
+    }
 }
 
 public struct BackgroundViewResponse: Codable, Hashable, Sendable {
@@ -2422,6 +2440,7 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                 mergedAgents[idx].progress = reg.progress ?? mergedAgents[idx].progress
                 mergedAgents[idx].thinking = reg.thinking ?? mergedAgents[idx].thinking
                 if let file = reg.sessionFile, !file.isEmpty { mergedAgents[idx].sessionFile = file }
+                if let at = reg.lastUpdate { mergedAgents[idx].lastUpdate = max(at, mergedAgents[idx].lastUpdate ?? 0) }
             } else {
                 mergedAgents.append(reg)
             }
@@ -2447,6 +2466,7 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
                 summary: t.summary,
                 startedAt: t.startedAt,
                 finishedAt: t.finishedAt,
+                updatedAt: t.updatedAt,
                 liveAgent: nil
             )
         }
@@ -2529,7 +2549,13 @@ public struct BackgroundViewResponse: Codable, Hashable, Sendable {
             }
         }
 
-        return result
+        // Running ones first, then the latest activity first.
+        return result.map { (job: $0, at: $0.lastActivity) }
+            .sorted { a, b in
+                if a.job.isRunning != b.job.isRunning { return a.job.isRunning }
+                return a.at == b.at ? a.job.id < b.job.id : a.at > b.at
+            }
+            .map { $0.job }
     }
 }
 

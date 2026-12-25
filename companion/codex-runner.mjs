@@ -998,10 +998,10 @@ class CodexSession {
  }
  _subView(r) {
   const running = SUB_RUNNING.test(r.status);
-  return { id: r.id, agent: r.agent, description: r.description, status: r.status, sessionFile: r.sessionFile, parentToolCallId: r.callId || r.id, steerable: false, lastUpdate: Date.now(),
+  return { id: r.id, agent: r.agent, description: r.description, status: r.status, sessionFile: r.sessionFile, parentToolCallId: r.callId || r.id, steerable: false, lastUpdate: r.updatedAt || r.startedAt,
    progress: { id: r.id, status: r.status, model: r.model, effort: r.effort, tokens: r.tokens, toolCount: r.toolCount, ...(running && r.currentTool ? { currentTool: r.currentTool } : {}), ...(running && r.lastIntent ? { lastIntent: r.lastIntent } : {}), durationMs: (r.endedAt || Date.now()) - r.startedAt, startedAt: new Date(r.startedAt).toISOString(), ...(r.summary ? { summary: r.summary } : {}) } };
  }
- _subEmit(r) { this._emit({ type: 'subagent_lifecycle', payload: this._subView(r) }); }
+ _subEmit(r) { r.updatedAt = Date.now(); this._emit({ type: 'subagent_lifecycle', payload: this._subView(r) }); }
  _subEnd(r, status, summary) {
   if (SUB_RUNNING.test(r.status)) { r.status = status; r.endedAt = Date.now(); }
   if (summary && !r.summary) r.summary = summary.slice(0, 4000);

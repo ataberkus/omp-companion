@@ -629,6 +629,15 @@ test('a working session without todos or a session file still offers its subagen
   assert.match(panel, /data-tab="plan" disabled/);
 });
 
+test('running background work lists the one that did something last first', async () => {
+  const run = (id, s, extra) => ({ id, agent: 'task', status: 'running', sessionFile: '', lastUpdate: Date.parse(at(s)), ...extra });
+  const s = session('s1', [], { status: 'running', todos: [], subagentList: [run('Quiet', 10), run('Ended', 90, { status: 'completed' }), run('Busy', 50), run('Middle', 30)] });
+  const app = boot({ respond: url => { if (url.startsWith('/api/state')) return { body: store([s]) }; } });
+  await flush();
+  const order = () => [...app.els.get('tasks').innerHTML.matchAll(/data-key="job:(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual(order(), ['Busy', 'Middle', 'Quiet', 'Ended']);
+});
+
 test('finished background work shows subagents and background tasks apart, and the filter picks one kind', async () => {
   const s = session('s1', [], { status: 'review', todos: [], sessionFile: '/x/s1.jsonl' });
   const app = boot({ respond: url => {

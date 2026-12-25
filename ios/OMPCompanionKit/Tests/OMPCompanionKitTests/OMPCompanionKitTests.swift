@@ -640,4 +640,21 @@ final class OMPCompanionKitTests: XCTestCase {
         XCTAssertFalse(rgba.contains("0,6"))
         XCTAssertTrue(rgba.hasPrefix("rgba("))
     }
+
+    func testResolvedJobsPutRunningAndLatestActivityFirst() {
+        let iso = { (s: Double) in Date(timeIntervalSince1970: s).ISO8601Format() }
+        let response = BackgroundViewResponse(
+            live: true,
+            tasks: [
+                BackgroundTask(id: "DoneOld", startedAt: iso(100), finishedAt: iso(200), status: "done"),
+                BackgroundTask(id: "DoneNew", startedAt: iso(100), finishedAt: iso(900), status: "done"),
+                BackgroundTask(id: "RunQuiet", startedAt: iso(300), status: "running", updatedAt: iso(400))
+            ],
+            agents: [
+                SubagentInfo(id: "RunBusy", status: "running", lastUpdate: 500_000),
+                SubagentInfo(id: "RunMid", status: "running", lastUpdate: 450_000)
+            ]
+        )
+        XCTAssertEqual(response.resolvedJobs(session: nil).map(\.id), ["RunBusy", "RunMid", "RunQuiet", "DoneNew", "DoneOld"])
+    }
 }

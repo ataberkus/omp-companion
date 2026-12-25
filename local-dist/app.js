@@ -3990,8 +3990,11 @@
     const e = file ? S.bg.get(file) : null;
     const jobs = bgJobs(e?.data, s);
     const advisors = (e?.data?.subagents || []).filter(x => x.advisor);
-    const running = jobs.filter(j => j.status === 'running');
-    const finished = jobs.filter(j => j.status !== 'running').sort((a, b) => String(b.finishedAt || b.startedAt).localeCompare(String(a.finishedAt || a.startedAt)));
+    // Latest activity first. startedAt only counts when nothing better is known: it can be when this page first saw the job.
+    const lastActivity = j => j.status !== 'running' && Date.parse(j.finishedAt) || Math.max(Date.parse(j.updatedAt) || 0, j.live?.lastUpdate || 0) || Date.parse(j.startedAt) || 0;
+    const byActivity = jobs.map(j => [lastActivity(j), j]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+    const running = byActivity.filter(j => j.status === 'running');
+    const finished = byActivity.filter(j => j.status !== 'running');
     const { total, done } = countTasks(s);
     // One source for the panel and its top-bar button (sideButton reads it right after): activity is anything the
     // Activity tab lists. A failed /background read keeps the last reply's jobs and the live registry's.
