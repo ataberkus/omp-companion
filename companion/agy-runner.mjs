@@ -448,7 +448,7 @@ class AgySession {
    protocolVersion: 1,
    // Form elicitation: agy puts its ask_question tool to the client as elicitation/create (else it asks in its reply).
    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
-   clientInfo: { name: 'omp-control-room', version: '1.1.0' },
+   clientInfo: { name: 'omp-control-room', version: '1.2.0' },
   }, STARTUP_TIMEOUT_MS);
 
   const sysPrompt = [this.s.launch?.systemPrompt, this.s.launch?.appendSystemPrompt].filter(Boolean).join('\n\n');

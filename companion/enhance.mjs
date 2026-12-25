@@ -386,7 +386,7 @@ export function createEnhance(ctx){
    if(m.id!==undefined&&m.method)send({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:`Unsupported method: ${m.method}`}});
   });
   (async()=>{
-   await rpc('initialize',{protocolVersion:1,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'omp-control-room-enhance',version:'1.1.0'}});
+   await rpc('initialize',{protocolVersion:1,clientCapabilities:{fs:{readTextFile:false,writeTextFile:false},terminal:false},clientInfo:{name:'omp-control-room-enhance',version:'1.2.0'}});
    sessionId=(await rpc('session/new',{cwd,mcpServers:[]}))?.sessionId||'';
    if(!sessionId)throw new Error('Antigravity CLI did not open a session.');
    // As the session runner applies them: a model or effort agy does not take leaves its own default.
