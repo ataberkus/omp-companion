@@ -64,7 +64,9 @@ async function boot(t) {
     const res = await fetch(base + path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${app.token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     return { status: res.status, body: await res.json() };
   };
-  return { dir, call, app, omp };
+  // The sessions opened for chats: the companion's account probe (--no-session) starts a second after launch, on its own.
+  const chats = { get sessions() { return omp.sessions.filter(s => !s.args.includes('--no-session')); }, get last() { return this.sessions.at(-1); } };
+  return { dir, call, app, omp: chats };
 }
 
 const draft = async (call, dir) => {

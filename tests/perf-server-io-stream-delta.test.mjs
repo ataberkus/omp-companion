@@ -22,7 +22,7 @@ const filler = k => many(k, i => ({ id: `old-${i}`, role: i % 2 ? 'assistant' : 
 async function companion(t) {
   const dir = await mkdtemp(join(tmpdir(), 'omp-stream-delta-'));
   let fake;
-  const omp = fakeOmp(f => { fake = f; return { prompt: () => ({ agentInvoked: true }), state: () => ({ isSettled: false, isStreaming: true }) }; });
+  const omp = fakeOmp(f => { if (!f.args.includes('--no-session')) fake = f; /* not the account probe */ return { prompt: () => ({ agentInvoked: true }), state: () => ({ isSettled: false, isStreaming: true }) }; });
   const at = '2026-01-01T00:00:00.000Z';
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'p', path: dir, name: 'P' }], sessions: [{ id: 's', projectId: 'p', title: 'Chat', status: 'review', cwd: dir, model: 'OMP default', native: false, messages: [], todos: [], createdAt: at, updatedAt: at }], activity: [] }));
   const app = await createCompanion({ dataDir: dir, omp });
