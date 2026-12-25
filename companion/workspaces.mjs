@@ -196,7 +196,7 @@ export function createWorkspaces(ctx){
   }
   const cli=()=>dir?(ctx.cliJobs||[]).filter(j=>j.status==='running'&&within(j.cwd,dir)):[];
   const roots=async()=>[runner?.pid,...(omp?.loaded?await omp.heldPids([...ids]):[]),...cli().map(j=>ctx.cliProcs?.get(j.id)?.pid),...(dir?gitPids(dir):[])].filter(pid=>Number.isInteger(pid)&&pid>0);
-  return releaseProcesses(dir,{roots,watch:!!runner||!!omp?.loaded,stop:async()=>{
+  return releaseProcesses(dir,{roots,hosts:ctx.hostPids,watch:!!runner||!!omp?.loaded,stop:async()=>{
    await runner?.kill();
    for(const j of cli()){j.stopped=true;ctx.bumpCliRev?.(j);ctx.cliProcs?.get(j.id)?.kill();}
    if(dir&&omp?.loaded)await omp.stopLsp(dir);

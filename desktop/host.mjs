@@ -413,7 +413,8 @@ async function main() {
   const appUpdate = () => askShell('app-update');
   // Its steps report as their own stages (files, sessions, setup, cleanup, save). Loading OMP's SDK, resuming the sessions
   // of the resume note and discarding drafts wait for start() after ready (deferStart): none of them holds up the window.
-  try { companion = await createCompanion({ desktop: true, deferStart: true, onStage: progress, onAttention, screen, onScreen, onScreenNote, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
+  // sessionHost: the app ends every process it started when it restarts, so none could keep sessions running.
+  try { companion = await createCompanion({ desktop: true, sessionHost: false, deferStart: true, onStage: progress, onAttention, screen, onScreen, onScreenNote, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
   const { server } = companion;
   // Network access comes back as it was left (desktop-network.json) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no

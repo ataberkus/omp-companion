@@ -233,10 +233,11 @@ export function createOmpLive(ctx){
   const list=await listProcesses();lastDiscover=Date.now();
   if(!list){procsOk=false;return;}
   procsOk=true;
-  const next=new Map(),rest=new Map([[process.pid,{pid:process.pid}]]),byPid=new Map(list.map(p=>[p.pid,p]));
+  const next=new Map(),rest=new Map([process.pid,...ctx.hostPids?.()??[]].map(pid=>[pid,{pid}])),byPid=new Map(list.map(p=>[p.pid,p]));
   const launchers=new Set(list.filter(p=>ompArgs(p.argv||tokens(p.cmd))?.includes(SUPERVISED)).map(p=>p.ppid));
-  // What the companion started, a launcher's child included.
-  const ours=p=>{for(let i=0;p&&i<20;i++,p=byPid.get(p.ppid))if(p.pid===process.pid||p.ppid===process.pid)return true;return false;};
+  // What the companion or its session host started, a launcher's child included.
+  const own=new Set([process.pid,...ctx.hostPids?.()??[]]);
+  const ours=p=>{for(let i=0;p&&i<20;i++,p=byPid.get(p.ppid))if(own.has(p.pid)||own.has(p.ppid))return true;return false;};
   for(const p of list){
    if(!Number.isInteger(p.pid)||launchers.has(p.pid)||ours(p))continue;
    let x=procs.get(p.pid);

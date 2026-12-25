@@ -104,8 +104,10 @@ function fastCapable(m){if(m.provider==='openrouter')return /^(anthropic|google|
  // converge the way Settings' update does (install the matching SDK, restart once no session works). The model list is
  // where the drift shows, since it is the CLI's list; a copy that fails to load is not retried (omp.mjs remembers it).
  let drift;
- function syncDrift(cliVersion){
-  if(ompSource||!sdkDrift(cliVersion,ctx.omp?.sdkVersion?.(),ctx.omp?.sdkSkippedVersion?.()))return;
+ async function syncDrift(cliVersion){
+  if(ompSource)return;
+  let sdk;try{sdk=await Promise.all([ctx.omp?.sdkVersion?.(),ctx.omp?.sdkSkippedVersion?.()]);}catch{return;}
+  if(!sdkDrift(cliVersion,...sdk))return;
   drift??=syncOmpSdk({entry:ompEntry,dataDir}).then(r=>{if(r.status==='installed')restartWhenIdle();return r;}).catch(()=>{}).finally(()=>{drift=undefined;});
  }
  // `omp models --json` is the CLI's list; sessions run the SDK this process loaded, which can be older (a CLI updated since

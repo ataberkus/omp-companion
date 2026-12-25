@@ -2618,6 +2618,7 @@
           ${S.store?.canAppUpdate ? '<button data-act="appUpdate">Check for updates and update</button>' : ''}
           ${S.store?.canRestart ? '<button data-act="restartCompanion">Restart companion…</button>' : ''}
           ${S.store?.canRestart ? `<button data-act="autoRestart" aria-pressed="${!!S.store?.autoRestart?.on}"><span class="check" aria-hidden="true">${S.store?.autoRestart?.on ? '✓' : ''}</span>Restart companion when all work is done</button>` : ''}
+          ${S.store?.sessionHost && !S.store.sessionHost.fixed ? `<button data-act="sessionHost" aria-pressed="${!!S.store.sessionHost.on}"><span class="check" aria-hidden="true">${S.store.sessionHost.on ? '✓' : ''}</span>Keep sessions running during a restart</button>` : ''}
           <button class="danger" data-act="shutdownPc">Shut down PC…</button>
           <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>`)}
           ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
@@ -9024,7 +9025,11 @@
       api('/restart/auto', { on }).then(r => { if (S.store) { S.store.autoRestart = r; if (on) S.store.autoShutdown = { ...S.store.autoShutdown, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic restart canceled.' : r.firing ? 'Nothing is working: restarting the companion…' : 'The companion restarts when all work is done.'); }, e => toast(e.message, 'err'));
     }
     else if (act === 'appUpdate') { closeMenu(a.closest('.menu')); void appUpdate(); }
-    else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); if (confirm('Restart the companion?\n\nRunning sessions are paused and saved first; continue them once it is back. The PC keeps running.')) restartCompanion(); }
+    else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); const h = S.store?.sessionHost; if (confirm(`Restart the companion?\n\n${h?.on && h.active ? 'Running sessions go on working while it restarts.' : 'Running sessions are paused and saved first; continue them once it is back.'} The PC keeps running.`)) restartCompanion(); }
+    else if (act === 'sessionHost') {
+      closeMenu(a.closest('.menu'));
+      api('/session-host', { on: !S.store?.sessionHost?.on }).then(r => { if (S.store) S.store.sessionHost = r; S.stateTag = ''; update(); toast(!r.on ? 'Sessions pause when the companion restarts.' : r.active ? 'Sessions go on working while the companion restarts.' : 'On from the next restart: that one still pauses running sessions, later ones do not.'); }, e => toast(e.message, 'err'));
+    }
     else if (act === 'ompUpdate') updateOmp();
     else if (act === 'setReload') { a.disabled = true; loadSettings().finally(() => { a.disabled = false; }); }
     else if (act === 'spendReload') loadSpend();

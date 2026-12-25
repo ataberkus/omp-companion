@@ -422,18 +422,18 @@ async function providerUsage(s){
    // A panel takes terminal input (one key or bracketed paste per string) and its size in cells (custom-ui.mjs clamps it),
    // and stays until its component is done; Close aborts it.
    if(q.method==='custom'){
-    if(body.cancelled===true){runner.answer(id,{cancelled:true});s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;}
-    if(body.resize!==undefined){const columns=body.resize?.columns,rows=body.resize?.rows;if(!Number.isFinite(columns)||!Number.isFinite(rows))throw error('Panel size must be numeric columns and rows.');runner.answer(id,{resize:{columns,rows}});return s;}
+    if(body.cancelled===true){await runner.answer(id,{cancelled:true});s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;}
+    if(body.resize!==undefined){const columns=body.resize?.columns,rows=body.resize?.rows;if(!Number.isFinite(columns)||!Number.isFinite(rows))throw error('Panel size must be numeric columns and rows.');await runner.answer(id,{resize:{columns,rows}});return s;}
     const keys=[].concat(body.input??[]);
     if(!keys.length||keys.length>500||keys.some(k=>typeof k!=='string'||!k)||keys.join('').length>20000)throw error('Panel input must be keys under 20,000 characters.');
-    runner.answer(id,{input:keys});return s;
+    await runner.answer(id,{input:keys});return s;
    }
    const reply={};
    if(body.cancelled===true)reply.cancelled=true;
    else if(q.method==='ask')reply.answers=askAnswers(q,body.answers);
    else if(q.method==='confirm'){if(typeof body.confirmed!=='boolean')throw error('Choose Yes, No, or Cancel.');reply.confirmed=body.confirmed;}
    else{const max=q.method==='editor'?EDITOR_MAX:20000;if(typeof body.value!=='string'||body.value.length>max)throw error(`Answer must be text under ${max.toLocaleString('en-US')} characters.`);if(q.method==='select'&&!q.options.includes(body.value))throw error('Choose one of the listed options.');if(q.method==='select'&&q.disabled?.includes(q.options.indexOf(body.value)))throw error('That option is not available; choose another.');reply.value=body.value;}
-   runner.answer(id,reply);s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;
+   await runner.answer(id,reply);s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;
   }
   // Approves OMP's tool-approval prompts as they arrive (approvalPrompt); turning it on also approves the ones already waiting.
   if(body.type==='auto_approve'){
@@ -641,9 +641,9 @@ async function providerUsage(s){
   // Runs outside the session lock (timeout 0) so Stop, answers and other commands still get through while it works.
   if(body.type==='bash'){
    const cmd=text(body.command,'Command',20000);if(s._bash)throw error('A shell command is already running.');
-   const runner=await start(s);const msg=append(s,'tool','bash','tool-bash-'+randomUUID());msg.tool=shellRecord(cmd);msg.startedAt=now();msg.text=toolSummary(msg.tool);s._bash=msg.id;
+   const runner=await start(s);const msg=append(s,'tool','bash','tool-bash-'+randomUUID());msg.tool=shellRecord(cmd);msg.startedAt=now();msg.text=toolSummary(msg.tool);s._bash=msg.id;s._bashCmd=cmd;
    runner.bash(cmd).then(r=>Object.assign(msg.tool,shellRecord(cmd,r)),e=>{msg.tool.status='error';msg.tool.result=e.message;})
-    .finally(()=>{msg.tool.ms=Date.now()-new Date(msg.startedAt).getTime();msg.text=toolSummary(msg.tool);delete s._bash;scheduleSave(s);});
+    .finally(()=>{msg.tool.ms=Date.now()-new Date(msg.startedAt).getTime();msg.text=toolSummary(msg.tool);delete s._bash;delete s._bashCmd;scheduleSave(s);});
    await persist(s);return s;
   }
   if(body.type==='stats'){const runner=await start(s);return {stats:await runner.sessionStats()};}
@@ -844,8 +844,11 @@ async function providerUsage(s){
    const preview=batch.length>1?batch.flatMap(q=>[].concat(q.imagePreview??[])):item.imagePreview;
    s.status='review';
    // A message that alone no longer fits stays queued, holding back the ones behind it: the user can compact, edit or remove it.
+   // Named for a restart that hands over while this is sent (session-handover.mjs).
+   s._queuedSend=batch.map(q=>q.id);
    try{await command(s,{type:'prompt',message,preview:Array.isArray(preview)&&!preview.length?undefined:preview},images,item.id);}
    catch(e){notice(s,'error',`The next queued message was not sent and stays queued, with any queued after it. ${e.message}`);return;}
+   finally{delete s._queuedSend;}
    if(s.status==='error'){s.messages=s.messages.filter(m=>m.id!==item.id);await persist(s);return;}
    if(ctx.closing)return;
    const sent=new Set(batch.map(q=>q.id));s.queuedMessages=s.queuedMessages.filter(q=>!sent.has(q.id));

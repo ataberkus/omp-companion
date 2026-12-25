@@ -80,7 +80,7 @@ export function createCodexLive(ctx) {
 
  // The companion's own codex processes (session runners, lookups) and everything under them.
  function ownTree(list) {
-  const mine = new Set([process.pid]);
+  const mine = new Set([process.pid, ...ctx.hostPids?.() ?? []]);
   for (const r of ctx.runners?.values?.() || []) if (Number.isInteger(r?.pid)) mine.add(r.pid);
   let grew = true;
   while (grew) { grew = false; for (const p of list) if (!mine.has(p.pid) && mine.has(p.ppid)) { mine.add(p.pid); grew = true; } }

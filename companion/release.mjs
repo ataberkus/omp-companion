@@ -33,12 +33,12 @@ function names(cmd,dir){
  * for dir), read before stop, as stopping a process orphans its children, and again after it (shells kept for their
  * background jobs show up only then); and the companion's other descendants whose command line names dir, with their trees.
  * watch: read the process list even when roots() has none, as something running inside the companion may have started
- * processes for dir. Never the companion itself, and nothing outside its own process tree.
+ * processes for dir. hosts(): the session hosts' PIDs, whose processes are the companion's too. Never the companion itself, and nothing outside its own process tree.
  */
-export async function releaseProcesses(dir,{roots,stop,watch=false,ms=5000}){
- const own=p=>p.pid!==process.pid;
+export async function releaseProcesses(dir,{roots,stop,watch=false,ms=5000,hosts=()=>[]}){
+ const own=p=>p.pid!==process.pid&&!hosts().includes(p.pid);
  // The companion's descendants in a list: roots are taken only among them, so a PID reused by another process never is.
- const mine=list=>trees(list,[process.pid]).filter(own),ours=(list,pids)=>{const m=new Set(mine(list).map(p=>p.pid));return pids.filter(pid=>m.has(pid));};
+ const mine=list=>trees(list,[process.pid,...hosts()]).filter(own),ours=(list,pids)=>{const m=new Set(mine(list).map(p=>p.pid));return pids.filter(pid=>m.has(pid));};
  const first=await roots();
  const before=first.length||watch?await processList():null;
  const doomed=new Map(),add=list=>{for(const p of list)if(own(p))doomed.set(p.pid,p);};

@@ -501,7 +501,7 @@ function event(s,f){
  // Removed from the pending list before replying, so a concurrent answer can't reply to the same dialog twice.
  async function autoApprove(s,runner,id,approval){
   s.uiRequests=(s.uiRequests||[]).filter(q=>q.id!==id);
-  runner.answer(id,approval.reply);
+  await runner.answer(id,approval.reply);
   append(s,'system',`Auto-approved: ${approval.text.slice(0,4000)}`);scheduleSave(s);
  }
  // Whether OMP can resume the session file: it exists and holds at least the header OMP writes first. A new session's
@@ -510,7 +510,19 @@ function event(s,f){
 const resumableFile=file=>fs.stat(file).then(st=>st.isFile()&&st.size>0,e=>e.code!=='ENOENT'&&e.code!=='ENOTDIR');
 // What the session shows: turns the panel imported or the user sent. A draft has none.
 const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='assistant');
-async function start(s){
+ // What the companion does with a runner's events and its end; runner(): the runner itself (a session taken over from the
+ // last companion gets the same, session-handover.mjs). One left behind in an outdated host was idle and keeps its status.
+ const hooks=(s,runner)=>({onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner())event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner())return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_live','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','_eventTask','_configWarnings','uiRequests'])delete s[k];dropSteers(s);
+    // Its scheduled prompts outlive it: shown still, and the session is opened again when one is due.
+    ctx.showSchedule(s);ctx.armSchedule(s,ctx.scheduleRetryMs);
+    // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
+    if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
+    // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
+    for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';
+    // Stopped on purpose (Remove, a restart to apply launch options): working sessions pause, a done or failed one keeps its status and error.
+    // A crash the turn already reported (its error card and ping, failed()) is not reported a second time.
+    if(!ctx.closing&&!ctx.pausing){finishWork(s);const kept=stopping&&(['done','error'].includes(s.status)||runner().outdated),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
+ async function start(s){
   // A deleted session's worktree or folder copy (workspaces.mjs deleteWorktree) is gone or being removed, and a deleted
   // conversation (deleteConversation) is gone or being deleted: nothing starts for either.
   if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
@@ -548,16 +560,7 @@ async function start(s){
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),onEvent:f=>{if(!ctx.closing&&runners.get(s.id)===runner)event(s,f);},onExit:(e,stopping)=>{if(runners.get(s.id)!==runner)return;runners.delete(s.id);commands.delete(s.id);for(const k of ['_streamId','_thinkId','_interrupt','_compacting','_retry','_openUrl','_login','_status','_widgets','_live','_commandRuns','_editorText','_task','_bash','_planReview','_planSupported','_goalSupported','_goalAvailable','_unhosted','_thinkingLevels','_slow','_cacheWarming','_btw','_loop','_eventTask','_configWarnings','uiRequests'])delete s[k];dropSteers(s);
-    // Its scheduled prompts outlive it: shown still, and the session is opened again when one is due.
-    ctx.showSchedule(s);ctx.armSchedule(s,ctx.scheduleRetryMs);
-    // What this OMP wrote is in the panel already: only a later change to the file (a terminal) is read again.
-    if(s.sessionFile){const file=s.sessionFile;s._fileMark=fs.stat(file).then(st=>{if(!runners.get(s.id)?.alive&&s.sessionFile===file)s.fileSeen={size:st.size,mtime:st.mtimeMs};},()=>{});}
-    // Its subagents ran in this OMP: none is at work any more (a restart revives the ones it parked; see resumeAfterRestart).
-    for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';
-    // Stopped on purpose (Remove, a restart to apply launch options): working sessions pause, a done or failed one keeps its status and error.
-    // A crash the turn already reported (its error card and ping, failed()) is not reported a second time.
-    if(!ctx.closing&&!ctx.pausing){finishWork(s);const kept=stopping&&['done','error'].includes(s.status),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
+  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),...hooks(s,()=>runner)});
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
    // OMP gave it, or one renamed in a terminal, is the session's own (it was sent back as a user rename on every start).
@@ -712,5 +715,5 @@ async function syncFromFile(s){
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};
- return {start,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,restoreTranscript,syncFromFile,fileMoved,retriesStopped,offerLogin};
+ return {start,hooks,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,restoreTranscript,syncFromFile,fileMoved,retriesStopped,offerLogin};
 }

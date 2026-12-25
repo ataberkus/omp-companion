@@ -55,7 +55,10 @@ export function createRouter(ctx){
    const buffers=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>cap)throw error(cap>256*1024?'This message is too large to upload: text and images together must stay under 48 MB. Remove some images and try again.':'Request body too large.',413);buffers.push(chunk);}let body;try{body=JSON.parse(Buffer.concat(buffers).toString());}catch{throw error('Invalid JSON.');}
    if(!body||typeof body!=='object'||Array.isArray(body))throw error('JSON object required.');
    const route=routes['POST '+url.pathname]??(/^\/api\/sessions\/[^/]+\/command$/.test(url.pathname)?routes['POST /api/sessions/:id/command']:undefined);
-   if(route){await route({req,res,url,body,send,json,tagged});return;}
+   // Sessions are being handed to the next companion: a change made now would be lost.
+   if(ctx.handingOver)throw error('The companion is restarting. Try again in a few seconds.',503);
+   // Runners in the session host see the change (auto-approve, a model, launch options) at once.
+   if(route){try{await route({req,res,url,body,send,json,tagged});}finally{if(ctx.hosts)for(const r of ctx.runners.values())r.sync?.();}return;}
    throw error('Route not found.',404);
   }catch(e){json({error:e.message},e.status||500);}
 }

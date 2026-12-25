@@ -50,6 +50,7 @@ import { stopCodexUtility } from './codex-cli.mjs';
 import { createOmpLive } from './omp-live.mjs';
 import { createSpend } from './spend.mjs';
 import { busySessions, createLifecycle } from './lifecycle.mjs';
+import { createHandover, openSessionHost } from './session-handover.mjs';
 import { createStatic } from './routes/static.mjs';
 import { createRouter } from './router.mjs';
 export { addInstallDirs, busySessions, installOmp, portBusy, startupUpdate, tailnetAddress, tailscaleKeeper, tailscaleSelf, updateOmp };
@@ -106,10 +107,12 @@ export async function createCompanion(options={}){
  use(await openStore(ctx));
  use(await createDrafts(ctx));
  use(await createPush(ctx));
+ ctx.canRestart=typeof options.restart==='function';
+ await openSessionHost(ctx);
  const allowedOrigins=new Set(options.allowedOrigins||String(process.env.OMP_ALLOWED_ORIGINS||'').split(',').filter(Boolean));
  const runners=new Map();const launches=new Map();const locks=new Map();ctx.closing=false;ctx.pausing=0;
  // A new id per process: a dashboard that asked for a restart knows the new companion answers once this changes.
- const instance=randomUUID(),canRestart=typeof options.restart==='function',canAppUpdate=typeof options.appUpdate==='function';
+ const instance=randomUUID(),canRestart=ctx.canRestart,canAppUpdate=typeof options.appUpdate==='function';
  // Only the current thought is live; completed messages remain in OMP's transcript.
  const subagentThoughts=new Map();
  const tailscaleLookup=()=>((options.tailscale||tailscaleSelf)().catch(()=>null));
@@ -144,6 +147,7 @@ use(createSpend(ctx));
  use(createScreen(ctx));
  use(createStatic(ctx));
  use(createLifecycle(ctx));
+ use(createHandover(ctx));
  use(createRouter(ctx));
  const {store,persist,saveNow,commandProbes,armResume,resumeAfterRestart,restartWhenIdle,cliProcs,stopAllEnhance,refreshTimer,accountTimer,setScreen,dropViewer,onRequest,pauseSessions,onUpgrade}=ctx;
  // serve(): one more listener for this companion (the desktop app's tailnet address), sharing its sessions, token and screen;
@@ -162,17 +166,19 @@ use(createSpend(ctx));
  const unserve=srv=>{servers.delete(srv);return closeServer(srv);};
  // The screen viewer goes first. Resolves with the IDs of the visible sessions it paused (pauseSessions): the desktop app's
  // update quit hands them to the new version to resume. onProgress: see pauseSessions.
-const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);return paused;};
+const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);await ctx.hosts?.shutdown();return paused;};
  // Folder copies the companion was making when it stopped: unfinished, so removed (workspaces.mjs recoverCopies).
  stage('cleanup');
  await ctx.recoverCopies().catch(e=>console.error('Folder copy cleanup failed:',e.message));
  stage('save');
+ // Before the first save, which would write them down as paused.
+ const interrupted=await ctx.attachSessions();
  await persist();
  for(const s of ctx.damaged)void ctx.lock(s.id,()=>ctx.restoreTranscript(s)).catch(e=>console.error(`Session ${s.id} was not restored from OMP's file:`,e.message));
  let started;
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
-  omp.warm?.();
+  ctx.omp.warm?.();
   // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's
   // drafts (drafts.mjs), and only a send or an explicit discard ends one. One a crash cut off mid first send (its
   // transcript has the prompt) is no draft any more; one discarded whose worktree or folder copy Windows still held
@@ -190,7 +196,7 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  ctx.claudeLive.start();ctx.agyLive.start();ctx.codexLive.start();ctx.ompLive.start();
   // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
   // or update note) carry on; an automatic resume is re-armed above instead. Normal starts, quits and crash recovery pass none, so they stay paused.
-  {const resume=new Set(Array.isArray(options.resume)?options.resume:[]);
+  {const resume=new Set([...(Array.isArray(options.resume)?options.resume:[]),...interrupted]);
    for(const s of store.sessions)if(resume.has(s.id)&&s.status==='paused'&&!s.hidden&&!s.rateLimitResume&&!s.connectionResume)void resumeAfterRestart(s).catch(e=>console.error('Automatic resume failed:',e.message));}
  })();
  if(!options.deferStart)await start();

@@ -5,7 +5,7 @@ import { tailnetAddress } from '../network.mjs';
 import { now, error } from '../util.mjs';
 const NO_RESTART='Restart works when the companion runs from start.bat or the desktop app, which start it again. Stop it and start it yourself.';
 export function systemRoutes(ctx){
- const {options,canRestart,autoShutdown,autoShutdownView,checkAutoShutdown,autoRestart,autoRestartView,checkAutoRestart,screenSupported,screenTickets,screenOff,shutdownPc,pauseSessions,instance,appVersion,push}=ctx;
+ const {options,canRestart,autoShutdown,autoShutdownView,checkAutoShutdown,autoRestart,autoRestartView,checkAutoRestart,screenSupported,screenTickets,screenOff,shutdownPc,prepareRestart,instance,appVersion,push}=ctx;
  return {
    // A dashboard waiting out a restart or an app update polls this instead of the whole state: the instance id changes
    // with a new companion, and appVersion says whether an update changed the version.
@@ -59,7 +59,15 @@ export function systemRoutes(ctx){
    // were working go to options.restart, so the next companion resumes them.
    'POST /api/restart':async({res,json})=>{
     if(!options.restart)throw error(NO_RESTART,409);
-    const resume=await pauseSessions();const relaunch=await options.restart(resume);json({ok:true});if(relaunch)res.once('finish',()=>void relaunch());return;
+    const relaunch=await prepareRestart();json({ok:true});if(relaunch)res.once('finish',()=>void relaunch());return;
+   },
+   // Keep sessions running while the companion restarts (session-handover.mjs). Turned on, it holds from the next start of
+   // the companion on: sessions already running live inside this one.
+   'POST /api/session-host':async({body,json})=>{
+    if(typeof body.on!=='boolean')throw error('Choose on or off.');
+    if(!ctx.sessionHostView())throw error('This companion cannot keep sessions running through a restart.',409);
+    if(body.on)ctx.store.sessionHost=true;else delete ctx.store.sessionHost;
+    await ctx.persist([]);json(ctx.sessionHostView());return;
    },
    // Arms or cancels "Restart companion when all work is done". It and the automatic shutdown replace each other.
    'POST /api/restart/auto':async({body,json})=>{
