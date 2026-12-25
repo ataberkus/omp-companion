@@ -173,6 +173,33 @@ test('Restart companion saves the pending draft, then reloads once the new compa
   assert.equal(reloaded.stored['omp-restarted'], undefined, 'said once; a later reload stays quiet');
 });
 
+test('Restart companion when all work is done: armed from the menu, shown with Cancel, and the page follows the new companion', async () => {
+  let instance = 'old', on = false;
+  const sent = [];
+  const app = boot({ elements: { autoShutdown: () => ({ innerHTML: '', hidden: true, classList: { toggle() {} }, contains: () => false, querySelector: () => null }) }, respond: (url, opts) => {
+    if (url === '/api/restart/auto') { on = JSON.parse(opts.body).on; sent.push(on); return { body: { on, since: null, firing: false, error: null } }; }
+    if (url.startsWith('/api/state')) return { body: { ...store([session('s1', [], { status: 'running' })]), instance, canRestart: true, autoRestart: { on, since: null, firing: false, error: null } } };
+  } });
+  await flush();
+  const click = async name => { const act = { dataset: { act: name }, closest: () => null }; app.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } }); await flush(); };
+  const banner = () => app.els.get('autoShutdown');
+  await click('autoRestart');
+  assert.match(banner().innerHTML, /Companion restarts when all work is done · 1 session working/);
+  assert.equal(banner().hidden, false);
+  await click('autoRestartOff');
+  assert.deepEqual(sent, [true, false]);
+  assert.equal(banner().hidden, true);
+  instance = 'other';
+  await app.poll();
+  assert.equal(app.location.reloads, 0, 'another restart does not reload the page');
+  await click('autoRestart');
+  await app.poll();
+  instance = 'new'; on = false;
+  await app.poll();
+  assert.equal(app.location.reloads, 1);
+  assert.equal(app.stored['omp-restarted'], '1');
+});
+
 test('a stale page-embedded token reloads the page instead of asking for a token nobody printed', async () => {
   const app = boot({ token: null, elements: { 'meta[name="omp-token"]': () => ({ content: 'stale' }) }, respond: url => url.startsWith('/api/state') ? { status: 401, body: {} } : undefined });
   await flush();

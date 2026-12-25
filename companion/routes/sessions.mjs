@@ -53,7 +53,7 @@ export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:raw
  return {s,created:true};
 }
 export function sessionRoutes(ctx){
- const {command,start,lock,store,commands,refresh,persist,scheduleSave,runners,autoShutdownView,instance,canRestart,canAppUpdate,appVersion,stashImages,unread,readTranscript,discoverCommands,needsBackfill,backfillEntries,fileEntries,syncFromFile,fileMoved,providerUsage,modelChoice,sessionFileParam,ensureProject,refreshBranches,createSession,markOverlaps,transcriptDelta,storeDelta,readDraft,saveDraft}=ctx;
+ const {command,start,lock,store,commands,refresh,persist,scheduleSave,runners,autoShutdownView,autoRestartView,instance,canRestart,canAppUpdate,appVersion,stashImages,unread,readTranscript,discoverCommands,needsBackfill,backfillEntries,fileEntries,syncFromFile,fileMoved,providerUsage,modelChoice,sessionFileParam,ensureProject,refreshBranches,createSession,markOverlaps,transcriptDelta,storeDelta,readDraft,saveDraft}=ctx;
 // A new session's engine (body.engine: 'omp', the default, 'claude', 'agy' or 'codex').
 const engineParam=body=>{const e=body.engine===undefined||body.engine===null||body.engine===''?'omp':body.engine;if(!['omp','claude','agy','codex'].includes(e))throw error('Engine must be omp, claude, agy or codex.');return e;};
 const claudeModelParam=body=>{const d=ctx.claudeDefaults?.()||{};const raw=typeof body.model==='string'?body.model.trim().replace(/^anthropic\//,'').replace(/:(off|minimal|low|medium|high|xhigh|max)$/,''):'';if(raw&&!CLAUDE_MODEL_RE.test(raw))throw error('Invalid Claude model: use opus, sonnet, haiku or a full model id.');return raw||d.model||'sonnet';};
@@ -104,7 +104,7 @@ function useAgy(s,model,thinking){
     // Draft texts can be large: polls carry only their timestamps, and the dashboard fetches a changed draft by key.
     const drafts=Object.fromEntries(Object.entries(store.drafts).map(([k,v])=>[k,v.at]));
     // Without ?session: the whole store, every transcript included (read for this reply only when nothing has read it yet).
-    if(!url.searchParams.has('session')){json({...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),sessions:store.sessions.map(s=>unread(s)?{...s,messages:readTranscript(s)}:s)});return;}
+    if(!url.searchParams.has('session')){json({...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),autoRestart:autoRestartView(),sessions:store.sessions.map(s=>unread(s)?{...s,messages:readTranscript(s)}:s)});return;}
     // ?session=<id> (the dashboard's polls): messages and /btw answers only for that session, no activity log; ETag so unchanged polls send nothing.
     // A viewed session with no OMP process running gets what a terminal OMP added to its file since (syncFromFile), and its
     // prompts' entry IDs from the session file (live ones from refresh).
@@ -118,7 +118,7 @@ function useAgy(s,model,thinking){
     // Image reads saved before their cards showed images get them now (images.mjs backfillImages).
     if(s&&ctx.backfillImages?.(s))scheduleSave(s);}
     const id=url.searchParams.get('session'),since=url.searchParams.get('since'),od=url.searchParams.get('od')==='1',viewed=store.sessions.find(s=>s.id===id);
-    const top={...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),activity:undefined};
+    const top={...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),autoRestart:autoRestartView(),activity:undefined};
     // store=<epoch>.<rev>, or empty while it holds none: the session list and the rest of the store as changes (storeDelta),
     // the viewed transcript as changes after since=<epoch>.<rev> (transcriptDelta; with od=1, a changed order as an edit of
     // the one held) or whole in tx.messages, its /btw answers in btw.

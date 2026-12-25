@@ -122,6 +122,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
     public var canAppUpdate: Bool?
     public var appVersion: String?
     public var autoShutdown: AutoShutdownState?
+    public var autoRestart: AutoShutdownState?
 
     public init(
         projects: [WorkspaceProject] = [],
@@ -141,7 +142,8 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         canRestart: Bool? = nil,
         canAppUpdate: Bool? = nil,
         appVersion: String? = nil,
-        autoShutdown: AutoShutdownState? = nil
+        autoShutdown: AutoShutdownState? = nil,
+        autoRestart: AutoShutdownState? = nil
     ) {
         self.projects = projects
         self.sessions = sessions
@@ -161,6 +163,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         self.canAppUpdate = canAppUpdate
         self.appVersion = appVersion
         self.autoShutdown = autoShutdown
+        self.autoRestart = autoRestart
     }
 
     public init(from decoder: Decoder) throws {
@@ -183,6 +186,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         canAppUpdate = c.lenientFlag(forKey: .canAppUpdate)
         appVersion = c.lenient(String.self, forKey: .appVersion)
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
+        autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
     }
 }
 
@@ -209,6 +213,7 @@ public struct StatePollResponse: Codable, Sendable {
     public var canAppUpdate: Bool?
     public var appVersion: String?
     public var autoShutdown: AutoShutdownState?
+    public var autoRestart: AutoShutdownState?
 
     // `sx` and `tx` stay strict at their own level (a store delta without its epoch/rev cannot be applied); everything
     // inside them is lenient.
@@ -235,6 +240,7 @@ public struct StatePollResponse: Codable, Sendable {
         canAppUpdate = c.lenientFlag(forKey: .canAppUpdate)
         appVersion = c.lenient(String.self, forKey: .appVersion)
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
+        autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
     }
 }
 
@@ -255,6 +261,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
     public var canAppUpdate: Bool?
     public var appVersion: String?
     public var autoShutdown: AutoShutdownState?
+    public var autoRestart: AutoShutdownState?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -274,6 +281,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
         canAppUpdate = c.lenientFlag(forKey: .canAppUpdate)
         appVersion = c.lenient(String.self, forKey: .appVersion)
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
+        autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
     }
 }
 
@@ -1828,6 +1836,7 @@ public struct AutoShutdownError: Codable, Hashable, Sendable {
     }
 }
 
+/// Also the state of "Restart companion when all work is done".
 public struct AutoShutdownState: Codable, Hashable, Sendable {
     public var on: Bool
     public var firing: Bool?

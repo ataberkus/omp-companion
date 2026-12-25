@@ -2270,6 +2270,19 @@ public final class AppStore {
         do {
             let state = try await client.setAutoShutdown(on: on)
             snapshot.autoShutdown = state
+            if on { snapshot.autoRestart?.on = false }
+            notificationManager.triggerHaptic(.selection)
+        } catch {
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    /// The companion restarts itself once no work is left; the poll then sees its new instance.
+    public func setAutoRestart(on: Bool) async {
+        guard let client = activeClient else { return }
+        do {
+            snapshot.autoRestart = try await client.setAutoRestart(on: on)
+            if on { snapshot.autoShutdown?.on = false }
             notificationManager.triggerHaptic(.selection)
         } catch {
             showToast(error.localizedDescription, isError: true)

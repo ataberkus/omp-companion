@@ -3,8 +3,9 @@ import { randomBytes } from 'node:crypto';
 import * as os from 'node:os';
 import { tailnetAddress } from '../network.mjs';
 import { now, error } from '../util.mjs';
+const NO_RESTART='Restart works when the companion runs from start.bat or the desktop app, which start it again. Stop it and start it yourself.';
 export function systemRoutes(ctx){
- const {options,autoShutdown,autoShutdownView,checkAutoShutdown,screenSupported,screenTickets,screenOff,shutdownPc,pauseSessions,instance,appVersion,push}=ctx;
+ const {options,canRestart,autoShutdown,autoShutdownView,checkAutoShutdown,autoRestart,autoRestartView,checkAutoRestart,screenSupported,screenTickets,screenOff,shutdownPc,pauseSessions,instance,appVersion,push}=ctx;
  return {
    // A dashboard waiting out a restart or an app update polls this instead of the whole state: the instance id changes
    // with a new companion, and appVersion says whether an update changed the version.
@@ -41,6 +42,8 @@ export function systemRoutes(ctx){
    'POST /api/shutdown/auto':async({body,json})=>{
     if(typeof body.on!=='boolean')throw error('Choose on or off.');
     if(autoShutdown.firing&&!body.on)throw error('The PC is already shutting down.',409);
+    if(body.on&&autoRestart.firing)throw error('The companion is restarting.',409);
+    if(body.on)Object.assign(autoRestart,{on:false,since:null});
     if(body.on&&!autoShutdown.on)Object.assign(autoShutdown,{on:true,since:now(),error:null});else if(!body.on)Object.assign(autoShutdown,{on:false,since:null});
     checkAutoShutdown();json(autoShutdownView());return;
    },
@@ -55,8 +58,18 @@ export function systemRoutes(ctx){
    // this process; it runs once the reply is sent. Sessions are paused and saved first, as on quit; the IDs of those that
    // were working go to options.restart, so the next companion resumes them.
    'POST /api/restart':async({res,json})=>{
-    if(!options.restart)throw error('Restart works when the companion runs from start.bat or the desktop app, which start it again. Stop it and start it yourself.',409);
+    if(!options.restart)throw error(NO_RESTART,409);
     const resume=await pauseSessions();const relaunch=await options.restart(resume);json({ok:true});if(relaunch)res.once('finish',()=>void relaunch());return;
+   },
+   // Arms or cancels "Restart companion when all work is done". It and the automatic shutdown replace each other.
+   'POST /api/restart/auto':async({body,json})=>{
+    if(typeof body.on!=='boolean')throw error('Choose on or off.');
+    if(!canRestart)throw error(NO_RESTART,409);
+    if(autoShutdown.firing)throw error('The PC is already shutting down.',409);
+    if(autoRestart.firing&&!body.on)throw error('The companion is already restarting.',409);
+    if(body.on)Object.assign(autoShutdown,{on:false,since:null});
+    if(body.on&&!autoRestart.on)Object.assign(autoRestart,{on:true,since:now(),error:null});else if(!body.on)Object.assign(autoRestart,{on:false,since:null});
+    checkAutoRestart();json(autoRestartView());return;
    },
    // The iPhone app registers its APNs device token here (push.mjs): {token, environment, hostRef, redact, name}, or
    // {token, remove:true} to stop. configured says whether this companion has an APNs key and can push at all.

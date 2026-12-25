@@ -83,6 +83,8 @@ public struct SessionDetailView: View {
         case .toggleArchive: Task { await store.toggleArchive(for: session) }
         case .restartCompanion: showRestartConfirm = true
         case .shutdownPC: showShutdownConfirm = true
+        case .toggleAutoRestart:
+            Task { await store.setAutoRestart(on: !(store.snapshot.autoRestart?.on == true)) }
         case .toggleAutoShutdown:
             Task { await store.setAutoShutdown(on: !(store.snapshot.autoShutdown?.on == true)) }
         case .hide: Task { await store.hideSession(session) }
@@ -135,6 +137,7 @@ public struct SessionDetailView: View {
                         isDone: liveSession.status == .done,
                         isRunning: liveSession.status == .running,
                         isAutoShutdownOn: store.snapshot.autoShutdown?.on == true,
+                        isAutoRestartOn: store.snapshot.autoRestart?.on == true,
                         isDraft: liveSession.draft == true,
                         canRestart: store.snapshot.canRestart == true,
                         canMutate: store.canPerformMutatingActions
@@ -1041,6 +1044,7 @@ struct SessionActionsMenu: View, Equatable {
         let isDone: Bool
         let isRunning: Bool
         let isAutoShutdownOn: Bool
+        let isAutoRestartOn: Bool
         /// A draft session (Enhance on New session, nothing sent yet): kept until sent or discarded here.
         let isDraft: Bool
         /// The companion runs under a wrapper that relaunches it (desktop app or start script); the web hides the item otherwise.
@@ -1050,7 +1054,7 @@ struct SessionActionsMenu: View, Equatable {
 
     enum Action {
         case modes, btw, togglePin, rename, rewind, tree, stats, usage, formulaSize, terminal, markDone, toggleArchive,
-             restartCompanion, shutdownPC, toggleAutoShutdown, hide, discardDraft
+             restartCompanion, toggleAutoRestart, shutdownPC, toggleAutoShutdown, hide, discardDraft
     }
 
     let state: MenuState
@@ -1134,6 +1138,9 @@ struct SessionActionsMenu: View, Equatable {
         if state.canRestart {
             host.append(Item(action: .restartCompanion, title: text("Restart companion…"),
                              systemImage: "arrow.triangle.2.circlepath", isDisabled: locked))
+            host.append(Item(action: .toggleAutoRestart, title: text("Restart companion when finished"),
+                             systemImage: state.isAutoRestartOn ? "checkmark" : nil,
+                             isDisabled: locked, isChecked: state.isAutoRestartOn))
         }
         host += [
             Item(action: .shutdownPC, title: text("Shut down PC…"), systemImage: "power",

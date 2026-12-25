@@ -2617,6 +2617,7 @@
           <button data-act="accounts">Choose provider accounts…</button>
           ${S.store?.canAppUpdate ? '<button data-act="appUpdate">Check for updates and update</button>' : ''}
           ${S.store?.canRestart ? '<button data-act="restartCompanion">Restart companion…</button>' : ''}
+          ${S.store?.canRestart ? `<button data-act="autoRestart" aria-pressed="${!!S.store?.autoRestart?.on}"><span class="check" aria-hidden="true">${S.store?.autoRestart?.on ? '✓' : ''}</span>Restart companion when all work is done</button>` : ''}
           <button class="danger" data-act="shutdownPc">Shut down PC…</button>
           <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>`)}
           ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
@@ -2711,22 +2712,30 @@
   }
   // Polls fail silently; phone users never see the sidebar dot, so say it in the view's meta line.
   const offlinePill = () => S.online === false ? '<span class="pill error">Offline — retrying</span>' : '';
-  // "Shut down PC when all work is done" while armed: in the view's meta line (phones) and the sidebar; clicking cancels it.
+  // "Shut down PC when all work is done" or "Restart companion when all work is done" (never both) while armed: in the view's meta line (phones) and the sidebar; clicking cancels it.
   const workLeft = () => (S.store?.sessions || []).filter(isWorking).length;
   function autoShutdownPill() {
-    const a = S.store?.autoShutdown;
+    const a = S.store?.autoShutdown, r = S.store?.autoRestart;
+    if (r?.firing) return '<span class="pill queued">Restarting the companion…</span>';
+    if (r?.on) return '<button type="button" class="btn-reset pill queued" data-act="autoRestartOff" title="Cancel the automatic restart">Companion restarts when work is done ✕</button>';
     if (a?.firing) return '<span class="pill error">Shutting down the PC…</span>';
     return a?.on ? `<button type="button" class="btn-reset pill queued" data-act="autoShutdownOff" title="Cancel the automatic shutdown">PC shuts down when work is done ✕</button>` : '';
   }
   let autoShutdownSeen = null; try { autoShutdownSeen = localStorage.getItem('omp-auto-shutdown-error'); } catch {}
+  let autoRestartSeen = null; try { autoRestartSeen = localStorage.getItem('omp-auto-restart-error'); } catch {}
   function renderAutoShutdown() {
-    const a = S.store?.autoShutdown, el = $('#autoShutdown'), n = workLeft();
+    const a = S.store?.autoShutdown, r = S.store?.autoRestart, el = $('#autoShutdown'), n = workLeft();
     // A refused automatic shutdown is reported once per browser, like the toast of a refused Shut down PC.
     if (a?.error && a.error.at !== autoShutdownSeen) { autoShutdownSeen = a.error.at; try { localStorage.setItem('omp-auto-shutdown-error', a.error.at); } catch {} toast(a.error.message, 'err'); }
+    if (r?.error && r.error.at !== autoRestartSeen) { autoRestartSeen = r.error.at; try { localStorage.setItem('omp-auto-restart-error', r.error.at); } catch {} toast('The companion could not restart: ' + r.error.message, 'err'); }
     if (!el) return;
-    setIfChanged(el, a?.firing ? '<span>Shutting down the PC…</span>'
-      : a?.on ? `<span title="Waits until no session is running or queued and no live call, compaction, handoff or shell command is in progress. Queued messages of a stopped session wait for your next message and don't hold it.">PC shuts down when all work is done${n ? ` · ${n} ${n === 1 ? 'session' : 'sessions'} working` : ''}</span><button type="button" class="link" data-act="autoShutdownOff">Cancel</button>` : '');
-    el.hidden = !a?.on && !a?.firing;
+    const restarting = !!(r?.on || r?.firing), left = n ? ` · ${n} ${n === 1 ? 'session' : 'sessions'} working` : '';
+    el.classList.toggle('restart', restarting);
+    setIfChanged(el, r?.firing ? '<span>Restarting the companion…</span>'
+      : r?.on ? `<span title="Waits until no session is running or queued and no live call, compaction, handoff or shell command is in progress.">Companion restarts when all work is done${left}</span><button type="button" class="link" data-act="autoRestartOff">Cancel</button>`
+      : a?.firing ? '<span>Shutting down the PC…</span>'
+      : a?.on ? `<span title="Waits until no session is running or queued and no live call, compaction, handoff or shell command is in progress. Queued messages of a stopped session wait for your next message and don't hold it.">PC shuts down when all work is done${left}</span><button type="button" class="link" data-act="autoShutdownOff">Cancel</button>` : '');
+    el.hidden = !a?.on && !a?.firing && !restarting;
   }
   // Rebuilding a container via innerHTML detaches a native <select>, which immediately closes its open popup even when
   // keepFocus() focuses the replacement. When the new markup still holds the same direct-child <select> with the same
@@ -8391,6 +8400,11 @@
   // A reply that changes nothing: no summary, order or other store field, no transcript change and no /btw answers.
   const quiet = st => !!st.sx && !st.sx.changed?.length && !st.sx.top && !st.sx.order && !st.btw && !(st.tx && (st.tx.messages || st.tx.changed?.length || st.tx.order || st.tx.orderEdit));
   let stateSeq = 0, stateShown = 0, renderedAt = 0;
+  // The automatic restart happened (a new instance answers): save the drafts, then reload like restartCompanion.
+  function followAutoRestart(was, now) {
+    if (!(was?.autoRestart?.on || was?.autoRestart?.firing) || !now.instance || now.instance === was.instance) return;
+    void flushDrafts().finally(() => Promise.allSettled([...draftSaving.values()])).finally(() => { try { sessionStorage.setItem(RESTARTED, '1'); } catch {} location.reload(); });
+  }
   // OMP's own session list (the sidebar's history) loads every 20 s, alongside /state instead of after it, and conditionally:
   // an unchanged list is a 304 that keeps S.native. The list is taken when its reply lands, with the ETag api() just kept:
   // a refresh that drops its /state reply must not drop the list too, or every later load is a 304 for a list never shown.
@@ -8415,7 +8429,7 @@
       if (seq > stateShown) {
         stateShown = seq;
         const merged = st && mergeStore(st, view);
-        if (merged && mergeTx(merged, view, !!st.sx, held)) { S.store = merged; S.stateTag = etag.tag; if (!quiet(st)) fresh = true; checkOwnDrafts(seq); }
+        if (merged && mergeTx(merged, view, !!st.sx, held)) { followAutoRestart(S.store, merged); S.store = merged; S.stateTag = etag.tag; if (!quiet(st)) fresh = true; checkOwnDrafts(seq); }
         else if (st) { S.stateTag = ''; void refresh(false, nat); return; }
       }
     } catch (e) { S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
@@ -9002,7 +9016,12 @@
       closeMenu(a.closest('.menu'));
       const on = act === 'autoShutdown' && !S.store?.autoShutdown?.on;
       if (!on || confirm('Shut down the computer running the companion when all work is done?\n\nThe companion waits until no session is running or queued and no compaction, handoff or shell command is in progress, then pauses and saves sessions and shuts down. Queued messages of a stopped session stay queued for later. If nothing is working now, it shuts down right away. Unsaved work in other programs on that computer may be lost.'))
-        api('/shutdown/auto', { on }).then(r => { if (S.store) S.store.autoShutdown = r; S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic shutdown canceled.' : r.firing ? 'Nothing is working: shutting down the PC…' : 'The PC shuts down when all work is done.'); }, e => toast(e.message, 'err'));
+        api('/shutdown/auto', { on }).then(r => { if (S.store) { S.store.autoShutdown = r; if (on) S.store.autoRestart = { ...S.store.autoRestart, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic shutdown canceled.' : r.firing ? 'Nothing is working: shutting down the PC…' : 'The PC shuts down when all work is done.'); }, e => toast(e.message, 'err'));
+    }
+    else if (act === 'autoRestart' || act === 'autoRestartOff') {
+      closeMenu(a.closest('.menu'));
+      const on = act === 'autoRestart' && !S.store?.autoRestart?.on;
+      api('/restart/auto', { on }).then(r => { if (S.store) { S.store.autoRestart = r; if (on) S.store.autoShutdown = { ...S.store.autoShutdown, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic restart canceled.' : r.firing ? 'Nothing is working: restarting the companion…' : 'The companion restarts when all work is done.'); }, e => toast(e.message, 'err'));
     }
     else if (act === 'appUpdate') { closeMenu(a.closest('.menu')); void appUpdate(); }
     else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); if (confirm('Restart the companion?\n\nRunning sessions are paused and saved first; continue them once it is back. The PC keeps running.')) restartCompanion(); }

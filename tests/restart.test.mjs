@@ -149,6 +149,55 @@ test('without a launcher that starts it again, Restart companion is refused and 
   const [code, body] = await c.call('/restart', {});
   assert.equal(code, 409);
   assert.match(body.error, /start\.bat/);
+  assert.equal((await c.call('/restart/auto', { on: true }))[0], 409);
+});
+
+test('Restart companion when all work is done waits for every kind of work, can be canceled and excludes the automatic shutdown', { timeout: 40000 }, async t => {
+  const events = [];
+  const c = await start(t, () => ({ shutdownHost: async () => { events.push('shutdown'); }, restart: async resume => { events.push(resume); return async () => { events.push('relaunch'); }; } }));
+  const s = c.app.store.sessions.find(x => x.id === 'run'), tick = () => new Promise(r => setTimeout(r, 4500));
+  const view = async () => (await c.call('/state?session='))[1];
+  assert.equal((await c.call('/restart/auto', { on: 'yes' }))[0], 400);
+  s.status = 'running';
+  const [code, armed] = await c.call('/restart/auto', { on: true });
+  assert.deepEqual([code, armed.on, armed.firing], [200, true, false]);
+  assert.equal((await view()).autoRestart.on, true, 'every panel sees it');
+
+  assert.equal((await c.call('/shutdown/auto', { on: true }))[0], 200);
+  assert.deepEqual([(await view()).autoRestart.on, (await view()).autoShutdown.on], [false, true]);
+  await c.call('/restart/auto', { on: true });
+  assert.deepEqual([(await view()).autoRestart.on, (await view()).autoShutdown.on], [true, false]);
+
+  s.status = 'review'; s._live = { id: 'call' };
+  await tick();
+  assert.deepEqual(events, [], 'a live call holds it');
+  delete s._live; s._bash = 'tool-bash-1';
+  await tick();
+  assert.deepEqual(events, [], 'a shell command holds it');
+  assert.deepEqual(await c.call('/restart/auto', { on: false }), [200, { on: false, since: null, firing: false, error: null }]);
+  delete s._bash;
+  await tick();
+  assert.deepEqual(events, [], 'canceled');
+  assert.equal((await c.call('/restart/auto', { on: true }))[1].firing, true, 'nothing is working: restarts at once');
+  assert.ok(await waitFor(() => events.length === 2));
+  assert.deepEqual(events, [[], 'relaunch'], 'no session was cut off');
+});
+
+test('canceling the automatic restart keeps the one an OMP update asked for; a failed one is reported and turned off', { timeout: 20000 }, async t => {
+  let calls = 0;
+  const c = await start(t, () => ({ restart: async () => { calls++; throw new Error('Could not write the restart note.'); } }));
+  const s = c.app.store.sessions.find(x => x.id === 'run');
+  s.status = 'running';
+  c.app.restartWhenIdle();
+  await c.call('/restart/auto', { on: true });
+  await c.call('/restart/auto', { on: false });
+  s.status = 'review';
+  assert.ok(await waitFor(() => calls === 1, 6000));
+  await waitFor(() => false, 50);
+  const { autoRestart } = (await c.call('/state?session='))[1];
+  assert.deepEqual([autoRestart.on, autoRestart.firing, autoRestart.error.message], [false, false, 'Could not write the restart note.']);
+  await new Promise(r => setTimeout(r, 4500));
+  assert.equal(calls, 1, 'not retried');
 });
 
 test('after an OMP update the companion restarts by itself, but only once no session or subagent is working', async t => {

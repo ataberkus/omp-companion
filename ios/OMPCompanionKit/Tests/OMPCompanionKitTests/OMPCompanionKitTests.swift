@@ -141,7 +141,8 @@ final class OMPCompanionKitTests: XCTestCase {
         {
           "sx": {
             "epoch": "e1", "rev": 7,
-            "top": { "projects": [], "archived": ["f:/a.jsonl"], "pinned": [], "autoShutdown": {"on": false, "since": null, "firing": false, "error": null} },
+            "top": { "projects": [], "archived": ["f:/a.jsonl"], "pinned": [], "autoShutdown": {"on": false, "since": null, "firing": false, "error": null},
+                     "autoRestart": {"on": true, "since": "2026-11-19T10:00:00Z", "firing": false, "error": null} },
             "order": ["s1", "s2", "s3"],
             "changed": [
               { "id": "s1", "title": "Done", "cwd": "/w", "status": "done", "updatedAt": "2026-11-19T10:00:00Z",
@@ -166,6 +167,7 @@ final class OMPCompanionKitTests: XCTestCase {
         let result = reducer.apply(poll: poll, viewedSessionId: nil, currentSnapshot: StoreSnapshot())
         XCTAssertEqual(result.snapshot.sessions.map(\.id), ["s1", "s3"])
         XCTAssertEqual(result.snapshot.archived, ["f:/a.jsonl"])
+        XCTAssertEqual(result.snapshot.autoRestart?.on, true)
         XCTAssertEqual(reducer.storeToken, "e1.7")
     }
 

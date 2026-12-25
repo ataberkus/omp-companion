@@ -119,6 +119,23 @@ public struct SystemPowerAdminView: View {
                 .disabled(!store.canPerformMutatingActions || store.snapshot.canRestart != true)
                 .ompFormRow(palette, density: density)
 
+                if store.snapshot.canRestart == true {
+                    Toggle(isOn: Binding(
+                        get: { store.snapshot.autoRestart?.on == true || store.snapshot.autoRestart?.firing == true },
+                        set: { next in Task { await store.setAutoRestart(on: next) } }
+                    )) {
+                        AdminRowText(title: "Restart the companion when all work finishes")
+                    }
+                    .tint(palette.accent)
+                    .disabled(!store.canPerformMutatingActions)
+                    .ompFormRow(palette, density: density)
+
+                    if let restartErr = store.snapshot.autoRestart?.error?.message, !restartErr.isEmpty {
+                        AdminErrorRow(message: restartErr)
+                            .ompFormRow(palette, density: density, background: palette.redSoft)
+                    }
+                }
+
                 if store.snapshot.canRestart != true {
                     Text("Restart requires launching the companion via the desktop app or start.bat/start.command wrapper.")
                         .font(OMPFont.micro)

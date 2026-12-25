@@ -1279,6 +1279,10 @@ public struct CompanionClient: Sendable {
         try await post("/api/shutdown/auto", jsonObject: ["on": on])
     }
 
+    public func setAutoRestart(on: Bool) async throws -> AutoShutdownState {
+        try await post("/api/restart/auto", jsonObject: ["on": on])
+    }
+
     public func shutdownHost() async throws -> OkResponse {
         try await post("/api/shutdown", jsonObject: [:])
     }

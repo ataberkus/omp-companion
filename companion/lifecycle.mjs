@@ -17,6 +17,12 @@ export function createLifecycle(ctx){
  // firing: the /api/shutdown steps are running; error: the OS refused the last automatic attempt (shown by the panel).
  const autoShutdown={on:false,since:null,firing:false,error:null};
  const autoShutdownView=()=>({on:autoShutdown.on,since:autoShutdown.since,firing:autoShutdown.firing,error:autoShutdown.error});
+ // "Restart companion when all work is done" (⋯ menu): on is the user's request, process-local like autoShutdown. An updated
+ // OMP asks for the same restart (ompRestart), which the user's Cancel leaves alone. firing: the restart is running;
+ // error: the last one failed (shown by the panel).
+ const autoRestart={on:false,since:null,firing:false,error:null};
+ let ompRestart=false;
+ const autoRestartView=()=>({...autoRestart});
  // Each live session refreshes on its own: one whose OMP holds its command queue (/compact, a handoff, a login waiting
  // for the user) answers get_state only once that ends, and must not hold back every other session's todos, context
  // use and settle check meanwhile. A session keeps at most one refresh in flight.
@@ -45,17 +51,20 @@ export function createLifecycle(ctx){
  // starting runner means a prompt is mid-flight, so it waits for the next check. Fires at most once per arming.
  function checkAutoShutdown(){
   // A prompt still scheduled in an open session (/schedule) is work left; a restart keeps it.
-  if(!autoShutdown.on||autoShutdown.firing||ctx.closing||ctx.pausing||locks.size||launches.size||workPending()||store.sessions.some(s=>!s.hidden&&!s.deleted&&s.scheduled?.length))return;
+  if(!autoShutdown.on||autoShutdown.firing||autoRestart.firing||ctx.closing||ctx.pausing||locks.size||launches.size||workPending()||store.sessions.some(s=>!s.hidden&&!s.deleted&&s.scheduled?.length))return;
   autoShutdown.firing=true;
   void shutdownPc().catch(e=>{autoShutdown.error={message:e.message,at:now()};console.error('Automatic shutdown failed:',e.message);}).finally(()=>Object.assign(autoShutdown,{on:false,since:null,firing:false}));
  }
  // A newly installed OMP SDK loads only in a new process: restart (start.bat's loop, the desktop app) once no work is running, so nothing is cut off.
- let restartPending=false;
- function restartWhenIdle(){if(canRestart){restartPending=true;checkAutoRestart();}}
+ function restartWhenIdle(){if(canRestart){ompRestart=true;checkAutoRestart();}}
  function checkAutoRestart(){
-  if(!restartPending||autoShutdown.firing||ctx.closing||ctx.pausing||locks.size||launches.size||workPending())return;
-  restartPending=false;console.log('Restarting the companion to run the updated OMP.');
-  void (async()=>{const resume=await pauseSessions();const relaunch=await options.restart(resume);await relaunch?.();})().catch(e=>console.error('Automatic restart failed:',e.message));
+  // An armed automatic shutdown ends this process too, and a restart would forget it.
+  if(!(autoRestart.on||ompRestart)||autoRestart.firing||autoShutdown.on||ctx.closing||ctx.pausing||locks.size||launches.size||workPending())return;
+  console.log(ompRestart?'Restarting the companion to run the updated OMP.':'All work is done: restarting the companion.');
+  autoRestart.firing=true;autoRestart.error=null;ompRestart=false;
+  void (async()=>{const resume=await pauseSessions();const relaunch=await options.restart(resume);await relaunch?.();})().catch(e=>{
+   Object.assign(autoRestart,{on:false,since:null,firing:false,error:{message:e.message,at:now()}});console.error('Automatic restart failed:',e.message);
+  });
  }
- return {autoShutdown,autoShutdownView,checkAutoShutdown,restartWhenIdle,refreshTimer,shutdownPc,pauseSessions};
+ return {autoShutdown,autoShutdownView,checkAutoShutdown,autoRestart,autoRestartView,checkAutoRestart,restartWhenIdle,refreshTimer,shutdownPc,pauseSessions};
 }

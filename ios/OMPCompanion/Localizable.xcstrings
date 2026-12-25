@@ -12,6 +12,8 @@
     "Audio on the companion computer": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Ses companion bilgisayarında"}}}},
     "Audio on this iPhone": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Ses bu iPhone'da"}}}},
     "Start live voice": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Canlı sesli görüşme başlat"}}}},
+    "Restart companion when finished": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bitince companion'ı yeniden başlat"}}}},
+    "Restart the companion when all work finishes": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Tüm işler bitince companion'ı yeniden başlat"}}}},
     "Start Live once the folder copy is ready.": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Canlı görüşmeyi klasör kopyası hazır olunca başlatın."}}}},
     "Start live voice?": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Canlı sesli görüşme başlatılsın mı?"}}}},
     "Talk on this iPhone": {"extractionState": "manual", "localizations": {"tr": {"stringUnit": {"state": "translated", "value": "Bu iPhone'dan konuş"}}}},
