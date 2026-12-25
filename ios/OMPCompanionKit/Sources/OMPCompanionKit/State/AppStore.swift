@@ -1034,16 +1034,23 @@ public final class AppStore {
         await pollOnce()
     }
 
+    /// A call goes on while other sessions are viewed, so a second one must not open a microphone beside it: why not,
+    /// while another session's call uses this phone or the computer.
+    func secondCallProblem(in sessionID: String?) -> String? {
+        let otherID = liveAudio.sessionID ?? snapshot.sessions.first { $0.id != sessionID && $0._live != nil && $0._live?.remote == nil }?.id
+        guard let otherID, otherID != sessionID else { return nil }
+        let title = snapshot.sessions.first { $0.id == otherID }?.title ?? ""
+        return String(localized: "A live call is running in “\(title)”. End it there first.", bundle: .main)
+    }
+
+    /// The same check with its reason as a toast.
+    func refusesSecondCall(in sessionID: String?) -> Bool {
+        guard let problem = secondCallProblem(in: sessionID) else { return false }
+        showToast(problem, isError: true)
+        return true
+    }
+
     public func selectSession(_ sessionID: String?, tab: SessionInspectorTab? = nil, openDetail: Bool = true) async {
-        // Leaving a conversation ends its call: this phone's microphone closes at once, even while offline.
-        if liveAudio.sessionID != sessionID { liveAudio.close() }
-        if let previous = selectedSession, previous.id != sessionID, previous._live != nil,
-           canPerformMutatingActions, let client = activeClient {
-            Task {
-                do { _ = try await client.stopCommands(sessionId: previous.id, runKey: "live") }
-                catch { showToast(error.localizedDescription, isError: true) }
-            }
-        }
         selectedSessionID = sessionID
         if let sessionID {
             unseenSessionIDs.remove(sessionID)

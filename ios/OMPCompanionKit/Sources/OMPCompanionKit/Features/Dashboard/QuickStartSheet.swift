@@ -48,8 +48,17 @@ public struct QuickStartSheet: View {
     @State private var folderIsolation: String?
     /// What a folder copy of the picked folder would take, read while isolation is on in copy mode.
     @State private var copySize: CopyEstimate?
-    /// Start was tapped for a copy past 1 GB: the alert asks first; the Bool is the draft choice.
-    @State private var pendingBigCopy: Bool?
+    /// Start was tapped for a copy past 1 GB: the alert asks first, then starts this way.
+    @State private var pendingBigCopy: StartMode?
+    @State private var confirmingLiveVoice = false
+
+    private enum StartMode {
+        case prompt, draft
+        /// A `/live` call in the new session, on this phone's audio or the companion computer's; the prompt stays unsent in its composer.
+        case liveHere, liveOnComputer
+
+        var isLive: Bool { self == .liveHere || self == .liveOnComputer }
+    }
 
     public init(store: AppStore) {
         self.store = store
@@ -332,6 +341,24 @@ public struct QuickStartSheet: View {
                     OMPSegmentedControl(EngineChoice.allCases, selection: engineChoice, title: { $0.title })
                         .listRowInsets(EdgeInsets(top: OMPSpace.xs, leading: OMPSpace.md, bottom: OMPSpace.xs, trailing: OMPSpace.md))
 
+                    // `/live` is OMP's.
+                    if !isCli {
+                        Button { confirmingLiveVoice = true } label: {
+                            Label("Start live voice", systemImage: "mic")
+                                .font(OMPFont.body)
+                                .frame(minHeight: 44)
+                        }
+                        .tint(palette.accent)
+                        .disabled(!canStart)
+                        .alert("Start live voice?", isPresented: $confirmingLiveVoice) {
+                            Button("Talk on this iPhone") { Task { await launchSession(.liveHere) } }
+                            Button("Use the computer’s microphone") { Task { await launchSession(.liveOnComputer) } }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Talk through this iPhone’s microphone and speaker, or through the companion computer’s.")
+                        }
+                    }
+
                     if isClaude {
                         if store.claudeStatus?.found == false {
                             Label {
@@ -606,9 +633,9 @@ public struct QuickStartSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .alert("Copy This Folder?", isPresented: Binding(get: { pendingBigCopy != nil }, set: { if !$0 { pendingBigCopy = nil } })) {
                 Button("Copy and Start") {
-                    let draft = pendingBigCopy ?? false
+                    let mode = pendingBigCopy ?? .prompt
                     pendingBigCopy = nil
-                    Task { await launchSession(asDraft: draft, confirmedBigCopy: true) }
+                    Task { await launchSession(mode, confirmedBigCopy: true) }
                 }
                 Button("Cancel", role: .cancel) { pendingBigCopy = nil }
             } message: {
@@ -622,12 +649,12 @@ public struct QuickStartSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Menu {
                         Button {
-                            Task { await launchSession(asDraft: false) }
+                            start()
                         } label: {
                             Label("Start Session", systemImage: "play.fill")
                         }
                         Button {
-                            Task { await launchSession(asDraft: true) }
+                            Task { await launchSession(.draft) }
                         } label: {
                             Label("Create as Draft Session", systemImage: "doc.badge.plus")
                         }
@@ -639,9 +666,9 @@ public struct QuickStartSheet: View {
                                 .fontWeight(.semibold)
                         }
                     } primaryAction: {
-                        Task { await launchSession(asDraft: false) }
+                        start()
                     }
-                    .disabled(folderPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isStarting || !videoUploader.uploads.isEmpty || !store.canPerformMutatingActions)
+                    .disabled(!canStart)
                 }
             }
             .onAppear {
@@ -796,25 +823,44 @@ public struct QuickStartSheet: View {
     }
     #endif
 
-    private func launchSession(asDraft: Bool, confirmedBigCopy: Bool = false) async {
-        guard let client = store.activeClient else { return }
+    private var canStart: Bool {
+        !folderPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStarting && videoUploader.uploads.isEmpty && store.canPerformMutatingActions
+    }
+
+    private var isLivePrompt: Bool {
+        ["/live", "/live start"].contains(prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
+
+    /// The Start button. A typed /live means this phone, as in a session's composer.
+    private func start() {
+        let mode: StartMode = !isCli && attachments.isEmpty && isLivePrompt ? .liveHere : .prompt
+        Task { await launchSession(mode) }
+    }
+
+    private func launchSession(_ mode: StartMode, confirmedBigCopy: Bool = false) async {
+        guard !isStarting, let client = store.activeClient else { return }
+        // In the sheet itself: a toast would show behind it.
+        if mode.isLive, let problem = store.secondCallProblem(in: nil) {
+            errorMessage = problem
+            return
+        }
         let cleanPath = folderPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanPath.isEmpty else { return }
         if isolate, copyMode, !confirmedBigCopy {
             if copySize == nil { copySize = try? await client.copyEstimate(path: cleanPath) }
-            if copySize?.big == true { pendingBigCopy = asDraft; return }
+            if copySize?.big == true { pendingBigCopy = mode; return }
         }
         isStarting = true
         errorMessage = nil
         defer { isStarting = false }
 
         do {
-            let previews = attachments.compactMap(\.previewDataURL)
+            let previews = mode.isLive ? [] : attachments.compactMap(\.previewDataURL)
             let created = try await client.quickStart(
                 path: cleanPath,
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : title,
-                prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                images: attachments.map(\.wireImagePart),
+                prompt: mode.isLive ? "" : prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                images: mode.isLive ? [] : attachments.map(\.wireImagePart),
                 preview: previews.isEmpty ? nil : previews,
                 isolate: isolate,
                 model: isClaude ? claudeModel : isAgy ? agyModel : isCodex ? (codexModel.isEmpty ? nil : codexModel) : (selectedModel.isEmpty ? nil : selectedModel),
@@ -822,19 +868,62 @@ public struct QuickStartSheet: View {
                 autoApprove: autoApprove ? true : nil,
                 fast: !isCli && fastMode ? true : nil,
                 advisor: !isCli && advisorEnabled ? true : nil,
-                draft: asDraft,
+                draft: mode == .draft,
                 launch: isCli ? nil : launchOptions?.toDictionary(),
                 engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : isCodex ? CodexCLI.engine : nil
             )
             lastEngine = engine
             store.integrateSession(created)
+            if mode.isLive { await keepUnsentPrompt(in: created, client: client) }
             store.notificationManager.triggerHaptic(.success)
+            // Closed while it started: the session opens, but no microphone.
+            let stillOpen = store.isQuickStartPresented
             dismiss()
             await store.selectSession(created.id, tab: .chat)
+            if mode.isLive, stillOpen { await startLive(in: created, here: mode == .liveHere, client: client) }
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)
         }
+    }
+
+    /// Text and images typed before a live start wait in the new session's composer, which reads them from the companion.
+    private func keepUnsentPrompt(in created: SessionSummary, client: CompanionClient) async {
+        let text = isLivePrompt ? "" : prompt
+        guard !text.isEmpty || !attachments.isEmpty else { return }
+        // Picked photos share one name; a draft's attachments are told apart by theirs.
+        var taken = Set<String>()
+        var images: [[String: Any]] = []
+        for var item in attachments {
+            item.name = PdfAttachmentProcessor.uniqueName(item.name, taken: taken)
+            taken.insert(item.name)
+            images.append(item.wireDraftImageEntry())
+        }
+        do {
+            _ = try await client.saveDraft(key: created.draftKey, text: text, images: images)
+        } catch {
+            store.setLocalDraft(text, sessionID: created.id)
+            store.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    /// Starts the call in the session just opened; left meanwhile, no microphone opens.
+    private func startLive(in created: SessionSummary, here: Bool, client: CompanionClient) async {
+        guard store.selectedSessionID == created.id, !store.refusesSecondCall(in: created.id) else { return }
+        do {
+            if created.copying == true {
+                store.showToast(String(localized: "Start Live once the folder copy is ready.", bundle: .main))
+                return
+            }
+            if here {
+                try await store.liveAudio.start(sessionID: created.id, client: client)
+            } else {
+                store.integrateSession(try await client.sendSessionPrompt(sessionId: created.id, type: "prompt", message: "/live start", control: true))
+            }
+        } catch {
+            store.showToast(error.localizedDescription, isError: true)
+        }
+        store.startPolling()
     }
 }
 

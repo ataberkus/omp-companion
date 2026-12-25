@@ -136,7 +136,13 @@ test('live controls work on a phone without sending a draft or aborting a delega
   assert.match(controls(), /data-voice="unmute"/);
   assert.match(app.thread(), /Sure thing\./, 'an earlier partial may change after the delegation arrives');
   assert.equal(app.els.get('input').value, 'unsent draft');
+  const sent = commands.length;
   await app.go('#/s/s2');
+  await click('start');
+  assert.equal(commands.length, sent, 'the call goes on while another session is viewed, and no second one starts');
+  assert.ok(app.toasts.some(t => /A live call is running in/.test(t)), app.toasts.join('|'));
+  await app.go('#/s/s1');
+  await click('stop');
   assert.deepEqual(commands.at(-1), { type: 'stop_commands', run: 'live' });
 });
 

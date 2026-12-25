@@ -718,6 +718,11 @@ async function providerUsage(s){
   }
   // OMP built-ins that only its terminal UI runs, and the companion does not host: rejected, never sent as text.
   const slashName=prompting?body.message.match(/^\/([^\s:]+)/)?.[1]:undefined;
+  // A call goes on while other sessions are viewed: a second one would listen on the computer's microphone beside it.
+  if(slashName==='live'&&!s._live&&/^\/live(?:\s+start)?\s*$/i.test(body.message)){
+   const other=store.sessions.find(x=>x!==s&&x._live&&!x._live.remote);
+   if(other)throw error(`A live call is running in “${other.title}”. End it there first.`,409);
+  }
   if(slashName&&!['goal','plan','plan-review'].includes(slashName)){await start(s);if(s._unhosted?.includes(slashName))throw error(unhostedMessage(slashName),409);}
   // A secret's value is only typed into the masked field /secrets add opens: one written after the name is never stored.
   if(slashName==='secrets'&&/^\/secrets\s+\S+\s+\S+\s+\S/.test(body.message))throw error('Usage: /secrets add <name>. The value is asked for in a masked field; nothing was stored or sent.');

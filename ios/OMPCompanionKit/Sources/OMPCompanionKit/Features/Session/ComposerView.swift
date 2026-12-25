@@ -152,6 +152,7 @@ public struct ComposerView: View {
         let isHere = store.liveAudio.sessionID == id
         if isHere, action == "stop" { store.liveAudio.close() }
         guard store.canPerformMutatingActions, let client = store.activeClient else { return }
+        if action == "start", store.refusesSecondCall(in: id) { return }
         if isHere, action == "mute" { store.liveAudio.mute() }
         Task {
             do {
@@ -175,6 +176,7 @@ public struct ComposerView: View {
     private func startPhoneCall() {
         guard store.canPerformMutatingActions, let client = store.activeClient else { return }
         let id = session.id
+        if store.refusesSecondCall(in: id) { return }
         Task {
             do {
                 try await store.liveAudio.start(sessionID: id, client: client)
@@ -508,7 +510,7 @@ public struct ComposerView: View {
                                         Label("Live", systemImage: "mic").modifier(ComposerChip())
                                     }
                                     .buttonStyle(.plain)
-                                    .disabled(!store.canPerformMutatingActions || store.liveAudio.sessionID != nil)
+                                    .disabled(!store.canPerformMutatingActions || store.liveAudio.sessionID == session.id)
                                     .accessibilityLabel("Start live voice")
                                     .alert("Start live voice?", isPresented: $confirmingLiveVoice) {
                                         Button("Talk on this iPhone") { startPhoneCall() }
@@ -1779,7 +1781,7 @@ public struct ComposerView: View {
 
         // A typed /live means this phone too; the Live button also offers the computer's microphone.
         if ["/live", "/live start"].contains(bodyText.lowercased()), !hasAttachments, session._live == nil,
-           store.liveAudio.sessionID == nil, store.canPerformMutatingActions {
+           store.canPerformMutatingActions {
             text = ""
             startPhoneCall()
             return

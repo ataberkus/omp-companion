@@ -903,11 +903,6 @@
     if (view !== S.view) {
       const prev = S.view;
       keepPlace(prev);
-      // Stop only the call, never a delegated agent turn, when moving to another conversation.
-      if (prev?.startsWith('session:') && ['session', 'native', 'home'].includes(c.kind)) {
-        const id = prev.slice(8);
-        if (S.store?.sessions.some(s => s.id === id && s._live)) void api(`/sessions/${encodeURIComponent(id)}/command?lean=1`, { type: 'stop_commands', run: 'live' }).catch(e => toast('Could not end live voice: ' + e.message, 'err'));
-      }
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
       if (prev === 'screen:') leaveScreen();
       // Per-file caches only matter for recently viewed sessions; keep them bounded. The viewed preview moves to the newest end
@@ -1611,19 +1606,51 @@
     catch (e) { end(); toast(e.message, 'err'); return; }
     api('/commands?session=' + encodeURIComponent(s.id)).catch(() => {}); // starts OMP in the picked folder
     await refresh(); // the session view renders from a state that lists the session
-    const view = 'session:' + s.id, away = S.view !== home && S.view !== view;
-    // What New session holds now moves, including text typed or images attached during the start.
-    const draft = S.home.prompt, moved = S.attachments.filter(a => a.view === home);
-    for (const a of moved) a.view = view;
-    drafts.set(view, draft); S.home.prompt = ''; rememberWsDefaults(l.path);
+    const view = 'session:' + s.id, { draft, moved } = moveHomeDraft(home, view, l);
     S.ownDrafts.set(view, { home, seq: stateSeq });
     // Running before the session view is built, so its draft pull keeps the composer.
     const job = enhanceJob(view, draft);
-    if (S.view === view) { const input = $('#input'); if (input) { input.value = draft; autosize(input); } update(); renderAttachments(); }
-    else if (!away) { location.hash = '#/s/' + s.id; route(); }
+    const opened = openFromHome(home, view, draft);
     end();
-    if (away) toast(`Enhancing in “${s.title}”: your draft moved there and stays until you send or discard it.`);
+    if (!opened) toast(`Enhancing in “${s.title}”: your draft moved there and stays until you send or discard it.`);
     startEnhance(view, { session: s.id, text: draft.trim(), ...imagePayload(moved.filter(a => a.image)) }, draft, job);
+  }
+  // What New session holds now moves to the session created from it, including text typed or images attached during the start.
+  function moveHomeDraft(home, view, l) {
+    const draft = S.home.prompt, moved = S.attachments.filter(a => a.view === home);
+    for (const a of moved) a.view = view;
+    if (draft || moved.length) drafts.set(view, draft);
+    S.home.prompt = ''; rememberWsDefaults(l.path);
+    return { draft, moved };
+  }
+  // Shows that session, unless New session was left for another view meanwhile (false).
+  function openFromHome(home, view, draft) {
+    if (S.view === view) { const input = $('#input'); if (input && draft) { input.value = draft; autosize(input); } update(); renderAttachments(); }
+    else if (S.view === home) { location.hash = '#/s/' + view.slice('session:'.length); route(); }
+    else return false;
+    return true;
+  }
+  // Live on New session: creates the session in the picked folder without a prompt and starts the call there. Typed text and
+  // attachments wait unsent in its composer. Left meanwhile, no microphone opens.
+  async function startLiveFromHome() {
+    const l = S.home.listing, home = S.view;
+    if (!homeVoice()) return;
+    if (attachLoading(attached())) return toast('Wait until the attachments finish loading.');
+    if (!await confirmBigCopy(l)) return;
+    if (S.home.listing !== l || S.view !== home || !homeVoice()) return;
+    S.sending.set(home, {}); renderHome();
+    try {
+      const s = await api('/quick-start', homeStartBody(l), { timeout: 90000 });
+      await refresh(); // the session view renders from a state that lists the session
+      if (/^\/live(?:\s+start)?$/i.test(S.home.prompt.trim())) S.home.prompt = ''; // this call; sent later it would end it
+      const view = 'session:' + s.id, { draft } = moveHomeDraft(home, view, l);
+      S.enhanceUndo.delete(home);
+      if (!openFromHome(home, view, draft)) toast(`“${s.title}” is ready. Open it to start Live.`);
+      else if (voiceSession()) voiceAction('start');
+      else toast(s.copying ? 'Start Live once the folder copy is ready.' : 'Live could not start. Try the Live button in this session.', s.copying ? undefined : 'err');
+    } catch (e) { toast(e.message, 'err'); }
+    S.sending.delete(home);
+    if (current().kind === 'home') renderHome();
   }
   // Discard draft (the composer's status line): the only way a draft session goes besides sending it. The companion
   // removes the session with its draft, attachments, OMP process, session file and worktree or folder copy.
@@ -4973,9 +5000,18 @@
     return c.kind === 'session' && S.store?.sessions.find(s => s.id === c.id && (s._live || voiceAvailable(s)));
   };
   const voiceIcon = kind => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${kind === 'mic' ? '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6"/>' : '<path d="M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"/>'}</svg>`;
-  const voiceChip = s => !voiceAvailable(s) || s._live ? '' : `<button class="model-chip" data-act="voice" data-voice="start" aria-label="Start live voice on the companion computer" title="Start a voice call using the companion computer’s microphone and speakers (/live)">${voiceIcon('mic')} Live</button>`;
+  // New session can start a call too (startLiveFromHome): a folder is picked, OMP is the engine and nothing is starting.
+  const homeVoice = () => current().kind === 'home' && !!S.home.listing && homeEngine() === 'omp' && !S.sending.has(S.view);
+  const voiceChip = s => !voiceAvailable(s) || s._live ? '' : voiceStartButton();
+  const voiceStartButton = (disabled = false) => `<button type="button" class="model-chip" data-act="voice" data-voice="start" ${disabled ? 'disabled ' : ''}aria-label="Start live voice on the companion computer" title="Start a voice call using the companion computer’s microphone and speakers (/live)">${voiceIcon('mic')} Live</button>`;
   // Never send a toggle from a button: an out-of-date End button must not open a new microphone.
   function voiceAction(action) {
+    if (action === 'start') {
+      // A call goes on while other sessions are viewed; a second one would share the computer's microphone with it.
+      const c = current(), other = S.store?.sessions.find(s => s._live && !s._live.remote && !(c.kind === 'session' && s.id === c.id));
+      if (other) return toast(`A live call is running in “${other.title}”. End it there first.`, 'err');
+      if (c.kind === 'home') return startLiveFromHome();
+    }
     if (!voiceSession()) return;
     return sessionAction(action === 'stop' ? { type: 'stop_commands', run: 'live' } : { type: 'prompt', message: '/live ' + action, control: true });
   }
@@ -8131,7 +8167,7 @@
           <div class="attach-preview" id="imagePreview"${stripHtml ? '' : ' hidden'}>${stripHtml}</div>
           <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()} placeholder="What should ${engLabel} do in ${esc(base(l.path))}? Type / for commands${cli ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
           <div class="composer-bar">
-            ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : ag ? agyModelChip(h.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', h.agyEffort) : cx ? codexModelChip(h.codexModel || S.codex?.prefs?.model || '', h.codexEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast)}
+            ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : ag ? agyModelChip(h.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', h.agyEffort) : cx ? codexModelChip(h.codexModel || S.codex?.prefs?.model || '', h.codexEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast) + voiceStartButton(S.sending.has(S.view))}
             <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button>
             <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cx ? 'Codex CLI launch options: mode, time limit, extra folders, system prompt…' : cli ? `${engLabel} launch options: permissions, allowed tools, extra folders, system prompt…` : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
             <span class="hint">${cli ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cli ? `Auto-approve: answer ${engLabel}’s permission asks with Allow once from the first turn.` : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label><label class="check" title="${esc(isolateHint(cli, !!h.isolate, isoMode(l)))}"><input type="checkbox" id="isolate" aria-describedby="isoHint" ${h.isolate ? 'checked' : ''}> ${isoMode(l) === 'copy' ? 'Isolated folder copy' : 'Isolated git worktree'}</label></span>
@@ -9132,6 +9168,7 @@
     return [
       { label: 'New session', keywords: 'start create launch', kbd: 'Alt+N', run: () => newSession() },
       ...(voice ? [{ label: voice._live ? 'End live voice call' : 'Start live voice on the companion computer', keywords: '/live call microphone speaker', kbd: 'Alt+Shift+L', run: () => voiceAction(voice._live ? 'stop' : 'start') }] : []),
+      ...(homeVoice() ? [{ label: 'Start live voice on the companion computer', keywords: '/live call microphone speaker', kbd: 'Alt+Shift+L', run: () => voiceAction('start') }] : []),
       ...(voice?._live ? [{ label: voice._live.muted ? 'Unmute live microphone' : 'Mute live microphone', keywords: '/live call audio', run: () => voiceAction(voice._live.muted ? 'unmute' : 'mute') }] : []),
       { label: 'Next session that needs you', keywords: 'attention waiting review jump', kbd: 'Alt+J', run: () => stepAttention(1) },
       { label: 'Show all sessions', keywords: 'filter all', hint: on(S.filter, 'all'), run: () => setFilter('all') },
@@ -9975,8 +10012,9 @@
       return;
     }
     // The browser reserves Ctrl+L. The call bar takes OMP's other keys without stealing draft text or Copy.
+    const toggle = e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'l');
+    if (toggle && !overlayOpen() && homeVoice()) { e.preventDefault(); if (!e.repeat) voiceAction('start'); return; }
     if (!overlayOpen() && current().kind === 'session') {
-      const toggle = e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'l');
       const bar = t.closest?.('.live-call');
       if (toggle || bar || (e.key === 'Escape' && t.id === 'input' && !t.value)) {
         const s = voiceSession(), call = s?._live;

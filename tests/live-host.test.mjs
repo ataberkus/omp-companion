@@ -80,6 +80,36 @@ test('live frames reach the dashboard with in-place reply corrections, levels an
   assert.match(JSON.stringify(session._loginNeeded), /openai-codex/);
 });
 
+test('/live typed in a second session is refused while a call uses the computer, not while it uses a phone', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-live-second-'));
+  const at = new Date().toISOString();
+  const row = { cwd: dir, status: 'paused', native: false, messages: [], todos: [], createdAt: at, updatedAt: at };
+  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [], sessions: [{ ...row, id: 'a', title: 'First' }, { ...row, id: 'b', title: 'Second' }], activity: [] }));
+  const omp = fakeOmp({ prompt() { return { agentInvoked: false }; } });
+  const app = await createCompanion({ dataDir: dir, omp });
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const send = async (id, message) => {
+    const r = await fetch(`http://127.0.0.1:${app.server.address().port}/api/sessions/${id}/command`, {
+      method: 'POST', headers: { Authorization: `Bearer ${app.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'prompt', message }),
+    });
+    return [r.status, JSON.stringify(await r.json())];
+  };
+  const first = app.store.sessions.find(s => s.id === 'a');
+  first._live = { id: 'call', phase: 'listening' };
+  for (const message of ['/live', '/live start']) {
+    const [status, body] = await send('b', message);
+    assert.equal(status, 409);
+    assert.match(body, /A live call is running in “First”/);
+  }
+  assert.equal(omp.sent('prompt').length, 0);
+  assert.equal((await send('a', '/live'))[0], 200, 'its own session still ends it');
+  first._live = { id: 'call', phase: 'listening', remote: 'iPhone' };
+  assert.equal((await send('b', '/live'))[0], 200);
+});
+
 test('a phone starts /live with its own audio, and its beats get through while the start holds the session', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-live-phone-'));
   const at = new Date().toISOString();

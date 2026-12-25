@@ -298,6 +298,58 @@ test('New-session Enhance creates a draft session, moves the draft there and enh
   assert.equal(d.input.readOnly, true);
 });
 
+// New session with C:/proj picked and `text` typed.
+const homeWith = async (text, routes, sessions = []) => {
+  const d = await boot({ hash: '#/new', sessions, routes: { '/browse': () => ({ path: 'C:/proj', parent: null, roots: [], recent: [], dirs: [], isGit: true }), ...routes } });
+  await d.fire('click', { target: d.target({ '[data-go]': d.node('', { dataset: { go: 'C:/proj' } }) }) });
+  const home = d.elements.get('homePrompt');
+  home.value = text; await d.fire('input', { target: home });
+  return d;
+};
+const liveCommands = d => d.calls.filter(c => c.url.startsWith('/api/sessions/n/command')).map(c => c.body);
+const startLive = { type: 'prompt', message: '/live start', control: true };
+
+test('Live on New session starts the call without a first message and keeps typed text unsent', async () => {
+  const sessions = [], quick = { '/quick-start': () => { sessions.push(idle('n', { cwd: 'C:/proj' })); return { id: 'n', title: 'n' }; } };
+  const d = await homeWith('later', quick, sessions);
+  assert.match(d.elements.get('home').innerHTML, /data-voice="start"/);
+  await d.fire('click', { target: d.act('voice', { voice: 'start' }) });
+  const [qs] = d.posts('/quick-start');
+  assert.ok(qs.path === 'C:/proj' && !('prompt' in qs) && !('draft' in qs));
+  assert.equal(d.location.hash, '#/s/n');
+  assert.deepEqual(liveCommands(d), [startLive]);
+  assert.equal(d.input.value, 'later');
+
+  sessions.length = 0;
+  const k = await homeWith('', quick, sessions);
+  await k.key('L', { altKey: true, shiftKey: true }, k.elements.get('homePrompt'));
+  assert.deepEqual(liveCommands(k), [startLive], 'Alt+Shift+L');
+});
+
+test('Live on New session opens no microphone when it was left, is copying or could not start', async () => {
+  const sessions = [idle('other')], started = deferred();
+  const left = await homeWith('later', { '/quick-start': async () => { await started.promise; sessions.push(idle('n')); return { id: 'n', title: 'n' }; } }, sessions);
+  await left.fire('click', { target: left.act('voice', { voice: 'start' }) });
+  await left.fire('click', { target: left.act('voice', { voice: 'start' }) });
+  await left.go('#/s/other');
+  started.resolve(); await flush();
+  assert.equal(left.posts('/quick-start').length, 1, 'a second click starts nothing');
+  assert.equal(left.location.hash, '#/s/other');
+  assert.deepEqual(liveCommands(left), []);
+
+  const copies = [];
+  const copying = await homeWith('', { '/quick-start': () => { const s = idle('n', { copying: { files: 0, bytes: 0 } }); copies.push(s); return s; } }, copies);
+  await copying.fire('click', { target: copying.act('voice', { voice: 'start' }) });
+  assert.equal(copying.location.hash, '#/s/n');
+  assert.deepEqual(liveCommands(copying), []);
+
+  const failed = await homeWith('later', { '/quick-start': () => ({ httpStatus: 500, error: 'nope' }) });
+  await failed.fire('click', { target: failed.act('voice', { voice: 'start' }) });
+  assert.equal(failed.location.hash, '#/new');
+  assert.match(failed.elements.get('home').innerHTML, />later<\/textarea>/);
+  assert.deepEqual(liveCommands(failed), []);
+});
+
 test('a failed draft-session start leaves New session untouched', async () => {
   const d = await boot({ hash: '#/new', routes: {
     '/browse': () => ({ path: 'C:/proj', parent: null, roots: [], recent: [], dirs: [], isGit: false }),
