@@ -114,3 +114,32 @@ test('closing an extra listener does not wait for a refused WebSocket whose peer
   assert.equal(closed, true);
   assert.equal(extra.listening, false);
 });
+
+// The page a tailnet device gets carries a token of its own; the addresses are put on the socket, as no test PC has a tailnet.
+test('over Tailscale the page opens without a login; the same token is worth nothing from anywhere else', async t => {
+  const own = '100.90.1.2', dataDir = await mkdtemp(join(tmpdir(), 'omp-remote-auth-'));
+  const open = async options => {
+    const app = await createCompanion({ dataDir, password: 'pw-1234', tailscale: async () => ({ name: 'pc.tail1.ts.net', ips: [own] }), ...options });
+    const at = { local: own, remote: '100.90.1.3' };
+    app.server.prependListener('connection', s => Object.defineProperties(s, { localAddress: { get: () => at.local }, remoteAddress: { get: () => at.remote } }));
+    app.server.listen(0, '127.0.0.1');
+    await once(app.server, 'listening');
+    return { app, at, port: app.server.address().port };
+  };
+  const token = async (port, headers) => /name="omp-token" content="([^"]+)"/.exec((await get(port, '/', headers)).body)?.[1];
+  const c = await open();
+  t.after(async () => { await c.app.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const given = await token(c.port), auth = { Authorization: 'Bearer ' + given };
+  assert.ok(given);
+  assert.notEqual(given, 'pw-1234');
+  assert.equal((await get(c.port, '/api/state', auth)).status, 200);
+  assert.equal((await get(c.port, '/api/state')).status, 401, 'a request without the page\'s token is still refused');
+  assert.equal(await token(c.port, { 'X-Forwarded-For': '8.8.8.8' }), undefined, 'a proxy brings in anyone');
+  for (const [local, remote, what] of [['192.168.1.2', '192.168.1.3', 'the local network'], ['127.0.0.1', '127.0.0.1', 'this PC'], ['100.70.0.1', '100.70.0.2', 'a provider that uses the same address range']]) {
+    Object.assign(c.at, { local, remote });
+    assert.equal(await token(c.port), undefined, what);
+    assert.equal((await get(c.port, '/api/state', auth)).status, 401, what);
+  }
+  const strict = await open({ tailnetLogin: true });
+  try { assert.equal(await token(strict.port), undefined, 'OMP_WEB_TAILNET_LOGIN=1'); } finally { await strict.app.close(); }
+});

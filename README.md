@@ -164,9 +164,10 @@ Plan and goal mode internals and every terminal-UI command the dashboard runs (`
 | `OMP_UPDATE_COMMAND` | unset | JSON argv array run instead of `omp update` on start and by **Update OMP** in Settings, also for a checkout's `cli.ts` (which otherwise is never updated). For an OMP you build or manage elsewhere, e.g. `["bun","C:/path/to/updater.ts","update"]`, usually with `OMP_BIN` set to the full path of that build |
 | `OMP_WEB_PORT` | `4545` | Companion port |
 | `OMP_WEB_HOST` | `127.0.0.1` | Bind address; `0.0.0.0` opens it to your local network (see below), a single address such as this PC's Tailscale `100.x.y.z` accepts only connections to that address. The desktop app always keeps `127.0.0.1` and adds a listener on this PC's Tailscale address: unset finds it automatically, a Tailscale address pins it, any other value turns that listener off |
-| `OMP_WEB_PASSWORD` | unset | Password every device must enter (replaces the saved random token in `<data dir>/connection-token`). Printable ASCII, no leading or trailing spaces. Never printed or served in the page; overrides `OMP_WEB_NO_TOKEN` |
+| `OMP_WEB_PASSWORD` | unset | Password every device must enter, except over Tailscale (replaces the saved random token in `<data dir>/connection-token`). Printable ASCII, no leading or trailing spaces. Never printed or served in the page; overrides `OMP_WEB_NO_TOKEN` |
 | `OMP_WEB_PUBLIC_HOSTS` | none | Comma-separated host names accepted in the Host and Origin headers, matched exactly, e.g. a reverse-proxy name or a Tailscale short name `my-pc` (this PC's full MagicDNS name is accepted without it when bound to `0.0.0.0` or the Tailscale address) |
 | `OMP_WEB_NO_TOKEN` | unset | `1` serves the token inside the page, so no device is asked for it. Ignored when `OMP_WEB_PASSWORD` is set. **Anyone who can reach the port can then run commands on this PC** |
+| `OMP_WEB_TAILNET_LOGIN` | unset | `1` asks for the password or token over Tailscale too. Without it, devices on your tailnet open the dashboard without a login |
 | `OMP_WEB_SCREEN` | unset | `1` allows the **Screen** page to show and control this PC (Windows only). Ignored by the desktop app, which has its own tray toggle |
 | `OMP_WEB_DATA_DIR` | `~/.omp-web` | Panel state, sessions and worktrees |
 | `OMP_SESSIONS_DIR` | `<agent dir>/sessions` | OMP's native session store |
@@ -222,26 +223,15 @@ Use [Tailscale](https://tailscale.com) to reach the companion over mobile data o
 2. On the phone: install the Tailscale app and sign in to the **same** tailnet. Leave the VPN toggle on.
 3. Start the companion with `OMP_WEB_HOST=0.0.0.0` and `OMP_WEB_PASSWORD` set (`start.bat` does the first); both Tailscale addresses are accepted without further settings. The desktop app needs no setting: while Tailscale is connected it listens on this PC's Tailscale address while your local network stays closed. Optionally pin the address with `setx OMP_WEB_HOST 100.x.y.z` (macOS: `export OMP_WEB_HOST=100.x.y.z` in `~/.zprofile`) and restart the app.
 4. Allow the port from the tailnet only, in an administrator console: `netsh advfirewall firewall add rule name="OMP companion (Tailscale)" dir=in action=allow protocol=TCP localport=4545 remoteip=100.64.0.0/10`. The rule covers the desktop app too.
-5. On the phone open `http://100.x.y.z:4545/` (or `http://my-pc.tailnet-1234.ts.net:4545/`) and enter the password. The **Screen** page works over Tailscale too once screen sharing is allowed on the PC.
+5. On the phone open `http://100.x.y.z:4545/` (or `http://my-pc.tailnet-1234.ts.net:4545/`); it opens without a login. The **Screen** page works over Tailscale too once screen sharing is allowed on the PC.
 
-#### Tailscale only, no login (optional)
+#### No login over Tailscale
 
-To have the dashboard open straight away on your tailnet devices, bind the companion to this PC's Tailscale address and turn the login off. In a normal console (`OMP_WEB_PASSWORD` must go, because it overrides `OMP_WEB_NO_TOKEN`):
+A device on your tailnet opens the dashboard without a password or token. Everywhere else (your local network, `127.0.0.1`, a reverse proxy, Tailscale Funnel) the login stays.
 
-```bat
-reg delete HKCU\Environment /v OMP_WEB_PASSWORD /f
-setx OMP_WEB_NO_TOKEN 1
-setx OMP_WEB_HOST 100.x.y.z
-```
-
-Then start `start.bat` from Explorer or a **new** console (open consoles keep the old variables).
-
-- Only the Tailscale address answers, also on the PC itself (`http://127.0.0.1:4545` stops working), and Tailscale must be connected when the companion starts. Your home LAN can't reach it.
-- The desktop app keeps `127.0.0.1` for its own window and adds the Tailscale address, retrying every 30 seconds until Tailscale connects. Without `OMP_WEB_HOST` it finds the address itself, so `setx OMP_WEB_NO_TOKEN 1` alone already opens it to your tailnet without a login.
-- **Anyone on your tailnet can open the address and run commands on this PC**, with no password, and with `OMP_WEB_SCREEN=1` also see and control its screen. Remove devices you don't use from the tailnet and don't share this PC with other users.
-- With `OMP_WEB_NO_TOKEN=1`, the desktop app's **Allow phones on my network** would open it to your local network without a token too.
-
-To go back, run `reg delete HKCU\Environment /v OMP_WEB_NO_TOKEN /f`, `reg delete HKCU\Environment /v OMP_WEB_HOST /f` and `setx OMP_WEB_PASSWORD "…"`, then restart the companion from a new console.
+- **Anyone who can reach this PC over your tailnet can run commands on it**, and with `OMP_WEB_SCREEN=1` also see and control its screen. Remove devices you don't use from the tailnet and don't share this PC with other users.
+- To ask for the password or token over Tailscale too, run `setx OMP_WEB_TAILNET_LOGIN 1` and restart the companion from a new console.
+- To answer only on Tailscale, bind the companion to this PC's Tailscale address (`setx OMP_WEB_HOST 100.x.y.z`). `http://127.0.0.1:4545` then stops working on the PC itself, and Tailscale must be connected when the companion starts. The desktop app keeps `127.0.0.1` for its own window, finds the Tailscale address itself and retries every 30 seconds until Tailscale connects.
 
 ### iPhone and iPad app
 

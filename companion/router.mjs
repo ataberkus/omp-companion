@@ -42,7 +42,8 @@ export function createRouter(ctx){
    // A PDF attachment opens in a new tab, which sends no Authorization header: the dashboard sets the token as a
    // SameSite=Strict cookie scoped to that one path first, and only that GET accepts it.
    const cookie=req.method==='GET'&&url.pathname==='/api/attachment'&&/(?:^|;\s*)omp_attach=([^;]*)/.exec(req.headers.cookie||'')?.[1];
-   const expected=Buffer.from('Bearer '+token),matches=v=>{const provided=Buffer.from(v);return provided.length===expected.length&&timingSafeEqual(provided,expected);};
+   const is=(v,secret)=>{const provided=Buffer.from(v),expected=Buffer.from('Bearer '+secret);return provided.length===expected.length&&timingSafeEqual(provided,expected);};
+   const viaTailnet=await ctx.fromTailnet(req),matches=v=>is(v,token)||viaTailnet&&is(v,ctx.tailnetToken);
    let fromCookie=false;if(cookie)try{fromCookie=matches('Bearer '+decodeURIComponent(cookie));}catch{}
    if(!fromCookie&&!matches(req.headers.authorization||''))throw error(password?'Wrong password.':'Invalid connection token.',401);
    if(req.method==='GET'&&routes['GET '+url.pathname]){await routes['GET '+url.pathname]({req,res,url,send,json,tagged});return;}

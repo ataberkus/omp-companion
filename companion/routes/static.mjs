@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { error } from '../util.mjs';
 import { acceptsGzip, varyEncoding, tagMatches } from '../compress.mjs';
 export function createStatic(ctx){
- const {options,token,exposeToken}=ctx;
+ const {options,token,exposeToken,tailnetToken}=ctx;
  // The page's own host as a ws: source too: older Safari doesn't count ws: under 'self' (the Screen page's WebSocket).
  const staticFiles=new Map();const csp=host=>`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' ws://${host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
  const digest=data=>createHash('sha1').update(data).digest('base64url').slice(0,12);
@@ -47,7 +47,8 @@ export function createStatic(ctx){
      // KaTeX loads the first time a message has math (app.js); its files' versions ride along, so it is cached for good too.
      const k=await Promise.all(KATEX.map(n=>staticFile(path.join(root,n)).then(x=>x.hash,()=>'')));
      if(k.some(Boolean))html=html.replace('</head>',`<meta name="omp-katex" content="${k.join(' ')}"/>\n</head>`);
-     if(exposeToken)html=html.replace('</head>',`<meta name="omp-token" content="${token}"/>\n</head>`);
+     const given=exposeToken?token:await ctx.fromTailnet(req)?tailnetToken:'';
+     if(given)html=html.replace('</head>',`<meta name="omp-token" content="${given}"/>\n</head>`);
      // The desktop app shows native notifications for this machine, so pages opened here skip the browser's own.
      if(options.desktop&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))html=html.replace('</head>','<meta name="omp-desktop" content="1"/>\n</head>');
      data=Buffer.from(html);hash=digest(data);}

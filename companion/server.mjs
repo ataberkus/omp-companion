@@ -101,7 +101,9 @@ export async function createCompanion(options={}){
   await fs.rm(enhanceSystemFile(m,{tests,smoke}),{force:true});
  // Shared state of this companion. Each module below adds its functions (and getters for state it owns); a module
  // calls one created after it through ctx. Kept per companion: tests run several in one process.
- const ctx={options,password,token,exposeToken,publicHosts,dataDir,ompEntry,ompSource,ompExecutable,ompPrefix,execOmp,omp,enhanceOverlay,enhanceSystemFile,enhanceGuard,enhanceClaudeGuard};
+ // tailnetToken: what the page gets over Tailscale instead of a login; it is accepted only from there, so the password or
+ // token itself is never in a page.
+ const ctx={options,password,token,exposeToken,tailnetToken:randomBytes(32).toString('hex'),publicHosts,dataDir,ompEntry,ompSource,ompExecutable,ompPrefix,execOmp,omp,enhanceOverlay,enhanceSystemFile,enhanceGuard,enhanceClaudeGuard};
  const use=api=>Object.defineProperties(ctx,Object.getOwnPropertyDescriptors(api));
  stage('sessions');
  use(await openStore(ctx));

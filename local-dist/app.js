@@ -339,7 +339,7 @@
   S.spellcheck = false;
   try { S.spellcheck = localStorage.getItem('omp-spellcheck') === '1'; } catch {}
   const spell = () => ` data-prompt spellcheck="${S.spellcheck}"`;
-  // OMP_WEB_NO_TOKEN: the companion embeds the token in the page, so nothing asks for it.
+  // Over Tailscale, or with OMP_WEB_NO_TOKEN, the companion puts a token in the page, so nothing asks for it.
   const metaToken = document.querySelector('meta[name="omp-token"]')?.content || '';
   S.token = metaToken;
   if (!S.token) try { S.token = sessionStorage.getItem(KEY) || ''; } catch {}

@@ -53,5 +53,16 @@ export function createOriginCheck(ctx){
   if(!ok.origin)throw error('Origin not allowed. Open the local dashboard or set OMP_ALLOWED_ORIGINS to the exact hosted origin.',403);
   return {origin,host};
  }
- return {checkOrigin};
+ // No login over Tailscale: the tailnet already decides which devices reach this PC. Both ends of the connection must be
+ // tailnet addresses, this end one Tailscale gave this PC: 100.64.0.0/10 is also what some internet providers hand out.
+ // Not for 127.0.0.1, where a proxy or Tailscale Funnel would bring in the internet. OMP_WEB_TAILNET_LOGIN=1 asks there too.
+ const tailnetLogin=options.tailnetLogin??process.env.OMP_WEB_TAILNET_LOGIN==='1';
+ async function fromTailnet(req){
+  // Passed on by a proxy (Funnel included): the sender may be anyone.
+  if(['x-forwarded-for','forwarded','tailscale-funnel-request'].some(h=>req.headers[h]))return false;
+  const plain=a=>String(a||'').replace(/^::ffff:/i,''),local=plain(req.socket.localAddress);
+  if(tailnetLogin||!tailnetAddress(plain(req.socket.remoteAddress))||!tailnetAddress(local))return false;
+  return !!(await tailscale())?.ips?.includes(local);
+ }
+ return {checkOrigin,fromTailnet};
 }
