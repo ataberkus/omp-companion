@@ -643,6 +643,29 @@ public struct CompanionClient: Sendable {
         try await sessionCommand(sessionId: sessionId, payload: ["type": "abort_bash"], lean: true)
     }
 
+    /// The companion's answer about a `/live` call hosted by this phone; `active` false once the call no longer uses it.
+    struct LiveAudioReply: Decodable, Sendable {
+        let active: Bool
+        let call: String?
+        let sdp: String?
+        let muted: Bool?
+    }
+
+    /// Starts `/live` with this phone's WebRTC offer; answers once the voice service did.
+    func startLiveAudio(sessionId: String, sdp: String, label: String) async throws -> LiveAudioReply {
+        try await sessionCommand(sessionId: sessionId, payload: ["type": "live_audio", "op": "start", "sdp": sdp, "label": label], timeout: 60)
+    }
+
+    func beatLiveAudio(sessionId: String, call: String, input: Double, output: Double) async throws -> LiveAudioReply {
+        try await sessionCommand(sessionId: sessionId, payload: ["type": "live_audio", "op": "beat", "call": call, "input": input, "output": output], timeout: 8)
+    }
+
+    func endLiveAudio(sessionId: String, call: String, error: String? = nil) async throws -> LiveAudioReply {
+        var payload: [String: Any] = ["type": "live_audio", "op": "end", "call": call]
+        if let error { payload["error"] = error }
+        return try await sessionCommand(sessionId: sessionId, payload: payload, timeout: 15)
+    }
+
     public func stopCommands(sessionId: String, runKey: String? = nil) async throws -> SessionSummary {
         var payload: [String: Any] = ["type": "stop_commands"]
         if let runKey { payload["run"] = runKey }

@@ -200,7 +200,7 @@ async function providerUsage(s){
   catch(e){throw error(`Could not read provider usage: ${String(e.stderr||e.message).trim()}`,502);}
  }
  async function command(s,body,checkedImages,queuedId){
-  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','copy_cancel','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
+  const allowed=['prompt','steer','follow_up','edit_follow_up','cancel_follow_up','cancel_steer','edit_steer','send_follow_up','answer','auto_approve','abort','stop_commands','live_audio','complete','compact','hide','set_model','advisor','plan_mode','plan_review','plan_approve','rename','pref','abort_retry','bash','abort_bash','stats','export','branch_messages','branch','edit_last','regenerate','handoff','login_providers','login','login_cancel','tree','new_session','switch_session','interrupt','cycle_model','cycle_thinking','todos','last_reply','launch','predict_word','predict_word_feedback','discard','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','worktree_finish','copy_cancel','editor_text_applied','permission_mode','engine'];if(!allowed.includes(body.type))throw error('Unsupported session command.');
   // A session deleted with its worktree or folder copy (workspaces.mjs deleteWorktree) is never used again, also while
   // Windows still holds its folder; nor is a deleted conversation (deleteConversation), also while it is being deleted.
   if(s.worktreeRemoved||s.deleted)throw error('Session not found.',404);
@@ -558,6 +558,25 @@ async function providerUsage(s){
   }
   if(body.type==='abort_bash'){const runner=runners.get(s.id);if(runner?.alive)await runner.abortBash();return s;}
   if(body.type==='stop_commands'){const runner=runners.get(s.id);if(runner?.alive)await runner.stopCommands(typeof body.run==='string'?body.run:undefined);return s;}
+  // A /live call whose microphone and speaker are the phone app's (live-host.mjs PhoneAudio). 'start' brings the phone's
+  // WebRTC offer and answers { active, call, sdp }; 'beat' and 'end' follow while the call runs.
+  if(body.type==='live_audio'){
+   if(['claude','agy','codex'].includes(s.engine))throw error(engineSlash('live',s.engine),409);
+   const level=v=>Number.isFinite(v)?Math.min(1,Math.max(0,v)):0;
+   if(body.op==='beat'||body.op==='end'){
+    const runner=runners.get(s.id);if(!runner?.alive)return {active:false};
+    return runner.liveAudio({op:body.op,call:String(body.call),input:level(body.input),output:level(body.output),error:typeof body.error==='string'&&body.error?body.error.slice(0,300):undefined});
+   }
+   if(body.op!=='start')throw error('Unsupported live audio request.');
+   if(typeof body.sdp!=='string'||!body.sdp.startsWith('v=0')||body.sdp.length>50000)throw error('The phone sent no valid audio offer.');
+   if(s.sessionFile&&ctx.ompLive?.terminalHolds(s.sessionFile))throw error('This session is open in OMP in a terminal. Take it over to write here.',409);
+   const label=typeof body.label==='string'&&body.label.trim()?body.label.trim().slice(0,60):'Phone';
+   const runner=await start(s);if(s._unhosted?.includes('live'))throw error(unhostedMessage('live'),409);
+   noteActive(s,'prompt');
+   try{await runner.liveAudio({op:'offer',sdp:body.sdp,label});}catch(e){throw error(e.message,409);}
+   await command(s,{type:'prompt',message:'/live phone',control:true});
+   return (await runners.get(s.id)?.liveAudio({op:'answer'}))??{active:false};
+  }
   if(body.type==='tree'){const runner=await start(s);return treeView(await runner.tree());}
   // Moves this session to another point of its tree, in the same session file. Outside the session lock like a compaction,
   // so Stop reaches a branch summary while the model writes it.

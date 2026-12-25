@@ -15,6 +15,7 @@ const settings = Settings.isolated({ 'live.provider': 'codex', 'live.sleepPreven
 let media, suspended = 0, awake = 0, loggedIn = true, connecting;
 class Media {
   sent = [];
+  get sdpAnswer() { return this.options.sdpOffer && 'answer to ' + this.options.sdpOffer; }
   constructor(options) { this.options = options; this.voice = options.voice; media = this; }
   async connect() {
     if (!loggedIn) throw new Error('No Codex OAuth credential.');
@@ -137,6 +138,63 @@ for (const close of ['beforeSessionChange', 'beforeSwitch', 'dispose']) {
   assert.equal(awake, 0);
   assert.equal(suspended, 0);
 }
+// A phone's own microphone: its offer reaches the voice service, no computer device opens, and its beats carry the levels.
+const phone = async (sdp = 'offer') => {
+  await call.liveAudio({ op: 'offer', sdp, label: 'iPhone' });
+  await run('phone');
+  return call.liveAudio({ op: 'answer' });
+};
+await assert.rejects(run('phone'), /Live button/, 'without an offer it must not open the computer\'s microphone');
+assert.equal(widget, undefined);
+let answer = await phone();
+assert.deepEqual([answer.active, answer.sdp, answer.muted], [true, 'answer to offer', false]);
+assert.equal(answer.call, widget.id);
+assert.equal(media.options.hostAudio, undefined);
+assert.deepEqual([widget.remote, widget.microphone, widget.ready], ['iPhone', 'iPhone', true]);
+await assert.rejects(call.liveAudio({ op: 'offer', sdp: 'second', label: 'iPad' }), /already active/);
+assert.deepEqual(await call.liveAudio({ op: 'beat', call: answer.call, input: 0.1, output: 0.4 }), { active: true, muted: false });
+assert.equal(widget.phase, 'speaking');
+await run('mute');
+assert.deepEqual(await call.liveAudio({ op: 'beat', call: answer.call, input: 0, output: 0 }), { active: true, muted: true });
+assert.deepEqual(await call.liveAudio({ op: 'beat', call: 'older call', input: 0, output: 0 }), { active: false });
+// The phone's audio failed: the call ends, and the computer's microphone stays closed.
+const failed = media;
+await call.liveAudio({ op: 'end', call: answer.call, error: 'The microphone was taken away.' });
+assert.ok(failed.closed);
+assert.equal(media, failed);
+assert.equal(widget, undefined);
+assert.match(frames.at(-1).message, /taken away/);
+assert.deepEqual(await call.liveAudio({ op: 'beat', call: answer.call, input: 0, output: 0 }), { active: false });
+// Another client may move the call to the computer; the phone then lets go.
+answer = await phone();
+await run('mic');
+assert.equal(media.options.hostAudio.inputDeviceId, 'usb');
+assert.deepEqual([widget.remote, widget.ready], [undefined, true]);
+assert.deepEqual(await call.liveAudio({ op: 'beat', call: answer.call, input: 0, output: 0 }), { active: false });
+await run('stop');
+// A phone that vanished: its lease ends the call.
+const { setTimeout: realTimeout } = globalThis;
+globalThis.setTimeout = (fn, ms, ...args) => realTimeout(fn, ms === 20_000 ? 60 : ms, ...args);
+answer = await phone();
+globalThis.setTimeout = realTimeout;
+const vanished = media;
+await new Promise(resolve => realTimeout(resolve, 200));
+assert.ok(vanished.closed);
+assert.equal(media, vanished);
+assert.equal(widget, undefined);
+assert.ok(frames.some(f => /iPhone stopped responding/.test(f.message ?? '')));
+// Stop while connecting answers the waiting phone.
+connecting = Promise.withResolvers();
+await call.liveAudio({ op: 'offer', sdp: 'offer', label: 'iPhone' });
+await call.run({ name: 'live', args: 'phone' });
+const waiting = call.liveAudio({ op: 'answer' });
+await connecting.promise;
+await call.stopRun('live');
+assert.deepEqual(await waiting, { active: false });
+await Promise.all(tasks.splice(0));
+connecting = undefined;
+assert.equal(awake, 0);
+assert.equal(suspended, 0);
 loggedIn = false;
 await run('start');
 assert.equal(widget, undefined);

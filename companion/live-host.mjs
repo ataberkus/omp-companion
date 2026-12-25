@@ -1,4 +1,5 @@
-// /live runs on the companion computer, through the same controller as OMP's TUI. RpcLiveBridge owns the
+// /live's voice call runs through the same controller as OMP's TUI. Its microphone and speakers are the companion
+// computer's, or those of the phone that started it (PhoneAudio, `liveAudio`). RpcLiveBridge owns the
 // call, throttles the meters and supplies visible assistant text to the controller. The controller alone sends
 // delegated requests to this AgentSession and returns the agent's progress and answers to the voice service.
 import { randomUUID } from 'node:crypto';
@@ -27,19 +28,61 @@ export const host = {
  },
 };
 
+/** How long a phone hosting the call's audio may stay silent (its app beats every 2 s or less) before the call ends. */
+const PHONE_LEASE_MS = 20_000;
+
+/** The controller's remote audio endpoint for one call whose WebRTC peer runs on a phone: `sdp` is that peer's offer,
+ *  `answered` resolves with the voice service's answer (undefined when the call ended first). The peer serves a single
+ *  connection, so the endpoint is gone once its audio moved to the computer. */
+class PhoneAudio {
+ #sdp; #label; #lease; #lost; #settle; #handlers;
+ open = true;
+ answered = new Promise(resolve => { this.#settle = resolve; });
+ constructor({ sdp, label }, lost) { this.#sdp = sdp; this.#label = label; this.#lost = lost; }
+ get label() { return this.#label; }
+ state() { return this.open ? { endpoints: [{ id: 'phone', label: this.#label }], active: 'phone' } : { endpoints: [] }; }
+ async offer(call, endpoint, handlers) {
+  const sdp = this.#sdp;
+  if (!this.open || !sdp) throw new Error(`${this.#label} no longer offers its microphone.`);
+  this.#sdp = undefined;
+  this.#handlers = handlers;
+  return sdp;
+ }
+ async answer(call, sdp) {
+  if (!this.open) return;
+  this.#lease = setTimeout(this.#lost, PHONE_LEASE_MS);
+  this.#settle(sdp);
+ }
+ /** The phone learns about a mute from its next beat, and applies its own button at once. */
+ async mute() {}
+ async close() { this.open = false; clearTimeout(this.#lease); this.#settle(); }
+ beat(input, output) {
+  this.#lease?.refresh();
+  this.#handlers?.onLevels(input, output);
+ }
+}
+
 class LiveCommand {
  names = ['live'];
- #io; #entry; #sdk; #call; #closing;
+ #io; #entry; #sdk; #call; #closing; #offer;
  constructor(io, entry, sdk) { this.#io = io; this.#entry = entry; this.#sdk = sdk; }
  commands() { return [this.#entry]; }
 
  async run(parsed) {
-  const action = parsed.args.trim().toLowerCase() || (this.#call ? 'stop' : 'start');
+  let action = parsed.args.trim().toLowerCase() || (this.#call ? 'stop' : 'start');
+  let offer = this.#offer;
+  this.#offer = undefined;
+  // Sent by the phone app's own start (liveAudio 'offer'). Without an offer it must not open the computer's microphone.
+  if (action === 'phone') {
+   if (!offer) throw new Error('Start a call on the phone with the Live button in its app.');
+   action = 'start';
+  } else offer = undefined;
   if (!this.#entry.subcommands.some(x => x.name === action)) throw new Error(`Usage: /live ${this.#entry.input.hint}`);
   if (action === 'start') {
    if (this.#closing) await this.#closing;
    if (this.#call) throw new Error('A live session is already active. Use /live stop to end it.');
    const call = this.#call = { id: randomUUID(), phase: 'connecting', muted: false, userTurn: 0, replyTurn: 0 };
+   if (offer) call.audio = new PhoneAudio(offer, () => { if (call === this.#call) void this.#stop(`${offer.label} stopped responding.`); });
    // Neither a microphone permission prompt nor a device picker may hold the session's command lock:
    // Stop, another /live, session changes and dialog answers must still get through.
    this.#io.track(this.#connect(call));
@@ -71,6 +114,7 @@ class LiveCommand {
    call.bridge = new sdk.RpcLiveBridge(session, frame => this.#frame(call, frame), options => {
     // RPC's frames omit onRoute and switchRoute. Keep the bridge's real controller, not a second call.
     options.callbacks.onRoute = route => this.#route(call, route);
+    if (call.audio) options.remoteAudio = call.audio;
     return call.controller = new sdk.LiveSessionController(options);
    });
    const started = call.bridge.start();
@@ -89,7 +133,7 @@ class LiveCommand {
  #route(call, route) {
   if (call !== this.#call) return;
   const devices = this.#sdk.listDevices();
-  const name = (list, id) => route.kind === 'remote' ? `Remote: ${route.label}`
+  const name = (list, id) => route.kind === 'remote' ? route.label
    : (list.find(d => d.id === id) ?? list.find(d => d.isDefault))?.name ?? 'System default';
   call.microphone = name(devices.inputs, route.inputDevice);
   call.speaker = name(devices.outputs, route.outputDevice);
@@ -103,7 +147,7 @@ class LiveCommand {
  }
 
  async #pick(call, kind, signal) {
-  const { routes, remote, listDevices, settings } = this.#sdk, scope = this.#io.session.settings;
+  const { routes, listDevices, settings } = this.#sdk, remote = call.audio ?? this.#sdk.remote, scope = this.#io.session.settings;
   try {
    const { items, current } = routes.liveDevicePickerItems(kind, listDevices(), remote.state(), call.controller.route);
    const label = kind === 'input' ? 'microphone' : 'speaker';
@@ -157,11 +201,11 @@ class LiveCommand {
 
  #render(call) {
   if (call !== this.#call) return;
-  const { id, muted, microphone, speaker } = call;
+  const { id, muted, microphone, speaker } = call, remote = call.audio?.open ? call.audio.label : undefined;
   const phase = call.switching ? 'reconnecting' : call.phase;
-  const lines = [`Live voice · ${phase} · ${call.model ? `${call.model} · ${call.voice || 'default'} voice` : 'companion computer'}`];
+  const lines = [`Live voice · ${phase} · ${call.model ? `${call.model} · ${call.voice || 'default'} voice` : remote ?? 'companion computer'}`];
   if (call.heard) lines.push(`You: ${call.heard.slice(-490)}`);
-  this.#io.ui.setWidget('live', lines, { live: { id, phase, muted, microphone, speaker, ready: !!call.connected && !call.switching } });
+  this.#io.ui.setWidget('live', lines, { live: { id, phase, muted, microphone, speaker, remote, ready: !!call.connected && !call.switching } });
  }
 
  #stop(error) {
@@ -171,6 +215,7 @@ class LiveCommand {
   call.stopping = true;
   call.picker?.abort();
   call.power?.stop();
+  void call.audio?.close();
   call.resume?.();
   this.#io.ui.setWidget('live', undefined);
   if (error) {
@@ -180,6 +225,26 @@ class LiveCommand {
   this.#closing = Promise.resolve(call.bridge?.stop()).catch(e => this.#io.notice('error', `Live voice cleanup failed: ${e.message}`))
    .finally(() => { this.#closing = undefined; });
   return this.#closing;
+ }
+ /** The phone app's side of a call whose audio it hosts. 'offer' keeps its peer's SDP for the `/live phone` that follows,
+  *  'answer' waits for the voice service's SDP, 'beat' reports levels and learns whether the call still uses the phone,
+  *  'end' ends the call when the phone's audio failed: it never falls back to the computer's microphone. */
+ async liveAudio({ op, call: id, sdp, label, input, output, error }) {
+  if (op === 'offer') {
+   if (this.#call) throw new Error('A live session is already active. End it first.');
+   this.#offer = { sdp, label };
+   return;
+  }
+  const call = this.#call;
+  if (op === 'answer') {
+   this.#offer = undefined;
+   const answer = await call?.audio?.answered;
+   return answer && call === this.#call ? { active: true, call: call.id, sdp: answer, muted: call.muted } : { active: false };
+  }
+  if (!call?.audio?.open || call.id !== id) return { active: false };
+  if (op === 'end') { await this.#stop(error); return { active: false }; }
+  call.audio.beat(input, output);
+  return { active: true, muted: call.muted };
  }
  stopRun(key) { if (key === undefined || key === 'live') return this.#stop(); }
  abort() { void this.#stop(); }

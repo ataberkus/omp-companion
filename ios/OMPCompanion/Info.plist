@@ -51,10 +51,13 @@
 	<string>Scan QR pairing codes from OMP Control Room and capture photos to attach to prompts.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Unlock OMP Control Room and protect companion host tokens.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Talk to OMP in live voice calls from this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose screenshots and photos to attach to OMP prompts.</string>
 	<key>UIBackgroundModes</key>
 	<array>
+		<string>audio</string>
 		<string>fetch</string>
 	</array>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>

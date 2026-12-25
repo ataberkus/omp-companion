@@ -210,10 +210,12 @@ function useAgy(s,model,thinking){
    const match=url.pathname.match(/^\/api\/sessions\/([^/]+)\/command$/);
    // Answers, auto-approve, ghost text, side questions, subagent controls and read-only git views must get through while a command holds the lock.
    const unlocked=['answer','auto_approve','stop_commands','predict_word','predict_word_feedback','btw','btw_cancel','btw_history','subagent_cancel','subagent_steer','subagent_message','changes_worktree','git_log','git_commit','worktree_status','copy_cancel','editor_text_applied'];
+   // A phone's beats and end for the call it hosts must not wait either; starting one takes the lock.
+   const free=unlocked.includes(body.type)||(body.type==='live_audio'&&body.op!=='start');
    // Commands answer with the session; one whose transcript nothing has read yet gets it read for the reply only (deferTranscript).
    // ?lean=1 (the dashboard, whose polls carry the transcript) leaves out the transcript and /btw answers and reads nothing:
    // every prompt sent got the whole transcript back (600 messages: ~0.7-0.9 MB gzipped) before the dashboard polled.
-   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved||s.deleted)throw error('Session not found.',404);ctx.noteActive(s,body.type);ctx.releaseDialogs(s,body.type);const r=await(unlocked.includes(body.type)?command(s,body):lock(s.id,()=>command(s,body)));
+   if(match){const s=store.sessions.find(s=>s.id===match[1]);if(!s||s.worktreeRemoved||s.deleted)throw error('Session not found.',404);ctx.noteActive(s,body.type);ctx.releaseDialogs(s,body.type);const r=await(free?command(s,body):lock(s.id,()=>command(s,body)));
     json(r!==s?r:url.searchParams.get('lean')==='1'?{...s,messages:undefined,_btw:undefined}:unread(s)?{...s,messages:readTranscript(s)}:r);return;}
    },
  };

@@ -484,6 +484,8 @@ public struct LiveVoiceCall: Codable, Identifiable, Hashable, Sendable {
     public var ready: Bool
     public var microphone: String?
     public var speaker: String?
+    /// The phone whose microphone and speaker the call uses; nil for the companion computer's.
+    public var remote: String?
     public var input: Double
     public var output: Double
 }

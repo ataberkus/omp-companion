@@ -740,6 +740,15 @@ class OmpSession {
  /** Stop for one background run a hosted command reported (`command_run` frame key; every run when omitted): the TUI's Esc
   * on that command's panel. The turn and other runs are not touched. */
  stopCommands(run) { return this.#call('stop_commands', 30000, async () => { for (const h of this.#hosted) await h.stopRun?.(run); }); }
+ /** A phone app hosting the /live call's microphone and speaker (live-host.mjs `liveAudio`). */
+ liveAudio(request) {
+  return this.#call('live_audio', 60000, async () => {
+   await this.ready;
+   const host = this.#hosted.find(h => h.liveAudio);
+   if (!host) throw new Error(unhostedMessage('live'));
+   return host.liveAudio(request);
+  });
+ }
  removeQueued(text, queue) {
   return this.#serial('remove_queued_message', 30000, async () => {
    const removed = this.#session.takeQueuedMessage(text, queue);

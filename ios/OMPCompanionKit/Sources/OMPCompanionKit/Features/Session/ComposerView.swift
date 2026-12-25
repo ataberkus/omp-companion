@@ -147,8 +147,12 @@ public struct ComposerView: View {
     @State private var confirmingLiveVoice = false
 
     private func voiceAction(_ action: String) {
-        guard store.canPerformMutatingActions, let client = store.activeClient else { return }
         let id = session.id
+        // This phone's own audio follows its buttons at once; ending the call works without a connection too.
+        let isHere = store.liveAudio.sessionID == id
+        if isHere, action == "stop" { store.liveAudio.close() }
+        guard store.canPerformMutatingActions, let client = store.activeClient else { return }
+        if isHere, action == "mute" { store.liveAudio.mute() }
         Task {
             do {
                 let next: SessionSummary
@@ -157,38 +161,69 @@ public struct ComposerView: View {
                 } else {
                     next = try await client.sendSessionPrompt(sessionId: id, type: "prompt", message: "/live \(action)", control: true)
                 }
+                if isHere, action == "mute" || action == "unmute" { store.liveAudio.settleMute(action == "mute") }
                 store.integrateSession(next)
                 if action == "start" { store.startPolling() }
             } catch {
+                if isHere, action == "mute" { store.liveAudio.settleMute(false) }
                 store.showToast(error.localizedDescription, isError: true)
             }
         }
     }
 
+    /// Starts `/live` on this iPhone's microphone and speaker.
+    private func startPhoneCall() {
+        guard store.canPerformMutatingActions, let client = store.activeClient else { return }
+        let id = session.id
+        Task {
+            do {
+                try await store.liveAudio.start(sessionID: id, client: client)
+            } catch {
+                store.showToast(error.localizedDescription, isError: true)
+            }
+            store.startPolling()
+        }
+    }
+
     private func voiceBar(_ call: LiveVoiceCall) -> some View {
+        let live = store.liveAudio
+        let isHere = live.callID == call.id
         let lines = session._widgets?["live"] ?? []
         return VStack(alignment: .leading, spacing: OMPSpace.xs) {
             Text(lines.first ?? call.phase)
                 .font(OMPFont.meta.weight(.semibold))
                 .lineLimit(1)
-            Text(lines.dropFirst().first ?? "Audio on the companion computer")
+            Group {
+                if let heard = lines.dropFirst().first {
+                    Text(verbatim: heard)
+                } else if isHere {
+                    Text("Audio on this iPhone")
+                } else if let phone = call.remote {
+                    Text("Audio on \(phone)")
+                } else {
+                    Text("Audio on the companion computer")
+                }
+            }
                 .font(OMPFont.meta)
                 .foregroundStyle(palette.muted)
                 .lineLimit(1)
                 .truncationMode(.head)
             HStack(spacing: OMPSpace.xs) {
                 VStack(spacing: OMPSpace.xs) {
-                    ProgressView(value: min(1, sqrt(call.input * 5))).accessibilityLabel("Microphone level")
-                    ProgressView(value: min(1, sqrt(call.output * 5))).tint(palette.green).accessibilityLabel("Speaker level")
+                    ProgressView(value: min(1, sqrt((isHere ? live.input : call.input) * 5))).accessibilityLabel("Microphone level")
+                    ProgressView(value: min(1, sqrt((isHere ? live.output : call.output) * 5))).tint(palette.green).accessibilityLabel("Speaker level")
                 }
                 .frame(maxWidth: 100)
                 Spacer(minLength: 0)
-                Button { voiceAction("mic") } label: { toolbarGlyph("mic") }
-                    .accessibilityLabel("Choose microphone: \(call.microphone ?? "System default")")
-                    .disabled(!call.ready)
-                Button { voiceAction("speaker") } label: { toolbarGlyph("speaker.wave.2") }
-                    .accessibilityLabel("Choose speaker: \(call.speaker ?? "System default")")
-                    .disabled(!call.ready)
+                // The computer's devices; a call on this phone uses the phone's own.
+                if !isHere {
+                    Button { voiceAction("mic") } label: { toolbarGlyph("mic") }
+                        .accessibilityLabel("Choose microphone: \(call.microphone ?? "System default")")
+                        .disabled(!call.ready)
+                    Button { voiceAction("speaker") } label: { toolbarGlyph("speaker.wave.2") }
+                        .accessibilityLabel("Choose speaker: \(call.speaker ?? "System default")")
+                        .disabled(!call.ready)
+                }
                 Button { voiceAction(call.muted ? "unmute" : "mute") } label: {
                     toolbarGlyph(call.muted ? "mic.fill" : "mic.slash")
                 }
@@ -473,13 +508,14 @@ public struct ComposerView: View {
                                         Label("Live", systemImage: "mic").modifier(ComposerChip())
                                     }
                                     .buttonStyle(.plain)
-                                    .disabled(!store.canPerformMutatingActions)
-                                    .accessibilityLabel("Start live voice on the companion computer")
+                                    .disabled(!store.canPerformMutatingActions || store.liveAudio.sessionID != nil)
+                                    .accessibilityLabel("Start live voice")
                                     .alert("Start live voice?", isPresented: $confirmingLiveVoice) {
-                                        Button("Start call") { voiceAction("start") }
+                                        Button("Talk on this iPhone") { startPhoneCall() }
+                                        Button("Use the computer’s microphone") { voiceAction("start") }
                                         Button("Cancel", role: .cancel) {}
                                     } message: {
-                                        Text("The call uses the companion computer’s microphone and speakers, not this phone’s.")
+                                        Text("Talk through this iPhone’s microphone and speaker, or through the companion computer’s.")
                                     }
                                 }
 
@@ -1738,6 +1774,14 @@ public struct ComposerView: View {
                 ? String(localized: "Side questions cannot include images. Remove them, or send the message without /btw.", bundle: .main)
                 : String(localized: "Side questions cannot include PDFs. Remove them, or send the message without /btw.", bundle: .main), isError: true)
             store.notificationManager.triggerHaptic(.error)
+            return
+        }
+
+        // A typed /live means this phone too; the Live button also offers the computer's microphone.
+        if ["/live", "/live start"].contains(bodyText.lowercased()), !hasAttachments, session._live == nil,
+           store.liveAudio.sessionID == nil, store.canPerformMutatingActions {
+            text = ""
+            startPhoneCall()
             return
         }
 

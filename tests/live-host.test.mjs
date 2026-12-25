@@ -79,3 +79,48 @@ test('live frames reach the dashboard with in-place reply corrections, levels an
   emit({ type: 'notice', kind: 'live-login', level: 'error', message: 'No Codex OAuth credential. Use /login openai-codex.' });
   assert.match(JSON.stringify(session._loginNeeded), /openai-codex/);
 });
+
+test('a phone starts /live with its own audio, and its beats get through while the start holds the session', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-live-phone-'));
+  const at = new Date().toISOString();
+  const row = { cwd: dir, title: 'Call', status: 'paused', native: false, messages: [], todos: [], createdAt: at, updatedAt: at };
+  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [], sessions: [{ ...row, id: 's' }, { ...row, id: 'idle' }], activity: [] }));
+  const answering = Promise.withResolvers(), connected = Promise.withResolvers();
+  let busy = false;
+  const omp = fakeOmp({
+    prompt() { return { agentInvoked: false }; },
+    liveAudio({ op }) {
+      if (op === 'offer' && busy) throw new Error('A live session is already active. End it first.');
+      if (op === 'answer') { answering.resolve(); return connected.promise; }
+      return op === 'offer' ? undefined : { active: op === 'beat', muted: true };
+    },
+  });
+  const app = await createCompanion({ dataDir: dir, omp });
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  const audio = async (body, id = 's') => {
+    const r = await fetch(`http://127.0.0.1:${app.server.address().port}/api/sessions/${id}/command`, {
+      method: 'POST', headers: { Authorization: `Bearer ${app.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'live_audio', ...body }),
+    });
+    return [r.status, await r.json()];
+  };
+  assert.deepEqual(await audio({ op: 'beat', call: 'c' }, 'idle'), [200, { active: false }]);
+  assert.equal((await audio({ op: 'start', sdp: 'nonsense' }))[0], 400);
+  const sdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
+  const started = audio({ op: 'start', sdp, label: 'iPhone' });
+  await answering.promise;
+  assert.deepEqual(await audio({ op: 'beat', call: 'c', input: 7, output: 'x' }), [200, { active: true, muted: true }]);
+  connected.resolve({ active: true, call: 'c', sdp: 'v=0 answer', muted: false });
+  assert.deepEqual(await started, [200, { active: true, call: 'c', sdp: 'v=0 answer', muted: false }]);
+  const sent = omp.sent('liveAudio').map(([request]) => request);
+  assert.deepEqual(sent[0], { op: 'offer', sdp, label: 'iPhone' }, 'the SDP keeps its line ends');
+  assert.deepEqual([sent.find(x => x.op === 'beat').input, sent.find(x => x.op === 'beat').output], [1, 0]);
+  assert.equal(omp.sent('prompt').filter(([p]) => p.message === '/live phone').length, 1);
+  busy = true;
+  const [status, reply] = await audio({ op: 'start', sdp });
+  assert.equal(status, 409);
+  assert.match(JSON.stringify(reply), /already active/);
+  assert.equal(omp.sent('prompt').filter(([p]) => p.message === '/live phone').length, 1);
+});

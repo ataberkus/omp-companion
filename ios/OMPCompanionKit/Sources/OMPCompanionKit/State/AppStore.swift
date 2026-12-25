@@ -89,6 +89,8 @@ public final class AppStore {
 
     public let biometricLock = BiometricLock()
     public let notificationManager = NotificationManager()
+    /// The live voice call on this phone's microphone and speaker, if any.
+    public let liveAudio = LiveAudioCall()
     /// Messages written while the PC was unreachable, sent by `flushOutbox` once it answers.
     public let promptOutbox: PromptOutbox
 
@@ -930,6 +932,7 @@ public final class AppStore {
     /// Forgets everything read from the previous host: sync cursors and ETags (a 304 against them would keep the old
     /// host's data), the store, history, previews and catalogs. Bumping the generations drops replies still in flight.
     private func resetHostScopedState() {
+        liveAudio.close()
         syncReducer.reset()
         pollGeneration &+= 1
         nativeSessionsGeneration &+= 1
@@ -1032,6 +1035,8 @@ public final class AppStore {
     }
 
     public func selectSession(_ sessionID: String?, tab: SessionInspectorTab? = nil, openDetail: Bool = true) async {
+        // Leaving a conversation ends its call: this phone's microphone closes at once, even while offline.
+        if liveAudio.sessionID != sessionID { liveAudio.close() }
         if let previous = selectedSession, previous.id != sessionID, previous._live != nil,
            canPerformMutatingActions, let client = activeClient {
             Task {

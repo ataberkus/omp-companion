@@ -4982,8 +4982,8 @@
   function voiceBar(s) {
     const call = s._live, [title, heard] = s._widgets.live;
     const device = (kind, label, name) => `<button type="button" class="btn sm ghost" data-act="voice" data-voice="${kind}" ${call.ready ? '' : 'disabled'} title="${esc(label)}: ${esc(name || 'System default')}" aria-label="Choose ${label}: ${esc(name || 'System default')}">${voiceIcon(kind)}</button>`;
-    return `<div class="live-call" role="group" tabindex="0" aria-label="Live voice on the companion computer">
-      <div class="live-state"><strong role="status">${esc(title)}</strong><span>${esc(heard || 'Audio on the companion computer')}</span></div>
+    return `<div class="live-call" role="group" tabindex="0" aria-label="Live voice on ${esc(call.remote || 'the companion computer')}">
+      <div class="live-state"><strong role="status">${esc(title)}</strong><span>${esc(heard || `Audio on ${call.remote || 'the companion computer'}`)}</span></div>
       <div class="live-meters"><meter data-level="input" aria-label="Microphone level"></meter><meter data-level="output" aria-label="Speaker level"></meter></div>
       ${device('mic', 'microphone', call.microphone)}${device('speaker', 'speaker', call.speaker)}
       <button type="button" class="btn sm" data-act="voice" data-voice="${call.muted ? 'unmute' : 'mute'}">${call.muted ? 'Unmute' : 'Mute'}</button>

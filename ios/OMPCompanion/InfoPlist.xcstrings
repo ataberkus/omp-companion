@@ -23,6 +23,17 @@
         }
       }
     },
+    "NSMicrophoneUsageDescription": {
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Canlı sesli görüşmelerde OMP ile bu iPhone'dan konuşmak için."
+          }
+        }
+      }
+    },
     "NSPhotoLibraryUsageDescription": {
       "extractionState": "extracted_with_value",
       "localizations": {

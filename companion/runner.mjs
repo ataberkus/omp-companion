@@ -404,8 +404,8 @@ function event(s,f){
     if(key==='live'){
      if(!s._widgets.live)delete s._live;
      else if(f.widgetLive){
-      const {id,phase,muted,microphone,speaker,ready}=f.widgetLive,prev=s._live?.id===id?s._live:undefined;
-      s._live={id,phase,muted,microphone,speaker,ready,input:muted?0:prev?.input??0,output:prev?.output??0};
+      const {id,phase,muted,microphone,speaker,remote,ready}=f.widgetLive,prev=s._live?.id===id?s._live:undefined;
+      s._live={id,phase,muted,microphone,speaker,remote,ready,input:muted?0:prev?.input??0,output:prev?.output??0};
       if(s._loginNeeded?.live)delete s._loginNeeded;
      }
     }
