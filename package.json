@@ -1,6 +1,6 @@
 {
   "name": "omp-control-room",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Browser, desktop and iOS control room for oh-my-pi (OMP) coding-agent sessions",
   "private": true,
   "type": "module",
