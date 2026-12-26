@@ -1139,7 +1139,9 @@ public final class AppStore {
             while !Task.isCancelled {
                 do {
                     try await Task.sleep(for: .seconds(15))
-                    try await stream.socket.sendPing()
+                    stream.socket.sendPing { error in
+                        if error != nil { stream.close() }
+                    }
                 } catch {
                     stream.close()
                     return

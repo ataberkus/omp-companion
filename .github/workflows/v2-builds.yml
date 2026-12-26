@@ -4,6 +4,10 @@ name: Windows installer and desktop tests
 on:
   push:
     branches: [ci/v2-builds]
+    paths-ignore:
+      - 'ios/**'
+      - '.github/workflows/ios-*.yml'
+      - '.github/workflows/v2-builds.yml'
 
 permissions:
   contents: read
