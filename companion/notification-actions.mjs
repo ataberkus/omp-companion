@@ -18,15 +18,21 @@ export function notificationAction(session, kind, time = Date.now()) {
  const item = kind === 'question' ? session.uiRequests?.at(-1) : kind === 'plan' ? session._planReview : null;
  if (!item?.id) return;
  const name = kind === 'plan' ? 'OMP_PLAN' : category(item);
- if (!name) return;
+ if (!name) { delete item._notification; return; }
  item._notification = { category: name, nonce: randomUUID(), expires: time + 10 * 60_000 };
  return { ...item._notification, requestID: item.id };
 }
 
 export function consumeNotification(item, body, time = Date.now()) {
- if (body.notificationNonce === undefined) return; // Ordinary in-app answer.
+ // Ordinary in-app answers also retire the action before the asynchronous runner call.
+ if (body.notificationNonce === undefined) {
+  if (item) delete item._notification;
+  return;
+ }
  const grant = item?._notification;
- if (!grant || grant.nonce !== body.notificationNonce || time >= grant.expires) {
+ const expected = body.type === 'plan_approve' ? 'OMP_PLAN' : category(item);
+ if (!grant || grant.nonce !== body.notificationNonce || grant.category !== expected ||
+     !Number.isSafeInteger(grant.expires) || time >= grant.expires) {
   throw error('This notification has expired. Review the current request in the session.', 409);
  }
  delete item._notification;

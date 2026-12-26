@@ -52,3 +52,14 @@ test('authenticated inline actions are scoped to one prompt instance and expire 
   request.secret = true;
   assert.equal(notificationAction(session, 'question'), undefined);
 });
+
+test('an in-app answer retires its notification before the engine acknowledges receipt', () => {
+  const request = { id:'q', method:'confirm', title:'Apply?' };
+  const current = { uiRequests:[request] };
+  const first = notificationAction(current, 'question');
+  consumeNotification(request, { id:'q', type:'answer', confirmed:false });
+  assert.throws(() => consumeNotification(request, {notificationNonce:first.nonce}), /expired/);
+  const fresh = notificationAction(current, 'question');
+  assert.throws(() => consumeNotification(request, {type:'plan_approve',notificationNonce:fresh.nonce}), /expired/);
+  consumeNotification(request, {id:'q',type:'answer',confirmed:true,notificationNonce:fresh.nonce});
+});
