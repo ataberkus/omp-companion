@@ -397,7 +397,7 @@ public struct SessionDetailView: View {
         let chatCovered = !wide && tab != .chat
         let sideWidth = min(440, max(360, contentSize.width * 0.4))
         return HStack(spacing: 0) {
-            chatTabContent
+            AnyView(chatTabContent)
                 .disabled(chatCovered)
                 .opacity(chatCovered ? 0 : 1)
                 .accessibilityHidden(chatCovered)
@@ -423,19 +423,19 @@ public struct SessionDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder
-    private func inspectorView(_ tab: SessionInspectorTab) -> some View {
+    // A plain switch over erased views, for the same reason as `bannerRow`.
+    private func inspectorView(_ tab: SessionInspectorTab) -> AnyView {
         switch tab {
         case .chat:
-            EmptyView()
+            return AnyView(EmptyView())
         case .changes:
-            GitDiffView(store: store, session: liveSession)
+            return AnyView(GitDiffView(store: store, session: liveSession))
         case .todos:
-            TodoPlanView(store: store, session: liveSession)
+            return AnyView(TodoPlanView(store: store, session: liveSession))
         case .subagents:
-            SubagentsView(store: store, session: liveSession)
+            return AnyView(SubagentsView(store: store, session: liveSession))
         case .screen:
-            TerminalScreenView(store: store, session: liveSession)
+            return AnyView(TerminalScreenView(store: store, session: liveSession))
         }
     }
 

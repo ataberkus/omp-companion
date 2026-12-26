@@ -116,15 +116,18 @@ public struct TranscriptView: View {
         return last.id
     }
 
+    // Erased branches: as one conditional type over the whole transcript, opening a session needed more main-thread
+    // stack than an iPhone has and crashed (see SessionDetailView.bannerRow).
     public var body: some View {
         if let hit = store.searchTarget, hit.sessionId == session.id {
-            MessageContextView(store: store, hit: hit) { messageRow($0) }
-                .id(hit)
-                .imageLightbox(item: $lightboxImage, store: store)
-                .quickLookPreview($pdfPreviewURL)
-        } else {
-            liveTranscript
+            return AnyView(
+                MessageContextView(store: store, hit: hit) { messageRow($0) }
+                    .id(hit)
+                    .imageLightbox(item: $lightboxImage, store: store)
+                    .quickLookPreview($pdfPreviewURL)
+            )
         }
+        return AnyView(liveTranscript)
     }
 
     private var liveTranscript: some View {

@@ -126,6 +126,9 @@ jobs:
           xcodebuild archive -quiet -project OMPCompanion.xcodeproj -scheme OMPCompanion -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/OMPCompanion.xcarchive" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN"
+          # The 8 MB main-thread stack (project.yml) must be in the shipped binary: without it opening a session can crash.
+          otool -l "$RUNNER_TEMP/OMPCompanion.xcarchive/Products/Applications/OMPCompanion.app/OMPCompanion" \
+            | grep 'stacksize 8388608' || { echo "::error::The app binary has no 8 MB main-thread stack"; exit 1; }
           echo "Archived OMP Control $VERSION ($BUILD_NUMBER)"
       - name: Upload to TestFlight
         run: |

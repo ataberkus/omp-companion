@@ -38,6 +38,9 @@ targets:
           APS_ENVIRONMENT: development
         Release:
           APS_ENVIRONMENT: production
+          # SwiftUI's nested view types can use more than the 1 MB iOS gives the main thread, which crashes the app
+          # when a session opens. Release only: the linker rejects the option for Debug's separate debug dylib.
+          OTHER_LDFLAGS: "$(inherited) -Wl,-stack_size,0x800000"
     dependencies:
       - package: OMPCompanionKit
       - target: OMPActivity
