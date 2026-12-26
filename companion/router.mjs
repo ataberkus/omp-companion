@@ -16,7 +16,7 @@ import { codexRoutes } from './routes/codex.mjs';
 import { storeFile, storeVideo } from './videos.mjs';
 export function createRouter(ctx){
  const {serveStatic,checkOrigin,digest,access}=ctx;
- const routes={...protocolRoutes(ctx),...access.routes,...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx),...claudeRoutes(ctx),...agyRoutes(ctx),...codexRoutes(ctx)};
+ const routes={...protocolRoutes(ctx),...ctx.turnRoutes,...access.routes,...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx),...claudeRoutes(ctx),...agyRoutes(ctx),...codexRoutes(ctx)};
  async function onRequest(req,res,srv){
  // Big JSON (the viewed session's messages, transcripts, settings) goes out gzipped when the client accepts it; zlib runs off the event loop.
  // Level 2 under Bun (the desktop app's runtime), 1 under Node: Bun's level 1 made bodies 28-45% larger than Node's (a

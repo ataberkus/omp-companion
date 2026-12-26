@@ -23,6 +23,7 @@ import { createOriginCheck, tailnetAddress, tailscaleKeeper, tailscaleSelf, port
 import { updateOmp, installOmp, defaultDataDir, startupUpdate } from './update.mjs';
 import { createCliJobs } from './cli-tools.mjs';
 import { createWorkspaces } from './workspaces.mjs';
+import { createTurns } from './turns.mjs';
 import { createStorage } from './storage.mjs';
 import { openStore } from './store.mjs';
 import { createDrafts } from './drafts.mjs';
@@ -126,6 +127,7 @@ export async function createCompanion(options={}){
  use(createAccounts(ctx));
  use(createRateLimit(ctx));
  use(createSchedule(ctx));
+ use(createTurns(ctx));
  use(createRunner(ctx));
  use(createSessionCommand(ctx));
  use(createSettings(ctx));
@@ -192,6 +194,7 @@ use(createSpend(ctx));
    return paused;
   }finally{
    await ctx.hosts?.shutdown();
+   await ctx.closeTurns(handed);
    await ctx.flushSpend();
    await saveNow();
   }

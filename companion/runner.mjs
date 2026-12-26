@@ -49,6 +49,7 @@ export function createRunner(ctx){
    if(s.status!=='running'||s._promptId!==promptId||s._run!==run||s._settled||s._interrupt||s.uiRequests?.length)return;
    // Completion and idle polling can report the same run before a queued prompt starts.
    s._settled=true;dropSteers(s);
+   await ctx.finishTurn(s);
    if(s._planReview||s.planMode?.reviewPending){s.status='review';finishWork(s);scheduleSave(s);attention(s,'review','Plan ready for review');return;}
    if(s.queuedMessages?.length)await sendQueued(s);
    else{s.status='review';activity(s,`${s.title} is ready for review`,'review');attention(s,'review');}
@@ -347,7 +348,7 @@ function event(s,f){
    if(f.status==='error'){const shown=s.status==='error'&&s.error;s.status='error';s.error=shown||f.error?.message||'OMP reported an error.';if(!shown)failed(s);offerLogin(s,s.error,s.provider);scheduleResume(s);}
    else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing)activity(s,`Stopped ${s.title}`,'paused');}}
    else if(f.status==='completed'&&f.sessionSettled===true)settle(s);
-   if(f.status==='error'||f.status==='aborted')finishWork(s);
+   if(f.status==='error'||f.status==='aborted'){finishWork(s);void ctx.finishTurn(s);}
    dropSteers(s);
   }
   if(f.type==='prompt_result'&&f.agentInvoked===false&&f.status==='error')notice(s,'error',f.error?.message||'OMP command failed.');
@@ -457,7 +458,7 @@ function event(s,f){
   // A Claude Code session has no /btw (an OMP side question).
   if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,engineFor(s).announced(slashList(f.commands)));
   // A prompt OMP accepted and then failed (say, the provider rejected it).
-  if(f.type==='prompt_error'&&f.id===s._promptId){s.error=f.error;s.status='error';delete s._interrupt;offerLogin(s,f.error,s.provider);}
+  if(f.type==='prompt_error'&&f.id===s._promptId){void ctx.finishTurn(s);s.error=f.error;s.status='error';delete s._interrupt;offerLogin(s,f.error,s.provider);}
   // Streaming deltas, tool output and the like arrive many times a second: batched lazily unless the status moved.
   // Frames that cannot change the transcript save workspace.json only (updatedAt, lastActivityAt, subagentList; _status,
   // _widgets and uiRequests are not saved), so a parent waiting on its streaming subagents doesn't re-serialize its
@@ -515,7 +516,7 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
     for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';
     // Stopped on purpose (Remove, a restart to apply launch options): working sessions pause, a done or failed one keeps its status and error.
     // A crash the turn already reported (its error card and ping, failed()) is not reported a second time.
-    if(!ctx.closing&&!ctx.pausing){finishWork(s);const kept=stopping&&(['done','error'].includes(s.status)||runner().outdated),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
+    if(!ctx.closing&&!ctx.pausing){void ctx.finishTurn(s);finishWork(s);const kept=stopping&&(['done','error'].includes(s.status)||runner().outdated),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
  async function start(s){
   // A deleted session's worktree or folder copy (workspaces.mjs deleteWorktree) is gone or being removed, and a deleted
   // conversation (deleteConversation) is gone or being deleted: nothing starts for either.
@@ -525,6 +526,7 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
   // A folder copy still being made, or one that failed, has no folder to start in (workspaces.mjs startCopy).
   if(s.copying)throw error('Wait for the folder copy to finish.',409);
   if(s.copyFailed)throw error(s.copyFailed,409);
+  if(s.setup&&!['ready','skipped'].includes(s.setup.status))throw error('Finish worktree setup first.',409);
   if(launches.has(s.id))return launches.get(s.id);
   const promise=(async()=>{
    for(const [key,thought] of subagentThoughts)if(thought.parentId===s.id)subagentThoughts.delete(key);

@@ -387,8 +387,10 @@ async function switchEngine(s,engine){
   if(body.type==='bash'){
    const cmd=text(body.command,'Command',20000);if(s._bash)throw error('A shell command is already running.');
    const runner=await start(s);const msg=append(s,'tool','bash','tool-bash-'+randomUUID());msg.tool=shellRecord(cmd);msg.startedAt=now();msg.text=toolSummary(msg.tool);s._bash=msg.id;s._bashCmd=cmd;
+   const separateTurn=!['running','queued'].includes(s.status);
+   if(separateTurn)await ctx.beginTurn(s);
    runner.bash(cmd).then(r=>Object.assign(msg.tool,shellRecord(cmd,r)),e=>{msg.tool.status='error';msg.tool.result=e.message;})
-    .finally(()=>{msg.tool.ms=Date.now()-new Date(msg.startedAt).getTime();msg.text=toolSummary(msg.tool);delete s._bash;delete s._bashCmd;scheduleSave(s);});
+    .finally(()=>{msg.tool.ms=Date.now()-new Date(msg.startedAt).getTime();msg.text=toolSummary(msg.tool);delete s._bash;delete s._bashCmd;if(separateTurn)void ctx.finishTurn(s);scheduleSave(s);});
    await persist(s);return s;
   }
   if(body.type==='stats'){const runner=await start(s);return {stats:await runner.sessionStats()};}
@@ -541,10 +543,13 @@ async function switchEngine(s,engine){
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}
    const input={id,...(prompting?{message:body.message,...(slashCommand&&wasRunning?{streamingBehavior:'steer'}:{}),...(images.length?{images}:{})}:{})};
+   const captureTurn=(kind==='prompt'&&!wasRunning)||interrupt;
+   if(captureTurn)await ctx.beginTurn(s);
    if(slashCommand)s._slashing=slashName||true;
    let result;
    try{result=kind==='prompt'?await runner.prompt(input,slashCommand?0:30000):kind==='steer'?await runner.steer(input):kind==='follow_up'?await runner.followUp(input):await runner.interrupt(input);}
    finally{if(slashCommand)delete s._slashing;}
+   if(captureTurn&&result?.agentInvoked===false)await ctx.finishTurn(s);
    // Local commands must not replace the active turn's result correlation.
    if(slashCommand&&(result?.agentInvoked===true||(!wasRunning&&result?.agentInvoked!==false)))s._promptId=id;
    if(kind==='prompt'&&result?.agentInvoked===false&&!slashCommand){s.status='review';delete s._promptMsg;}
@@ -558,7 +563,7 @@ async function switchEngine(s,engine){
     if(result?.failed)throw new Error(`/${slashName} failed; see its output above.`);
    }
    await persist(s);return s;
-  }catch(e){if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);await persist(s);return s;}
+  }catch(e){if(prompting&&!s._retry)void ctx.finishTurn(s);if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);await persist(s);return s;}
  }
  // Room left in the session's context window, or null when the window is unknown (no runner state yet and the
  // model isn't in the cached model list, e.g. "OMP default"): then only the upload size limits images.
