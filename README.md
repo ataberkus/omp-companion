@@ -24,6 +24,17 @@
   </tr>
 </table>
 
+## What changed in 2.0
+
+- **Search messages** across panel sessions and the terminal histories in the sidebar. Open a match at the right line and page through older messages on the web or iOS.
+- **Undo file changes** for one file or a whole turn, including changes made by shell commands. [Turn history and recovery](docs/data-and-recovery.md) explains exclusions and conflict checks.
+- [Prepare a worktree and open a pull request](docs/worktrees.md) with a saved setup command, private files and a port range. Bring failed checks or review comments back to the session.
+- **Other engines** in the session menu can compare independent runs, review a diff or take over after a quota error. [See engine support](docs/engines.md).
+- [Schedule a task](docs/automation.md), create a task-specific webhook and set daily and monthly limits in **App and PC → Tasks & budgets**.
+- [Give each device its own access](docs/remote-access.md). Install the web app over HTTPS, enable Web Push or use [OMP Companion for iOS](docs/ios.md).
+
+**Upgrading from 1.x** — Quit the previous companion first and back up the complete data folder. Version 2 imports the existing files into SQLite in the background and keeps the originals for rollback. [Read the recovery guide](docs/data-and-recovery.md) before alternating between versions.
+
 ## Features
 
 - **Every session in one sidebar**, including ones started in a terminal: group by status or project, pin, search, archive, and jump to the next session that needs you (**Alt+J**). **Ctrl+K** opens the command palette; **?** lists every shortcut.
@@ -47,20 +58,20 @@ Every feature in full: [docs/features.md](docs/features.md).
 
 ## Quick start
 
-Requires **[Bun](https://bun.sh) 1.4.4+**, **Node.js 22+** with npm (to install the OMP SDK and run the tests), and a model provider logged in to OMP. The OMP CLI (`omp`, for updates, usage, enhance and the Tools page) is installed on the first start when it isn't on PATH (turn that off with `OMP_WEB_NO_INSTALL=1`, see [Configuration](#configuration)).
+Requires **[Bun](https://bun.sh) 1.4.4+**, **Node.js 24** with npm (to install the OMP SDK and run the tests), and a model provider logged in to OMP. The OMP CLI (`omp`, for updates, usage, enhance and the Tools page) is installed on the first start when it isn't on PATH (turn that off with `OMP_WEB_NO_INSTALL=1`, see [Configuration](#configuration)).
 
 ```sh
 npm ci
 node companion/server.mjs
 ```
 
-`npm ci` installs OMP's SDK (`@oh-my-pi/pi-coding-agent`), which the companion runs in its own process. There is no build step: `node companion/server.mjs` hands over to Bun (`bun companion/server.mjs` does the same) and runs straight from this folder. On Windows and macOS you can double-click `start.bat` or `start.command` instead; unlike a plain `node companion/server.mjs`, they open the companion to your network (see [Phone or tablet on your network](#phone-or-tablet-on-your-network)). Only the [desktop app](#desktop-app-windows-and-macos) needs a build.
+`npm ci` installs the SDK and runtime dependencies. Each active session normally runs in a separate Bun process. The browser loads ES modules directly. On Windows and macOS, `start.bat` and `start.command` also open the companion to your local network. See [Phone or tablet on your network](#phone-or-tablet-on-your-network).
 
-The dashboard opens in your browser, already connected. Press **Alt+N** (or click **New session**), pick a folder, type a prompt and press Enter. Keep the companion terminal open while you work. Type `/` in the composer for commands and skills.
+The dashboard opens in your browser. Sign in with the connection token printed separately in the terminal, or with your configured password. Press **Alt+N**, pick a folder, type a prompt and press Enter. Keep the companion terminal open while you work. Type `/` in the composer for commands and skills.
 
 On every start the companion runs `omp update` and installs the matching OMP SDK when the CLI is newer; `OMP_WEB_NO_UPDATE=1` skips that. After updating the companion, restart it and refresh the browser.
 
-Run only one companion at a time: the desktop app, `start.bat`/`start.command` and `node companion/server.mjs` share `~/.omp-web`, so each refuses to start while another runs on the same port. Don't continue a session in the panel while it's still open in a terminal; both would write to the same file.
+Each data folder has a single writer. The desktop and source versions share `~/.omp-web` by default. Quit the current companion before opening another, even on a different port. For an independent instance set both `OMP_WEB_DATA_DIR` and `OMP_WEB_PORT`.
 
 ## Desktop app (Windows and macOS)
 
@@ -69,7 +80,7 @@ The same dashboard in its own window, with the companion running inside the app:
 ### Build prerequisites
 
 - **Bun 1.4.4+** from [bun.sh](https://bun.sh). The build bundles the Bun that runs it, so the installed app needs no separate Bun or Node.js; after upgrading Bun, delete `src-tauri/binaries/`. Older Bun (1.3.x) makes the Screen page hang at "Connecting".
-- **Node.js 22+** with npm.
+- **Node.js 24** with npm.
 - **Rust**, installed with rustup (open a new terminal afterwards so `cargo` is on PATH).
 - **Windows:** MSVC C++ build tools. **macOS:** Xcode Command Line Tools.
 
@@ -111,7 +122,7 @@ xattr -dr com.apple.quarantine "/Applications/OMP Control Room.app"
 
 On macOS the app reads your login shell's environment at start, so set `omp`'s PATH, API keys and the `OMP_*` variables with `export` in `~/.zprofile` or `~/.zshrc`.
 
-**Using the app:** closing the window hides it to the tray and sessions keep working; **Quit** stops the companion and everything it started. Installed apps update themselves from GitHub releases (**Check for updates** in the tray), and sessions that were working carry on after the update. The tray has two switches that matter for safety:
+Closing the window hides it to the tray. **Quit** stops the companion and its session hosts. Choose **Stable** or **Beta** in the tray. Updates keep active turns in their existing hosts where supported. If the installer needs to pause them, the app explains how they will resume. See [session hosts](docs/session-hosts.md). The tray also controls local network access and screen sharing.
 
 - **Allow phones on my network** (off until you turn it on; remembered) opens the app to your local network. The token stays required unless `OMP_WEB_NO_TOKEN=1`; **Copy phone link** gives a link for your phone's adapter. Allow the Windows Firewall prompt for **private networks only**; on macOS allow incoming connections for **bun**.
 - **Allow screen sharing and control** (Windows only, off at every launch) lets the **Screen** page show and control this PC. `OMP_WEB_SCREEN` doesn't apply to the app.
@@ -122,7 +133,7 @@ Crash recovery, the update process, in-app links, macOS privacy prompts and the 
 
 ### Releases
 
-Every push to `main` runs `.github/workflows/release.yml`: it picks the next version (`<major>.<minor>` from `src-tauri/tauri.conf.json`, patch counted from the existing tags), builds Windows and both Mac apps and publishes GitHub release `v<version>` with the `latest.json` installed apps check. Pushes that only change `README.md`, `docs/` or `.github/` files other than the workflow don't release. To change major or minor, set the same `X.Y.0` in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and `package.json`. Details: [docs/desktop-app.md](docs/desktop-app.md#release-workflow).
+Eligible pushes to `main` produce a signed GitHub **prerelease** after Windows and macOS tests and builds. Changes confined to `ios/`, `tests/`, `docs/` or the README skip the desktop release. **Promote stable** takes a beta tag and its successful release run ID, verifies the published assets and changes the existing release to stable. It reuses the tested files. Stable is the default and the only channel visible to 1.x. See [desktop releases](docs/desktop-app.md).
 
 **Signing key.** Update packages are signed with the updater key pair. The public key is in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`); the private key lives outside the repo (`%USERPROFILE%\.tauri\omp-control-room.key`). The workflow reads it from two repository secrets (**Settings → Secrets and variables → Actions**): `TAURI_SIGNING_PRIVATE_KEY`, the key file's contents, and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, its password (leave it empty for a key without one). Without `TAURI_SIGNING_PRIVATE_KEY` the job fails at its first step instead of publishing a release installed apps can't update to. For a local `npm run dist`, set the same two variables in the environment first. **Losing the private key means installed apps can't verify signed updates and must be reinstalled by hand.**
 
@@ -164,12 +175,14 @@ Plan and goal mode internals and every terminal-UI command the dashboard runs (`
 | `OMP_UPDATE_COMMAND` | unset | JSON argv array run instead of `omp update` on start and by **Update OMP** in Settings, also for a checkout's `cli.ts` (which otherwise is never updated). For an OMP you build or manage elsewhere, e.g. `["bun","C:/path/to/updater.ts","update"]`, usually with `OMP_BIN` set to the full path of that build |
 | `OMP_WEB_PORT` | `4545` | Companion port |
 | `OMP_WEB_HOST` | `127.0.0.1` | Bind address; `0.0.0.0` opens it to your local network (see below), a single address such as this PC's Tailscale `100.x.y.z` accepts only connections to that address. The desktop app always keeps `127.0.0.1` and adds a listener on this PC's Tailscale address: unset finds it automatically, a Tailscale address pins it, any other value turns that listener off |
-| `OMP_WEB_PASSWORD` | unset | Password every device must enter, except over Tailscale (replaces the saved random token in `<data dir>/connection-token`). Printable ASCII, no leading or trailing spaces. Never printed or served in the page; overrides `OMP_WEB_NO_TOKEN` |
+| `OMP_WEB_PASSWORD` | unset | Full-access password. Use printable ASCII with no leading or trailing spaces. Overrides `OMP_WEB_NO_TOKEN`. Direct tailnet login is configured separately. |
 | `OMP_WEB_PUBLIC_HOSTS` | none | Comma-separated host names accepted in the Host and Origin headers, matched exactly, e.g. a reverse-proxy name or a Tailscale short name `my-pc` (this PC's full MagicDNS name is accepted without it when bound to `0.0.0.0` or the Tailscale address) |
 | `OMP_WEB_NO_TOKEN` | unset | `1` serves the token inside the page, so no device is asked for it. Ignored when `OMP_WEB_PASSWORD` is set. **Anyone who can reach the port can then run commands on this PC** |
 | `OMP_WEB_TAILNET_LOGIN` | unset | `1` asks for the password or token over Tailscale too. Without it, devices on your tailnet open the dashboard without a login |
 | `OMP_WEB_SCREEN` | unset | `1` allows the **Screen** page to show and control this PC (Windows only). Ignored by the desktop app, which has its own tray toggle |
-| `OMP_WEB_DATA_DIR` | `~/.omp-web` | Panel state, sessions and worktrees |
+| `OMP_WEB_DATA_DIR` | `~/.omp-web` | SQLite workspace, session files, private keys, snapshots and worktrees |
+| `OMP_WEB_SESSION_HOST` | enabled | Set to `0` to disable session isolation or `1` to force it on |
+| `OMP_WEB_HOST_MEMORY_MB` | `1536` | Per-host RSS threshold in MiB, checked every two seconds |
 | `OMP_SESSIONS_DIR` | `<agent dir>/sessions` | OMP's native session store |
 | `PI_CODING_AGENT_DIR` | `~/.omp/agent` | OMP agent directory (`config.yml`, `WATCHDOG.yml`) |
 | `OMP_ALLOWED_ORIGINS` | none | Extra browser origins allowed to connect (see below) |
@@ -181,13 +194,13 @@ Plan and goal mode internals and every terminal-UI command the dashboard runs (`
 ### Security
 
 - `node companion/server.mjs` listens only on `127.0.0.1` unless you set `OMP_WEB_HOST`. `start.bat` and `start.command` set `OMP_WEB_HOST=0.0.0.0` unless it is already set; set `OMP_WEB_HOST=127.0.0.1` to keep them on this PC.
-- Every API request needs the connection token: the password from `OMP_WEB_PASSWORD` if set, otherwise a random token kept in `<data dir>/connection-token` that stays the same across restarts. To revoke every device, stop the companion (or quit the app), delete that file and start again.
-- **Anyone with the password or token can run shell commands in a session's folder**, and OMP keeps its usual tools and permissions; with screen sharing allowed, they can also see and control the PC's screen.
+- Pair a named device under **Settings → Manage devices**. Choose full or read-only access and revoke individual credentials there. Revoke the shared 1.x row after replacing it on older clients. See [Devices and remote access](docs/remote-access.md).
+- **Full access allows shell commands and changes to your computer.** Read-only devices can still read sensitive messages. A webhook key can only trigger its assigned task.
 - **`OMP_WEB_NO_TOKEN=1` drops the login: anyone who can reach the port can run commands on this PC** (on your network, or on your tailnet). Use it only on networks you trust.
 - The **Screen** page is off until you allow it on the PC itself: the desktop app's tray item, or `OMP_WEB_SCREEN=1`. The dashboard can't turn it on.
 - The companion checks Host and Origin (only `127.0.0.1`, `localhost`, this PC's addresses, its Tailscale MagicDNS name and `OMP_WEB_PUBLIC_HOSTS`), so DNS-rebinding pages are refused.
-- It speaks plain HTTP: **never forward its port on your router**; reach it from outside through Tailscale.
-- A random token is printed in the console and passed to the browser it opens; on a shared machine set `OMP_WEB_NO_OPEN=1` and paste the link yourself. A password from `OMP_WEB_PASSWORD` is never printed, put in a link or served in the page.
+- The companion serves HTTP. Keep its port private. For remote access and browser notifications, use [Tailscale Serve over HTTPS](docs/remote-access.md#install-the-web-app-and-turn-on-push).
+- Connection addresses contain no credential. Treat the terminal token and pairing QR codes as secrets. The password in `OMP_WEB_PASSWORD` is never printed.
 
 ### Hosted dashboard (optional)
 
@@ -211,7 +224,7 @@ set OMP_WEB_PASSWORD=choose-a-long-password
 node companion/server.mjs
 ```
 
-Open the printed `LAN:` address (usually `192.168.x.x`) on a phone on the same Wi-Fi and enter the password. Without `OMP_WEB_PASSWORD`, the `LAN:` links carry the saved random token. Allow Bun through Windows Firewall for **private networks** when prompted. Adding `set OMP_WEB_NO_TOKEN=1` (without a password) skips the login, but then **anyone on that network can open the address and run commands on this PC**.
+Open the printed LAN address on the same Wi-Fi and enter the password or a device token. The address alone cannot authenticate a phone. Use a trusted private network or HTTPS.
 
 To keep the password across launches, store it in your user environment once (`setx OMP_WEB_PASSWORD "…"` in a new console, or *Edit environment variables for your account*) instead of in `start.bat` or any file in this repo.
 
@@ -235,12 +248,13 @@ A device on your tailnet opens the dashboard without a password or token. Everyw
 
 ### iPhone and iPad app
 
-`ios/` holds a native SwiftUI app (iOS/iPadOS 17+) with the dashboard's controls. It talks to the companion over Tailscale. Build it with [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`cd ios && xcodegen generate`) and Xcode 15.4+, then pair it from the dashboard's settings: **Pair iOS app → Show QR code**. Show a QR code that includes the credential only where nobody else can see it. Tokens are kept in the iOS Keychain only. Pairing, push notifications (APNs setup), the offline queue and TestFlight: [docs/ios.md](docs/ios.md).
+[OMP Companion](docs/ios.md) supports iPhone and iPad. Pair it in **Settings → Manage devices**. Version 2 adds authenticated notification actions, Live Activities, paged history, search and controls for tasks, worktrees and engines. Existing 1.x clients can keep using their original credential until it is revoked.
 
 ## Development
 
 ```sh
-node --test "tests/*.test.mjs"
+npx playwright install chromium
+node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-`companion/` is the server (Bun, importable by Node for the tests), `local-dist/` the prebuilt dashboard (edit it directly), `src-tauri/` and `desktop/` the desktop app, `ios/` the iOS app. Architecture notes: [docs/development.md](docs/development.md).
+See [Development](docs/development.md) for safe test environments, the protocol and desktop builds. [Performance measurements](docs/performance.md) compare startup time and process memory with 1.2.0.
