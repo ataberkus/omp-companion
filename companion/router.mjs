@@ -1,10 +1,12 @@
 // HTTP API dispatch: Host/Origin and token checks, CORS, gzip, the JSON body, then the route tables in routes/.
+import { sendsWork } from './budget.mjs';
 import { httpFailure } from './http-errors.mjs';
 import { protocol, protocolRoutes, failureCode } from './protocol.mjs';
 import { gzip } from 'node:zlib';
 import { error } from './util.mjs';
 import { acceptsGzip, varyEncoding, tagMatches } from './compress.mjs';
 import { searchMessageRoutes } from './routes/search-messages.mjs';
+import { crossEngineRoutes } from './routes/cross-engine.mjs';
 import { sessionRoutes } from './routes/sessions.mjs';
 import { historyRoutes } from './routes/history.mjs';
 import { workspaceRoutes } from './routes/workspace.mjs';
@@ -17,7 +19,7 @@ import { codexRoutes } from './routes/codex.mjs';
 import { storeFile, storeVideo } from './videos.mjs';
 export function createRouter(ctx){
  const {serveStatic,checkOrigin,digest,access}=ctx;
- const routes={...protocolRoutes(ctx),...ctx.turnRoutes,...searchMessageRoutes(ctx),...ctx.worktreeRoutes,...access.routes,...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx),...claudeRoutes(ctx),...agyRoutes(ctx),...codexRoutes(ctx)};
+ const routes={...protocolRoutes(ctx),...ctx.turnRoutes,...crossEngineRoutes(ctx),...ctx.automations.routes,...ctx.budget.routes,...ctx.webPushRoutes,...searchMessageRoutes(ctx),...ctx.worktreeRoutes,...access.routes,...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx),...claudeRoutes(ctx),...agyRoutes(ctx),...codexRoutes(ctx)};
  async function onRequest(req,res,srv){
  // Big JSON (the viewed session's messages, transcripts, settings) goes out gzipped when the client accepts it; zlib runs off the event loop.
  // Level 2 under Bun (the desktop app's runtime), 1 under Node: Bun's level 1 made bodies 28-45% larger than Node's (a
@@ -39,10 +41,12 @@ export function createRouter(ctx){
    res.setHeader('X-OMP-Protocol',String(protocol.version));
    res.setHeader('X-OMP-Capabilities',protocol.capabilities.join(','));
    const {origin,host}=await checkOrigin(req,srv),port=srv.address()?.port;
-   if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-OMP-Protocol, X-OMP-Capabilities, If-None-Match');res.setHeader('Access-Control-Expose-Headers','X-OMP-Protocol, X-OMP-Capabilities, X-OMP-Role, ETag');res.setHeader('Access-Control-Allow-Private-Network','true');}
+   if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-OMP-Protocol, X-OMP-Capabilities, X-OMP-Budget, If-None-Match');res.setHeader('Access-Control-Expose-Headers','X-OMP-Protocol, X-OMP-Capabilities, X-OMP-Role, ETag');res.setHeader('Access-Control-Allow-Private-Network','true');}
    if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
    const url=new URL(req.url,`http://127.0.0.1:${port}`);
    if(!url.pathname.startsWith('/api/')){await serveStatic({req,res,url,host});return;}
+   const hook=/^\/api\/hooks\/([0-9a-f-]{36})$/.exec(url.pathname);
+   if(hook){json(await ctx.automations.webhook(req,hook[1]),202);return;}
    await access.authenticate(req,url,res,routes);
    if(!access.active(req.device))throw error('This device was revoked.',401);
    if(req.method==='GET'&&/^\/api\/sessions\/[^/]+\/messages$/.test(url.pathname)){await routes['GET /api/sessions/:id/messages']({req,res,url,json});return;}
@@ -61,6 +65,8 @@ export function createRouter(ctx){
    // Sessions are being handed to the next companion: a change made now would be lost.
    if(ctx.handingOver)throw error('The companion is restarting. Try again in a few seconds.',503);
    // Runners in the session host see the change (auto-approve, a model, launch options) at once.
+   // Refuse before creating a session, admitting a prompt or starting any work.
+   if(route&&sendsWork(url.pathname,body)&&ctx.budget.blocked()&&req.headers['x-omp-budget']!=='confirm')throw error('Spending limit reached or spend unavailable. Send this request anyway?',402);
    if(route){try{await route({req,res,url,body,send,json,tagged});}finally{if(ctx.hosts)for(const r of ctx.runners.values())r.sync?.();}return;}
    throw error('Route not found.',404);
   }catch(e){

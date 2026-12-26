@@ -907,6 +907,7 @@ class OmpSession {
  setThinking(level) { return this.#serial('set_thinking_level', 30000, async () => { this.#guard('thinking'); this.#planIdle(); this.#session.setThinkingLevel(level); }); }
  cycleThinking() { return this.#serial('cycle_thinking_level', 30000, async () => { this.#guard('thinking'); this.#planIdle(); const level = this.#session.cycleThinkingLevel(); return level ? { level } : null; }); }
  /** The dashboard's per-session toggles. */
+ async setBudgetBlocked(value) { for (const h of this.#hosted) h.setBudgetBlocked?.(value); }
  setPref(key, value) {
   return this.#serial(PREF_COMMANDS[key] ?? 'set_pref', 30000, async () => {
    const s = this.#session;

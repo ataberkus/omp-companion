@@ -14,7 +14,7 @@ import { PROTOCOL, fromWire, handoffFile, hostDir, readLines } from './host-prot
 const METHODS = ['prompt', 'steer', 'followUp', 'interrupt', 'abort', 'stopCommands', 'removeQueued', 'queueItems', 'answer', 'state', 'entries', 'tree', 'commands',
  'subagents', 'subagentTranscript', 'lastAssistantText', 'copyText', 'sessionStats', 'branchMessages', 'exportHtml', 'navigate', 'setLabel', 'setTodos', 'setSessionName',
  'compact', 'handoff', 'newSession', 'switchSession', 'branch', 'restore', 'setModel', 'cycleModel', 'availableModels', 'setThinking', 'setThinkingLevel', 'cycleThinking',
- 'setPref', 'setPermissionMode', 'prefsChanged', 'bash', 'abortBash', 'liveAudio', 'loginProviders', 'login', 'cancelLogin', 'btw', 'btwCancel', 'btwHistory',
+ 'setBudgetBlocked', 'setPref', 'setPermissionMode', 'prefsChanged', 'bash', 'abortBash', 'liveAudio', 'loginProviders', 'login', 'cancelLogin', 'btw', 'btwCancel', 'btwHistory',
  'cancelSubagent', 'steerSubagent', 'messageSubagent', 'predictWord', 'predictFeedback', 'setPlanMode', 'reviewPlan', 'approvePlan'];
 /** Session fields no runner reads: large, or changing with every event. */
 const HIDDEN = new Set(['messages', 'uiRequests', 'queuedMessages', 'subagentList', 'updatedAt', 'activeAt', 'lastActivityAt', 'status', 'error']);

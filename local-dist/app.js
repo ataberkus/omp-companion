@@ -1,4 +1,7 @@
 import { createMessageSearch } from './message-search.js';
+import { webPushSettings } from './web-push.js';
+import { createAutomationsUI } from './automations.js';
+import { createCrossEngineUI } from './cross-engine.js';
 import { clientHeaders } from './protocol.js';
 import { turnHistory } from './turns.js';
 import { worktreeTools } from './worktree-setup.js';
@@ -85,7 +88,7 @@ import { createPredict } from './predict.js';
   // `timeout` covers the reply's headers, then each stretch of its body that brings nothing: a slow link that keeps
   // delivering finishes a big first /state (1 MB takes 40 s at 200 kbit/s), a stalled one still fails. Where there is no
   // AbortController (the tests' stand-ins), it covers the whole request.
-  async function api(p, body, { timeout = 30000, token = S.token, etag, keepalive = false } = {}) {
+  async function api(p, body, { timeout = 30000, token = S.token, etag, keepalive = false, budgetConfirmed = false } = {}) {
     if (!token) throw Object.assign(new Error('Not connected.'), { auth: true });
     const json = body === undefined ? undefined : JSON.stringify(body);
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
@@ -97,7 +100,7 @@ import { createPredict } from './predict.js';
       try {
         res = await fetch('/api' + p, {
           method: body === undefined ? 'GET' : 'POST',
-          headers: { ...clientHeaders, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(etag?.tag ? { 'If-None-Match': etag.tag } : {}) },
+          headers: { ...clientHeaders, ...(budgetConfirmed ? { 'X-OMP-Budget': 'confirm' } : {}), Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(etag?.tag ? { 'If-None-Match': etag.tag } : {}) },
           body: json,
           signal: ac ? ac.signal : AbortSignal.timeout(timeout),
           ...(keepalive && json && json.length < 60000 ? { keepalive: true } : {}),
@@ -117,6 +120,9 @@ import { createPredict } from './predict.js';
       try { data = await readJson(res, () => { last = Date.now(); }); }
       catch (e) { if (res.ok && e?.name !== 'SyntaxError') throw failed(e); data = {}; }
     } finally { if (ac) clearTimeout(timer); }
+    if (res.status === 402 && data.code === 'BUDGET_LIMIT' && body && !budgetConfirmed && token === S.token) {
+      if (await askConfirmation(data.error, 'Send anyway')) return api(p, body, { timeout, token, etag, keepalive, budgetConfirmed: true });
+    }
     if (res.status === 401) {
       if (token !== S.token) throw Object.assign(new Error('That password or token was not accepted. Check it and try again.'), { auth: true });
       // No-token mode: the page's embedded token goes stale when the companion restarts; a reload carries the new one.
@@ -2311,6 +2317,7 @@ import { createPredict } from './predict.js';
           ${isCopyS(s) ? '<button data-act="worktree">Finish copy (apply, delete)…</button>' : s.isolated && s.branch?.startsWith('omp-web/') ? '<button data-act="worktree">Finish worktree (merge, push, delete)…</button>' : ''}
           <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
           <button data-copy-text="${esc(s.cwd)}">Copy working directory</button>`)}
+          ${crossEngineUI.menu(s)}
           ${menuGroup('Continue elsewhere', `<!--resume-->
           ${cc || ag || cx ? '' : (live ? takeoverItems(live) : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
             + (idle && s.provider === 'anthropic' && hasPrompt(s) ? '<button data-act="continueClaude">Continue in Claude Code…</button>' : '')
@@ -2335,6 +2342,8 @@ import { createPredict } from './predict.js';
           ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
         </div></div>
         <div class="menu app-menu"><button class="btn sm ghost" data-act="menu" aria-label="App and PC" title="App and PC" aria-expanded="false">⚙</button><div class="menu-pop">
+          ${tasksUI.button()}
+          ${pushSettings.button()}
           ${menuGroup('Display', `
           <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
           <button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button>
@@ -6206,6 +6215,8 @@ import { createPredict } from './predict.js';
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-density-name">${['compact', 'comfortable'].map(d => `<button type="button" data-density="${d}" class="${density() === d ? 'on' : ''}" aria-pressed="${density() === d}">${d === 'compact' ? 'Compact' : 'Comfortable'}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Spell check prompts composer red underlines squiggles typing this device', S.spellcheck) ? `<div class="set-row ${S.spellcheck ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-spell-name">Spell check in prompts${S.spellcheck ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Browser spell-check underlines in the composer, the New session prompt and the steer, queued-message and handoff boxes. Off by default: prompts are full of paths and identifiers it marks as errors. Saved on this device.</div>${S.spellcheck ? '<div class="set-def">Default: <code>Off</code></div>' : ''}</div>
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-spell-name">${[false, true].map(on => `<button type="button" data-spellcheck="${on}" class="${S.spellcheck === on ? 'on' : ''}" aria-pressed="${S.spellcheck === on}">${on ? 'On' : 'Off'}</button>`).join('')}</span></div></div>` : '',
+      S.role !== 'read' && rowShown('dashboard automation recurring webhook budget limits spending tasks', false) ? `<div class="set-row"><div class="set-info"><div class="set-name">Scheduled work</div></div><div class="set-ctl">${tasksUI.button()}</div></div>` : '',
+      S.role !== 'read' && rowShown('dashboard push install PWA notifications phone', false) ? `<div class="set-row"><div class="set-info"><div class="set-name">Browser notifications</div></div><div class="set-ctl">${pushSettings.button()}</div></div>` : '',
       rowShown('dashboard devices access audit revoke Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Devices &amp; access</div><div class="set-desc">Pair the iOS app or a browser, choose permissions, revoke a device and review its activity.</div></div>
         <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Manage devices</button></div></div>` : '',
     ].join('');
@@ -6902,6 +6913,7 @@ import { createPredict } from './predict.js';
   };
   function checkAttention() {
     if (!S.store) return;
+    tasksUI.warn();
     const list = S.store.sessions.filter(s => !s.hidden), c = current();
     const looking = !document.hidden && (document.hasFocus?.() ?? true);
     const viewing = looking ? (c.kind === 'session' ? c.id : c.kind === 'changes' && c.parent.startsWith('s:') ? c.parent.slice(2) : '') : '';
@@ -6918,6 +6930,7 @@ import { createPredict } from './predict.js';
     if (document.title !== title) document.title = title;
   }
   function notifyAttention(s, kind) {
+    if (pushSettings.enabled()) return;
     if (isDesktop || typeof Notification === 'undefined') return;
     if (Notification.permission === 'default' && !attn.asked && !document.hidden) { attn.asked = true; toast(`${s.title} ${ATTN_VERB[kind]}. Get a notification next time?`, '', { label: 'Allow notifications', run: askNotify }); return; }
     if (Notification.permission !== 'granted') return;
@@ -6998,6 +7011,8 @@ import { createPredict } from './predict.js';
   }
   document.addEventListener('click', async e => {
     const t = e.target;
+    if (crossEngineUI.actions(e)) return;
+    if (pushSettings.onClick(e)) return;
     wtTools.onClick(e);
     const searchPage = t.closest('[data-search-page]');
     if (searchPage) return messageSearch.navigate(searchPage.dataset.searchPage);
@@ -7411,6 +7426,7 @@ import { createPredict } from './predict.js';
       const on = act === 'autoRestart' && !S.store?.autoRestart?.on;
       api('/restart/auto', { on }).then(r => { if (S.store) { S.store.autoRestart = r; if (on) S.store.autoShutdown = { ...S.store.autoShutdown, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic restart canceled.' : r.firing ? 'Nothing is working: restarting the companion…' : 'The companion restarts when all work is done.'); }, e => toast(e.message, 'err'));
     }
+    else if (act === 'automations') { closeMenu(a.closest('.menu')); void tasksUI.open(); }
     else if (act === 'appUpdate') { closeMenu(a.closest('.menu')); void appUpdate(); }
     else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); const h = S.store?.sessionHost; if (await askConfirmation(`Restart the companion?\n\n${h?.on && h.active ? 'Running sessions go on working while it restarts.' : 'Running sessions are paused and saved first; continue them once it is back.'} The PC keeps running.`)) restartCompanion(); }
     else if (act === 'sessionHost') {
@@ -8450,6 +8466,9 @@ import { createPredict } from './predict.js';
     if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !overlayOpen()) { e.preventDefault(); $('#search').focus(); return; }
     if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !t.isContentEditable && !overlayOpen()) { e.preventDefault(); openHelp(); }
   });
+  const pushSettings = webPushSettings({ $, S, api, esc, modal, toast });
+  const tasksUI = createAutomationsUI({ S, api, modal, askConfirmation, toast, current, refresh });
+  const crossEngineUI = createCrossEngineUI({ $, esc, S, api, modal, closeModal, askConfirmation, ask, toast, current, refresh, openItem });
   const wtTools = worktreeTools({ $, S, esc, toast, modal, closeModal, askConfirmation, api, refresh });
   $('#newBtn').addEventListener('click', () => newSession());
   // Touch swipe on a session row: right pins (or unpins), left archives (or restores); a long left swipe on a panel

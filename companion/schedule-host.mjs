@@ -38,8 +38,20 @@ class ScheduleCommand {
   this.#changed();
   // Overdue prompts go out as soon as it starts: only once what the user just sent (often what opened the session) is
   // OMP's, so the scheduled one queues behind it instead of making OMP refuse it as busy.
-  const start = () => { this.#starting = setTimeout(() => io.inputPending() ? start() : scheduler.start(), START_MS); };
-  start();
+  this.#start();
+ }
+ #blocked = false;
+ #start() {
+  this.#starting = setTimeout(() => {
+   if (!this.#blocked) this.#io.inputPending() ? this.#start() : this.#io.session.scheduledPrompts.start();
+  }, START_MS);
+ }
+ setBudgetBlocked(blocked) {
+  if (this.#blocked === blocked) return;
+  this.#blocked = blocked;
+  clearTimeout(this.#starting);
+  if (blocked) this.#io.session.scheduledPrompts.stop();
+  else this.#start();
  }
  commands() { return [this.#entry]; }
  #list() { return this.#io.session.scheduledPrompts.prompts.map(({ id, text, dueAt }) => ({ id, text, dueAt })); }

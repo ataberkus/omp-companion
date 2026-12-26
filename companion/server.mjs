@@ -25,6 +25,10 @@ import { createCliJobs } from './cli-tools.mjs';
 import { createWorkspaces } from './workspaces.mjs';
 import { createWorktreeSetup } from './worktree-setup.mjs';
 import { createMessageSearch } from './message-search.mjs';
+import { createAutomations } from './automations.mjs';
+import { createCrossEngine } from './cross-engine.mjs';
+import { createBudget } from './budget.mjs';
+import { createWebPush } from './web-push.mjs';
 import { createTurns } from './turns.mjs';
 import { createStorage } from './storage.mjs';
 import { openStore } from './store.mjs';
@@ -110,6 +114,7 @@ export async function createCompanion(options={}){
  use(await openStore(ctx));
  try{ctx.access=await createAccess(ctx);token=ctx.token;}
  catch(e){ctx.closeStore();throw e;}
+ use(createWebPush(ctx));
  use(await createDrafts(ctx));
  use(await createPush(ctx));
  ctx.canRestart=typeof options.restart==='function';
@@ -156,6 +161,9 @@ use(createSpend(ctx));
  use(createLifecycle(ctx));
  use(createHandover(ctx));
  use(createStream(ctx));
+ ctx.budget=createBudget(ctx);
+ ctx.crossEngine=createCrossEngine(ctx);
+ ctx.automations=createAutomations(ctx);
  ctx.messageSearch=createMessageSearch(ctx);
  use(createRouter(ctx));
  const {store,persist,saveNow,commandProbes,armResume,resumeAfterRestart,restartWhenIdle,cliProcs,stopAllEnhance,refreshTimer,accountTimer,setScreen,dropViewer,onRequest,pauseSessions,onUpgrade}=ctx;
@@ -185,6 +193,8 @@ use(createSpend(ctx));
   }
   ctx.closing=true;
   ctx.messageSearch.close();
+  await ctx.automations.close();
+  await ctx.budget.close();
   await ctx.closeSetups();
   await ctx.migrate();
   ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();
@@ -216,6 +226,8 @@ use(createSpend(ctx));
  let started;
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
+  await ctx.budget.start();
+  if(ctx.closing)return;
   ctx.messageSearch.start();
   void ctx.migrate().catch(e=>console.error("Migration stopped:",e.code||"unavailable"));
   if(!ctx.hosts || !options.omp)ctx.omp.warm?.();
@@ -233,6 +245,7 @@ use(createSpend(ctx));
   // Prompts scheduled in a session no OMP runs for now: shown, and sent when due.
   for(const s of store.sessions)if(s.scheduled){ctx.showSchedule(s);ctx.armSchedule(s);}
   // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().
+ ctx.automations.start();
  ctx.claudeLive.start();ctx.agyLive.start();ctx.codexLive.start();ctx.ompLive.start();
   // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
   // or update note) carry on; an automatic resume is re-armed above instead. Normal starts, quits and crash recovery pass none, so they stay paused.

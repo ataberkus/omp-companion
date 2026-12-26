@@ -473,7 +473,7 @@ export function createWorkspaces(ctx){
     for(const x of all){
      const mark={id:x.id,at,...(x.sessionFile?{file:path.resolve(x.sessionFile)}:{}),...(x.claudeSessionId?{claude:x.claudeSessionId}:{}),...(x.codexThreadId?{codex:x.codexThreadId}:{}),...(x.agySessionId?{agy:x.agySessionId}:{})};
      store.deletedSessions=[...(store.deletedSessions||[]),mark].slice(-2000);
-     x.deleted=at;delete x._deleting;await ctx.forgetTurns?.(x);
+     x.deleted=at;delete x._deleting;await ctx.forgetTurns?.(x);ctx.automations?.forget(x.id);
      if(x===s&&folder&&store.sessions.includes(x)){x.hidden=true;x.messages=[];for(const k of ['sessionFile','fileSeen','claudeSessionId','codexThreadId','codexRollout','agySessionId','queuedMessages','draft'])delete x[k];}
      else{const i=store.sessions.indexOf(x);if(i>=0)store.sessions.splice(i,1);}
     }

@@ -57,6 +57,7 @@ export function createRateLimit(ctx){
   return lock(s.id,async()=>{
    const r=due(s);if(!r||ctx.closing)return;
    if(Date.parse(r.at)>Date.now())return armResume(s);
+   if(ctx.budget?.blocked())return cancelResume(s,'spending limit reached');
    if(!s.autoApprove||s.status!=='error'||s.hidden)return cancelResume(s);
    const last=[...s.messages].reverse().find(m=>m.role==='user');
    if(!last)return cancelResume(s,'no message to resend');

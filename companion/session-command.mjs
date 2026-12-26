@@ -569,7 +569,7 @@ async function switchEngine(s,engine){
     if(result?.failed)throw new Error(`/${slashName} failed; see its output above.`);
    }
    await persist(s);return s;
-  }catch(e){if(prompting&&!s._retry)void ctx.finishTurn(s);if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);await persist(s);return s;}
+  }catch(e){if(prompting&&!s._retry)void ctx.finishTurn(s);if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);ctx.crossEngine?.onFailure(s);ctx.attention(s,'error',s.error);await persist(s);return s;}
  }
  // Room left in the session's context window, or null when the window is unknown (no runner state yet and the
  // model isn't in the cached model list, e.g. "OMP default"): then only the upload size limits images.
@@ -589,6 +589,7 @@ async function switchEngine(s,engine){
  }
  async function sendQueued(s){
   while(s.queuedMessages?.length&&s.status==='running'){
+   if(ctx.budget.blocked()){s.status='review';notice(s,'warning','Spending limit reached. Queued messages are on hold.');scheduleSave(s);return;}
    // Follow-up mode "all" delivers every queued message as one prompt, like OMP's own queue,
    // unless their combined text and images don't fit the context left; then they go one at a time.
    let batch=s.prefs?.followUpMode==='all'?s.queuedMessages.slice():[s.queuedMessages[0]];
