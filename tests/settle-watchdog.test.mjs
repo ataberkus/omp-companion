@@ -116,7 +116,11 @@ test('completion frames settle once, preserve queued work, and correlate fast re
   assert.deepEqual(session.queuedMessages.map(m => m.text), ['Third turn']);
   assert.equal(session.workFinishedAt, undefined);
   await post({ type: 'pref', key: 'fast', value: false });
-  await until(() => session.status === 'review');
+  // sendQueued can briefly return to review while it prepares the next prompt
+  // under the session lock. A completed work interval also has a finish time.
+  await until(() => session.workFinishedAt);
+  assert.equal(session.status, 'review');
+  assert.deepEqual(omp.sent('prompt').map(([c]) => c.message), ['First turn', 'Second turn', 'Third turn']);
   assert.deepEqual(session.messages.filter(m => m.role === 'user').map(m => m.text), ['First turn', 'Second turn', 'Third turn']);
   assert.equal(session.messages.at(-1).text, 'All work finished');
   assert.equal(session.queuedMessages.length, 0);
