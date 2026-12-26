@@ -7,22 +7,13 @@ import OMPCompanionKit
 struct OMPCompanionApp: App {
     @UIApplicationDelegateAdaptor(OMPAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
-    @State private var store = AppStore()
+    private var store: AppStore { appDelegate.store }
 
     var body: some Scene {
         WindowGroup {
             RootContainerView(store: store)
                 .preferredColorScheme(store.themePreference.colorScheme)
-                .task {
-                    appDelegate.store = store
-                    // Apple push: once notifications are allowed, ask iOS for this device's token (the delegate below
-                    // hands it to the store, which registers it with every saved host).
-                    store.notificationManager.onAuthorized = {
-                        UIApplication.shared.registerForRemoteNotifications()
-                    }
-                    store.notificationManager.installDelegate()
-                    await store.bootstrap()
-                }
+                .task { await store.bootstrap() }
                 .onOpenURL { url in
                     store.handleIncomingURL(url)
                 }
@@ -72,21 +63,15 @@ struct OMPCompanionApp: App {
 
 final class OMPAppDelegate: NSObject, UIApplicationDelegate {
     static let refreshTaskId = "dev.omp.companion.refresh"
-    weak var store: AppStore? {
-        didSet {
-            if let store, let token = pendingPushToken {
-                pendingPushToken = nil
-                Task { @MainActor in store.didRegisterForRemoteNotifications(deviceToken: token) }
-            }
-        }
-    }
-    /// A device token iOS delivered before the store was attached.
-    private var pendingPushToken: Data?
+    let store = AppStore()
 
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        // Install before returning from launch. A cold notification tap can precede the first SwiftUI task.
+        store.notificationManager.onAuthorized = { application.registerForRemoteNotifications() }
+        store.notificationManager.installDelegate()
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTaskId, using: nil) { [weak self] task in
             guard let refreshTask = task as? BGAppRefreshTask else {
                 task.setTaskCompleted(success: false)
@@ -98,16 +83,11 @@ final class OMPAppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        guard let store else {
-            pendingPushToken = deviceToken
-            return
-        }
-        Task { @MainActor in store.didRegisterForRemoteNotifications(deviceToken: deviceToken) }
+        store.didRegisterForRemoteNotifications(deviceToken: deviceToken)
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        let store = self.store
-        Task { @MainActor in store?.didFailToRegisterForRemoteNotifications(error) }
+        store.didFailToRegisterForRemoteNotifications(error)
     }
 
     static func scheduleBackgroundRefresh() {
@@ -119,11 +99,7 @@ final class OMPAppDelegate: NSObject, UIApplicationDelegate {
     private func handleBackgroundRefresh(_ task: BGAppRefreshTask) {
         Self.scheduleBackgroundRefresh()
         let work = Task { @MainActor in
-            guard let store else {
-                task.setTaskCompleted(success: true)
-                return
-            }
-            let ok = await store.performBackgroundAttentionCheck()
+            let ok = await self.store.performBackgroundAttentionCheck()
             task.setTaskCompleted(success: ok)
         }
         task.expirationHandler = {

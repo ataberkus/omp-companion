@@ -276,15 +276,9 @@ public final class AppStore {
         self.launchDetailOpen = defaults.bool(forKey: Self.lastDetailOpenDefaultsKey)
         loadSavedHosts()
 
-        notificationManager.onRouteToSession = { [weak self] hostID, sessionID in
-            guard let self else { return }
-            Task { @MainActor in
-                if self.activeHostID != hostID {
-                    await self.selectHost(hostID)
-                }
-                self.selectedSessionTab = .chat
-                await self.selectSession(sessionID)
-            }
+        notificationManager.onRoute = { [weak self] target in
+            self?.pendingNotification = target
+            self?.routeNotificationIfReady()
         }
 
         // Face ID lock: nothing is fetched while locked. Unlocking runs a bootstrap that waited on it, or resumes polling.
@@ -299,6 +293,7 @@ public final class AppStore {
                 Task { await self.bootstrap() }
             } else if self.activeHost != nil, self.scenePhase == .active {
                 self.startPolling()
+                self.routeNotificationIfReady()
             }
         }
         // Local notifications show no session title or detail while the Face ID lock is on.
@@ -468,9 +463,62 @@ public final class AppStore {
         biometricLock.isEnabled && biometricLock.isLocked
     }
 
+    private var bootstrapped = false
+    private var pendingNotification: NotificationTarget?
+    private var routingNotification = false
+
+    private func routeNotificationIfReady() {
+        guard bootstrapped, !bootstrapInProgress, !isLockedOut, !routingNotification,
+              let target = pendingNotification else { return }
+        pendingNotification = nil
+        guard hosts.contains(where: { $0.id == target.hostID }) else {
+            showToast("This notification belongs to a removed host.", isError: true)
+            return
+        }
+        routingNotification = true
+        restoredSessionHosts.insert(target.hostID)
+        Task {
+            defer {
+                routingNotification = false
+                routeNotificationIfReady()
+            }
+            if activeHostID != target.hostID {
+                await selectHost(target.hostID)
+            } else if target.isTerminal {
+                await forceSync()
+            }
+            guard activeHostID == target.hostID, !isLockedOut else { return }
+            if let id = target.sessionID,
+               !target.isTerminal || snapshot.sessions.contains(where: { $0.id == id && $0.hidden != true }) {
+                await selectSession(id, tab: .chat)
+                return
+            }
+            // Never request a preview for an arbitrary path. Resolve it against this host's current history.
+            guard let client = activeClient else { return }
+            do {
+                let result = try await client.fetchOmpSessions()
+                guard activeHostID == target.hostID, !isLockedOut else { return }
+                guard case .updated(let history, _) = result,
+                      let item = target.historyItem(in: history.sessions) else {
+                    open(.history)
+                    showToast("This transcript is no longer in history.", isError: true)
+                    return
+                }
+                selectedNativeSessionFile = item.file
+                open(.history)
+            } catch {
+                guard activeHostID == target.hostID, !isLockedOut else { return }
+                showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
     public func bootstrap() async {
         bootstrapInProgress = true
-        defer { bootstrapInProgress = false }
+        defer {
+            bootstrapInProgress = false
+            routeNotificationIfReady()
+        }
         if isLockedOut {
             _ = await biometricLock.unlock()
         }
@@ -486,6 +534,7 @@ public final class AppStore {
             Task { await refreshModelsAndActivity() }
             Task { await probeAllHosts() }
         }
+        bootstrapped = true
     }
 
     public func handleScenePhaseChange(_ phase: ScenePhase) async {
@@ -500,6 +549,7 @@ public final class AppStore {
                 _ = await biometricLock.unlock()
             }
             if activeHost != nil, !isLockedOut {
+                routeNotificationIfReady()
                 startPolling()
                 await forceSync()
                 // A session opened just before going away: its Sessions tab may have shown while in the background.

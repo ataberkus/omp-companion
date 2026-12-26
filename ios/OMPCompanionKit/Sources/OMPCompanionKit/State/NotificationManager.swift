@@ -62,7 +62,7 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
     }
     public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
     public private(set) var activeBanner: AttentionBannerItem?
-    public var onRouteToSession: ((UUID, String) -> Void)?
+    var onRoute: ((NotificationTarget) -> Void)?
 
     private var priorAttentionFingerprints: [String: String] = [:]
     private var dismissTask: Task<Void, Never>?
@@ -299,11 +299,11 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
     ) async -> UNNotificationPresentationOptions {
         // A push from the host the app is polling right now repeats what evaluateTransitions already showed.
         guard notification.request.trigger is UNPushNotificationTrigger,
-              let hostStr = notification.request.content.userInfo["hostID"] as? String,
-              let hostID = UUID(uuidString: hostStr) else {
+              let target = NotificationTarget(notification.request.content.userInfo),
+              !target.isTerminal else {
             return [.banner, .sound, .list]
         }
-        let covered = await MainActor.run { self.coversRemoteNotifications(hostID) }
+        let covered = await MainActor.run { self.coversRemoteNotifications(target.hostID) }
         return covered ? [] : [.banner, .sound, .list]
     }
 
@@ -312,13 +312,8 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
         didReceive response: UNNotificationResponse
     ) async {
         let info = response.notification.request.content.userInfo
-        guard let hostStr = info["hostID"] as? String,
-              let hostID = UUID(uuidString: hostStr),
-              let sessionID = info["sessionID"] as? String else {
-            return
-        }
-        await MainActor.run {
-            self.onRouteToSession?(hostID, sessionID)
-        }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let target = NotificationTarget(info) else { return }
+        await MainActor.run { self.onRoute?(target) }
     }
 }

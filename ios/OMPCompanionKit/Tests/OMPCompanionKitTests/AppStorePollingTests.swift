@@ -215,3 +215,42 @@ final class AppStorePollingTests: XCTestCase {
         )
     }
 }
+
+extension AppStorePollingTests {
+    @MainActor
+    func testColdTerminalTapWaitsForBootstrapAndOpensNativeHistory() async throws {
+        let (store, host) = try makeStore(baseURL: "https://test.invalid")
+        defer { store.stopPolling() }
+        StubURLProtocol.handler = { request in
+            if request.url?.path == "/api/omp-sessions" {
+                return StubURLProtocol.reply(request, body: #"{"sessions":[{"id":"tid","engine":"claude","file":"other"},{"id":"tid","engine":"codex","file":"right"}]}"#)
+            }
+            return try Self.liveCompanion(request)
+        }
+        let target = try XCTUnwrap(NotificationTarget([
+            "hostID": host.id.uuidString, "sessionID": "tid", "codexThreadId": "TID", "file": ""
+        ]))
+        store.notificationManager.onRoute?(target)
+        XCTAssertNil(store.selectedSessionID)
+        XCTAssertNil(store.selectedNativeSessionFile)
+        await store.bootstrap()
+        for _ in 0..<100 {
+            if store.selectedNativeSessionFile != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(store.selectedNativeSessionFile, "right")
+        XCTAssertEqual(store.section, .history)
+        XCTAssertNil(store.selectedSessionID)
+    }
+
+    func testNotificationUsesOnlyKnownFilesAndScopedEngineIds() throws {
+        let id = UUID().uuidString
+        let data = Data(#"[{"file":"a","id":"same","engine":"claude"},{"file":"b","id":"same","engine":"codex"},{"file":"c"}]"#.utf8)
+        let rows = try JSONDecoder().decode([NativeSessionSummary].self, from: data)
+        XCTAssertNil(NotificationTarget(["sessionID": "orphan"]))
+        XCTAssertNil(NotificationTarget(["hostID": id]))
+        XCTAssertEqual(NotificationTarget(["hostID": id, "claudeSessionId": "same"])?.historyItem(in: rows)?.file, "a")
+        XCTAssertEqual(NotificationTarget(["hostID": id, "file": "c"])?.historyItem(in: rows)?.file, "c")
+        XCTAssertNil(NotificationTarget(["hostID": id, "file": "/unlisted"])?.historyItem(in: rows))
+    }
+}
