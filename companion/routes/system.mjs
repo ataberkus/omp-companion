@@ -66,7 +66,7 @@ export function systemRoutes(ctx){
    'POST /api/session-host':async({body,json})=>{
     if(typeof body.on!=='boolean')throw error('Choose on or off.');
     if(!ctx.sessionHostView())throw error('This companion cannot keep sessions running through a restart.',409);
-    if(body.on)ctx.store.sessionHost=true;else delete ctx.store.sessionHost;
+    ctx.store.sessionHost=body.on;
     await ctx.persist([]);json(ctx.sessionHostView());return;
    },
    // Arms or cancels "Restart companion when all work is done". It and the automatic shutdown replace each other.

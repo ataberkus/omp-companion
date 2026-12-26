@@ -121,6 +121,8 @@ test('after a crash the old host is stopped, and quitting stops the current one'
  await first.close();
  await until(() => !processAlive(c.pids[0]), 'quitting stops it');
  await c.open();
+ c.add('b');
+ await c.send('b', { type: 'prompt', message: 'new work' });
  await c.app.close();
  await until(() => !processAlive(c.pids[1]), 'quitting stops this one too');
  assert.deepEqual((await readdir(path.join(c.dir, 'host'))).filter(n => n.endsWith('.json')), []);
@@ -132,7 +134,7 @@ test('a companion of another build takes the turn over and starts the next one i
  c.add('a');
  await c.send('a', { type: 'prompt', message: 'x' });
  await c.restart({ build: 'two' });
- assert.equal(c.pids.length, 2);
+ assert.equal(c.pids.length, 1, 'a new host starts only when needed');
  await c.send('a', { type: 'steer', message: 'x' });
  await until(() => c.s('a').status === 'review', 'the turn ends in the old host');
  await until(() => !processAlive(c.pids[0]), 'the old host stops');
@@ -159,4 +161,40 @@ test('off: no host process, and the switch applies from the next start', async t
  await c.open({ on: false, sessionHost: false });
  await assert.rejects(c.post('/session-host', { on: true }), { status: 409 });
  assert.equal(c.pids.length, 0);
+});
+
+test('a crashed process affects one session, which can start again alongside its sibling', async t => {
+ const c = await bench(t);
+ await c.open();
+ for (const id of ['one','two']) {
+  c.add(id);
+  await c.send(id,{type:'prompt',message:'work'});
+  await until(()=>c.text(id).includes('working on work'),'turn started');
+ }
+ assert.equal(c.pids.length,2);
+ process.kill(c.pids[0],'SIGKILL');
+ await until(()=>c.s('one').status==='error','crash reaches the panel');
+ assert.match(c.s('one').error,/host/i);
+ assert.equal(c.s('two').status,'running');
+ await c.send('two',{type:'steer',message:'finish'});
+ await until(()=>c.s('two').status==='review','sibling still answers');
+ await c.send('one',{type:'prompt',message:'recover'});
+ await until(()=>c.text('one').includes('working on recover'),'a fresh host takes the session');
+ await c.app.close();
+ await until(()=>c.pids.every(pid=>!processAlive(pid)),'all workers exited');
+});
+
+test('a desktop update keeps the active turn and releases its idle worker',async t=>{
+ const c=await bench(t);
+ await c.open();
+ c.add('active');
+ await c.send('active',{type:'prompt',message:'continue'});
+ await until(()=>c.text('active').includes('working on continue'),'the turn started');
+ assert.deepEqual(await c.app.close(undefined,{update:true}),[]);
+ assert.ok(processAlive(c.pids[0]));
+ await c.open({hostIdleMs:0});
+ await c.send('active',{type:'steer',message:'finish'});
+ await until(()=>c.s('active').status==='review','finished after the update');
+ await until(()=>!processAlive(c.pids[0]),'the idle worker exited');
+ assert.equal(c.s('active').status,'review');
 });

@@ -169,8 +169,33 @@ use(createSpend(ctx));
  const unserve=srv=>{servers.delete(srv);return closeServer(srv);};
  // The screen viewer goes first. Resolves with the IDs of the visible sessions it paused (pauseSessions): the desktop app's
  // update quit hands them to the new version to resume. onProgress: see pauseSessions.
-let closing;
-const close=onProgress=>closing??=(async()=>{ctx.closing=true;await ctx.migrate();ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);await ctx.hosts?.shutdown();await ctx.flushSpend();await saveNow();return paused;})().finally(ctx.closeStore);
+ let closing;
+ const close=(onProgress,{update=false,canDetach=true}={})=>closing??=(async()=>{
+  // Continue accepting agent events through the detach barrier. The host buffers all later events.
+  let handed=!!ctx.handingOver;
+  if(update&&canDetach&&ctx.keepsSessions()&&!handed){
+   try{await ctx.detachSessions();handed=true;onProgress?.({done:1,total:1});}
+   catch{console.error('Live update handoff failed. Working sessions will pause and resume after the update.');}
+  }
+  ctx.closing=true;
+  await ctx.migrate();
+  ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();
+  clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');
+  for(const c of cliProcs.values())c.kill();
+  clearTimeout(ctx.saveTimer);
+  const enhanceStops=stopAllEnhance(),probeStops=[...commandProbes].map(r=>r.kill());
+  const sessionStops=handed?Promise.resolve([]):pauseSessions(onProgress);
+  try{
+   await Promise.all([...servers].map(closeServer));
+   const paused=await sessionStops;
+   await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);
+   return paused;
+  }finally{
+   await ctx.hosts?.shutdown();
+   await ctx.flushSpend();
+   await saveNow();
+  }
+ })().finally(ctx.closeStore);
  // Folder copies the companion was making when it stopped: unfinished, so removed (workspaces.mjs recoverCopies).
  stage('cleanup');
  await ctx.recoverCopies().catch(e=>console.error('Folder copy cleanup failed:',e.message));
@@ -183,7 +208,7 @@ const close=onProgress=>closing??=(async()=>{ctx.closing=true;await ctx.migrate(
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
   void ctx.migrate().catch(e=>console.error("Migration stopped:",e.code||"unavailable"));
-  ctx.omp.warm?.();
+  if(!ctx.hosts || !options.omp)ctx.omp.warm?.();
   // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's
   // drafts (drafts.mjs), and only a send or an explicit discard ends one. One a crash cut off mid first send (its
   // transcript has the prompt) is no draft any more; one discarded whose worktree or folder copy Windows still held

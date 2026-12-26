@@ -178,6 +178,12 @@ export function createSessionHost({ token, build = '', engines, endpoint, idleMs
   if (Date.now() - lastEvent > silentMs || (Date.now() - lastEvent > idleMs && !await working())) if (!owner) void close();
  }, Math.min(30_000, idleMs));
  watch.unref();
+ function fail(reason) {
+  for (const h of sessions.values()) if (h.alive) send(h, {
+   t: 'exit', stopping:false, error:{message:'Session host stopped ('+reason+'). Resume to continue.'}
+  });
+  return close();
+ }
  function close() {
   return closing ??= (async () => {
    clearInterval(watch);
@@ -186,7 +192,7 @@ export function createSessionHost({ token, build = '', engines, endpoint, idleMs
    setTimeout(onClose, 200);
   })();
  }
- return { listen: () => new Promise((resolve, reject) => { server.once('error', reject); server.listen(endpoint, resolve); }), close, sessions };
+ return { listen: () => new Promise((resolve, reject) => { server.once('error', reject); server.listen(endpoint, resolve); }), close, fail, sessions };
 }
 
 /** The four engines as the companion starts them itself (runner.mjs). OMP is one per process, so every session shares it. */
@@ -207,13 +213,24 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
  delete process.env.OMP_SESSION_HOST;
  const record = path.join(hostDir(dataDir), `${id}.json`), endpoint = endpointFor(dataDir, id);
  const quit = () => { rmSync(record, { force: true }); process.exit(0); };
- process.on('uncaughtException', e => console.error('Session host error:', e));
- process.on('unhandledRejection', e => console.error('Session host rejection:', e));
+ // Fail this worker only. Let the companion preserve its transcript and offer a resume.
+ let stopping=false;
+ const fail=reason=>{
+  if(stopping)return;
+  stopping=true;
+  console.error('Session host stopped:',reason);
+  setTimeout(quit,18000).unref();
+  void host.fail(reason);
+ };
+ const budget=Number(process.env.OMP_WEB_HOST_MEMORY_MB)||1536;
+ setInterval(()=>{if(process.memoryUsage.rss()>budget*1048576)fail('memory limit');},2000).unref();
+ process.on('uncaughtException', () => fail('uncaught exception'));
+ process.on('unhandledRejection', () => fail('unhandled rejection'));
  // Ctrl+C in the companion's window is the companion's: it stops this host itself when it quits.
  for (const signal of ['SIGINT', 'SIGHUP', 'SIGBREAK']) try { process.on(signal, () => {}); } catch {}
  const host = createSessionHost({ token, build, endpoint, engines: await realEngines({ ompEntry, dataDir }), onClose: quit });
  process.on('SIGTERM', () => void host.close());
  mkdirSync(hostDir(dataDir), { recursive: true, mode: 0o700 });
  await host.listen();
- writeFileSync(record, JSON.stringify({ id, token, build, protocol: PROTOCOL, endpoint, pid: process.pid, at: Date.now() }), { mode: 0o600 });
+ writeFileSync(record, JSON.stringify({ id, token, build, protocol: PROTOCOL, endpoint, pid: process.pid, runtime: process.execPath, at: Date.now() }), { mode: 0o600 });
 }

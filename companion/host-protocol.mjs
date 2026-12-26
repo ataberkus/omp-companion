@@ -14,7 +14,7 @@ export const endpointFor = (dataDir, id) => process.platform === 'win32' ? `\\\\
 /** The companion's own code: a host started by another build only finishes the turns it has. */
 export function buildId(dir, extra = '') {
  const hash = createHash('sha256').update(extra);
- for (const name of readdirSync(dir).filter(n => n.endsWith('.mjs') || n.endsWith('.js')).sort()) hash.update(name).update(readFileSync(path.join(dir, name)));
+ for (const name of readdirSync(dir,{recursive:true}).filter(n => n.endsWith('.mjs') || n.endsWith('.js')).sort()) hash.update(name).update(readFileSync(path.join(dir, name)));
  return hash.digest('hex').slice(0, 16);
 }
 
