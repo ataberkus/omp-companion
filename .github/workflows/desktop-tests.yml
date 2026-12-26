@@ -1,0 +1,44 @@
+name: Desktop tests
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    env:
+      OMP_WEB_NO_OPEN: '1'
+      OMP_WEB_NO_UPDATE: '1'
+      OMP_WEB_PORT: '25390'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Isolate test data
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "omp-$([guid]::NewGuid())"
+          New-Item -Type Directory -Path $dir
+          "OMP_WEB_DATA_DIR=$dir" >> $env:GITHUB_ENV
+      - run: node --test --test-concurrency=1 "tests/*.test.mjs"
+      - run: cargo test
+        if: success() || failure()
+        working-directory: src-tauri

@@ -1,26 +1,7 @@
-# Every push to main (and a manual run of this workflow on main) builds OMP Control Room for Windows, Apple silicon and
-# Intel Macs side by side and publishes them as GitHub release v<version>.
-# Pushes that only touch README.md, docs/ or .github/ files other than this workflow don't release.
-# The version is <major>.<minor> from src-tauri/tauri.conf.json plus a patch that counts releases of that major.minor:
-# the first is X.Y.0, then X.Y.1, X.Y.2… (one more than the highest existing vX.Y.* tag). The "version" job works it out
-# and each build writes it into tauri.conf.json, package.json and src-tauri/Cargo.toml in its runner's checkout only
-# (scripts/release-manifest.mjs version); nothing is committed back. To change major or minor, commit the new X.Y.0 in
-# those three files. The run fails instead of publishing when an existing v* tag is already higher.
-#
-# The builds use src-tauri/tauri.release.conf.json, so the installers are also the signed update packages. No build
-# touches the release: each keeps its files as a run artifact, and the "publish" job creates the release from them in
-# one go, with the latest.json installed apps check (plugins.updater.endpoints), written by
-# scripts/release-manifest.mjs: the Windows installer and its .sig, each Mac's .dmg and .app.tar.gz with its .sig, and
-# platforms["windows-x86_64-fast"], the in-app updater's archives (scripts/pack-update.mjs: the app, and the runtime
-# that node_modules and Bun make), which installed Windows apps update from without running the installer.
-# "publish" waits for Windows, Apple silicon and the tests; the Intel Mac (the slowest build, on runners that can be
-# queued for a long time) is added to the published release and its latest.json by "intel" once it is done. A failed
-# Mac build leaves its platform out instead of holding the release back; a failed Windows build or test publishes
-# nothing.
-# Signing needs two repository secrets (Settings > Secrets and variables > Actions): TAURI_SIGNING_PRIVATE_KEY, the
-# contents of the private key matching plugins.updater.pubkey, and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, its password
-# (empty for a key without one). Without the key the run fails before building instead of publishing a release
-# installed apps can't update to.
+# Pushes to main build a signed beta. Each beta gets a new numeric patch so it can
+# become stable, byte for byte, by changing only its GitHub release status.
+# Version numbers come from the runner checkout and existing tags, never a commit here.
+# Signing requires TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
 name: Release
 
 on:
@@ -29,13 +10,15 @@ on:
     paths:
       - '**'
       - '!README.md'
+      - '!ios/**'
+      - '!tests/**'
       - '!docs/**'
       - '!.github/**'
       - '.github/workflows/release.yml'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -97,25 +80,9 @@ jobs:
           Write-Output "Releasing v$version (previous tag: $(if ($latest) { "v$latest" } else { 'none' }))"
           "version=$version" >> $env:GITHUB_OUTPUT
 
-  # The test suite, beside the builds instead of before them; "publish" waits for it.
   tests:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-
-      - run: npm ci
-
-      - run: node --test --test-concurrency=1 "tests/*.test.mjs"
+    uses: ./.github/workflows/desktop-tests.yml
 
   windows:
     needs: version
@@ -171,13 +138,15 @@ jobs:
           retention-days: 3
 
   # Each architecture builds on its own kind of Mac: build.rs bundles the runner's Bun, and npm ci installs OMP's
-  # native modules for the runner's CPU. Two jobs with the same steps (not a matrix) so "publish" can wait for Apple
-  # silicon alone.
-  macos-arm:
+  # native modules for the runner's CPU.
+  macos:
     needs: version
-    name: macOS Apple silicon
-    runs-on: macos-latest
-    steps: &macos-steps
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
@@ -233,27 +202,22 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  macos-intel:
-    needs: version
-    name: macOS Intel
-    runs-on: macos-15-intel
-    steps: *macos-steps
-
   publish:
-    needs: [version, tests, windows, macos-arm]
-    if: always() && needs.version.result == 'success' && needs.tests.result == 'success' && needs.windows.result == 'success'
+    needs: [version, tests, windows, macos]
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      # Every build finished so far (Intel too, when it was quicker).
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
           path: dist
           merge-multiple: true
 
-      - name: Publish the release
+      - name: Publish the tested beta once
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ needs.version.outputs.version }}
@@ -261,41 +225,24 @@ jobs:
           BASE: https://github.com/${{ github.repository }}/releases/download/v${{ needs.version.outputs.version }}/
         run: |
           set -euo pipefail
-          # A re-run on a commit already released adds to that release's manifest.
+          # Re-running a build must never overwrite assets, including a promoted beta.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release download "$TAG" --pattern latest.json --clobber || true
-            node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE"
-            gh release upload "$TAG" dist/* latest.json --clobber
-          else
-            node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE"
-            # gh creates the release as a draft, uploads every file, then publishes it: installed apps never see a
-            # release without its latest.json.
-            gh release create "$TAG" dist/* latest.json --target "$GITHUB_SHA" \
-              --title "OMP Control Room $TAG" --notes "See the commits since the previous release."
+            echo "::error::$TAG already exists. Choose its original run for promotion."
+            exit 1
           fi
-          ls dist >> "$GITHUB_STEP_SUMMARY"
-
-  # The Intel Mac, added to the published release and its latest.json (idempotent; harmless when "publish" had it).
-  intel:
-    needs: [version, publish, macos-intel]
-    if: always() && needs.publish.result == 'success' && needs.macos-intel.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
+          # Include every change since the last stable release for users who skip betas.
+          previous=$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
+          git log --no-merges --format='- %s (%h)' "${previous:+$previous..}$GITHUB_SHA" > notes.md
+          test -s notes.md
+          node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE" notes.md
+          (cd dist && sha256sum *) > checksums.txt
+          sha256sum latest.json >> checksums.txt
+          gh release create "$TAG" dist/* latest.json --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "OMP Control Room $TAG" --notes-file notes.md
+          echo "To promote, run Promote stable with $TAG and run ID $GITHUB_RUN_ID." >> "$GITHUB_STEP_SUMMARY"
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
         with:
-          name: release-macos-X64
-          path: dist
-
-      - name: Add the Intel Mac to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: v${{ needs.version.outputs.version }}
-          VERSION: ${{ needs.version.outputs.version }}
-          BASE: https://github.com/${{ github.repository }}/releases/download/v${{ needs.version.outputs.version }}/
-        run: |
-          set -euo pipefail
-          gh release download "$TAG" --pattern latest.json --clobber
-          node scripts/release-manifest.mjs manifest latest.json dist "$VERSION" "$BASE"
-          gh release upload "$TAG" dist/* latest.json --clobber
+          name: checksums-v${{ needs.version.outputs.version }}
+          path: checksums.txt
+          if-no-files-found: error

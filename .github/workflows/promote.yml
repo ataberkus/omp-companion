@@ -1,0 +1,48 @@
+# Keep the beta's tag, target, release notes, asset IDs, signatures and update URLs.
+name: Promote stable
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published beta tag (for example v2.0.0)'
+        type: string
+        required: true
+      run_id:
+        description: 'Successful Release run ID from its summary'
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Match the beta to its successful build, then promote in place
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          RUN: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > release.json
+          gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName > stable.json
+          node scripts/release-manifest.mjs promote "$TAG" "$(git rev-list -1 "$TAG")" run.json release.json stable.json
+          gh run download "$RUN" --name "checksums-$TAG"
+          gh release download "$TAG" --dir candidate
+          (cd candidate && sha256sum *) | sort > actual.txt
+          sort checksums.txt | diff -u - actual.txt
+          gh release edit "$TAG" --prerelease=false --latest

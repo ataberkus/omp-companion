@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, readdir, readFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { buildManifest, setVersion } from '../scripts/release-manifest.mjs';
+import { buildManifest, setVersion, verifyPromotion } from '../scripts/release-manifest.mjs';
 
 const BASE = 'https://github.com/o/r/releases/download/v1.2.3/';
 
@@ -23,7 +23,8 @@ test('latest.json lists every platform built, with the asset names GitHub gives 
   }));
 
   const stale = { version: '1.2.2', platforms: { 'darwin-x86_64': { url: 'old', signature: 'old' } } };
-  const out = buildManifest(stale, dir, '1.2.3', BASE, new Date('2026-01-01T00:00:00Z'));
+  const out = buildManifest(stale, dir, '1.2.3', BASE, new Date('2026-01-01T00:00:00Z'), '- Keep in-flight sessions');
+  assert.equal(out.notes, '- Keep in-flight sessions');
   assert.equal(out.version, '1.2.3');
   assert.equal(out.pub_date, '2026-01-01T00:00:00.000Z');
   assert.deepEqual(Object.keys(out.platforms).sort(), ['darwin-aarch64', 'darwin-aarch64-app', 'windows-x86_64', 'windows-x86_64-fast', 'windows-x86_64-nsis']);
@@ -62,4 +63,19 @@ test('the release version is written into the three version fields', async t => 
   assert.match(await readFile(join(dir, 'package.json'), 'utf8'), /"version": "1.1.7",\n  "dependencies": \{ "a": \{ "version": "9" \} \}/);
   assert.match(await readFile(join(dir, 'src-tauri/Cargo.toml'), 'utf8'), /^version = "1.1.7"$[\s\S]*version = "2"/m);
   assert.throws(() => setVersion('1.1', dir), /Not a release version/);
+});
+
+test('only the matching, successful beta run can advance stable', () => {
+  const run = { path: '.github/workflows/release.yml', event: 'push', head_branch: 'main', conclusion: 'success', head_sha: 'abc' };
+  const beta = { tag_name: 'v2.0.10', prerelease: true, draft: false };
+  const check = (job, release, stable = 'v2.0.9') => verifyPromotion(beta.tag_name, 'abc', { ...run, ...job }, { ...beta, ...release }, stable);
+  check();
+  check({ event: 'workflow_dispatch' }, {}, 'v1.9.99');
+  for (const job of [{ path: 'another.yml' }, { event: 'pull_request' }, { head_branch: 'test' }, { conclusion: 'failure' }, { head_sha: 'def' }]) {
+    assert.throws(() => check(job), /successful Release/);
+  }
+  for (const release of [{ prerelease: false }, { draft: true }, { tag_name: 'v2.0.8' }]) {
+    assert.throws(() => check({}, release), /published beta/);
+  }
+  for (const stable of ['v2.0.11', beta.tag_name, 'v2.1.0']) assert.throws(() => check({}, {}, stable), /newer/);
 });
