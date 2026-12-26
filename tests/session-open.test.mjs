@@ -37,6 +37,8 @@ const session = (over = {}) => ({ id: 'session', projectId: 'project', title: 'C
 function landed(c) { if (!/^\//.test(c.message)) setImmediate(() => { const message = { role: 'user', content: [{ type: 'text', text: c.message }] }; this.emit({ type: 'message_start', message }); this.emit({ type: 'message_end', message }); }); }
 const fake = () => fakeOmp({ state: () => ({ isSettled: true, todoPhases: [], model: { provider: 'opencode-go', id: 'muse-spark-1.3-contributor' } }), prompt(c) { landed.call(this, c); return {}; } });
 const tick = () => new Promise(r => setTimeout(r, 50));
+// Account discovery opens a separate --no-session probe one second after startup.
+const chats = omp => omp.sessions.filter(s => !s.args.includes('--no-session'));
 const renames = omp => omp.sent('prompt').map(([c]) => c.message).filter(m => m === '/rename');
 async function until(ready) { for (let n = 0; n < 200 && !ready(); n++) await tick(); }
 
@@ -50,18 +52,19 @@ test('a quick-start or resume with nothing typed starts no OMP, and its options 
   // Resume with a message: no. Resume with none: imported, and OMP stays closed.
   const [resumeStatus] = await request('/omp-sessions/resume', { file, message: '', advisor: true });
   assert.equal(resumeStatus, 201);
-  assert.equal(omp.sessions.length, 0, 'resuming a session with no message starts no OMP');
+  assert.equal(chats(omp).length, 0, 'resuming a session with no message starts no OMP');
 
   const [quickStatus, quick] = await request('/quick-start', { path: dir, prompt: '', advisor: true, fast: true });
   assert.equal(quickStatus, 201);
-  assert.equal(omp.sessions.length, 0, 'a quick-start with no prompt starts no OMP');
+  assert.equal(chats(omp).length, 0, 'a quick-start with no prompt starts no OMP');
+  assert.deepEqual(omp.sent('prompt'), [], 'neither opening nor account discovery sent a prompt');
   assert.equal(quick.advisor?.enabled, true, 'the advisor choice is kept for the first prompt');
   const session = quick;
 
   // The first real prompt starts OMP: the advisor and fast mode are applied before it, and the title is asked for after it.
   const [promptStatus] = await request(`/sessions/${session.id}/command`, { type: 'prompt', message: 'go' });
   assert.equal(promptStatus, 200);
-  assert.equal(omp.sessions.length, 1);
+  assert.equal(chats(omp).length, 1);
   await until(() => renames(omp).length);
   const prompts = omp.sent('prompt').map(([c]) => c.message);
   assert.equal(prompts[0], '/advisor on', 'the advisor choice precedes the first prompt');
@@ -78,8 +81,8 @@ test('an assistant message no user prompt caused never asks for a title', async 
   assert.equal(created.autoTitle, true, 'the untitled session will be titled from its first prompt');
   // Opening the session's OMP (the dashboard's slash-command preload) replays no work of the user's.
   await request('/commands?session=' + encodeURIComponent(created.id));
-  assert.equal(omp.sessions.length, 1);
-  const fakeSession = omp.last;
+  assert.equal(chats(omp).length, 1);
+  const fakeSession = chats(omp).at(-1);
   fakeSession.emit({ type: 'agent_start' });
   fakeSession.emit({ type: 'message_start', message: { role: 'assistant', content: [] } });
   fakeSession.emit({ type: 'session_settled' });
@@ -136,7 +139,7 @@ test('the session\'s model is on the command line; a native resume keeps the mod
   const omp = fake();
   const { dir, nativeDir, request } = await boot(t, { omp, sessions: [session()] });
   await request('/sessions/session/command', { type: 'prompt', message: 'go' });
-  const args = omp.last.args;
+  const args = chats(omp).at(-1).args;
   assert.ok(args.includes('--model'), 'a session with its own model starts on it, not on OMP\'s default');
   assert.equal(args[args.indexOf('--model') + 1], 'opencode-go/muse-spark-1.3-contributor');
 
@@ -144,7 +147,7 @@ test('the session\'s model is on the command line; a native resume keeps the mod
   await mkdir(join(nativeDir, 'project'), { recursive: true });
   await writeFile(file, [JSON.stringify({ type: 'session', cwd: dir, id: 'native', timestamp: now() }), JSON.stringify({ type: 'title', title: 'History' }), JSON.stringify({ type: 'model_change', timestamp: now(), model: 'opencode-go/muse-spark-1.3-contributor' })].join('\n') + '\n');
   const [, resumed] = await request('/omp-sessions/resume', { file, message: 'carry on' });
-  const resumedArgs = omp.last.args;
+  const resumedArgs = chats(omp).at(-1).args;
   assert.ok(resumedArgs.includes('--resume'), 'the resumed session continues its own file');
   assert.ok(!resumedArgs.includes('--model'), 'its file\'s model is not overridden');
 });
