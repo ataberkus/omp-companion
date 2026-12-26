@@ -16,13 +16,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Artifacts of 4b6c69c, without release signing or distribution.
+          # Windows 75ddffb and macOS 8ab368b differ only in two test files.
           - runner: windows-latest
-            run_id: '51912277936'
+            run_id: '51917020167'
             package: omp-control-room-windows-x64
           - runner: macos-latest
-            run_id: '51913010307'
+            run_id: '51914692375'
             package: omp-control-room-macos-aarch64
+          - runner: macos-15-intel
+            run_id: '51914692375'
+            package: omp-control-room-macos-x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     env:
@@ -53,6 +56,16 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP 'omp-app'
           $install = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$folder" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "NSIS failed with exit code $($install.ExitCode)" }
+          # Check the installed executables. NSIS itself uses a 32-bit launcher.
+          foreach ($file in 'omp-control-room.exe', 'bun.exe') {
+            $pe = [IO.BinaryReader]::new([IO.File]::OpenRead((Join-Path $folder $file)))
+            try {
+              $pe.BaseStream.Position = 0x3c
+              $header = $pe.ReadInt32()
+              $pe.BaseStream.Position = $header
+              if ($pe.ReadUInt32() -ne 0x4550 -or $pe.ReadUInt16() -ne 0x8664) { throw "$file is not a Windows x64 executable" }
+            } finally { $pe.Dispose() }
+          }
           $app = Start-Process -FilePath (Join-Path $folder 'omp-control-room.exe') -PassThru
           "APP_PID=$($app.Id)" >> $env:GITHUB_ENV
       - name: Mount the disk image and open the Mac app
@@ -65,8 +78,11 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" ./*.dmg
           app="$RUNNER_TEMP/OMP Control Room.app"
           ditto "$mount/OMP Control Room.app" "$app"
-          hdiutil detach "$mount"
+          hdiutil detach "$mount" || { sleep 5; hdiutil detach "$mount"; }
           codesign --verify --strict "$app"
+          main=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$main" -verify_arch "$(uname -m)"
+          lipo "$app/Contents/MacOS/bun" -verify_arch "$(uname -m)"
           open --env "OMP_WEB_DATA_DIR=$OMP_WEB_DATA_DIR" --env "OMP_WEB_PORT=$OMP_WEB_PORT" \
             --env "OMP_WEB_HOST=$OMP_WEB_HOST" --env OMP_WEB_NO_UPDATE=1 --env OMP_WEB_NO_OPEN=1 "$app"
       - name: Check that the native window made an authenticated request
@@ -107,3 +123,20 @@ jobs:
       - name: Quit the Mac app
         if: always() && runner.os == 'macOS'
         run: osascript -e 'tell application id "dev.omp.control-room" to quit'
+      - name: Verify that the companion stopped
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { connect } from 'node:net';
+          import { setTimeout as wait } from 'node:timers/promises';
+          const listening = () => new Promise((resolve, reject) => {
+            const socket = connect(Number(process.env.OMP_WEB_PORT), '127.0.0.1');
+            socket.once('connect', () => { socket.destroy(); resolve(true); });
+            socket.once('error', e => e.code === 'ECONNREFUSED' ? resolve(false) : reject(e));
+          });
+          for (let n = 0; await listening(); n++) {
+            if (n >= 60) throw Error('The companion is still listening after quit.');
+            await wait(1000);
+          }
+          console.log('The companion port closed.');
+          JS
