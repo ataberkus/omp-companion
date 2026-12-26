@@ -1,4 +1,5 @@
 import XCTest
+import UserNotifications
 @testable import OMPCompanionKit
 
 final class NotificationActionTests: XCTestCase {
@@ -30,6 +31,29 @@ final class NotificationActionTests: XCTestCase {
         let time = Date(timeIntervalSince1970: 30)
         XCTAssertEqual(action.command(for: session, now: time)?["value"] as? String, "My answer")
         session.uiRequests?[0].secret = true
+        XCTAssertNil(action.command(for: session, now: time))
+    }
+
+    func testEveryActionRequiresAuthenticationAndOpensTheForegroundApp() {
+        let categories = LockScreenAction.categories
+        XCTAssertEqual(categories.count, 3)
+        for category in categories {
+            XCTAssertEqual(category.actions.count, 1)
+            for action in category.actions {
+                XCTAssertTrue(action.options.contains(.authenticationRequired))
+                XCTAssertTrue(action.options.contains(.foreground))
+            }
+        }
+    }
+
+    func testPlanApprovalIsBoundToTheProposal() throws {
+        let action = try target(.approvePlan)
+        var session = try JSONDecoder().decode(SessionSummary.self, from: Data(#"""
+        {"id":"s","_planReview":{"id":"q","_notification":{"category":"OMP_PLAN","nonce":"grant","expires":120000}}}
+        """#.utf8))
+        let time = Date(timeIntervalSince1970: 30)
+        XCTAssertEqual(action.command(for: session, now: time)?["proposalId"] as? String, "q")
+        session._planReview?.id = "other"
         XCTAssertNil(action.command(for: session, now: time))
     }
 }
