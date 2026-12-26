@@ -2312,3 +2312,11 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
   #choice input,#choice textarea{font-size:16px}
   #choice .question-actions .btn{flex:1;min-height:44px}
 }
+
+#searchMessages{position:absolute;top:0;bottom:0;right:0;width:36px;padding:0;justify-content:center}
+.message-search input{display:block;width:100%;margin-bottom:10px}
+.message-search [role="status"]{font-size:12px;color:var(--muted)}
+.message-search .modal-list button{display:grid;gap:4px;white-space:normal;overflow-wrap:anywhere}
+.message-search .modal-list small{color:var(--muted)}
+.search-pages{position:sticky;top:0;z-index:var(--z-sticky);display:flex;gap:4px;justify-content:center;background:var(--bg);padding-block:5px}
+.search-match{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px;scroll-margin-top:54px}

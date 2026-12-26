@@ -1,3 +1,4 @@
+import { createMessageSearch } from './message-search.js';
 import { createLayers } from './layers.js';
 import { $, esc, base, norm, ago, agoText, clock, memo, trim, reduceMotion, fmtTokens, STATUS } from './format.js';
 import { createMarkdown } from './markdown.js';
@@ -134,7 +135,7 @@ import { createPredict } from './predict.js';
     if (S.token !== t) stopStream();
     S.token = t;
     try { t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY); } catch {}
-    if (!t) { S.store = null; S.native = []; S.nativeTag = null; S.online = null; S.stateTag = ''; S.tx = null; S.txPrev.clear(); S.sx = null; leaveScreen(); }
+    if (!t) { messageSearch.clear(); S.store = null; S.native = []; S.nativeTag = null; S.online = null; S.stateTag = ''; S.tx = null; S.txPrev.clear(); S.sx = null; leaveScreen(); }
     route();
   }
   function toast(msg, kind = '', action) {
@@ -307,6 +308,10 @@ import { createPredict } from './predict.js';
     ask, askText, askConfirmation, cancelChoice, overlayOpen, layerKey } = createLayers({
       $, S, esc, toast, closePicker, closeThinkMenu: () => closeThinkMenu(), closeUsage,
     });
+  const messageSearch = createMessageSearch({
+    S, api, modal, closeModal, toast, engineName: id => engineView(id).name, openItem, setNav, update, jumpLatest,
+    markReading() { scrollStuck = false; userUpAt = Date.now(); },
+  });
 
   function workTime(s) {
     const start = new Date(s.workStartedAt).getTime(), end = s.workFinishedAt ? new Date(s.workFinishedAt).getTime() : Date.now();
@@ -646,7 +651,7 @@ import { createPredict } from './predict.js';
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
-      keepPlace(prev);
+      keepPlace(prev); messageSearch.leave(view);
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
       if (prev === 'screen:') leaveScreen();
       // Per-file caches only matter for recently viewed sessions; keep them bounded. The viewed preview moves to the newest end
@@ -978,6 +983,7 @@ import { createPredict } from './predict.js';
     if (el && el.textContent !== label) { el.textContent = label; btn.setAttribute('aria-label', n ? `Jump to the latest output, ${n} new` : 'Jump to the latest output'); }
   }
   function jumpLatest() {
+    if (messageSearch.page(threadWin.owner)) { messageSearch.clear(); update(); }
     const sc = $('#scroller');
     if (!sc) return;
     jumpUntil = Date.now() + 1500; userUpAt = 0; setReading(false); threadWin.pinned = false; // the next render trims "Show earlier" again
@@ -1037,7 +1043,7 @@ import { createPredict } from './predict.js';
       const n = S.native.find(x => x.file === c.file);
       const pv = S.previews.get(c.file);
       const managed = n?.managedId && panelSessions().find(s => s.id === n.managedId);
-      if (managed) { location.replace('#/s/' + managed.id); return; }
+      if (managed && !messageSearch.page(c.file)) { location.replace('#/s/' + managed.id); return; }
       renderSide(null);
       renderChatPlan(null);
       renderTopbarNative(n, pv, c.file);
@@ -3067,7 +3073,12 @@ import { createPredict } from './predict.js';
   }
   function renderThread(messages, status, ownerId, opts = {}) {
     heldDiffMode = diffMode(); useParts(ownerId);
-    try { threadPass(messages, status, ownerId, opts); } finally { heldDiffMode = ''; }
+    try {
+      const found = messageSearch.page(ownerId);
+      if (!found) return threadPass(messages, status, ownerId, opts);
+      threadPass(found.messages, 'history', ownerId, { head: found.head, speaker: opts.speaker, search: true });
+      messageSearch.reveal();
+    } finally { heldDiffMode = ''; }
   }
   function threadPass(messages, status, ownerId, opts) {
     // Drop hidden advisor messages up front so they don't split activity groups, and the commands a button, menu or
@@ -3122,7 +3133,7 @@ import { createPredict } from './predict.js';
       }
       if (m.role === 'tool' || m.role === 'thinking') {
         const group = [];
-        while (i < messages.length && !messages[i].adv && (messages[i].role === 'tool' || messages[i].role === 'thinking')) group.push(messages[i++]);
+        while ((!opts.search || !group.length) && i < messages.length && !messages[i].adv && (messages[i].role === 'tool' || messages[i].role === 'thinking')) group.push(messages[i++]);
         i--;
         const live = status === 'running' && i === mainEnd;
         // The live group changes on every poll: it goes to setKeyed with its rows as parts, to be patched in place.
@@ -3140,7 +3151,7 @@ import { createPredict } from './predict.js';
         continue;
       }
       // Codex config diagnostics an older companion wrote into the chat one card each: one folded line here.
-      if (m.role === 'system' && !m.level && LEGACY_CODEX_DIAG.test(m.text)) {
+      if (!opts.search && m.role === 'system' && !m.level && LEGACY_CODEX_DIAG.test(m.text)) {
         const group = [];
         while (i < messages.length && messages[i].role === 'system' && !messages[i].level && LEGACY_CODEX_DIAG.test(messages[i].text)) group.push(messages[i++]);
         i--;
@@ -6981,6 +6992,8 @@ import { createPredict } from './predict.js';
   }
   document.addEventListener('click', async e => {
     const t = e.target;
+    const searchPage = t.closest('[data-search-page]');
+    if (searchPage) return messageSearch.navigate(searchPage.dataset.searchPage);
     const planToggle = t.closest('[data-plan-toggle]'), planReview = t.closest('[data-plan-review]');
     if (planToggle) { closeMenu(planToggle.closest('.menu')); togglePlan(planToggle.dataset.planToggle); return; }
     const pluginOpen = t.closest('[data-plugin-open]');
