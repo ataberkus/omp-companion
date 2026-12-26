@@ -15,9 +15,23 @@ import { launchOptions, agySessionArgs } from './launch.mjs';
 import { engineFor, engineById } from './engines/index.mjs';
 export function createSessionCommand(ctx){
  const {start,append,notice,store,refresh,dataDir,activity,persist,scheduleSave,runners,accountsChanged,autoApprove,cancelResume,dropSteers,reload,showPath,advisorStatus,titleSession,retriesStopped}=ctx;
+ // A stop can arrive while the turn snapshot still holds the session lock.
+ // A live handover drains commands first. An ordinary pause kills the runner.
+ const preparing=new WeakMap();
+ const stopping=()=>ctx.closing||(ctx.pausing&&!ctx.handingOver);
+ async function prepareTurn(s,stop){
+  preparing.set(s,stop);
+  try{
+   await ctx.beginTurn(s);
+   if(!stopping()&&preparing.has(s))return true;
+   await ctx.finishTurn(s);
+   return false;
+  }finally{preparing.delete(s);}
+ }
  // Stop, Remove and Mark done while a slash command waits for an answer: its dialogs are cancelled first, since the
  // command holds the session's lock until they are gone. A running turn's own questions are left to Stop.
  function releaseDialogs(s,type){
+  if(preparing.get(s)===type)preparing.delete(s);
   const runner=runners.get(s.id);if(!s._slashing||!runner?.alive||!(type==='abort'||(['hide','complete'].includes(type)&&s.status!=='running')))return;
   for(const q of s.uiRequests||[])runner.answer(q.id,{cancelled:true});
   delete s.uiRequests;
@@ -394,7 +408,10 @@ async function switchEngine(s,engine){
    const cmd=text(body.command,'Command',20000);if(s._bash)throw error('A shell command is already running.');
    const runner=await start(s);const msg=append(s,'tool','bash','tool-bash-'+randomUUID());msg.tool=shellRecord(cmd);msg.startedAt=now();msg.text=toolSummary(msg.tool);s._bash=msg.id;s._bashCmd=cmd;
    const separateTurn=!['running','queued'].includes(s.status);
-   if(separateTurn)await ctx.beginTurn(s);
+   if(separateTurn&&!await prepareTurn(s,'abort_bash')){
+    delete s._bash;delete s._bashCmd;msg.tool.status='cancelled';msg.tool.result='Stopped before the command ran.';
+    msg.text=toolSummary(msg.tool);await persist(s);return s;
+   }
    runner.bash(cmd).then(r=>Object.assign(msg.tool,shellRecord(cmd,r)),e=>{msg.tool.status='error';msg.tool.result=e.message;})
     .finally(()=>{msg.tool.ms=Date.now()-new Date(msg.startedAt).getTime();msg.text=toolSummary(msg.tool);delete s._bash;delete s._bashCmd;if(separateTurn)void ctx.finishTurn(s);scheduleSave(s);});
    await persist(s);return s;
@@ -523,6 +540,7 @@ async function switchEngine(s,engine){
    if(body.action!=='status'){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${body.action}`});}
    await advisorStatus(s,runner);await persist(s);return s;}
   if(body.type==='prompt'&&s.status==='running'&&!slashCommand)throw error('This session is running. Use Steer or Queue follow-up.');
+  let cancelled=false,dispatched=false;
   try{
    let runner=await start(s);
    // OMP fixes prompt and tools when it starts, so a process that came up on an Antigravity model without the Antigravity
@@ -540,6 +558,14 @@ async function switchEngine(s,engine){
    // Stop & send: OMP aborts the turn and starts this prompt in one step (interrupt).
    const interrupt=body.type==='interrupt',opening=s.status==='queued';
    const kind=slashCommand?'prompt':interrupt?'interrupt':body.type,wasRunning=['running','queued'].includes(s.status);
+   // Do not publish a running turn or append its prompt until it can be sent.
+   // A restart during capture still sees an automatic resume as queued.
+   const captureTurn=(kind==='prompt'&&(!wasRunning||opening))||interrupt;
+   if((captureTurn&&!await prepareTurn(s,'abort'))||stopping()){
+    if(body.resume)return s;
+    cancelled=true;
+    throw error('The session stopped before the message was sent.',409);
+   }
    // A message of the user's own supersedes a pending automatic resume; slash commands (say /usage) leave it armed. Only the
    // companion's own resend after a lost connection (rate-limit.mjs, body.resume) keeps counting resends in a row.
    // control: a slash command a button, menu or shortcut sent for the user (not typed in the composer). Its bubble is kept
@@ -549,10 +575,9 @@ async function switchEngine(s,engine){
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}
    const input={id,...(prompting?{message:body.message,...(slashCommand&&wasRunning?{streamingBehavior:'steer'}:{}),...(images.length?{images}:{})}:{})};
-   const captureTurn=(kind==='prompt'&&(!wasRunning||opening))||interrupt;
-   if(captureTurn)await ctx.beginTurn(s);
    if(slashCommand)s._slashing=slashName||true;
    let result;
+   dispatched=true;
    try{result=kind==='prompt'?await runner.prompt(input,slashCommand?0:30000):kind==='steer'?await runner.steer(input):kind==='follow_up'?await runner.followUp(input):await runner.interrupt(input);}
    finally{if(slashCommand)delete s._slashing;}
    if(captureTurn&&result?.agentInvoked===false)await ctx.finishTurn(s);
@@ -569,7 +594,14 @@ async function switchEngine(s,engine){
     if(result?.failed)throw new Error(`/${slashName} failed; see its output above.`);
    }
    await persist(s);return s;
-  }catch(e){if(prompting&&!s._retry)void ctx.finishTurn(s);if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);ctx.crossEngine?.onFailure(s);ctx.attention(s,'error',s.error);await persist(s);return s;}
+  }catch(e){
+   if(cancelled)throw e;
+   if(prompting&&!s._retry)void ctx.finishTurn(s);
+   if(prompting&&stopping()){
+    if(body.resume)return s;
+    throw error(dispatched?'The session stopped during delivery. Check the conversation before sending again.':'The session stopped before the message was sent.',409);
+   }
+   if(slashCommand){await persist(s);throw error(e.message);}delete s._interrupt;delete s._promptMsg;s.status='error';s.error=e.message;dropSteers(s);append(s,'system',e.message);ctx.offerLogin?.(s,e.message,s.provider);ctx.crossEngine?.onFailure(s);ctx.attention(s,'error',s.error);await persist(s);return s;}
  }
  // Room left in the session's context window, or null when the window is unknown (no runner state yet and the
  // model isn't in the cached model list, e.g. "OMP default"): then only the upload size limits images.

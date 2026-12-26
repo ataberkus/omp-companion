@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createCompanion } from '../companion/server.mjs';
 import { openDatabase } from '../companion/database.mjs';
+import { createSessionCommand } from '../companion/session-command.mjs';
 import { createTurns } from '../companion/turns.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
@@ -109,4 +110,40 @@ test('turns never capture the companion workspace through a directory alias', as
  await turns.beginTurn({id:'self',cwd:dataDir});
  assert.ok(saved('self').warning);
  assert.equal(saved('self').before,undefined);
+});
+
+test('interrupting a pending snapshot never dispatches the prompt or reports a session failure', async () => {
+ for (const reason of ['restart', 'quit', 'stop']) for (const resume of [false,true]) {
+  const s = {id:'run', status:'queued', messages:[]};
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let sends = 0, finished = 0;
+  const runner = {alive:true, async abort() {}, async state() { return {}; }, async prompt() { sends++; }};
+  const ctx = {
+   dataDir:tmpdir(), store:{accountChoices:{}}, runners:new Map([[s.id,runner]]), async start() { return runner; },
+   async beginTurn() { started.resolve(); await release.promise; },
+   finishTurn() { finished++; }, attention() { assert.fail('An interrupted snapshot is not a failure'); },
+   append(s,role,text,id) { const m = {role,text,id}; s.messages.push(m); return m; },
+   async persist() {}, cancelResume() {}, dropSteers() {},
+  };
+  const {command,releaseDialogs} = createSessionCommand(ctx);
+  const pending = command(s,{type:'prompt',message:'Continue',resume});
+  await Promise.race([started.promise, pending.then(() => assert.fail('A snapshot should precede the prompt'))]);
+  assert.equal(s.status, 'queued');
+  if (reason === 'stop') releaseDialogs(s, 'abort');
+  else {
+   ctx.pausing = 1;
+   ctx.closing = reason === 'quit';
+   runner.alive = false;
+   s.status = 'paused';
+  }
+  release.resolve();
+  if (resume) await pending;
+  else await assert.rejects(pending, {status:409,message:/before the message was sent/});
+  if (reason === 'stop') await command(s,{type:'abort'});
+  assert.equal(sends,0);
+  assert.equal(finished,1);
+  assert.deepEqual(s.messages,[]);
+  assert.equal(s.status, 'paused');
+  assert.equal(s.error,undefined);
+ }
 });

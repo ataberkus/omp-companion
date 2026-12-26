@@ -28,21 +28,22 @@ export function createRunner(ctx){
  // parked mid-turn go on first, as `omp --restore` has them (registered before the prompt, so a turn waiting on them
  // finds them); a restore that fails only costs those subagents, with a warning.
  function resumeAfterRestart(s){
+  const stopping=()=>ctx.closing||(ctx.pausing&&!ctx.handingOver);
   if(ctx.budget.blocked()){notice(s,'warning','Automatic resume paused by the spending limit.');scheduleSave(s);return Promise.resolve();}
   s.status='queued';s.error=undefined;append(s,'system','Companion restarted; resuming this session.');
   return lock(s.id,async()=>{
-   if(ctx.closing||s.status!=='queued')return;
+   if(stopping()||s.status!=='queued')return;
    try{
-    const runner=await start(s);if(ctx.closing)return;
+    const runner=await start(s);if(stopping())return;
     let restored;try{restored=await runner.restore();}catch(e){notice(s,'warning',`Subagents could not be restored: ${e.message}`);}
-    if(ctx.closing)return;
+    if(stopping())return;
     // OMP already goes on with the session's own turn (agent_start marks it running).
     if(restored?.turn)return;
     // command() reports a failed send as the session's error instead of throwing.
     const ids=Array.isArray(restored?.subagents)?restored.subagents:[];
     const r=await command(s,{type:'prompt',message:ids.length?restoredPrompt(ids):RESTART_PROMPT,resume:true});
     if(r?.status==='error')throw new Error(r.error||'OMP did not accept the prompt.');
-   }catch(e){if(ctx.closing)return;finishWork(s);s.status='error';s.error=`Automatic resume failed: ${e.message}`;notice(s,'error',s.error);attention(s,'error',s.error);await persist(s);}
+   }catch(e){if(stopping())return;finishWork(s);s.status='error';s.error=`Automatic resume failed: ${e.message}`;notice(s,'error',s.error);attention(s,'error',s.error);await persist(s);}
   });
  }
  function settle(s,promptId=s._promptId,run=s._run){
