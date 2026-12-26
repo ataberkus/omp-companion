@@ -532,7 +532,7 @@ async function switchEngine(s,engine){
   if(prompting&&features.rpcPlanGuard&&/^\/plan(?:-review)?(?:\s|$)/.test(body.message)&&!s._planSupported)throw error('This OMP build has no RPC plan mode. Use an updated OMP build; /plan was not sent to the model.');
    // Only prompt dispatch executes slash commands; steer would queue their literal text.
    // Stop & send: OMP aborts the turn and starts this prompt in one step (interrupt).
-   const interrupt=body.type==='interrupt';
+   const interrupt=body.type==='interrupt',opening=s.status==='queued';
    const kind=slashCommand?'prompt':interrupt?'interrupt':body.type,wasRunning=['running','queued'].includes(s.status);
    // A message of the user's own supersedes a pending automatic resume; slash commands (say /usage) leave it armed. Only the
    // companion's own resend after a lost connection (rate-limit.mjs, body.resume) keeps counting resends in a row.
@@ -543,7 +543,7 @@ async function switchEngine(s,engine){
    if((kind==='prompt'||interrupt)&&!slashCommand){s._promptId=id;s._promptMsg=msg.id;}
    if(interrupt){s._interrupt=id;delete s._retry;}
    const input={id,...(prompting?{message:body.message,...(slashCommand&&wasRunning?{streamingBehavior:'steer'}:{}),...(images.length?{images}:{})}:{})};
-   const captureTurn=(kind==='prompt'&&!wasRunning)||interrupt;
+   const captureTurn=(kind==='prompt'&&(!wasRunning||opening))||interrupt;
    if(captureTurn)await ctx.beginTurn(s);
    if(slashCommand)s._slashing=slashName||true;
    let result;
