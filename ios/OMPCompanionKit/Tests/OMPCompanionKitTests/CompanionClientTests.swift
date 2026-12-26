@@ -56,6 +56,7 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertEqual(Self.queryItems(viewed), [
             URLQueryItem(name: "session", value: "s1"),
             URLQueryItem(name: "since", value: "t1.4"),
+            URLQueryItem(name: "limit", value: "80"),
             URLQueryItem(name: "od", value: "1"),
             URLQueryItem(name: "store", value: "e1.2"),
         ])
@@ -67,6 +68,21 @@ final class CompanionClientTests: XCTestCase {
             URLQueryItem(name: "session", value: ""),
             URLQueryItem(name: "store", value: ""),
         ])
+    }
+
+    func testEarlierPageUsesOpaqueMessageID() async throws {
+        StubURLProtocol.handler = { request in
+            StubURLProtocol.reply(request, body: #"{"messages":[{"id":"a"}],"hasMore":false}"#)
+        }
+        let page = try await makeClient().earlierMessages(sessionID: "s", before: "a&b", limit: 40)
+        let request = try XCTUnwrap(Self.requests().first)
+        XCTAssertEqual(request.url?.path, "/api/sessions/s/messages")
+        XCTAssertEqual(Self.queryItems(request), [
+            URLQueryItem(name: "before", value: "a&b"),
+            URLQueryItem(name: "limit", value: "40")
+        ])
+        XCTAssertEqual(page.messages.first?.id, "a")
+        XCTAssertFalse(page.hasMore)
     }
 
     func testFetchStateETagRoundTrip() async throws {

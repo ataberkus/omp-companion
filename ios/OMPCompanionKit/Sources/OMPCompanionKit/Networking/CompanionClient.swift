@@ -228,12 +228,20 @@ public struct CompanionClient: Sendable {
         ]
         if let sessionId, !sessionId.isEmpty {
             items.append(URLQueryItem(name: "since", value: since ?? ""))
+            items.append(URLQueryItem(name: "limit", value: "80"))
         }
         if orderDelta {
             items.append(URLQueryItem(name: "od", value: "1"))
         }
         items.append(URLQueryItem(name: "store", value: storeToken ?? ""))
         return try await getTagged("/api/state", query: items, etag: etag, timeout: 25)
+    }
+
+    func earlierMessages(sessionID: String, before: String, limit: Int) async throws -> TranscriptPage {
+        try await get("/api/sessions/\(sessionID)/messages", query: [
+            URLQueryItem(name: "before", value: before),
+            URLQueryItem(name: "limit", value: String(limit))
+        ])
     }
 
     public func fetchTailscaleInfo() async throws -> TailscaleInfoResponse {

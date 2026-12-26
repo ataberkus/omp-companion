@@ -123,6 +123,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
     public var appVersion: String?
     public var autoShutdown: AutoShutdownState?
     public var autoRestart: AutoShutdownState?
+    public var migration: StorageMigration?
 
     public init(
         projects: [WorkspaceProject] = [],
@@ -187,6 +188,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         appVersion = c.lenient(String.self, forKey: .appVersion)
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
         autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
+        migration = c.lenient(StorageMigration.self, forKey: .migration)
     }
 }
 
@@ -214,6 +216,7 @@ public struct StatePollResponse: Codable, Sendable {
     public var appVersion: String?
     public var autoShutdown: AutoShutdownState?
     public var autoRestart: AutoShutdownState?
+    public var migration: StorageMigration?
 
     // `sx` and `tx` stay strict at their own level (a store delta without its epoch/rev cannot be applied); everything
     // inside them is lenient.
@@ -241,6 +244,7 @@ public struct StatePollResponse: Codable, Sendable {
         appVersion = c.lenient(String.self, forKey: .appVersion)
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
         autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
+        migration = c.lenient(StorageMigration.self, forKey: .migration)
     }
 }
 
@@ -262,6 +266,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
     public var appVersion: String?
     public var autoShutdown: AutoShutdownState?
     public var autoRestart: AutoShutdownState?
+    public var migration: StorageMigration?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -282,6 +287,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
         appVersion = c.lenient(String.self, forKey: .appVersion)
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
         autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
+        migration = c.lenient(StorageMigration.self, forKey: .migration)
     }
 }
 
@@ -310,6 +316,8 @@ public struct TranscriptDelta: Codable, Sendable {
     public var orderEdit: OrderEdit?
     public var changed: [TranscriptMessage]?
     public var messages: [TranscriptMessage]?
+    public var hasMore: Bool?
+    public var historyIncomplete: Bool?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -320,6 +328,8 @@ public struct TranscriptDelta: Codable, Sendable {
         orderEdit = c.lenient(OrderEdit.self, forKey: .orderEdit)
         changed = c.lossyArray(TranscriptMessage.self, forKey: .changed)
         messages = c.lossyArray(TranscriptMessage.self, forKey: .messages)
+        hasMore = c.lenientFlag(forKey: .hasMore)
+        historyIncomplete = c.lenientFlag(forKey: .historyIncomplete)
     }
 }
 
@@ -582,6 +592,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var vibeMode: VibeModeState?
     public var queuedMessages: [QueuedMessage]?
     public var messages: [TranscriptMessage]?
+    public var hasMore: Bool?
+    public var historyIncomplete: Bool?
 
     // Ephemeral runtime fields from companion
     public var uiRequests: [UIRequest]?
@@ -889,6 +901,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         vibeMode = c.lenient(VibeModeState.self, forKey: .vibeMode)
         queuedMessages = c.lossyArray(QueuedMessage.self, forKey: .queuedMessages)
         messages = c.lossyArray(TranscriptMessage.self, forKey: .messages)
+        hasMore = c.lenientFlag(forKey: .hasMore)
+        historyIncomplete = c.lenientFlag(forKey: .historyIncomplete)
         uiRequests = c.lossyArray(UIRequest.self, forKey: .uiRequests)
         _overlaps = c.lossyArray(SessionOverlap.self, forKey: ._overlaps)
         _status = c.lenient([String: String].self, forKey: ._status)

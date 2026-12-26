@@ -28,6 +28,8 @@ public struct TranscriptView: View {
     @State private var openingPdfID: String?
     @State private var editingSteerMessage: TranscriptMessage?
     /// How many of the newest messages are rendered; "Show earlier messages" raises it by `tailPageSize`.
+    @State private var pages = TranscriptPages()
+    @State private var loadingPage = false
     @State private var tailLimit = TranscriptView.tailPageSize
     private static let tailPageSize = 40
     @State private var steerEditDraft: String = ""
@@ -71,7 +73,7 @@ public struct TranscriptView: View {
     /// The session's transcript without the commands a button, menu or shortcut sent for the user (`control`): the web
     /// leaves them out too; their output stays.
     private var messages: [TranscriptMessage] {
-        let all = session.messages ?? []
+        let all = pages.earlier + (session.messages ?? [])
         return all.contains(where: { $0.control == true }) ? all.filter { $0.control != true } : all
     }
 
@@ -121,6 +123,12 @@ public struct TranscriptView: View {
                     // Eager VStack over the newest messages, not a LazyVStack over all of them: the lazy stack guessed the
                     // heights of unrendered rows, so the bottom anchor opened the chat over blank space until a later layout.
                     VStack(alignment: .leading, spacing: density.transcriptSpacing) {
+                        if session.historyIncomplete == true || pages.incomplete {
+                            Label("Some earlier messages could not be recovered.", systemImage: "exclamationmark.triangle")
+                                .font(OMPFont.meta)
+                                .foregroundStyle(palette.amber)
+                        }
+                        if session.messages != nil { earlierButton }
                         if session.messages == nil {
                             // Not read yet: every poll for the viewed session carries its transcript, so this is the
                             // first one still on its way, or the PC could not be reached for it.
@@ -134,28 +142,6 @@ public struct TranscriptView: View {
                             )
                             .padding(.top, OMPSpace.xxl)
                         } else {
-                            let hidden = max(0, messages.count - tailLimit)
-                            if hidden > 0 {
-                                Button {
-                                    isPinnedToBottom = false
-                                    tailLimit += Self.tailPageSize
-                                } label: {
-                                    HStack(spacing: OMPSpace.sm) {
-                                        Image(systemName: "arrow.up.circle")
-                                            .accessibilityHidden(true)
-                                        Text("Show \(min(hidden, Self.tailPageSize)) earlier messages")
-                                            .font(OMPFont.meta.weight(.semibold))
-                                        Text("\(hidden) hidden")
-                                            .font(OMPFont.meta)
-                                            .foregroundStyle(palette.muted)
-                                    }
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .foregroundStyle(palette.accent)
-                                .accessibilityElement(children: .combine)
-                            }
                             ForEach(TranscriptPart.parts(of: messages.suffix(tailLimit))) { part in
                                 switch part {
                                 case .message(let msg):
@@ -178,6 +164,9 @@ public struct TranscriptView: View {
                             .frame(height: 2)
                             .id("transcript-bottom")
                     }
+                    #if canImport(UIKit)
+                    .background(TranscriptScrollReference(tracker: scrollTracker))
+                    #endif
                     .coordinateSpace(.named(Self.contentSpace))
                     .padding(.horizontal, OMPSpace.md)
                     .padding(.vertical, Self.contentPadding)
@@ -200,6 +189,7 @@ public struct TranscriptView: View {
                     scrollTracker.lastOffset = nil
                     scrollTracker.rowFrames = [:]
                     scrollTracker.restoringID = nil
+                    pages = TranscriptPages()
                     activityOpen = [:]
                     isPinnedToBottom = true
                     unreadCount = 0
@@ -207,12 +197,19 @@ public struct TranscriptView: View {
                     tailLimit = Self.tailPageSize
                     restoreScrollAnchor(proxy: proxy)
                 }
+                .onChange(of: session.messages) { old, new in
+                    guard !isPinnedToBottom || !pages.earlier.isEmpty else { return }
+                    pages.advance(from: old ?? [], to: new ?? [])
+                }
                 .onChange(of: streamTailSignature) { _, _ in
                     if lastObservedCount == 0, !messages.isEmpty {
                         // The detail can appear before the selected session's first transcript poll.
                         restoreScrollAnchor(proxy: proxy)
                     } else if messages.count > lastObservedCount && !isPinnedToBottom {
-                        unreadCount += (messages.count - lastObservedCount)
+                        let added = messages.count - lastObservedCount
+                        unreadCount += added
+                        // A growing tail must not remove the rows currently being read.
+                        tailLimit += added
                     }
                     lastObservedCount = messages.count
                     if isPinnedToBottom {
@@ -291,6 +288,56 @@ public struct TranscriptView: View {
                 editingSteerMessage = nil
             }
             Button("Cancel", role: .cancel) { editingSteerMessage = nil }
+        }
+    }
+
+    @ViewBuilder private var earlierButton: some View {
+        let hidden = max(0, messages.count - tailLimit)
+        if hidden > 0 || (pages.hasMore ?? session.hasMore) == true {
+            Button {
+                if hidden > 0 {
+                    revealEarlier(count: min(hidden, Self.tailPageSize))
+                } else {
+                    Task { await fetchEarlier() }
+                }
+            } label: {
+                HStack(spacing: OMPSpace.sm) {
+                    if loadingPage { ProgressView() }
+                    Label("Show earlier messages", systemImage: "arrow.up.circle")
+                }
+                .font(OMPFont.meta.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(palette.accent)
+            .disabled(loadingPage)
+        }
+    }
+
+    private func revealEarlier(count: Int) {
+        isPinnedToBottom = false
+        scrollTracker.preserveOffset()
+        tailLimit += count
+        lastObservedCount = messages.count
+    }
+
+    @MainActor private func fetchEarlier() async {
+        guard !loadingPage, let client = store.activeClient,
+              let before = (pages.earlier.first ?? session.messages?.first)?.id else { return }
+        loadingPage = true
+        defer { loadingPage = false }
+        isPinnedToBottom = false
+        do {
+            let page = try await client.earlierMessages(sessionID: session.id, before: before, limit: Self.tailPageSize)
+            guard store.activeHostID == client.host.id, let current = store.selectedSession,
+                  current.id == session.id else { return }
+            let previous = pages.earlier.count
+            pages.prepend(page, before: before, tail: current.messages ?? [])
+            revealEarlier(count: pages.earlier.count - previous)
+        } catch {
+            guard store.activeHostID == client.host.id else { return }
+            store.showToast(error.localizedDescription, isError: true)
         }
     }
 
@@ -1170,7 +1217,43 @@ private enum TranscriptPart: Identifiable {
 // MARK: - Scroll following
 
 /// Mutable scroll bookkeeping the transcript reads but never renders from.
+#if canImport(UIKit)
+private struct TranscriptScrollReference: UIViewRepresentable {
+    let tracker: TranscriptScrollTracker
+
+    func makeUIView(context: Context) -> UIView {
+        let marker = UIView()
+        marker.isUserInteractionEnabled = false
+        tracker.marker = marker
+        return marker
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+#endif
+
 private final class TranscriptScrollTracker {
+    #if canImport(UIKit)
+    weak var marker: UIView?
+    #endif
+
+    /// Preserve the exact offset inside a tall message, including on iOS 17 where there is no ScrollPosition API.
+    @MainActor func preserveOffset() {
+        #if canImport(UIKit)
+        var ancestor = marker?.superview
+        while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+        guard let scroll = ancestor as? UIScrollView else { return }
+        let offset = scroll.contentOffset
+        let height = scroll.contentSize.height
+        DispatchQueue.main.async { [weak scroll] in
+            guard let scroll, !scroll.isDragging else { return }
+            scroll.layoutIfNeeded()
+            let delta = scroll.contentSize.height - height
+            scroll.setContentOffset(CGPoint(x: offset.x, y: offset.y + delta), animated: false)
+        }
+        #endif
+    }
+
     var lastOffset: CGFloat?
     var viewportHeight: CGFloat = 0
     /// Each rendered entry's vertical extent in the entries' own space, to find the one at the top when saving.

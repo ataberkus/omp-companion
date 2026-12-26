@@ -74,6 +74,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
                 next.appVersion = top.appVersion
                 next.autoShutdown = top.autoShutdown
                 next.autoRestart = top.autoRestart
+                next.migration = top.migration
             }
 
             var byId = Self.keyedByID(next.sessions)
@@ -127,6 +128,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
             if let canAppUpdate = poll.canAppUpdate { next.canAppUpdate = canAppUpdate }
             if let appVersion = poll.appVersion { next.appVersion = appVersion }
             if let autoShutdown = poll.autoShutdown { next.autoShutdown = autoShutdown }
+            next.migration = poll.migration
             if let autoRestart = poll.autoRestart { next.autoRestart = autoRestart }
 
             next.sessions = fullSessions.map { incoming in
@@ -144,6 +146,10 @@ public final class SyncDeltaReducer: @unchecked Sendable {
         // 2. Merge viewed session transcript delta
         if let tx = poll.tx {
             let sid = tx.session
+            if let idx = next.sessions.firstIndex(where: { $0.id == sid }) {
+                next.sessions[idx].hasMore = tx.hasMore
+                next.sessions[idx].historyIncomplete = tx.historyIncomplete
+            }
             if let whole = tx.messages {
                 let order = whole.map(\.id)
                 if let epoch = tx.epoch, let rev = tx.rev {
@@ -209,6 +215,8 @@ public final class SyncDeltaReducer: @unchecked Sendable {
             var merged = session
             if merged.messages == nil {
                 merged.messages = snapshot.sessions[idx].messages
+                merged.hasMore = snapshot.sessions[idx].hasMore
+                merged.historyIncomplete = snapshot.sessions[idx].historyIncomplete
             }
             if merged._btw == nil {
                 merged._btw = snapshot.sessions[idx]._btw

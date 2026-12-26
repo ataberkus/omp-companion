@@ -47,6 +47,18 @@ public struct DashboardView: View {
     public var body: some View {
         ScrollViewReader { proxy in
             List {
+                if let migration = store.snapshot.migration, migration.done < migration.total || migration.damaged > 0 {
+                    VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                        ProgressView(value: Double(migration.done), total: Double(max(1, migration.total))) {
+                            Text("Importing conversations · \(migration.done) of \(migration.total)")
+                        }
+                        if migration.damaged > 0 {
+                            Text("Could not read \(migration.damaged) transcripts. The original files are still on the host.")
+                                .foregroundStyle(palette.amber)
+                        }
+                    }
+                    .font(OMPFont.meta)
+                }
                 if let banner = fullBanner {
                     Section {
                         banner
