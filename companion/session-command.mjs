@@ -81,6 +81,14 @@ async function switchEngine(s,engine){
    }
    else if(!['worktree_status','worktree_finish','auto_approve','rename','hide','discard','engine','predict_word','predict_word_feedback','editor_text_applied'].includes(body.type))throw error('Wait for the folder copy to finish.',409);
   }
+  if(s.setup&&!['ready','skipped'].includes(s.setup.status)){
+   if(['prompt','steer','follow_up','interrupt'].includes(body.type)){
+    const images=checkedImages??chatImages(body),pdfs=chatPdfs(body);
+    if(!images.length&&!pdfs.length)text(body.message,'Prompt',200000);
+    return ctx.holdForSetup(s,body);
+   }
+   if(!['worktree_status','auto_approve','rename','discard','engine'].includes(body.type)&&!(body.type==='worktree_finish'&&body.action==='delete'))throw error('Finish worktree setup first.',409);
+  }
   // Draft sessions (created by Enhance on New session) become normal on their first send. Cleared before any await,
   // so a discard can never act on a session whose first message is being dispatched; restored if nothing was sent.
   if(s.draft&&['prompt','steer','follow_up','interrupt','bash','send_follow_up'].includes(body.type)){
