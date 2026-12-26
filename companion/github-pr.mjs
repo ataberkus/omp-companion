@@ -71,24 +71,45 @@ export async function pullRequest(ctx, s, body, { git, gh = cli }) {
   const matches = decode(await gh(['pr','list','--repo',repo,'--head',s.branch,'--state','open','--json',fields]));
   return matches.find(p => !p.headRepositoryOwner || p.headRepositoryOwner.login.toLowerCase() === repo.split('/')[0].toLowerCase());
  };
+ // Derive the preview from the same checkout the PR will use. Re-read it after
+ // talking to GitHub, since the parent repository can change while gh is busy.
+ async function target(status) {
+  const {base,remote}=status;
+  if (status.problem || !status.exists || !base || base===s.branch || !remote || remote.startsWith('-')) throw error('Check the worktree branch, remote and project base branch first.',409);
+  const branch=(await git(s.cwd,['branch','--show-current'])).trim();
+  if (branch!==s.branch) throw error('The checked-out worktree branch changed. Refresh the pull request.',409);
+  const head=(await git(s.cwd,['rev-parse','--verify','HEAD'])).trim();
+  const currentRepo=repoName(await git(s.cwd,['remote','get-url','--push','--all',remote]));
+  if (currentRepo!==repo) throw error('The GitHub repository changed. Refresh the pull request.',409);
+  return {base,remote,repo,branch,head};
+ }
+ function verify(expected,actual,committed=false) {
+  if (!expected || Object.keys(actual).some(k=>!(committed && k==='head') && expected[k]!==actual[k])) {
+   throw error('The pull request target or worktree revision changed. Refresh and confirm the target again.',409);
+  }
+ }
  let pr = await find();
  if (!pr && action === 'create') {
   if (['running','queued'].includes(s.status) || s._task || s._bash || s.setup && !['ready','skipped'].includes(s.setup.status)) throw error('Finish the current turn and worktree setup before opening a pull request.',409);
-  if (!st.base || st.base === s.branch || (await git(s.cwd,['branch','--show-current'])).trim() !== s.branch) throw error('Check the worktree branch and the project’s base branch first.',409);
+  const reviewed = await ctx.worktreeStatus(s);
+  const preview = await target(reviewed);
+  verify(body.target,preview);
+  const commit = body.commit === true && !!reviewed.dirty;
   if (s.setup) await ctx.protectFiles(s);
-  if (body.commit === true && st.dirty) await ctx.commitWorktree(s,s.branch);
+  if (commit) await ctx.commitWorktree(s,preview.branch);
   const current = await ctx.worktreeStatus(s);
   if (!current.ahead) throw error('Commit changes in the worktree before opening a pull request.',409);
-  if (current.base !== st.base || current.remote !== st.remote || repoName(await git(s.cwd,['remote','get-url','--push','--all',st.remote])) !== repo) throw error('The remote or base branch changed. Review the worktree again.',409);
+  verify(preview,await target(current),commit);
   if (s.setup) await ctx.protectFiles(s);
-  await git(s.cwd,['push','-u','--',st.remote,s.branch],{ timeout: 120000, env: { GIT_TERMINAL_PROMPT: '0' } }).catch(() => { throw error('Could not push the worktree branch. Check GitHub access and run gh auth setup-git.',409); });
+  await git(s.cwd,['push','-u','--',preview.remote,preview.branch],{ timeout: 120000, env: { GIT_TERMINAL_PROMPT: '0' } }).catch(() => { throw error('Could not push the worktree branch. Check GitHub access and run gh auth setup-git.',409); });
   const title = String(body.title || s.title || s.branch).trim().slice(0,240);
   const description = String(body.body || '').slice(0,60000);
-  await gh(['pr','create','--repo',repo,'--base',st.base,'--head',s.branch,'--title',title,'--body',description]);
+  await gh(['pr','create','--repo',repo,'--base',preview.base,'--head',preview.branch,'--title',title,'--body',description]);
   pr = await find();
   if (!pr) throw error('The branch was pushed. Refresh the pull request status before trying again.',409);
  }
  const result = summary(pr);
+ if (!pr && action==='status') result.target=await target(st);
  if (pr) s.pr = result;
  else delete s.pr;
  await ctx.persist(s);

@@ -430,3 +430,20 @@ test('Disk space: folders no session uses are listed as orphans and removed with
   assert.notEqual(await git(root, 'branch', '--list', 'omp-web/gone1234'), '', 'the branch keeps its commits');
   assert.deepEqual(v.orphans, []);
 });
+
+test('removing a comparison folder retires its saved versions and keeps the other result',async t=>{
+  const {data,command}=await setup(t);
+  const {withDatabase}=await import('./saved-workspace.mjs');
+  const {createHash}=await import('node:crypto');
+  const dir=id=>join(data,'turns',createHash('sha256').update(id).digest('hex'));
+  for(const id of ['w','plain']){
+    await mkdir(dir(id),{recursive:true});
+    await writeFile(join(dir(id),'original'),'copy');
+    withDatabase(data,db=>db.prepare('INSERT INTO turns VALUES(?,?,0,?)').run(id,'turn',JSON.stringify({id:'turn',files:[]})),false);
+  }
+  const [code]=await command('w',{type:'worktree_finish',action:'delete'});
+  assert.equal(code,200);
+  assert.equal(await exists(dir('w')),false);
+  assert.equal(await exists(dir('plain')),true);
+  assert.deepEqual(withDatabase(data,db=>db.prepare('SELECT session FROM turns').all().map(r=>r.session)),['plain']);
+});

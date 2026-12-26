@@ -35,10 +35,12 @@ The first message waits until setup succeeds. Check the session banner for alloc
 Install [GitHub CLI](https://cli.github.com/) on the companion computer, make `gh` available on its PATH and run `gh auth login`. Check access with `gh auth status`. Use a GitHub.com HTTPS or SSH remote. The panel prefers `origin` and uses the project folder's checked-out branch as the base.
 
 1. Open the session's **⋯ → Finish worktree**. The GitHub section checks for an existing open pull request from the session branch.
-2. If none exists, enter a title and description. Select **Commit worktree changes first** to include uncommitted changes. Otherwise only existing commits are pushed.
+2. If none exists, enter a title and description. Check the remote, repository, base branch and worktree revision in the confirmation. A changed target requires a new preview before publication. Select **Commit worktree changes first** to include uncommitted changes. Otherwise only existing commits are pushed.
 3. Select **Create pull request** and review the branch, remote and target before confirming **Push and open PR**. If the connection stops before the result appears, refresh the status on GitHub before trying again.
 4. Return to **Review checks** in the session or **Refresh PR** in the dialog to see check results and the review decision. **Send failed CI logs** sends failed GitHub Actions logs to the session. **Send PR comments** includes discussion, reviews and up to 100 inline comments. These actions send the last 90,000 characters of the requested feedback to your selected engine. Consider sensitive output before sending.
 
 Opening or refreshing a pull request never merges it. Review and merge separately when ready.
 
 [Back to the README](../README.md)
+
+Once an isolated worktree or folder copy is successfully removed, the companion releases its local file versions. A pending Windows removal keeps those versions until removal succeeds. Other sessions, including a comparison result you keep, retain their versions.

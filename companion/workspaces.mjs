@@ -345,7 +345,7 @@ export function createWorkspaces(ctx){
   const why=unsafe(s);
   if(why){console.error(`Not removing ${s.cwd} of a deleted session: ${why}.`);delete s.removePending;await persist(s);return false;}
   const removed=isCopy(s)?await removeFolderCopy(s,dataDir,{attempts}):await removeWorktree(s,s.removePending.root,{attempts});
-  if(removed){delete s.removePending;await persist(s);}
+  if(removed){await ctx.forgetTurns?.(s);delete s.removePending;await persist(s);}
   return removed;
  }
  // ---------- Delete conversation ----------

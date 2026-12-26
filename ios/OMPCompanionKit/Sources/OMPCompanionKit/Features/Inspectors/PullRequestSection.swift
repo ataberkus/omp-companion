@@ -10,6 +10,7 @@ struct PullRequestSection: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var confirming = false
+    @State private var preview: PullRequest.Target?
 
     var body: some View {
         Section {
@@ -25,11 +26,11 @@ struct PullRequestSection: View {
                 }
                 Button("Send failed CI logs to session") { Task { await request("logs") } }
                 Button("Send review comments to session") { Task { await request("comments") } }
-            } else if result != nil {
+            } else if let target = result?.target {
                 TextField("PR title", text: $title)
                 TextField("Description", text: $description, axis: .vertical).lineLimit(2...8)
                 Toggle("Commit worktree changes", isOn: $commit)
-                Button("Create pull request…") { confirming = true }
+                Button("Create pull request…") { preview = target; confirming = true }
                     .disabled(session.isWorking || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let problem { Text(verbatim: problem).foregroundStyle(.red).textSelection(.enabled) }
@@ -39,10 +40,10 @@ struct PullRequestSection: View {
             Text("GitHub pull request")
         }
         .disabled(busy || !store.canPerformMutatingActions)
-        .confirmationDialog("Publish this worktree to GitHub?", isPresented: $confirming, titleVisibility: .visible) {
-            Button(commit ? "Commit, push and open PR" : "Push and open PR") { Task { await request("create") } }
-        } message: {
-            Text("This publishes the branch and opens a pull request. Merge separately after review.")
+        .confirmationDialog("Publish this worktree to GitHub?", isPresented: $confirming, titleVisibility: .visible, presenting: preview) { target in
+            Button(commit ? "Commit, push and open PR" : "Push and open PR") { Task { await request("create", target: target) } }
+        } message: { target in
+            Text("Push \(target.branch) (\(String(target.head.prefix(10)))) to \(target.remote) · \(target.repo) and open a pull request into \(target.base)?")
         }
         .task(id: session.id) {
             title = session.title
@@ -53,12 +54,12 @@ struct PullRequestSection: View {
         }
     }
 
-    @MainActor private func request(_ action: String) async {
+    @MainActor private func request(_ action: String, target: PullRequest.Target? = nil) async {
         guard !busy, store.canPerformMutatingActions, let client = store.activeClient else { return }
         busy = true
         defer { busy = false }
         do {
-            let pr = try await client.pullRequest(id: session.id, action: action, title: title, body: description, commit: commit)
+            let pr = try await client.pullRequest(id: session.id, action: action, title: title, body: description, commit: commit, target: target)
             guard client.host.id == store.activeHostID, session.id == store.selectedSessionID else { return }
             if pr.sent == true {
                 store.showToast("Sent to this session.")

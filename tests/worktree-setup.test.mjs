@@ -106,6 +106,7 @@ test('GitHub flow detects an existing PR, reports reviews and CI, and sends feed
   commands.push(args);
   if (args[0] === 'remote') return 'git@github.com:test/repo.git';
   if (args[0] === 'branch') return s.branch;
+  if (args[0] === 'rev-parse') return 'a'.repeat(40);
  };
  const gh = async args => {
   requests.push(args);
@@ -115,7 +116,8 @@ test('GitHub flow detects an existing PR, reports reviews and CI, and sends feed
   if (args[0] === 'api') return JSON.stringify([{path:'src.ts',line:5,body:'check this line'}]);
   if (args[1] === 'view') return JSON.stringify({comments:[{body:'/quit'}],reviews:[]});
  };
- const act = action => pullRequest(ctx,s,{ action },{ git,gh });
+ const { target } = await pullRequest(ctx,s,{ action:'status' },{git,gh});
+ const act = action => pullRequest(ctx,s,{ action,target },{ git,gh });
  assert.equal((await act('status')).number,undefined);
  assert.equal((await act('create')).number,4);
  assert.equal((await act('create')).reviewDecision,'CHANGES_REQUESTED');
@@ -128,4 +130,34 @@ test('GitHub flow detects an existing PR, reports reviews and CI, and sends feed
  assert.match(sent[1].message,/> \/quit/);
  assert.ok(![...requests,...commands].some(a => a.includes('merge')));
  await assert.rejects(act('merge'),/action/);
+});
+
+test('a PR confirmation binds the displayed target before any commit or publication',async()=>{
+ const s={id:'s',cwd:'work',branch:'omp-web/task'}, writes=[];
+ const st={exists:true,base:'main',remote:'origin',dirty:1,ahead:1};
+ let repo='test/repo', head='a'.repeat(40), branch=s.branch;
+ const ctx={worktreeStatus:async()=>({...st}),persist:async()=>{},commitWorktree:async()=>writes.push('commit')};
+ const git=async (_,args)=>{
+  if(args[0]==='branch')return branch;
+  if(args[0]==='remote')return 'git@github.com:'+repo+'.git';
+  if(args[0]==='rev-parse')return head;
+  writes.push(args);
+ };
+ const gh=async args=>{
+  if(args[1]==='list')return '[]';
+  if(args[0]!=='auth')writes.push(args);
+ };
+ const run=(action,target)=>pullRequest(ctx,s,{action,target,commit:true},{git,gh});
+ const {target}=await run('status');
+ assert.deepEqual(target,{base:'main',remote:'origin',repo,branch,head});
+ const rejected=async preview=>{
+  await assert.rejects(run('create',preview),e=>e.status===409);
+  assert.deepEqual(writes,[]);
+ };
+ await rejected(undefined);
+ st.base='release'; await rejected(target); st.base='main';
+ st.remote='other'; await rejected(target); st.remote='origin';
+ repo='other/repo'; await rejected(target); repo='test/repo';
+ branch='unrelated'; await rejected(target); branch=s.branch;
+ head='b'.repeat(40); await rejected(target);
 });

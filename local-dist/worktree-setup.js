@@ -74,19 +74,22 @@ export function worktreeTools({ $, S, esc, toast, modal, closeModal, askConfirma
     box.append(area);
     const button = (action, label) => `<button type="button" class="btn sm" data-pr="${action}">${label}</button>`;
     const reload = button('status','Refresh PR');
+    let target;
     async function run(action) {
       const body = { id: s.id, action };
       if (action === 'create') {
+        body.target = target;
         body.commit = !!area.querySelector('[name="commit"]')?.checked;
         body.title = area.querySelector('[name="pr-title"]').value;
         body.body = area.querySelector('[name="pr-description"]').value;
-        if (!await askConfirmation(`${body.commit ? 'Commit worktree changes, excluding copied private files. ' : ''}Push ${s.branch} to ${st.remote} and open a pull request into ${st.base}?\n\n${body.title}`, 'Push and open PR')) return;
+        if (!await askConfirmation(`${body.commit ? 'Commit worktree changes, excluding copied private files. ' : ''}Push ${target.branch} (${target.head.slice(0, 10)}) to ${target.remote} · ${target.repo} and open a pull request into ${target.base}?\n\n${body.title}`, 'Push and open PR')) return;
       }
       area.innerHTML = '<p class="muted">Checking GitHub…</p>';
       try {
         const pr = await request('pr', body);
         if (!pr.number) {
-          area.innerHTML = st.base ? `<h3>Open a GitHub pull request</h3>
+          target = pr.target;
+          area.innerHTML = st.base && target ? `<h3>Open a GitHub pull request</h3>
             <label>Title<input name="pr-title" maxlength="240" value="${esc(s.title)}"></label>
             <label>Description<textarea rows="2" name="pr-description"></textarea></label>
             ${st.dirty ? '<label class="check"><input type="checkbox" name="commit"> Commit worktree changes first</label>' : ''}

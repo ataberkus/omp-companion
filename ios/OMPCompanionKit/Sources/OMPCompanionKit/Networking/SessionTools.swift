@@ -66,6 +66,20 @@ struct SetupStatus: Codable, Hashable, Sendable {
 }
 
 struct PullRequest: Codable, Hashable, Sendable {
+    struct Target: Codable, Hashable, Sendable {
+        let base: String
+        let remote: String
+        let repo: String
+        let branch: String
+        let head: String
+
+        var payload: [String: String] {
+            ["base": base, "remote": remote, "repo": repo, "branch": branch, "head": head]
+        }
+    }
+
+    let target: Target?
+
     struct Check: Codable, Hashable, Sendable {
         let name: String
         let status: String
@@ -109,12 +123,13 @@ extension CompanionClient {
         try await post("/api/worktree/session", jsonObject: ["id": id, "action": action], timeout: 120)
     }
 
-    func pullRequest(id: String, action: String, title: String = "", body: String = "", commit: Bool = false) async throws -> PullRequest {
+    func pullRequest(id: String, action: String, title: String = "", body: String = "", commit: Bool = false, target: PullRequest.Target? = nil) async throws -> PullRequest {
         var payload: [String: Any] = ["id": id, "action": action]
         if action == "create" {
             payload["title"] = title
             payload["body"] = body
             payload["commit"] = commit
+            payload["target"] = target?.payload
         }
         return try await post("/api/worktree/pr", jsonObject: payload, timeout: 120)
     }
