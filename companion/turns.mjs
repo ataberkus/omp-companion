@@ -1,7 +1,7 @@
 // A turn spans one dispatched prompt, including any steers and shell commands.
 // Use the actual files at both boundaries, independent of tool names and Git's index.
 import * as fs from 'node:fs/promises';
-import { createReadStream, constants } from 'node:fs';
+import { createReadStream, constants, realpathSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { gitRun } from './git.mjs';
@@ -97,7 +97,9 @@ const busy = s => ['running','queued'].includes(s.status) || s._bash || s._task;
 const warn = 'Turn history could not capture this folder. Check disk space and file access.';
 const remove = file => fs.rm(file, { recursive: true, force: true, maxRetries: 3 });
 export function createTurns(ctx) {
- const { dataDir, db, store } = ctx;
+ const { db, store } = ctx;
+ // Compare both paths in realpath form, including /var and /private/var on macOS.
+ const dataDir = realpathSync.native(ctx.dataDir);
  db.exec('CREATE TABLE IF NOT EXISTS turns (session TEXT, id TEXT, active INTEGER, snapshot TEXT, PRIMARY KEY(session,id))');
  const write = db.prepare('INSERT OR REPLACE INTO turns VALUES(?,?,?,?)');
  const save = (s, t) => write.run(s.id, t.id, t.before ? 1 : 0, JSON.stringify(t));

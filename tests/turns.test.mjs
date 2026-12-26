@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createCompanion } from '../companion/server.mjs';
+import { openDatabase } from '../companion/database.mjs';
+import { createTurns } from '../companion/turns.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 for (const git of [false,true]) test('turns include shell writes, detect concurrent edits and support per-file redo ' + (git ? 'with Git' : 'without Git'), async t => {
@@ -82,4 +84,29 @@ for (const git of [false,true]) test('turns include shell writes, detect concurr
   await call('turns',undo,409);
   assert.equal(await read('edit'),'two');
  }
+});
+
+test('turns never capture the companion workspace through a directory alias', async t => {
+ const dir = await mkdtemp(path.join(tmpdir(),'omp-turn-alias-'));
+ const cwd = path.join(dir,'project'), alias = path.join(dir,'linked'), dataDir = path.join(alias,'data');
+ let source;
+ t.after(async () => { source?.close(); await rm(dir,{recursive:true,force:true,maxRetries:3}); });
+ await mkdir(cwd);
+ await symlink(cwd,alias,process.platform === 'win32' ? 'junction' : 'dir');
+ await mkdir(dataDir);
+ await writeFile(path.join(dataDir,'connection-token'),'private');
+ await writeFile(path.join(cwd,'edit'),'one');
+ source = await openDatabase(dataDir);
+ const turns = createTurns({...source,dataDir});
+ const saved = id => JSON.parse(source.db.prepare('SELECT snapshot FROM turns WHERE session=?').get(id).snapshot);
+ const project = {id:'project',cwd};
+ await turns.beginTurn(project);
+ assert.deepEqual(saved(project.id).before.map(([name]) => name),['edit']);
+ await writeFile(path.join(cwd,'edit'),'two');
+ await writeFile(path.join(dataDir,'connection-token'),'changed');
+ await turns.finishTurn(project);
+ assert.deepEqual(saved(project.id).files.map(f => f.path),['edit']);
+ await turns.beginTurn({id:'self',cwd:dataDir});
+ assert.ok(saved('self').warning);
+ assert.equal(saved('self').before,undefined);
 });

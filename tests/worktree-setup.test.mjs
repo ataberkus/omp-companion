@@ -10,7 +10,7 @@ import { pullRequest } from '../companion/github-pr.mjs';
 import { chatImages } from '../companion/images.mjs';
 
 async function fixture(t, options = {}) {
- const root = await fs.mkdtemp(join(tmpdir(),'omp-setup-')), p = { id: 'p', path: root };
+ const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(),'omp-setup-'))), p = { id: 'p', path: root };
  const db = new DatabaseSync(':memory:'), sent = [];
  const ctx = { db, store: { projects: [p], sessions: [] }, lock: (_,run) => run(), persist: async () => {}, command: async (_, body) => sent.push(body) };
  const setup = createWorktreeSetup(ctx,{ git: async () => '', ...options });
