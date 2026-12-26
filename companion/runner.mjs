@@ -9,22 +9,16 @@ import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView, EDITOR_MAX } from './session-views.mjs';
 import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
-import { createClaudeRunner } from './claude-runner.mjs';
-import { createAgyRunner } from './agy-runner.mjs';
-import { createCodexRunner } from './codex-runner.mjs';
+import { engines, engineFor } from './engines/index.mjs';
 import { isCopy, copyPrompt } from './folder-copy.mjs';
 // What a session resumed after a restart is told: its interrupted turn is in OMP's session file, so it carries on from there.
 const RESTART_PROMPT='Continue where you left off; the companion was restarted.';
 // ...and, when OMP restored subagents the restart cut off, that they run again under their old ids (so it does not spawn them anew).
 const restoredPrompt=ids=>`${RESTART_PROMPT} Your interrupted subagents (${ids.join(', ')}) were restored and go on with their tasks; their results arrive as before.`;
 export function createRunner(ctx){
- const {omp,append,place,notice,commands,locks,dataDir,activity,persist,scheduleSave,runners,launches,subagentThoughts,stashImages,attention,slashList,rateLimitHint,connectionHint,scheduleResume,cancelResume,dropSteers}=ctx;
+ const {append,place,notice,commands,locks,dataDir,activity,persist,scheduleSave,runners,launches,subagentThoughts,stashImages,attention,slashList,rateLimitHint,connectionHint,scheduleResume,cancelResume,dropSteers}=ctx;
  // Defined by modules created after this one: called through ctx once they exist.
- // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
- const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude,history:{claudeFileFor:id=>ctx.claudeFileFor?.(id),claudeProjectsDir:()=>ctx.claudeProjectsDir?.()}});
- const agyHost=ctx.agyHost||createAgyRunner({lastTodos:id=>ctx.agyLastTodos?.(id)??null});
- // Codex CLI sessions (engine 'codex') run on codex-runner.mjs: one `codex app-server` per session.
- const codexHost=ctx.codexHost||createCodexRunner({lastTodos:id=>ctx.codexLastTodos?.(id)??null});
+ const hosts=new Map(Object.values(engines).map(engine=>[engine,engine.host(ctx)]));
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);
@@ -461,7 +455,7 @@ function event(s,f){
   if(f.type==='plan_review')s._planReview=f.proposal;
   if(f.type==='plan_review_clear'&&s._planReview?.id===f.proposalId)delete s._planReview;
   // A Claude Code session has no /btw (an OMP side question).
-  if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,s.engine==='claude'?slashList(f.commands).filter(c=>c.name!=='btw'):slashList(f.commands));
+  if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,engineFor(s).announced(slashList(f.commands)));
   // A prompt OMP accepted and then failed (say, the provider rejected it).
   if(f.type==='prompt_error'&&f.id===s._promptId){s.error=f.error;s.status='error';delete s._interrupt;offerLogin(s,f.error,s.provider);}
   // Streaming deltas, tool output and the like arrive many times a second: batched lazily unless the status moved.
@@ -481,7 +475,7 @@ function event(s,f){
  // "Log in to <provider>", which runs /login's flow for it. Only providers OMP can sign in to (its login list) get it.
  const AUTH_FAILURE=/No API key found|not (?:logged|signed) in|(?:log|sign) ?in again|re-?(?:login|authenticate)|(?:run|use) \/login|signed out automatically|authentication (?:failed|required|error)|unauthori[sz]ed|\b401\b|invalid[_ ]grant|(?:token|credentials?|login|session) (?:has |have )?(?:expired|been revoked)|expired (?:oauth )?(?:token|credentials?)|refresh token/i;
  function offerLogin(s,message,provider){
-  if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex')return;
+  if(!engineFor(s).capabilities.providerLogin)return;
   const text=String(message||'');if(!AUTH_FAILURE.test(text))return;
   const named=text.match(/No API key found for "?([\w.-]+)"?/i)?.[1]||provider,runner=runners.get(s.id);
   if(!named||!runner?.alive||typeof runner.loginProviders!=='function')return;
@@ -560,16 +554,17 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),...hooks(s,()=>runner)});
+  const engine=engineFor(s),features=engine.capabilities;
+  const runner=hosts.get(engine).start({cwd:s.cwd,args,s,first:!hasPrompt(s),...hooks(s,()=>runner)});
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
    // OMP gave it, or one renamed in a terminal, is the session's own (it was sent back as a user rename on every start).
-  try{await runner.ready;if((s.engine!=='agy'&&s.engine!=='codex'||s.engine==='codex'&&s.renamed)&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
+  try{await runner.ready;if((features.rename||features.renameOnRequest&&s.renamed)&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
    // The advisor the user chose while no OMP ran (a quick-start or resume option): applied before the first prompt, so its
    // first review is on the model it should use. A local command: it asks no model.
-   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
+   if(features.advisor&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
    // Per-session toggles live in the OMP session, so a restarted runner gets them back.
-   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex')for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
+   if(features.preferences)for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
    await refresh(s,runner);return runner;}catch(e){runners.delete(s.id);runner.kill();
     // OMP could not open the session at all. With nothing to keep there is nothing to resume: the path is dropped so the
     // user's next send starts a fresh session instead of failing on the same one forever. A session with turns keeps it,
@@ -587,7 +582,7 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
 function titleSession(s,runner){
  if(!s.autoTitle||!runner?.alive)return;
  // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
- if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
+ if(engineFor(s).capabilities.panelTitle){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
  // /rename names the conversation OMP holds, and OMP admits a prompt before its message joins that conversation (prewalk
  // and other setup run in between): asked at admission, the first prompt's /rename finds nothing to name and answers
  // "Could not generate a session title". So the request waits for the prompt's user message to land (event()).
@@ -611,12 +606,12 @@ function titleSession(s,runner){
   // Likewise a streaming OMP is working whatever s.status says: a run reported aborted or failed can keep going
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
-  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
+  if(state?.isSettled===true&&engineFor(s).capabilities.advisor&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
   if(Array.isArray(state?.configWarnings))configWarnings(s,state.configWarnings);
   // The header's total adds what the subagents cost (history.mjs refreshSubagentCost).
   ctx.refreshSubagentCost?.(s);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}
-  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
+  if(state?.isSettled===true&&engineFor(s).capabilities.transcriptEntries&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
  // A prompt recorded without OMP's entry ID: sent before the companion bound prompts, or a binding that failed.
  // Slash commands and steers OMP hasn't read are not session entries; nor are collab prompts (custom entries, `from`).
  const unbound=m=>m.role==='user'&&!m.entryId&&!m.ompAt&&!m.steer&&!m.from&&!/^\/\S/.test(m.text);
@@ -663,7 +658,7 @@ async function fileMoved(s){
 }
 // A session whose transcript file was damaged (store.mjs) gets its messages back from OMP's own session file.
 async function restoreTranscript(s){
- if(!s.sessionFile||['claude','agy','codex'].includes(s.engine)||runners.get(s.id)?.alive)return;
+ if(!s.sessionFile||!engineFor(s).capabilities.transcriptEntries||runners.get(s.id)?.alive)return;
  const before=s.messages;
  if(adoptEntries(s,before,await fileEntries(s.sessionFile))===true)append(s,'system',"Its messages were read again from OMP's own session file.");
 }
