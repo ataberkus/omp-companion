@@ -1,8 +1,8 @@
-// A thrown message can include the entire prompt, command line or credential. Report only
-// source locations from the stack, never the message, request URL, body or headers.
+// A message thrown with a status was written for the user. Any other one can include the entire prompt, command line or
+// credential: report only source locations from its stack, never the message, request URL, body or headers.
 export function httpFailure(e){
- const status=Number.isInteger(e?.status)&&e.status>=400&&e.status<600?e.status:500;
- if(status!==500)return {status,message:e.message};
+ if(Number.isInteger(e?.status)&&e.status>=400&&e.status<600)return {status:e.status,message:e.message};
+ const status=500;
  const frames=err=>{
   const stack=String(err?.stack||''),message=String(err?.message||'');
   const start=message&&stack.includes(message)?stack.indexOf(message)+message.length:0;
@@ -13,6 +13,12 @@ export function httpFailure(e){
  };
  console.error('Internal server error\n'+(frames(e)||frames(new Error())));
  return {status,message:'Internal server error.'};
+}
+
+// The engines and the session host report why a session did not start or refused a command as a plain Error: that reason is
+// the user's. A bug (TypeError and the like) and a failed child process, whose message is its command line, are not.
+export function engineFailure(e){
+ return e?.status||e?.name!=='Error'||e.cmd?e:Object.assign(e,{status:502});
 }
 
 // Only a failed credential enters the backoff. Local windows and phones share a loopback

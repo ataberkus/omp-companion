@@ -56,10 +56,10 @@ export function claudeEnhanceSelector(selector,available){
 }
 // The draft never goes in argv (stdin only): no quoting hazards and no Windows 32K command-line limit.
 // --system-prompt replaces OMP's coding-agent prompt; the guard extension (-e loads even under --no-extensions) confines
-// lookups to the repository and the lookup budget.
+// lookups to the repository and the lookup budget. A review has no tools to guard: OMP refuses --no-tools with an extension.
 export function enhanceArgs({model,thinking,overlay,system,guard,images,review}){
  return ['-p','--mode','json','--no-session','--no-title','--no-skills','--no-extensions','--no-rules','--no-lsp',review?'--no-tools':'--tools=read,grep,glob','--approval-mode=always-ask',`--max-time=${ENHANCE_MAX_TIME_S}`,
-  `--config=${overlay}`,`-e`,guard,...(model?[`--model=${model}`]:[]),...(thinking?[`--thinking=${thinking}`]:[]),`--system-prompt=${system}`,...images.map(f=>'@'+f)];
+  `--config=${overlay}`,...(review?[]:['-e',guard]),...(model?[`--model=${model}`]:[]),...(thinking?[`--thinking=${thinking}`]:[]),`--system-prompt=${system}`,...images.map(f=>'@'+f)];
 }
 // A Claude Code session's enhance runs on Claude Code itself (its login, its model and effort): a one-shot `claude -p` with
 // only Read, Grep and Glob, --restricted (no user or project settings, hooks or plugins; file tools kept inside the

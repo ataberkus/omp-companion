@@ -7,6 +7,7 @@ import { chatImages } from '../images.mjs';
 import { chatPdfs } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages, cleanTitle } from '../transcript.mjs';
 import { launchOptions } from '../launch.mjs';
+import { engineFailure } from '../http-errors.mjs';
 import { engineFor, requestedEngine, engineInfo } from '../engines/index.mjs';
 // A terminal OMP has this session file open: the panel must not write to it as well.
 export const OMP_TERMINAL_HOLDS='This session is open in OMP in a terminal. Take it over to write here.';
@@ -121,7 +122,7 @@ export function sessionRoutes(ctx){
     }
     const s=store.sessions.find(s=>s.id===url.searchParams.get('session'));if(!s)throw error('Session not found.',404);
     // Sessions on "OMP default" have no provider until OMP reports its model, as /usage resolves it.
-    if((!s.provider||!s.model)&&!engineFor(s).capabilities.accountUsage)await lock(s.id,async()=>{const runner=await start(s);await refresh(s,runner);await persist(s);});
+    if((!s.provider||!s.model)&&!engineFor(s).capabilities.accountUsage)await lock(s.id,async()=>{const runner=await start(s);await refresh(s,runner);await persist(s);}).catch(e=>{throw engineFailure(e);});
     json({...await providerUsage(s),updatedAt:now()});return;
    },
    'GET /api/commands':async({url,json})=>{
@@ -130,7 +131,7 @@ export function sessionRoutes(ctx){
      json({commands:await engine.commands(ctx,url.searchParams.get('path'))});return;
     }
     const s=store.sessions.find(s=>s.id===url.searchParams.get('session'));if(!s)throw error('Session not found.',404);
-    await lock(s.id,async()=>{await start(s);await persist(s);});json({commands:commands.get(s.id)||[]});return;
+    await lock(s.id,async()=>{await start(s);await persist(s);}).catch(e=>{throw engineFailure(e);});json({commands:commands.get(s.id)||[]});return;
    },
    'POST /api/sessions':async({body,json})=>{
     const p=store.projects.find(p=>p.id===body.projectId);if(!p)throw error('Project not found.');const title=text(body.title,'Session title',120);const prompt=text(body.prompt,'Initial prompt',200000);

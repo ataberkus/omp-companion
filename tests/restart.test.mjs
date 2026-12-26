@@ -66,7 +66,7 @@ test('Restart companion pauses and saves sessions before relaunching, stops only
 
   events.length = 0;
   outcome = Object.assign(new Error('Could not write the restart note.'), { status: 500 });
-  assert.deepEqual(await c.call('/restart', {}), [500, { error: 'Internal server error.', code: 'INTERNAL_ERROR' }]);
+  assert.deepEqual(await c.call('/restart', {}), [500, { error: 'Could not write the restart note.', code: 'INTERNAL_ERROR' }]);
   assert.deepEqual(events.map(e => e[0]), ['prepare'], 'a failed restart never stops the companion');
   const [code, after] = await c.call('/state?session=');
   assert.equal(code, 200, 'the companion keeps serving');

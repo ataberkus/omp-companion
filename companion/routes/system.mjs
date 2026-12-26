@@ -52,7 +52,7 @@ export function systemRoutes(ctx){
    // started by start.bat has none. The reply says what the shell found, before the app restarts.
    'POST /api/app-update':async({json})=>{
     if(!options.appUpdate)throw error('App updates install from the OMP Control Room app, which restarts into the new version. Open the dashboard in the app, or install a newer version by hand.',409);
-    json(await options.appUpdate());return;
+    json(await options.appUpdate().catch(e=>{throw e.status?e:error(e.message,500);}));return;
    },
    // options.restart (start.bat's loop, see the entry point below, or the desktop app's host) prepares the relaunch and returns the step that stops
    // this process; it runs once the reply is sent. Sessions are paused and saved first, as on quit; the IDs of those that

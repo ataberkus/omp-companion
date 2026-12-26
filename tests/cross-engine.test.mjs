@@ -101,7 +101,8 @@ test('send review findings once and only while the reviewed diff is current', as
  await assert.rejects(svc.requestChanges({...req,reviewId:second.id}), /cannot be sent/);
  assert.equal(prompts.length,1);
  assert.match(prompts[0].message,/Check the error path/);
- assert.ok(enhanceArgs({images:[],review:true}).includes('--no-tools'));
+ const args = enhanceArgs({images:[],review:true,guard:'guard.mjs'});
+ assert.ok(args.includes('--no-tools') && !args.includes('-e'), 'OMP refuses --no-tools together with an extension');
 });
 
 test('quota transfer is off by default and a one-time transfer pauses before paid usage', async t => {
