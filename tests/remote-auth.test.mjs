@@ -134,7 +134,10 @@ test('over Tailscale the page opens without a login; the same token is worth not
   assert.notEqual(given, 'pw-1234');
   assert.equal((await get(c.port, '/api/state', auth)).status, 200);
   assert.equal((await get(c.port, '/api/state')).status, 401, 'a request without the page\'s token is still refused');
-  assert.equal(await token(c.port, { 'X-Forwarded-For': '8.8.8.8' }), undefined, 'a proxy brings in anyone');
+  for (const [name,value] of [['X-Forwarded-For','8.8.8.8'],['X-Forwarded-Host','pc.tail1.ts.net'],['X-Forwarded-Proto','https']]) {
+    assert.equal(await token(c.port, { [name]:value }), undefined, 'a proxy brings in anyone');
+  }
+  assert.equal((await get(c.port, '/api/instance',{ ...auth,'X-Forwarded-Proto':'https' })).status,401);
   for (const [local, remote, what] of [['192.168.1.2', '192.168.1.3', 'the local network'], ['127.0.0.1', '127.0.0.1', 'this PC'], ['100.70.0.1', '100.70.0.2', 'a provider that uses the same address range']]) {
     Object.assign(c.at, { local, remote });
     assert.equal(await token(c.port), undefined, what);

@@ -9,7 +9,7 @@ import { acceptsGzip, varyEncoding, tagMatches } from '../compress.mjs';
 export function createStatic(ctx){
  const {options,token,exposeToken,tailnetToken}=ctx;
  // The page's own host as a ws: source too: older Safari doesn't count ws: under 'self' (the Screen page's WebSocket).
- const staticFiles=new Map();const csp=host=>`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' ws://${host}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
+ const staticFiles=new Map();const csp=host=>`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' ws://${host} wss://${host}; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
  const digest=data=>createHash('sha1').update(data).digest('base64url').slice(0,12);
  // Scripts, styles and icons gzipped (level 9) once per content hash, off the event loop. Phones reach the companion over
  // plain HTTP, where browsers offer only gzip and deflate, and loaded app.js and app.css raw (556 KB, 160 KB gzipped) on
@@ -66,9 +66,9 @@ export function createStatic(ctx){
      const given=exposeToken?token:await ctx.fromTailnet(req)?tailnetToken:'';
      if(given)html=html.replace('</head>',`<meta name="omp-token" content="${given}"/>\n</head>`);
      // The desktop app shows native notifications for this machine, so pages opened here skip the browser's own.
-     if(options.desktop&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))html=html.replace('</head>','<meta name="omp-desktop" content="1"/>\n</head>');
+     if(options.desktop&&!req.headers['x-forwarded-proto']&&!req.headers['x-forwarded-for']&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))html=html.replace('</head>','<meta name="omp-desktop" content="1"/>\n</head>');
      data=Buffer.from(html);hash=digest(data);}
-    const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2','.zip':'application/zip'};
+    const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json','.woff2':'font/woff2','.zip':'application/zip'};
     const headers={'Content-Type':mime[ext]||'application/octet-stream','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':csp(host),'Cache-Control':ext!=='.html'&&(match||url.searchParams.get('v')===hash)?'public, max-age=31536000, immutable':'no-cache',ETag:`"${hash}"`};
     // Each encoding has its own validator, so If-None-Match is compared once the encoding is chosen. Vary keeps CORS's Origin.
     let body=data;if(['.js','.css','.svg'].includes(ext)&&data.length>=1024){headers.Vary=varyEncoding(res);if(acceptsGzip(req.headers['accept-encoding'])){const z=await gzOf(hash,data);if(z&&z.length<data.length){body=z;headers['Content-Encoding']='gzip';headers.ETag=`"${hash}-gz"`;}}}

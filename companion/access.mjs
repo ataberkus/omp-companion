@@ -110,6 +110,7 @@ export async function createAccess(ctx) {
   let session = valid(command?.[1]), action = route;
   req.auditBody = body => {
    if (command && commands.has(body.type)) action = body.type;
+   if (route==='web-push' && ['status','subscribe','unsubscribe','test'].includes(body.action)) action += '/' + body.action;
    if (route==='worktree/setup') action += body.approved===true ? '/save' : '/read';
    if ((route==='worktree/pr'||route==='worktree/session') && ['status','create','logs','comments','retry','continue'].includes(body.action)) action += '/' + body.action;
    session ||= valid(body.sessionId) || valid(body.id) || valid(typeof body.key==='string' && body.key.startsWith('s:') && body.key.slice(2));
@@ -170,9 +171,10 @@ export async function createAccess(ctx) {
    load();
    for (const connection of sockets.get(device.id)||[]) connection.destroy();
    for (const [ticket,value] of ctx.screenTickets) if (value.device?.id===device.id) ctx.screenTickets.delete(ticket);
+   ctx.webPush?.revoke(device.id);
    await ctx.push?.revoke?.(device.id);
    json({ok:true});
   }
  };
- return { authenticate, active, watch, routes };
+ return { authenticate, active, watch, record, routes };
 }

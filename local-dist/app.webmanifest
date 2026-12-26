@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "OMP Control Room",
+  "short_name": "Control Room",
+  "description": "Follow your coding sessions and respond to questions from this device.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#aa137d",
+  "background_color": "#ffffff",
+  "icons": [
+    { "src": "/app-small.png", "sizes": "256x256", "type": "image/png" },
+    { "src": "/app-icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

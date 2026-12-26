@@ -47,6 +47,20 @@ export function createOriginCheck(ctx){
   const host=String(req.headers.host||'').toLowerCase(),origin=req.headers.origin;
   const allowed=()=>{const hosts=new Set([...names].map(n=>`${n}:${port}`));return {host:hosts.has(host),origin:!origin||allowedOrigins.has(origin)||hosts.has(origin.replace(/^http:\/\//,''))&&origin.startsWith('http://')};};
   let ok=allowed();
+  // tailscale serve terminates HTTPS on this computer. Only a loopback
+  // reverse proxy for this computer's exact MagicDNS name can use port 443.
+  // Forwarded headers never confer a dashboard login (see fromTailnet).
+  const loopback=['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
+  if(loopback&&req.headers['x-forwarded-proto']==='https'&&!req.headers['tailscale-funnel-request']){
+   const name=(await tailscale())?.name;
+   const forwarded=String(req.headers['x-forwarded-host']||'').toLowerCase();
+   const matches=value=>value===name||value===name+':443';
+   const local=host==='127.0.0.1:'+port||host==='localhost:'+port||host==='[::1]:'+port;
+   if(name&&(!forwarded||matches(forwarded))&&(matches(host)||local&&matches(forwarded))){
+    if(origin&&origin!=='https://'+name)throw error('Origin not allowed. Open the HTTPS address printed by tailscale serve.',403);
+    return {origin,host:name};
+   }
+  }
   // The MagicDNS name is only looked up when nothing else matched, so requests to 127.0.0.1 or a LAN address never wait for it.
   if(!(ok.host&&ok.origin)&&a&&(wild||tailnetAddress(a.address))){const ts=await tailscale();if(ts?.name&&(wild||ts.ips.includes(a.address))){names.add(ts.name);ok=allowed();}}
   if(!ok.host)throw error('Invalid Host header.',403);
@@ -59,7 +73,7 @@ export function createOriginCheck(ctx){
  const tailnetLogin=options.tailnetLogin??process.env.OMP_WEB_TAILNET_LOGIN==='1';
  async function fromTailnet(req){
   // Passed on by a proxy (Funnel included): the sender may be anyone.
-  if(['x-forwarded-for','forwarded','tailscale-funnel-request'].some(h=>req.headers[h]))return false;
+  if(['x-forwarded-for','x-forwarded-host','x-forwarded-proto','forwarded','tailscale-funnel-request'].some(h=>req.headers[h]))return false;
   const plain=a=>String(a||'').replace(/^::ffff:/i,''),local=plain(req.socket.localAddress);
   if(tailnetLogin||!tailnetAddress(plain(req.socket.remoteAddress))||!tailnetAddress(local))return false;
   return !!(await tailscale())?.ips?.includes(local);

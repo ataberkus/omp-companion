@@ -27,3 +27,13 @@ window.addEventListener('error', e => {
     location.reload();
   } catch {}
 }, true);
+
+// The shell never caches authenticated pages. A failed registration still
+// leaves the ordinary dashboard available over the same connection.
+if (window.isSecureContext && 'serviceWorker' in navigator) {
+  window.ompServiceWorker = navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' }).catch(() => null);
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    window.ompInstall = event;
+  });
+}
