@@ -71,3 +71,29 @@ test('dashboard creates a session, answers a question, sends a diff review and r
  assert.equal(requests.filter(message => message === 'Edit the heading').length, 1);
  assert.deepEqual(errors, []);
 });
+
+test('the main window can sign in after its dashboard module is ready without a token in the URL', { timeout: 30000 }, async t => {
+ const { browser, createCompanion, fakeOmp } = await browserFixture(t);
+ const app = await createCompanion({ omp: fakeOmp(), desktop: true, exposeToken: false });
+ app.server.listen(0, '127.0.0.1');
+ await once(app.server, 'listening');
+ const url = 'http://127.0.0.1:' + app.server.address().port + '/';
+ const page = await browser.newPage();
+ page.setDefaultTimeout(5000);
+ const urls = [];
+ page.on('request', request => urls.push(request.url()));
+ // The shell answers the ready signal asynchronously. It never puts a token in the page HTML.
+ await page.addInitScript(() => {
+  window.ompRequestDesktopConnection = () => { window.requested = typeof window.ompDesktopConnect === 'function'; };
+ });
+ await page.goto(url);
+ await page.waitForFunction(() => window.requested);
+ const connected = page.waitForResponse(response => response.url().includes('/api/state') && response.ok());
+ await page.evaluate(token => window.ompDesktopConnect(token), app.token);
+ await connected;
+ assert.equal(await page.locator('#connectForm').count(), 0);
+ assert.ok(!urls.some(u => u.includes(app.token)) && !page.url().includes(app.token));
+ const other = await browser.newPage();
+ await other.goto(url);
+ await other.locator('#connectForm').waitFor({ timeout: 5000 });
+});

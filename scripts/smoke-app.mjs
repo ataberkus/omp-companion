@@ -114,7 +114,7 @@ await step('the bundled companion host reads the login shell, serves the dashboa
   }
 });
 
-await step('the app opens through LaunchServices, serves the dashboard and stops its companion on quit', async (isolated, port) => {
+await step('the app opens through LaunchServices, signs in and stops its companion on quit', async (isolated, port) => {
   const { stdout } = await exec('plutil', ['-extract', 'CFBundleExecutable', 'raw', path.join(app, 'Contents', 'Info.plist')]);
   const main = path.join(app, 'Contents', 'MacOS', stdout.trim());
   if ((await pids(main)).length || (await pids(bun)).length) throw new Error('Quit this test build before running the smoke test.');
@@ -126,7 +126,17 @@ await step('the app opens through LaunchServices, serves the dashboard and stops
     const companions = await pids(bun);
     if (!companions.length) throw new Error('no bundled Bun is running');
     console.log(`  app ${(await pids(main)).join(' ')}, companion ${companions.join(' ')}`);
-    await exec('screencapture', ['-x', path.join(process.env.RUNNER_TEMP || tmpdir(), 'omp-app.png')]).catch(e => console.log(`  (no screenshot: ${e.message.split('\n')[0]})`));
+    // A 200 on / also serves the sign-in form. Only the native window has a
+    // credential in this fresh workspace. Wait for its first authenticated request.
+    try {
+      const file = path.join(isolated.OMP_WEB_DATA_DIR, 'workspace.sqlite');
+      await until('the native dashboard to sign in', async () => {
+        const { stdout } = await exec('/usr/bin/sqlite3', ['-readonly', file, "SELECT count(*) FROM devices WHERE id='owner' AND lastSeen IS NOT NULL"]);
+        return stdout.trim() === '1';
+      }, 45000);
+    } finally {
+      await exec('screencapture', ['-x', path.join(process.env.RUNNER_TEMP || tmpdir(), 'omp-app.png')]).catch(e => console.log(`  (no screenshot: ${e.message.split('\n')[0]})`));
+    }
     // Quit from outside, as the Dock icon's Quit does; when automation is not allowed here, SIGTERM ends the app instead
     // and the companion must still stop once its pipe from the app closes.
     const quit = await exec('osascript', ['-e', 'tell application id "dev.omp.control-room" to quit'], { timeout: 30000 }).then(() => 'quit event', e => `SIGTERM (osascript: ${e.message.split('\n')[0]})`);

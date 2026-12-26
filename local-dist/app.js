@@ -75,6 +75,16 @@ import { createPredict } from './predict.js';
   const hashToken = new URLSearchParams(location.hash.slice(1)).get('token');
   if (hashToken) { S.token = hashToken; try { sessionStorage.setItem(KEY, hashToken); } catch {} history.replaceState(null, '', location.pathname); }
 
+  // Only the native main window installs this callback. If the stored credential
+  // has expired, allow one initial retry without reconnecting after Disconnect.
+  let desktopRequest = window.ompRequestDesktopConnection;
+  const requestDesktopConnection = () => {
+    if (!desktopRequest || S.token) return;
+    const request = desktopRequest;
+    desktopRequest = null;
+    setTimeout(() => { if (!S.token) request(); }, 0);
+  };
+
   // A reply's JSON body, calling `progress` as its chunks arrive. They are counted off a clone: Chromium reports a fetch
   // whose body a stream reader read to the end as canceled (ERR_ABORTED) about half the time, never one read by res.json().
   async function readJson(res, progress) {
@@ -127,7 +137,7 @@ import { createPredict } from './predict.js';
       if (token !== S.token) throw Object.assign(new Error('That password or token was not accepted. Check it and try again.'), { auth: true });
       // No-token mode: the page's embedded token goes stale when the companion restarts; a reload carries the new one.
       if (metaToken && token === metaToken) { location.reload(); throw Object.assign(new Error('Reconnecting to the restarted companion…'), { auth: true }); }
-      setToken(''); throw Object.assign(new Error('The password or connection token is no longer valid. Enter it again or request a new device token.'), { auth: true });
+      setToken(''); requestDesktopConnection(); throw Object.assign(new Error('The password or connection token is no longer valid. Enter it again or request a new device token.'), { auth: true });
     }
     if (!res.ok) throw Object.assign(new Error(data.error || `The companion rejected the request (HTTP ${res.status}).`), { status: res.status, code: data.code });
     if (etag) etag.tag = res.headers?.get?.('ETag') || '';
@@ -8563,6 +8573,7 @@ import { createPredict } from './predict.js';
       toast(done?.version ? `OMP Control Room updated to ${done.version}.` : 'OMP Control Room restarted.');
     }
   } catch {}
+  requestDesktopConnection();
   route();
   loop();
 })();

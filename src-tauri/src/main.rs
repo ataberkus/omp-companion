@@ -916,6 +916,9 @@ fn create_main(app: &AppHandle, quiet: bool) {
         .min_inner_size(360.0, 600.0)
         .disable_drag_drop_handler()
         .visible(false)
+        // The dashboard can finish loading its modules after the native load callback.
+        // Only the main webview gets this signal. It never carries the credential.
+        .initialization_script("if(window.top===window)window.ompRequestDesktopConnection=()=>location.assign('/__desktop/connect');")
         .on_navigation(main_nav_guard(app.clone()))
         .on_new_window(main_new_window_handler(app.clone()))
         // The dashboard badges document.title with sessions that need attention ("(2) OMP Control Room"); the taskbar
@@ -940,15 +943,10 @@ fn create_main(app: &AppHandle, quiet: bool) {
                 }
                 return;
             }
-            // Authenticate the main dashboard after navigation. Never send the credential
-            // to a browser webview, to a URL, or across a navigation to another origin.
+            // Keep the load callback for dashboards that don't signal readiness.
             if let Some(shell) = window.app_handle().try_state::<Shell>() {
                 if same_origin(payload.url(), shell.port) && payload.url().path() == "/" {
-                    let origin = json!(payload.url().origin().ascii_serialization());
-                    let token = json!(shell.token);
-                    let _ = window.eval(format!(
-                        "if(location.origin==={origin} && location.pathname==='/')window.ompDesktopConnect?.({token})"
-                    ));
+                    connect_dashboard(window.app_handle());
                 }
             }
             // A reloaded dashboard redraws the bar of a browser that is still open.
@@ -973,6 +971,17 @@ fn create_main(app: &AppHandle, quiet: bool) {
     }
 }
 
+// Check the live document too. A navigation may have occurred since the request.
+fn connect_dashboard(app: &AppHandle) {
+    let Some(shell) = app.try_state::<Shell>() else { return };
+    let Some(main) = app.get_webview("main") else { return };
+    let origin = json!(main_url(&shell).origin().ascii_serialization());
+    let token = json!(shell.token);
+    let _ = main.eval(format!(
+        "window.top===window && location.origin==={origin} && location.pathname==='/' && window.ompDesktopConnect?.({token})"
+    ));
+}
+
 // The startup page's buttons (/__startup/<action>) are acted on here; once the companion runs, the dashboard's guards apply.
 fn main_nav_guard(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
     move |url| {
@@ -983,6 +992,11 @@ fn main_nav_guard(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             return false;
         }
         match app.try_state::<Shell>() {
+            Some(shell) if same_origin(url, shell.port) && url.path() == "/__desktop/connect" => {
+                let app = app.clone();
+                thread::spawn(move || connect_dashboard(&app));
+                false
+            }
             Some(shell) => nav_guard(app.clone(), shell.port)(url),
             None => false,
         }
