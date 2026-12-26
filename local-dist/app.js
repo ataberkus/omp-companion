@@ -296,6 +296,7 @@
 
   // ---------- state & api ----------
   const KEY = 'omp-web-token';
+  const clientHeaders = { 'X-OMP-Protocol': '2', 'X-OMP-Capabilities': 'stream,paging,devices' };
   const S = {
     token: '', store: null, native: [], online: null, filter: 'all', search: '', groupBy: 'time', groupDrag: null, groupDragEnd: 0,
     tx: null, // the viewed transcript as last merged: { session, epoch, rev, messages } (see mergeTx)
@@ -343,6 +344,7 @@
   const metaToken = document.querySelector('meta[name="omp-token"]')?.content || '';
   S.token = metaToken;
   if (!S.token) try { S.token = sessionStorage.getItem(KEY) || ''; } catch {}
+  // Consume an existing 1.x link once. New links carry no credential.
   const hashToken = new URLSearchParams(location.hash.slice(1)).get('token');
   if (hashToken) { S.token = hashToken; try { sessionStorage.setItem(KEY, hashToken); } catch {} history.replaceState(null, '', location.pathname); }
 
@@ -371,12 +373,18 @@
       try {
         res = await fetch('/api' + p, {
           method: body === undefined ? 'GET' : 'POST',
-          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(etag?.tag ? { 'If-None-Match': etag.tag } : {}) },
+          headers: { ...clientHeaders, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(etag?.tag ? { 'If-None-Match': etag.tag } : {}) },
           body: json,
           signal: ac ? ac.signal : AbortSignal.timeout(timeout),
           ...(keepalive && json && json.length < 60000 ? { keepalive: true } : {}),
         });
       } catch (e) { throw failed(e); }
+      const role = res.headers?.get?.('X-OMP-Role');
+      if (token === S.token && role && S.role !== role) {
+        S.role = role;
+        document.body?.classList?.toggle('reader', role === 'read');
+        if (role === 'read' && current().kind === 'home') renderHome();
+      }
       last = Date.now();
       // Drain the empty body: Chrome cancels a fetch whose body is never read (DevTools/Puppeteer log every 304 as ERR_ABORTED).
       if (res.status === 304) { await res.text().catch(() => {}); return null; }
@@ -389,13 +397,20 @@
       if (token !== S.token) throw Object.assign(new Error('That password or token was not accepted. Check it and try again.'), { auth: true });
       // No-token mode: the page's embedded token goes stale when the companion restarts; a reload carries the new one.
       if (metaToken && token === metaToken) { location.reload(); throw Object.assign(new Error('Reconnecting to the restarted companion…'), { auth: true }); }
-      setToken(''); throw Object.assign(new Error('The password or connection token is no longer valid. Enter it again, or open the link printed by the companion.'), { auth: true });
+      setToken(''); throw Object.assign(new Error('The password or connection token is no longer valid. Enter it again or request a new device token.'), { auth: true });
     }
-    if (!res.ok) throw Object.assign(new Error(data.error || `The companion rejected the request (HTTP ${res.status}).`), { status: res.status });
+    if (!res.ok) throw Object.assign(new Error(data.error || `The companion rejected the request (HTTP ${res.status}).`), { status: res.status, code: data.code });
     if (etag) etag.tag = res.headers?.get?.('ETag') || '';
     return data;
   }
+  // The native window supplies its owner token only to this PC's dashboard after load.
+  window.ompDesktopConnect = token => {
+    if (token && !S.token) { setToken(token); refreshNative(); }
+  };
   function setToken(t) {
+    if (S.token !== t) { S.role = undefined; document.body?.classList?.remove('reader'); }
+
+    if (S.token !== t) stopStream();
     S.token = t;
     try { t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY); } catch {}
     if (!t) { S.store = null; S.native = []; S.nativeTag = null; S.online = null; S.stateTag = ''; S.tx = null; S.txPrev.clear(); S.sx = null; leaveScreen(); }
@@ -918,7 +933,7 @@
       trim(S.previews, 20); trim(S.subs, 30); trim(S.bg, 30); trim(S.advTx, 60); trim(groupOpen, 2000); trim(rowOpen, 2000);
       build(c); void pullDraft(); checkAttention();
       // /state carries messages only for the viewed session: fetch the new one now instead of on the next poll.
-      if (S.store && stateSession() && !S.store.sessions.find(x => x.id === stateSession())?.messages) refresh();
+      if (S.store && (stream?.active || (stateSession() && !S.store.sessions.find(x => x.id === stateSession())?.messages))) refresh();
     }
     if (!S.models && !S.modelsLoading) { S.modelsLoading = true; ensureModels().then(() => { S.lastSig = ''; renderList(); update(); if (current().kind === 'home') renderHome(); }).catch(() => {}).finally(() => { S.modelsLoading = false; }); }
     update();
@@ -2716,7 +2731,7 @@
     setIfChanged($('#topbar'), html);
   }
   // Polls fail silently; phone users never see the sidebar dot, so say it in the view's meta line.
-  const offlinePill = () => S.online === false ? '<span class="pill error">Offline — retrying</span>' : '';
+  const offlinePill = () => S.online === false ? '<span class="pill error">Offline — retrying</span>' : S.role === 'read' ? '<span class="pill">Read-only</span>' : '';
   // "Shut down PC when all work is done" or "Restart companion when all work is done" (never both) while armed: in the view's meta line (phones) and the sidebar; clicking cancels it.
   const workLeft = () => (S.store?.sessions || []).filter(isWorking).length;
   function autoShutdownPill() {
@@ -3056,7 +3071,7 @@
   function toolImageUrl(id) {
     let p = toolImageUrls.get(id);
     if (p) { toolImageUrls.delete(id); toolImageUrls.set(id, p); return p; }
-    p = fetch('/api/tool-image?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + S.token } })
+    p = fetch('/api/tool-image?id=' + encodeURIComponent(id), { headers: { ...clientHeaders, Authorization: 'Bearer ' + S.token } })
       .then(async r => { if (!r.ok) return r.status === 404 ? 'gone' : null; const b = await r.blob(); toolImageBytes.set(id, b.size); trim(toolImageBytes, 200); return URL.createObjectURL(b); }, () => null);
     p.then(u => { if (!u && toolImageUrls.get(id) === p) toolImageUrls.delete(id); });
     toolImageUrls.set(id, p);
@@ -4944,6 +4959,11 @@
   // Work the user can sign off: finished, stopped or failed, with a prompt behind it.
   const completable = s => ['review', 'paused', 'error'].includes(s.status) && hasPrompt(s);
   function renderComposer(s, native) {
+    if (S.role === 'read') {
+      const el = $('#input');
+      if (el) { el.disabled = true; el.placeholder = 'Read-only device'; }
+      return;
+    }
     const input = $('#input'), hint = $('#hint'), buttons = $('#buttons'), line = $('#statusLine');
     // Open in Claude Code in a terminal: read-only here, the bar offers Take over instead of the composer.
     const lv = s ? cliLiveOfSession(s) : liveOfRow(native);
@@ -5983,6 +6003,7 @@
     const finish = () => { S.attachments = S.attachments.filter(a => a !== item); update(); renderAttachments(); };
     const xhr = new XMLHttpRequest();
     xhr.open('POST', endpoint + '?name=' + encodeURIComponent(label));
+    for (const [name, value] of Object.entries(clientHeaders)) xhr.setRequestHeader(name, value);
     xhr.setRequestHeader('Authorization', 'Bearer ' + S.token);
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
     xhr.upload.onprogress = e => { if (!S.attachments.includes(item)) { xhr.abort(); return; } item.sent = e.loaded; renderAttachments(); };
@@ -6707,7 +6728,7 @@
       return loadScreenInfo(false);
     }
     if (current().kind !== 'screen' || sc.state !== 'connecting') return;
-    const ws = screenWs = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/screen/ws?ticket=${encodeURIComponent(ticket)}`);
+    const ws = screenWs = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/screen/ws`, 'omp-screen.' + ticket);
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => {
       if (screenWs !== ws) return;
@@ -7828,8 +7849,8 @@
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-density-name">${['compact', 'comfortable'].map(d => `<button type="button" data-density="${d}" class="${density() === d ? 'on' : ''}" aria-pressed="${density() === d}">${d === 'compact' ? 'Compact' : 'Comfortable'}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Spell check prompts composer red underlines squiggles typing this device', S.spellcheck) ? `<div class="set-row ${S.spellcheck ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-spell-name">Spell check in prompts${S.spellcheck ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Browser spell-check underlines in the composer, the New session prompt and the steer, queued-message and handoff boxes. Off by default: prompts are full of paths and identifiers it marks as errors. Saved on this device.</div>${S.spellcheck ? '<div class="set-def">Default: <code>Off</code></div>' : ''}</div>
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-spell-name">${[false, true].map(on => `<button type="button" data-spellcheck="${on}" class="${S.spellcheck === on ? 'on' : ''}" aria-pressed="${S.spellcheck === on}">${on ? 'On' : 'Off'}</button>`).join('')}</span></div></div>` : '',
-      rowShown('dashboard Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
-        <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div>` : '',
+      rowShown('dashboard devices access audit revoke Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Devices &amp; access</div><div class="set-desc">Pair the iOS app or a browser, choose permissions, revoke a device and review its activity.</div></div>
+        <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Manage devices</button></div></div>` : '',
     ].join('');
     return rows ? `<section class="set-group" id="sg-dashboard"><h2>Notifications &amp; editor <small>dashboard</small></h2>${rows}</section>` : '';
   }
@@ -7908,50 +7929,75 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 8} ${n + 8}" width="220" height="220" shape-rendering="crispEdges" style="background:#fff;padding:4px;border-radius:12px;display:block"><path fill="#111" d="${paths.join('')}"/></svg>`;
   }
   async function openPairIos() {
-    modal('Pair iOS app', '<div class="working"><span class="spinner"></span> Checking Tailscale addresses…</div>');
-    const ts = await api('/tailscale').catch(() => null);
-    const dialog = $('#modal');
+    const dialog = modal('Devices & access', '<div class="working"><span class="spinner"></span> Checking devices…</div>');
     if (!dialog) return;
+    const body = dialog.querySelector('.modal-body');
+    let ts, access;
+    try { [ts,access] = await Promise.all([api('/tailscale').catch(() => null), api('/devices')]); }
+    catch (e) { body.textContent = e.message; return; }
+    if (!dialog.isConnected) return;
     const cur = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(location.origin) ? '' : location.origin;
     const candidates = [...new Set([...(ts?.tailnetUrls || []), ...(cur ? [cur] : []), ...(ts?.lanUrls || [])])];
-    const defUrl = candidates[0] || location.origin;
-    const defName = ts?.tailscale?.name ? ts.tailscale.name.split('.')[0] : (location.hostname && !/^(127\.0\.0\.1|localhost)$/i.test(location.hostname) ? location.hostname : 'OMP Companion');
-    dialog.querySelector('.modal-body').innerHTML = `<p class="muted">Scan this QR code in the <strong>OMP Companion</strong> iOS app while both devices are connected to Tailscale.</p>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <label style="display:grid;gap:4px;font-size:12px;color:var(--muted)"><span>Companion URL</span><input id="pairUrl" value="${esc(defUrl)}" placeholder="http://my-pc.tailnet.ts.net:4545" spellcheck="false" autocomplete="off"></label>
-        ${candidates.length > 1 ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${candidates.map(u => `<button type="button" class="btn sm ghost" data-pair-pick="${esc(u)}">${esc(u.replace(/^https?:\/\//, ''))}</button>`).join('')}</div>` : ''}
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input id="pairIncludeToken" type="checkbox" ${S.token ? 'checked' : 'disabled'}><span>Include credential in QR code and link</span></label>
-        <div id="pairQrBox" style="display:flex;justify-content:center;padding:8px 0"></div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">
-          <button type="button" class="btn sm ghost" id="pairCopyJson">Copy JSON</button>
-          <button type="button" class="btn sm" id="pairCopyLink">Copy pairing link</button>
-        </div>
-      </div>`;
-    const buildLink = () => {
-      const u = ($('#pairUrl')?.value || '').trim().replace(/\/+$/, '');
-      const inc = Boolean($('#pairIncludeToken')?.checked && S.token);
-      const q = new URLSearchParams({ url: u, name: defName });
-      if (inc) q.set('token', S.token);
-      return 'omp://connect?' + q.toString();
+    const defName = ts?.tailscale?.name?.split('.')[0] || 'OMP Companion';
+    body.innerHTML = `<div class="pair-fields">
+      <label>Companion URL<input id="pairUrl" list="pairUrls" value="${esc(candidates[0] || location.origin)}" autocomplete="off" spellcheck="false"></label>
+      <datalist id="pairUrls">${candidates.map(u => `<option value="${esc(u)}">`).join('')}</datalist>
+      <label>Device name<input id="pairName" maxlength="80" placeholder="My phone" autocomplete="off"></label>
+      <label>Access<select id="pairRole"><option value="read">Read-only · conversations</option><option value="full">Full access · can control this PC</option></select></label>
+      <button id="pairCreate" type="button" class="btn primary">Create device token</button>
+      <div id="pairResult" role="status"></div>
+      <div id="pairedDevices"></div></div>`;
+    const get = id => dialog.querySelector('#' + id);
+    const date = value => value ? new Date(value).toLocaleString() : 'Never connected';
+    const list = () => {
+      const names = new Map(access.devices.map(d => [d.id, d.name]));
+      get('pairedDevices').innerHTML = `<h3>Devices</h3>${access.devices.map(d => `<div class="paired-row">
+        <div><strong>${esc(d.name)}${d.id===access.current ? ' · current' : ''}</strong>
+        <small>${d.role==='full' ? 'Full access' : 'Read-only'} · ${esc(date(d.lastSeen))}</small></div>
+        ${d.revocable && d.id!==access.current ? `<button class="btn sm ghost" data-revoke="${esc(d.id)}">Revoke</button>` : ''}</div>`).join('')}
+        <details><summary>Recent activity</summary>${access.audit.map(a => `<div class="paired-row"><div>${esc(names.get(a.deviceId) || a.deviceId)} · ${esc(a.action)}
+          <small>${esc(date(a.at))} · HTTP ${a.status}${a.sessionId ? ' · ' + esc(a.sessionId) : ''}</small></div></div>`).join('')}</details>`;
     };
-    const buildJson = () => {
-      const u = ($('#pairUrl')?.value || '').trim().replace(/\/+$/, '');
-      const inc = Boolean($('#pairIncludeToken')?.checked && S.token);
-      return JSON.stringify({ url: u, name: defName, ...(inc ? { token: S.token } : {}) });
+    list();
+    get('pairName').focus();
+    get('pairCreate').onclick = async event => {
+      const button = event.currentTarget;
+      try {
+        const name = get('pairName').value.trim();
+        if (!name) { get('pairName').focus(); return toast('Enter a device name.', 'err'); }
+        const url = new URL(get('pairUrl').value.trim());
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Use a plain HTTP or HTTPS address without credentials.');
+        button.disabled = true;
+        const { token, device } = await api('/devices', { name, role: get('pairRole').value });
+        access.devices.push(device);
+        list();
+        const payload = JSON.stringify({ url: url.href, name: defName, token });
+        const link = 'omp://connect?' + new URLSearchParams({ url: url.href, name: defName });
+        get('pairResult').innerHTML = `<p>Scan in OMP Companion on iOS or paste this token in a browser. It is shown only once.</p>
+          ${qrSvg(payload)}<input id="pairSecret" aria-label="Device token" readonly value="${esc(token)}">
+          <button class="btn sm" id="pairCopyToken">Copy token</button>
+          <button class="btn sm ghost" id="pairCopyLink">Copy address only</button>`;
+        const copy = async value => {
+          try { await navigator.clipboard.writeText(value); toast('Copied'); }
+          catch { get('pairSecret').select(); toast('Copy the selected token manually.'); }
+        };
+        get('pairCopyToken').onclick = () => copy(token);
+        get('pairCopyLink').onclick = () => copy(link);
+        get('pairSecret').focus();
+      } catch (e) { toast(e.message, 'err'); }
+      finally { button.disabled = false; }
     };
-    const paint = () => {
-      const box = $('#pairQrBox'); if (!box) return;
-      const link = buildLink();
-      box.innerHTML = qrSvg(link) || '<span class="muted">Pairing payload too long for QR code; use Copy pairing link instead.</span>';
-    };
-    paint();
-    dialog.addEventListener('input', paint);
-    dialog.addEventListener('change', paint);
-    dialog.addEventListener('click', ev => {
-      const pick = ev.target.closest('[data-pair-pick]');
-      if (pick && $('#pairUrl')) { $('#pairUrl').value = pick.dataset.pairPick; paint(); return; }
-      if (ev.target.id === 'pairCopyLink') { navigator.clipboard?.writeText(buildLink()).then(() => toast('Pairing link copied'), () => toast('Could not copy link', 'err')); return; }
-      if (ev.target.id === 'pairCopyJson') { navigator.clipboard?.writeText(buildJson()).then(() => toast('Pairing JSON copied'), () => toast('Could not copy JSON', 'err')); }
+    get('pairedDevices').addEventListener('click', async event => {
+      const button = event.target.closest('[data-revoke]');
+      if (!button) return;
+      if (!button.dataset.confirm) { button.dataset.confirm = 'yes'; button.textContent = 'Confirm revoke'; return; }
+      button.disabled = true;
+      try {
+        await api('/devices/revoke', { id: button.dataset.revoke });
+        get('pairResult').replaceChildren();
+        access = await api('/devices');
+        list(); toast('Device disconnected');
+      } catch (e) { button.disabled = false; toast(e.message, 'err'); }
     });
   }
   async function saveEditor(editor) {
@@ -8187,6 +8233,11 @@
   function renderHome() {
     const el = $('#home');
     if (!el) return;
+    if (S.role === 'read') {
+      el.innerHTML = '<h2>Read-only access</h2><p>Select a conversation in Sessions to read it.</p><div id="homeRecent"></div>';
+      renderHomeRecent();
+      return;
+    }
     const h = S.home, l = h.listing;
     const active = document.activeElement, heCur = $('#homeEnhance');
     if (l && active?.tagName === 'SELECT' && el.contains(active) && heCur?.contains(active)) {
@@ -8375,7 +8426,7 @@
     setKeyed($('#list'), []); // not innerHTML: setKeyed's record of the rendered rows must stay true for the next renderList
     main().innerHTML = `<div class="center"><form class="card" id="connectForm">
       <div class="connect-head"><div class="logo" aria-hidden="true">π</div><div><h2>Connect to your companion</h2><span>OMP Control Room</span></div></div>
-      <p>Enter the password set with <code>OMP_WEB_PASSWORD</code>, or the connection token printed by <code>node companion/server.mjs</code>. Opening the printed link also works.</p>
+      <p>Enter the password set with <code>OMP_WEB_PASSWORD</code>, a device token from Settings › Devices &amp; access, or the token printed by the companion.</p>
       <input id="tokenInput" type="password" placeholder="Password or connection token" aria-label="Password or connection token" autocomplete="current-password" autofocus>
       <button class="btn primary">Connect</button>
     </form></div>`;
@@ -8465,6 +8516,56 @@
     if (!(was?.autoRestart?.on || was?.autoRestart?.firing) || !now.instance || now.instance === was.instance) return;
     void flushDrafts().finally(() => Promise.allSettled([...draftSaving.values()])).finally(() => { try { sessionStorage.setItem(RESTARTED, '1'); } catch {} location.reload(); });
   }
+  // Live state and HTTP fallback share a reducer. Never apply an HTTP reply
+  // over a WebSocket subscription that has already claimed its base revisions.
+  const heldTx = view => S.tx?.session === view ? S.tx : S.txPrev.get(view);
+  const revision = delta => delta ? delta.epoch + '.' + delta.rev : '';
+  function applyState(st, view, held, seq, tag) {
+    const merged = mergeStore(st, view);
+    if (!merged || !mergeTx(merged, view, !!st.sx, held)) return false;
+    followAutoRestart(S.store, merged);
+    S.store = merged; S.stateTag = tag; checkOwnDrafts(seq);
+    return true;
+  }
+  let stream = null, connecting = false, retryAt = 0, failures = 0;
+  function stopStream() {
+    stream?.close(); stream = null; S.protocol = null; retryAt = failures = 0;
+  }
+  function streamLost() {
+    stream = null;
+    retryAt = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(failures++, 5));
+  }
+  function acceptFrame(st, view) {
+    if (!st.sx || !applyState(st, view, heldTx(view), ++stateSeq, '')) {
+      S.tx = S.sx = null; S.txPrev.delete(view); S.stateTag = '';
+      throw new Error('The state stream needs a full snapshot.');
+    }
+    stateShown = stateSeq;
+    failures = 0;
+    S.online = true; S.fails = 0; retryDrafts();
+    if (document.hidden) { checkAttention(); renderedAt = 0; }
+    else if (!quiet(st) || !renderedAt) void renderFrame().catch(() => { renderedAt = 0; });
+  }
+  async function connectStream() {
+    if (stream || connecting || typeof WebSocket !== 'function' || !S.token || Date.now() < retryAt) return;
+    const token = S.token;
+    connecting = true;
+    try {
+      const schema = S.protocol || await api('/protocol', undefined, { timeout: 8000 });
+      if (token !== S.token) return;
+      S.protocol = schema;
+      if (String(schema.version) !== clientHeaders['X-OMP-Protocol'] || !schema.capabilities?.includes('stream')) return;
+      const [{ stateStream }, { ticket }] = await Promise.all([import('./state-stream.js'), api('/stream-ticket', {}, { timeout: 8000 })]);
+      if (token !== S.token || !ticket) return;
+      stream = stateStream({
+        ticket, accept: acceptFrame, disconnected: streamLost,
+        read: () => {
+          const session = stateSession();
+          return { session, store: revision(S.sx), since: revision(heldTx(session)), od: 1, limit: PAGE_SIZE };
+        },
+      });
+    } catch { streamLost(); } finally { connecting = false; }
+  }
   // OMP's own session list (the sidebar's history) loads every 20 s, alongside /state instead of after it, and conditionally:
   // an unchanged list is a 304 that keeps S.native. The list is taken when its reply lands, with the ETag api() just kept:
   // a refresh that drops its /state reply must not drop the list too, or every later load is a 304 for a list never shown.
@@ -8475,24 +8576,28 @@
   // on every poll, as before. A poll of a hidden page renders nothing at all. Other callers always render: they may have
   // changed the page.
   async function refresh(poll = false, nat = null) {
-    const seq = ++stateSeq, etag = { tag: S.stateTag }, view = stateSession(), held = S.tx?.session === view ? S.tx : S.txPrev.get(view), online = S.online;
+    const seq = ++stateSeq, etag = { tag: S.stateTag }, view = stateSession(), held = heldTx(view), online = S.online;
     let fresh = !poll;
     if (Date.now() - S.nativeAt > 20000) { S.nativeAt = Date.now(); const tag = S.nativeTag ||= { tag: '' }; nat = api('/omp-sessions', undefined, { etag: tag }).then(d => { if (!d || S.nativeTag !== tag) return false; S.native = d.sessions; S.nativeReady = true; return true; }, () => false); }
     const lp = pollLive();
-    try {
-      // od=1: a changed order comes as an edit of the one held (mergeTx), not all its IDs (~23 KB at 600 messages).
-      const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? held.epoch + '.' + held.rev + '&od=1' : '') : '') + (view ? '&limit=' + PAGE_SIZE : '') + '&store=' + (S.sx ? S.sx.epoch + '.' + S.sx.rev : ''), undefined, { etag });
-      // A reply that is no store at all (a proxy's empty page, say) fails the poll; its ETag must not make the next one a 304.
+    if (stream?.active) {
+      if (!await stream.refresh(poll)) {
+        if (S.token) return refresh(poll, nat);
+        return;
+      }
+    } else try {
+      const token = S.token;
+      const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? revision(held) + '&od=1' : '') + '&limit=' + PAGE_SIZE : '') + '&store=' + revision(S.sx), undefined, { etag });
+      if (token !== S.token || stream?.active) return;
       if (st && !st.sx && !st.sessions) { S.stateTag = ''; throw new Error('The companion sent an incomplete reply.'); }
       S.online = true; S.fails = 0; retryDrafts();
-      // A slower, older poll (say, for the session viewed before) must not overwrite a newer one; null = 304, unchanged.
       if (seq > stateShown) {
         stateShown = seq;
-        const merged = st && mergeStore(st, view);
-        if (merged && mergeTx(merged, view, !!st.sx, held)) { followAutoRestart(S.store, merged); S.store = merged; S.stateTag = etag.tag; if (!quiet(st)) fresh = true; checkOwnDrafts(seq); }
-        else if (st) { S.stateTag = ''; void refresh(false, nat); return; }
+        if (st && !applyState(st, view, held, seq, etag.tag)) { S.stateTag = ''; void refresh(false, nat); return; }
+        if (st && !quiet(st)) fresh = true;
       }
-    } catch (e) { S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
+      void connectStream();
+    } catch (e) { if (stream?.active) return; S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
     if (nat && await nat) fresh = true;
     if (lp && await lp) fresh = true;
     if (await refreshLivePreview()) fresh = true;
@@ -8617,7 +8722,7 @@
   // Wi-Fi ↔ cellular, a Tailscale reconnect, or the page back from the back/forward cache: catch up at once. Gone offline:
   // the dot and the topbar say so now, instead of at the next failed poll; what is on screen stays as it is.
   addEventListener('online', () => { resync(); resumeEnhance(); });
-  addEventListener('offline', () => { if (S.token && S.online !== false) { S.online = false; renderList(); update(); } });
+  addEventListener('offline', () => { stopStream(); if (S.token && S.online !== false) { S.online = false; renderList(); update(); } });
   addEventListener('pageshow', e => { if (e.persisted) { resync(); resumeEnhance(); } });
   // A phone switching apps or a closing tab may never run the 700 ms draft debounce (frozen or gone): save pending drafts
   // now. Drafts the companion has not confirmed (offline, a save under way) are also kept in this tab (backupDrafts), and
