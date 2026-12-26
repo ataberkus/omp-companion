@@ -597,6 +597,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var historyIncomplete: Bool?
 
     // Ephemeral runtime fields from companion
+    var setup: SetupStatus?
+    var pr: PullRequest?
     public var uiRequests: [UIRequest]?
     public var _overlaps: [SessionOverlap]?
     public var _status: [String: String]?
@@ -904,6 +906,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         messages = c.lossyArray(TranscriptMessage.self, forKey: .messages)
         hasMore = c.lenientFlag(forKey: .hasMore)
         historyIncomplete = c.lenientFlag(forKey: .historyIncomplete)
+        setup = c.lenient(SetupStatus.self, forKey: .setup)
+        pr = c.lenient(PullRequest.self, forKey: .pr)
         uiRequests = c.lossyArray(UIRequest.self, forKey: .uiRequests)
         _overlaps = c.lossyArray(SessionOverlap.self, forKey: ._overlaps)
         _status = c.lenient([String: String].self, forKey: ._status)

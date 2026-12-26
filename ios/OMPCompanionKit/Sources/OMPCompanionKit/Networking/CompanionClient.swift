@@ -148,7 +148,7 @@ public struct CompanionClient: Sendable {
         }
     }
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
         let (data, _) = try await sendRaw(method: "GET", path: path, query: query, timeout: timeout)
         return try decode(T.self, from: data, path: path)
     }
@@ -167,13 +167,13 @@ public struct CompanionClient: Sendable {
         return .updated(try decode(T.self, from: data, path: path), etag: nextEtag)
     }
 
-    private func post<T: Decodable>(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> T {
+    func post<T: Decodable>(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> T {
         let bodyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [])
         let (data, _) = try await sendRaw(method: "POST", path: path, query: query, bodyData: bodyData, timeout: timeout)
         return try decode(T.self, from: data, path: path)
     }
 
-    private func postRaw(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> Data {
+    func postRaw(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> Data {
         let bodyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [])
         let (data, _) = try await sendRaw(method: "POST", path: path, query: query, bodyData: bodyData, timeout: timeout)
         return data

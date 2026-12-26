@@ -128,8 +128,10 @@ public final class AppStore {
     public private(set) var unseenSessionIDs: Set<String> = []
 
     // MARK: - Navigation & Sheet State
+    var searchTarget: MessageHit?
     public var selectedSessionID: String? {
         didSet {
+            if searchTarget?.sessionId != selectedSessionID { searchTarget = nil }
             // Remembered per host for the next launch. A host switch clears the selection; that must not forget it.
             if let selectedSessionID, let hostID = activeHost?.id {
                 defaults.set(selectedSessionID, forKey: Self.lastSessionDefaultsPrefix + hostID.uuidString)
@@ -182,7 +184,7 @@ public final class AppStore {
     }
     public var isQuickStartPresented: Bool = false
     public var quickStartInitialPath: String?
-    /// A session whose Changes view should open on its Copy section (Finish copy), set by the composer's Apply to folder.
+    /// A session whose Changes view should open on the Copy or Worktree section.
     public var openCopyFinishFor: String?
     public var isQuickSwitcherPresented: Bool = false
     public var isHostSwitcherPresented: Bool = false
@@ -485,6 +487,7 @@ public final class AppStore {
                 routingNotification = false
                 routeNotificationIfReady()
             }
+            searchTarget = nil
             if activeHostID != target.hostID {
                 await selectHost(target.hostID)
             } else if target.isTerminal {
@@ -998,6 +1001,7 @@ public final class AppStore {
         hasLoadedNativeSessions = false
         selectedSessionID = nil
         selectedNativeSessionFile = nil
+        searchTarget = nil
         isDetailActiveOnCompact = false
         pendingCompactDetailPush = false
         selectedSessionTab = .chat

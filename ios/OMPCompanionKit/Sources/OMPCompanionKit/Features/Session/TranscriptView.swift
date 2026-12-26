@@ -117,6 +117,17 @@ public struct TranscriptView: View {
     }
 
     public var body: some View {
+        if let hit = store.searchTarget, hit.sessionId == session.id {
+            MessageContextView(store: store, hit: hit) { messageRow($0) }
+                .id(hit)
+                .imageLightbox(item: $lightboxImage, store: store)
+                .quickLookPreview($pdfPreviewURL)
+        } else {
+            liveTranscript
+        }
+    }
+
+    private var liveTranscript: some View {
         ScrollViewReader { proxy in
             ZStack(alignment: .bottomTrailing) {
                 ScrollView {

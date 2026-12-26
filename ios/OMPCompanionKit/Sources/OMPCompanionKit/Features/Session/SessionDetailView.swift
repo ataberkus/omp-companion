@@ -97,6 +97,9 @@ public struct SessionDetailView: View {
             sessionHeader
             // Connecting, offline (the offline cache), stale data or messages waiting on this phone, with Retry.
             SyncStatusStrip(store: store)
+            if liveSession.isolated == true {
+                WorktreeStatusBar(store: store, session: liveSession)
+            }
             detailContent
         }
         // Pinned to the top and filling the screen: a tab whose content is shorter than the screen (Changes' empty state)

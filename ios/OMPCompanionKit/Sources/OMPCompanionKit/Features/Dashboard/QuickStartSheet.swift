@@ -34,6 +34,7 @@ public struct QuickStartSheet: View {
     /// The engine last picked here; until there is one, Settings › Default engine decides.
     @AppStorage("omp.newSessionEngine") private var lastEngine: String = ""
 
+    @State private var showWorktreeSetup = false
     @State private var showFolderPicker = false
     @State private var showLaunchOptions = false
     @State private var showEnhanceSheet = false
@@ -327,6 +328,13 @@ public struct QuickStartSheet: View {
                     .tint(palette.accent)
                     .padding(.vertical, density.formRowVerticalPadding)
                     .task(id: "\(folderPath)|\(isolate)") { await loadIsolation() }
+
+                    if isolate && folderIsolation == "worktree" {
+                        Button { showWorktreeSetup = true } label: {
+                            Label("Configure worktree setup", systemImage: "hammer")
+                        }
+                        .disabled(!store.canPerformMutatingActions)
+                    }
                 } header: {
                     OMPSectionHeader(String(localized: "Workspace folder", bundle: .main))
                 }
@@ -704,6 +712,9 @@ public struct QuickStartSheet: View {
                     if lastEngine.isEmpty, xPrefs.defaultEngine == CodexCLI.engine { engine = CodexCLI.engine }
                     if let m = xPrefs.model, !m.isEmpty, codexModel.isEmpty { codexModel = m }
                 }
+            }
+            .sheet(isPresented: $showWorktreeSetup) {
+                WorktreeSetupView(store: store, path: folderPath.trimmingCharacters(in: .whitespacesAndNewlines))
             }
             .sheet(isPresented: $showFolderPicker) {
                 HostDirectoryPickerSheet(store: store, initialPath: folderPath) { chosen in
