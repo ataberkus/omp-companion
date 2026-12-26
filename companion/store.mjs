@@ -75,7 +75,7 @@ export async function openStore(ctx){
    if(!list.some(m=>m.role==='user'))s.promptTrimmed=true;
   }
   const after=[];
-  atomic(()=>write(s,list,after,state));after.forEach(f=>f());
+  atomic(()=>write(s,list,after,state));after.forEach(f=>f());ctx.messageSearch?.schedule();
   return list;
  }
  function readTranscript(s){
@@ -87,8 +87,16 @@ export async function openStore(ctx){
   if(!unread(s))return null;
   return JSON.parse(records.get(s.id)?.edits||'[]');
  }
- function page(s,before,limit){
+ function page(s,before,limit,{around,after}={}){
   migrateOne(s);
+  if(around||after){
+   const id=around||after,sql=unread(s);
+   const pos=sql?db.prepare('SELECT pos FROM messages WHERE session=? AND id=?').get(s.id,id)?.pos:s.messages.findIndex(m=>m.id===id);
+   if(pos==null||pos<0)throw error('The message moved. Search again.',409);
+   const start=after?pos+1:Math.max(0,pos-Math.floor(limit/2));
+   const rows=sql?db.prepare('SELECT json FROM messages WHERE session=? AND pos>=? ORDER BY pos LIMIT ?').all(s.id,start,limit+1).map(r=>JSON.parse(r.json)):s.messages.slice(start,start+limit+1);
+   return {messages:rows.slice(0,limit),hasMore:start>0,hasNewer:rows.length>limit,historyIncomplete:!!s.historyIncomplete};
+  }
   let messages,hasMore;
   if(unread(s)){
    const end=before?db.prepare('SELECT pos FROM messages WHERE session=? AND id=?').get(s.id,before)?.pos:2147483647;
@@ -115,6 +123,7 @@ export async function openStore(ctx){
  }
  migration.total=pending.size;
  // Sidebar keys ('s:<id>' or 'f:<native file>') the user archived; archiving only hides, it never deletes.
+ store.activity=Array.isArray(store.activity)?store.activity:[];
  store.archived=Array.isArray(store.archived)?store.archived.filter(k=>typeof k==='string'):[];
  // Sidebar keys the user pinned to the top; a key is never both pinned and archived.
  store.pinned=Array.isArray(store.pinned)?store.pinned.filter(k=>typeof k==='string'&&!store.archived.includes(k)):[];
@@ -163,6 +172,7 @@ export async function openStore(ctx){
  const saveNow=()=>{clearTimeout(saveTimer);const scope=saveScope;saveTimer=saveScope=undefined;saveDue=Infinity;return scope?persist(scope===true?undefined:[...scope]):saveChain;};
  let saveChain=Promise.resolve();
  function widen(acc,scope){if(scope===undefined||acc===true)return true;acc??=new Set();for(const s of [scope].flat())acc.add(s);return acc;}
+ let lastDeletion=store.deletedSessions.at(-1);
  let lastSaved=source.saved,nextSave,nextScope,closed=false;
  const persist=scope=>{
   if(closed)return Promise.resolve();
@@ -178,8 +188,9 @@ export async function openStore(ctx){
      for(const s of sessions)if(!unread(s)&&(scoped===true||scoped.has(s)||!records.has(s.id)||pending.has(s)))write(s,s.messages||[],after,records.get(s.id)?.state==='damaged'?'damaged':'ready');
      for(const id of records.keys())if(!ids.has(id)){drop.run(id);after.push(()=>records.delete(id));}
      if(snapshot!==lastSaved)source.save(snapshot);
+     if(lastDeletion!==store.deletedSessions.at(-1))ctx.messageSearch?.purgeDeleted();
     });
-    after.forEach(f=>f());lastSaved=snapshot;
+    after.forEach(f=>f());lastSaved=snapshot;lastDeletion=store.deletedSessions.at(-1);ctx.messageSearch?.schedule();
     ctx.stateChanged?.();
    }catch(e){nextScope=widen(nextScope,scoped===true?undefined:[...scoped]);throw e;}
   });

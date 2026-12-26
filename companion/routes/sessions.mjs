@@ -67,7 +67,8 @@ export function sessionRoutes(ctx){
    'GET /api/sessions/:id/messages':async({url,json})=>{
     const id=decodeURIComponent(url.pathname.split('/')[3]),s=store.sessions.find(s=>s.id===id&&!s.deleted);
     if(!s)throw error('Session not found.',404);
-    json(ctx.page(s,url.searchParams.get('before'),Math.max(1,Math.min(200,Number(url.searchParams.get('limit'))||80))));
+    const p=url.searchParams,limit=Math.max(1,Math.min(200,Math.floor(Number(p.get('limit')))||80));
+    json(ctx.page(s,p.get('before'),limit,{around:p.get('around'),after:p.get('after')}));
    },
    'GET /api/state':async({req,res,url,send,json,tagged})=>{
     markOverlaps();refreshBranches();

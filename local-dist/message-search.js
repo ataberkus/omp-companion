@@ -54,7 +54,8 @@ export function createMessageSearch({ S, api, modal, closeModal, toast, engineNa
     void refresh();
   }
   function load(row, key, id) {
-    const params = new URLSearchParams({ [key]: id, limit: 50 });
+    // Keep the page controls visible even in the 30-part low-data view.
+    const params = new URLSearchParams({ [key]: id, limit: 28 });
     if (row.sessionId) return api('/sessions/' + encodeURIComponent(row.sessionId) + '/messages?' + params);
     params.set('file', row.file);
     return api('/search/history?' + params);

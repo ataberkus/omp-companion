@@ -1,5 +1,6 @@
 // HTTP routes for OMP's session history: listing and previewing session files, background jobs, subagent
 // transcripts, job logs and tool-result images.
+import { sidebarRows } from '../message-search.mjs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { error, text, samePath } from '../util.mjs';
@@ -8,7 +9,7 @@ import { attachmentDir, pdfName } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages } from '../transcript.mjs';
 import { claudeSubagentMessages, claudeSubagentsOnDisk } from '../claude-history.mjs';
 export function historyRoutes(ctx){
- const {background,store,runners,subagentThoughts,toolImageDir,imageWrites,stashImages,ompBlob,sessionFileParam,ompSessionsDir,insideSessions,listNativeSessions,dataDir}=ctx;
+ const {background,store,runners,subagentThoughts,toolImageDir,imageWrites,stashImages,ompBlob,sessionFileParam,ompSessionsDir,insideSessions,dataDir}=ctx;
  // Replies the dashboard polls with its last ETag (the session list every 20 s, a live session's background every 3 s, a
  // subagent's transcript every 4 s): one that has not changed is a 304 without a body.
  const tagged=({tagged},value)=>tagged(JSON.stringify(value));
@@ -23,7 +24,11 @@ export function historyRoutes(ctx){
  return {
   // OMP's session files, then Claude Code's, Antigravity CLI's and Codex CLI's own: a folder that cannot be read leaves them out.
   // A deleted conversation (workspaces.mjs deleteConversation) is never listed, also when its engine wrote it again.
-  'GET /api/omp-sessions':async r=>{const [omp,claude,agy,codex]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[],ctx.listCodexSessions?ctx.listCodexSessions().catch(()=>[]):[]]);const keep=ctx.keepHistoryRow?.()||(()=>true);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions:[...omp,...claude,...agy,...codex].filter(keep)});return;},
+  'GET /api/omp-sessions':async r=>{
+   const sessions=await sidebarRows(ctx);
+   ctx.messageSearch?.historyRows(sessions);
+   tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions});
+  },
    // ETag: the file's size and time and its terminal state (omp-live.mjs), so a live preview polls it cheaply (an unchanged
    // one is a 304 without a body).
    'GET /api/omp-sessions/preview':async({req,res,url,send})=>{const file=sessionFileParam(url.searchParams.get('file'));
