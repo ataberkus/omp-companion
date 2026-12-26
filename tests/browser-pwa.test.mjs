@@ -13,10 +13,12 @@ test('the installed dashboard enables and disables browser push without caching 
  const origin = 'http://127.0.0.1:' + app.server.address().port;
  const page = await browser.newPage({viewport:{width:390,height:844}});
  page.setDefaultTimeout(12000);
- await page.context().grantPermissions(['notifications'],{origin});
- // The real service worker runs on loopback. No browser vendor is contacted.
+ // Chromium headless shell reports denied even after a Playwright permission grant.
+ // Simulate the permission prompt and vendor subscription, keeping the real worker on loopback.
  await page.addInitScript(keys => {
-  let sub;
+  let permission = 'default', sub;
+  Object.defineProperty(Notification,'permission',{get: () => permission});
+  Notification.requestPermission = async () => { permission = 'granted'; return permission; };
   PushManager.prototype.getSubscription = async () => sub;
   PushManager.prototype.subscribe = async options => {
    if (!options.userVisibleOnly || options.applicationServerKey.length !== 65) throw new Error('Missing application server key');
@@ -28,6 +30,7 @@ test('the installed dashboard enables and disables browser push without caching 
  const click = name => page.getByRole('button',{name}).click();
  await click(/Install app & web push/);
  await click('Enable web push');
+ assert.equal(await page.evaluate(() => Notification.permission),'granted');
  await click('Send test');
  await page.getByText('Sent a test notification').waitFor();
  assert.deepEqual(out,[{kind:'test'}]);
