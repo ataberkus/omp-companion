@@ -980,7 +980,7 @@ import { createPredict } from './predict.js';
     composerQueued = true; requestAnimationFrame(run);
   }
 
-  const { ghost, keepSpaceAccept, renderGhost, ghostObserver, predictWord, acceptGhost, dismissGhost } = createPredict({ S, api, current, drafts, autosize, updateComposer });
+  const { keepSpaceAccept, renderGhost, ghostObserver, predictWord, acceptGhost, dismissGhost } = createPredict({ S, api, current, drafts, autosize, updateComposer });
 
   // ---------- enhance prompt: a read-only OMP run rewrites the draft with project context ----------
   // Enhanceable: text that is not a slash or shell command, or no text with images attached (as Send accepts).
@@ -1699,7 +1699,7 @@ import { createPredict } from './predict.js';
     const view = engineView(s), id = s[view.key];
     if (!id) return null;
     const v = S[view.ready] ? view.live(id) : s[view.cachedLive || '_cliLive'];
-    return v ? { ...v, engine: view.id, conflict: !!s._cliLive?.conflict } : null;
+    return v ? { ...v, engine: view.id, conflict: !!s[view.cachedLive || '_cliLive']?.conflict } : null;
   }
   const liveKeyOfSession = s => {
     const view = engineView(s);
@@ -2170,7 +2170,7 @@ import { createPredict } from './predict.js';
       offlinePill(), autoShutdownPill(), workTime(s),
     ].join('');
     const usage = `<button class="btn sm ghost" data-act="usage" title="Live provider quota for the selected model" aria-label="Usage" aria-haspopup="dialog">◔ <span class="lbl">Usage</span></button>`;
-    const btn = [changesButton(s.messages || [], 's:' + s.id)];
+    const btn = [changesButton(s.messages || [], 's:' + s.id, S.tx?.session === s.id && S.tx.hasMore)];
     const side = sideButton();
     if (!phone()) btn.push(side, usage);
     const meta = metaHtml(p?.path || s.cwd, extra);
@@ -3201,6 +3201,31 @@ import { createPredict } from './predict.js';
   const diffStat = files => files.reduce((s, f) => { const p = parseDiff(f.diff); s.adds += p.adds; s.dels += p.dels; return s; }, { adds: 0, dels: 0 });
 
   // ---------- review all changes in a session ----------
+  // The page holds a session's latest messages only (transcript-pages.js). What needs older ones reads them here: up to
+  // 600 messages in all, or until one matches `found`.
+  async function earlierMessages(id, held, found) {
+    let out = [], before = held[0]?.id, more = !!before;
+    while (more && out.length + held.length < 600) {
+      const page = await api(`/sessions/${encodeURIComponent(id)}/messages?before=${encodeURIComponent(before)}&limit=200`);
+      out = [...page.messages, ...out]; before = page.messages[0]?.id; more = page.hasMore && !!before;
+      if (found && page.messages.some(found)) break;
+    }
+    return out;
+  }
+  // The messages Changes lists edits from. The live window moves on while the session works: messages leaving it are kept
+  // here. Null while the earlier ones load.
+  const edits = { id: '', messages: [], loading: '', retryAt: 0 };
+  function editMessages(s) {
+    const live = s.messages || [], at = edits.id === s.id ? edits.messages.findIndex(m => m.id === live[0]?.id) : -1;
+    if (at >= 0) return edits.messages = [...edits.messages.slice(0, at), ...live];
+    if (S.tx?.session !== s.id || !S.tx.hasMore || Date.now() < edits.retryAt) return live;
+    if (edits.loading !== s.id) {
+      edits.loading = s.id;
+      earlierMessages(s.id, live).then(older => { if (edits.loading === s.id) Object.assign(edits, { id: s.id, messages: [...older, ...live] }); }, () => { edits.retryAt = Date.now() + 10000; })
+        .finally(() => { if (edits.loading === s.id) edits.loading = ''; update(); });
+    }
+    return null;
+  }
   function collectChanges(messages) {
     const byFile = new Map();
     for (const m of messages) for (const f of realFiles(m.tool)) {
@@ -3309,11 +3334,11 @@ import { createPredict } from './predict.js';
     if (file && !pv) loadPreview(file);
     const tree = !!src && S.changesMode === 'tree', wt = src ? S.wt.get(src.id) : null;
     if (tree) loadWorktree(src.id);
-    const waiting = tree ? !wt?.data && !wt?.error : (src && !src.messages) || (file && !pv);
-    const messages = src ? src.messages || [] : pv?.messages || [];
+    const messages = src?.messages && !tree ? editMessages(src) : pv?.messages;
+    const waiting = tree ? !wt?.data && !wt?.error : (src && !messages) || (file && !pv);
     const title = src?.title || S.native.find(n => n.file === file)?.title || pv?.title || 'Session';
     const back = src ? '#/s/' + src.id : '#/f/' + encodeURIComponent(file);
-    const byFile = tree ? new Map((wt?.data?.files || []).map(f => [f.path, [f]])) : collectChanges(messages);
+    const byFile = tree ? new Map((wt?.data?.files || []).map(f => [f.path, [f]])) : collectChanges(messages || []);
     const all = [...byFile.values()].flat();
     const tot = diffStat(all);
     const notes = src ? notesAll[c.parent] || [] : [];
@@ -3604,9 +3629,10 @@ import { createPredict } from './predict.js';
     // A live Reasoning box follows new text until the user scrolls it (swapHtml keeps it pinned while it sits at the bottom).
     el.querySelectorAll('.job-thought[open] pre').forEach(p => { if (!touched.has(p)) p.scrollTop = p.scrollHeight; });
   }
-  function changesButton(messages, key) {
+  function changesButton(messages, key, partial) {
     const files = new Set();
     for (const m of messages) for (const f of realFiles(m.tool)) files.add(f.path);
+    if (partial) return `<a class="btn sm ghost" href="#/changes/${encodeURIComponent(key)}" title="Review every file this session changed" aria-label="Changes">± <span class="lbl">Changes</span></a>`;
     if (!files.size) return '';
     return `<a class="btn sm ghost" href="#/changes/${encodeURIComponent(key)}" title="Review every file this session changed" aria-label="${files.size} ${files.size === 1 ? 'file' : 'files'} changed">± <span class="lbl">${files.size} ${files.size === 1 ? 'file' : 'files'} changed</span></a>`;
   }
@@ -6582,7 +6608,9 @@ import { createPredict } from './predict.js';
     } else try {
       const token = S.token;
       const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? revision(held) + '&od=1' : '') + '&limit=' + PAGE_SIZE : '') + '&store=' + revision(S.sx), undefined, { etag });
-      if (token !== S.token || stream?.active) return;
+      if (token !== S.token) return;
+      // The stream opened meanwhile and owns the revisions: callers still get a state asked for after their change.
+      if (stream?.active) return refresh(poll, nat);
       if (st && !st.sx && !st.sessions) { S.stateTag = ''; throw new Error('The companion sent an incomplete reply.'); }
       S.online = true; S.fails = 0; retryDrafts();
       if (seq > stateShown) {
@@ -6591,7 +6619,7 @@ import { createPredict } from './predict.js';
         if (st && !quiet(st)) fresh = true;
       }
       void connectStream();
-    } catch (e) { if (stream?.active) return; S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
+    } catch (e) { if (stream?.active) return refresh(poll, nat); S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
     if (nat && await nat) fresh = true;
     if (lp && await lp) fresh = true;
     if (await refreshLivePreview()) fresh = true;
@@ -7226,7 +7254,12 @@ import { createPredict } from './predict.js';
     }
     else if (act === 'retry') {
       const s = S.store.sessions.find(x => x.id === c.id);
-      const lastUser = [...(s?.messages || [])].reverse().find(m => m.role === 'user'), input = $('#input');
+      const prompt = m => m.role === 'user', held = s?.messages || [], input = $('#input');
+      let lastUser = held.findLast(prompt);
+      if (!lastUser && S.tx?.session === c.id && S.tx.hasMore) {
+        try { lastUser = (await earlierMessages(c.id, held, prompt)).findLast(prompt); } catch (e) { return toast(e.message, 'err'); }
+        if (current().id !== c.id) return;
+      }
       if (lastUser?.hasImage) { if (lastUser.text !== 'Image attached' && !input.value.trim()) { input.value = lastUser.text; drafts.set(S.view, input.value); autosize(input); } update(); toast(attached().length ? 'Image is still attached; press Send to retry.' : 'Reattach the image before retrying.', 'err'); }
       else if (lastUser?.pdfs?.length) {
         // Resent with the same reference lines, so OMP reads the stored files again; no draft or staged attachment moves.
@@ -7941,10 +7974,10 @@ import { createPredict } from './predict.js';
       markPromptRail();
     }
     else if (e.target.classList?.contains('composer-wrap')) { const w = e.target; w._scrolled = w.scrollHeight - w.scrollTop - w.clientHeight > 4; }
-    else if (e.target.id === 'input' && ghost) renderGhost();
+    else if (e.target.id === 'input') renderGhost();
   }, true);
   // Moving the caret off the end hides the suggestion; returning brings it back.
-  document.addEventListener('selectionchange', () => { if (ghost) renderGhost(); });
+  document.addEventListener('selectionchange', renderGhost);
   document.addEventListener('input', e => {
     if (e.target.id === 'claudeRaw') { S.claudeRaw = e.target.value; return; }
     const t = e.target;

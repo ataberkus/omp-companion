@@ -68,5 +68,5 @@ export function createPredict({ S, api, current, drafts, autosize, updateCompose
     return true;
   }
 
-  return { ghost, keepSpaceAccept, renderGhost, ghostObserver, predictWord, acceptGhost, dismissGhost };
+  return { keepSpaceAccept, renderGhost, ghostObserver, predictWord, acceptGhost, dismissGhost };
 }

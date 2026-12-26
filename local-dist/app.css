@@ -2310,7 +2310,7 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
 .pair-fields label{font-weight:550;gap:5px}
 .pair-fields :is(input,select){width:100%;min-width:0}
 .pair-fields svg{margin:auto;max-width:100%}
-.paired-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+.paired-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding:12px 0;overflow-wrap:anywhere}
 .paired-row small{display:block;color:var(--muted);margin-top:4px}
 .reader :is(#newBtn,.composer,.foot-nav,[data-page="tools"],[data-page="spend"],[data-page="screen"],[data-page="settings"],[data-pin],[data-archive],[data-delete],[data-act="complete"],[data-act="menu"],[data-act="takeover"]){display:none!important}
 
@@ -2343,7 +2343,7 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
 .turn-file strong{display:block;font-size:12px;color:var(--red)}
 .turn details{color:var(--faint);font-size:12px}
 .wt-setup{display:grid;gap:12px;min-width:0;overflow-wrap:anywhere}
-section.wt-setup{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+section.wt-setup{margin-top:18px;padding-top:14px;border-top:1px solid var(--border)}
 .wt-setup p,.wt-setup h3,.wt-setup ul,.wt-setup .wt-acts{margin:0}
 .wt-setup label:not(.check){display:grid;gap:5px;min-width:0}
 .wt-setup input:not([type=checkbox]){min-width:0;width:100%;padding:8px 10px;background:var(--card)}
