@@ -7,7 +7,7 @@ struct MessageSearchView: View {
     @State private var query = ""
     @State private var results: [MessageHit] = []
     @State private var more = false
-    @State private var progress: StorageMigration?
+    @State private var progress: MessageMatches.Progress?
     @State private var failure: String?
     @State private var busy = false
     @State private var revision = 0
@@ -16,7 +16,7 @@ struct MessageSearchView: View {
         NavigationStack {
             List {
                 if let progress {
-                    if progress.done < progress.total {
+                    if progress.isRunning {
                         ProgressView("Indexing \(progress.done) of \(progress.total)", value: Double(progress.done),
                                      total: Double(max(progress.total, 1)))
                     }
@@ -36,7 +36,7 @@ struct MessageSearchView: View {
                 ForEach(results, id: \.self) { hit in
                     Button { selection = hit; dismiss() } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(verbatim: hit.title).font(.headline).lineLimit(1)
+                            Text(verbatim: hit.title ?? "Untitled session").font(.headline).lineLimit(1)
                             Text("\(hit.engine ?? "omp") · \(hit.role) · \(hit.file == nil ? "Session" : "History")")
                                 .font(.caption).foregroundStyle(.secondary)
                             Text(verbatim: hit.snippet).font(.subheadline).lineLimit(4)
@@ -61,7 +61,7 @@ struct MessageSearchView: View {
                 try? await Task.sleep(for: .milliseconds(240))
                 guard !Task.isCancelled else { return }
                 await search()
-                while let current = progress, current.done < current.total, !Task.isCancelled {
+                while let current = progress, current.isRunning, !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
                     guard !Task.isCancelled else { return }
                     if !busy { await search(progressOnly: !results.isEmpty) }
@@ -79,7 +79,7 @@ struct MessageSearchView: View {
         do {
             let page = try await client.messageSearch(progressOnly ? "" : query, offset: append ? results.count : 0)
             guard !Task.isCancelled, client.host.id == store.activeHostID, revision == ticket else { return }
-            let completed = page.progress.done >= page.progress.total
+            let completed = !page.progress.isRunning
             progress = page.progress
             failure = nil
             if progressOnly {
@@ -154,7 +154,7 @@ struct MessageContextView<Row: View>: View {
                                 .background(message.id == hit.messageId ? Color.accentColor.opacity(0.14) : .clear)
                                 .id(message.id)
                         }
-                        if window.hasNewer, let last = window.messages.last {
+                        if window.hasNewer == true, let last = window.messages.last {
                             Button("Show newer messages") { Task { await load("after", last.id) } }.disabled(busy)
                         }
                     }

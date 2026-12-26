@@ -4,7 +4,7 @@ struct MessageHit: Decodable, Hashable, Sendable {
     let sessionId: String?
     let file: String?
     let engine: String?
-    let title: String
+    let title: String?
     let messageId: String
     let index: Int
     let snippet: String
@@ -20,13 +20,21 @@ struct MessageHit: Decodable, Hashable, Sendable {
 struct MessageMatches: Decodable, Sendable {
     let results: [MessageHit]
     let hasMore: Bool
-    let progress: StorageMigration
+    struct Progress: Decodable, Sendable {
+        let done: Int
+        let total: Int
+        let damaged: Int
+        let running: Bool?
+
+        var isRunning: Bool { running ?? (done < total) }
+    }
+    let progress: Progress
 }
 
 struct MessageWindow: Decodable, Sendable {
     var messages: [TranscriptMessage]
     var hasMore: Bool
-    var hasNewer: Bool
+    var hasNewer: Bool?
     let historyIncomplete: Bool?
 
     mutating func insert(_ page: MessageWindow, before: Bool) {
@@ -37,7 +45,7 @@ struct MessageWindow: Decodable, Sendable {
             hasMore = page.hasMore && !extra.isEmpty
         } else {
             messages.append(contentsOf: extra)
-            hasNewer = page.hasNewer && !extra.isEmpty
+            hasNewer = page.hasNewer == true && !extra.isEmpty
         }
     }
 }

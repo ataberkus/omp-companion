@@ -51,8 +51,10 @@ final class SessionToolsTests: XCTestCase {
             MessageWindow(messages: ids.map { TranscriptMessage(id: $0, role: .assistant, text: $0) },
                           hasMore: false, hasNewer: false, historyIncomplete: false)
         }
+        let previous = try JSONDecoder().decode(MessageWindow.self, from: Data(#"{"messages":[{"id":"a"},{"id":"b"}],"hasMore":false}"#.utf8))
+        XCTAssertNil(previous.hasNewer)
         var window = page(["b", "c"])
-        window.insert(page(["a", "b"]), before: true)
+        window.insert(previous, before: true)
         window.insert(page(["c", "d"]), before: false)
         XCTAssertEqual(window.messages.map(\.id), ["a", "b", "c", "d"])
     }
