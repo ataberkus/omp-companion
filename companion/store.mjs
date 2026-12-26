@@ -158,7 +158,7 @@ export async function openStore(ctx){
  // refreshed state), which only a crash can lose; OMP's own session file still has the turn. Quit and pause save everything.
  // Scopes as in persist(); the batch saves their union. saveNow runs a pending batch at once.
  let saveTimer,saveDue=Infinity,saveScope;
- const scheduleSave=(scope,lazy=false)=>{saveScope=widen(saveScope,scope);const due=Date.now()+(lazy?5000:300);if(due>=saveDue)return;
+ const scheduleSave=(scope,lazy=false)=>{ctx.stateChanged?.();saveScope=widen(saveScope,scope);const due=Date.now()+(lazy?5000:300);if(due>=saveDue)return;
   clearTimeout(saveTimer);saveDue=due;saveTimer=setTimeout(saveNow,due-Date.now());};
  const saveNow=()=>{clearTimeout(saveTimer);const scope=saveScope;saveTimer=saveScope=undefined;saveDue=Infinity;return scope?persist(scope===true?undefined:[...scope]):saveChain;};
  let saveChain=Promise.resolve();

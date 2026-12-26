@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:omp:control-room:2",
+  "version": 2,
+  "capabilities": ["stream", "paging", "devices"],
+  "oneOf": [
+    {"$ref": "#/$defs/state"},
+    {"$ref": "#/$defs/error"}
+  ],
+  "$defs": {
+    "revision": {
+      "type": "object",
+      "required": ["epoch", "rev"],
+      "properties": {
+        "epoch": {"type": "string"},
+        "rev": {"type": "integer", "minimum": 0},
+        "changed": {"type": "array", "items":{"type":"object","required":["id"]}},
+        "order": {"type": "array", "items":{"type":"string"}}
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["sx"],
+      "properties": {
+        "sx": {"$ref": "#/$defs/revision"},
+        "tx": {
+          "type": "object",
+          "required": ["session"],
+          "properties": {
+            "session": {"type":"string"},
+            "epoch": {"type":"string"},
+            "rev": {"type":"integer"},
+            "messages":{"type":"array","items":{"$ref":"#/$defs/message"}},
+            "changed":{"type":"array","items":{"$ref":"#/$defs/message"}},
+            "hasMore":{"type":"boolean"},
+            "historyIncomplete":{"type":"boolean"},
+            "orderEdit":{"type":"object","required":["drop","at","del","add","n"]}
+          }
+        }
+      }
+    },
+    "message": {
+      "type":"object","required":["id","role"],
+      "properties":{"id":{"type":"string"},"role":{"type":"string"},"text":{"type":"string"},"at":{"type":"string"}}
+    },
+    "error": {
+      "type":"object","required":["error","code"],
+      "properties":{"error":{"type":"string"},"code":{"type":"string","pattern":"^[A-Z_]+$"}}
+    }
+  },
+  "examples": {
+    "state": {
+      "sx":{"epoch":"store","rev":3,"top":{"projects":[],"instance":"example"},"order":["s"],"changed":[{"id":"s","title":"Test","cwd":"/test","status":"paused"}]},
+      "tx":{"epoch":"tx","rev":2,"session":"s","messages":[{"id":"m","role":"user","text":"Hello","at":"2026-01-01T00:00:00Z"}],"hasMore":false,"historyIncomplete":false}
+    },
+    "error":{"error":"Session not found.","code":"NOT_FOUND"}
+  }
+}
