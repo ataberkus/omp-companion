@@ -13,7 +13,7 @@ const session = (id, dir, extra = {}) => ({ id, projectId: 'project', title: id,
 async function start(t, sessions, omp, options = {}, project = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'omp-multi-'));
   const c = { dir, app: null };
-  t.after(async () => { if (c.app) await c.app.close(); await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { if (c.app) await c.app.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'project', path: dir, name: 'Project', ...project }], sessions: sessions(dir), activity: [] }));
   c.app = await createCompanion({ dataDir: dir, omp, ...options });
   c.app.server.listen(0, '127.0.0.1');

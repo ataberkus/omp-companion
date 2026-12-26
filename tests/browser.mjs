@@ -13,7 +13,7 @@ export async function browserFixture(t) {
  t.after(async () => {
   await browser?.close();
   for (const app of apps) await app.close();
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
  });
  // Keep every history scan inside the fixture, including module-scope path defaults.
  const env = {

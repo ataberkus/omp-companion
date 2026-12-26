@@ -10,6 +10,8 @@ import { fakeOmp } from './fake-omp.mjs';
 
 async function fixture(t, spend=0) {
  const dataDir = await mkdtemp(join(tmpdir(),'omp-tasks-'));
+ // This PC's own OMP spend (~/.omp/stats.db) is not the test's.
+ for(const k of ['HOME','USERPROFILE']){const was=process.env[k];process.env[k]=dataDir;t.after(()=>{if(was===undefined)delete process.env[k];else process.env[k]=was;});}
  const prompts=[];
  let app;
  const omp=fakeOmp({
@@ -25,7 +27,7 @@ async function fixture(t, spend=0) {
   app.server.listen(0,'127.0.0.1');
   await once(app.server,'listening');
  }
- t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true});});
+ t.after(async()=>{await app.close();await rm(dataDir,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
  await open();
  app.store.projects.push({id:'p',name:'Project',path:dataDir});
  for (const engine of ['omp','codex','claude','agy']) app.store.sessions.push({id:engine,projectId:'p',title:engine,engine,cwd:dataDir,renamed:true,status:'paused',messages:[],createdAt:new Date().toISOString()});
