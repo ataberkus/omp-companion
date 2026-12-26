@@ -41,3 +41,9 @@ node --expose-gc scripts/measure-companion.mjs --memory
 node --expose-gc /path/to/2.0/scripts/measure-companion.mjs
 node --expose-gc /path/to/2.0/scripts/measure-companion.mjs --memory --inline
 ```
+
+## Saving one changed message
+
+A separate Linux test with synthetic messages measured nine awaited saves of one session. After the initial save, each iteration appended one character to the last of 20,000 messages with 1,000 ASCII characters each. The median on Bun 1.4.4 fell from 77.74 ms to 3.65 ms. Node 24.22.3 went from 111.56 ms to 3.09 ms. The baseline was 6df7e6e. These single-machine measurements exclude the debounce delay and engine work.
+
+The writer still compares every loaded position to detect nested changes and reordering. It shares unchanged text across snapshots and serializes only changed rows. The snapshots become current after SQLite commits. The behavior tests in `tests/store-incremental.test.mjs` cover a single changed message, in-place tool edits, reordering, restart and transaction rollback.

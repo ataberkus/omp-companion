@@ -22,6 +22,8 @@ function same(live,snap){if(live===null||typeof live!=='object')return (snap===n
  return !Array.isArray(snap)&&sameFields(live,snap);}
 function sameFields(live,snap,drop){let n=0;const sk=Object.keys(snap);
  for(const k in live){if(!own.call(live,k)||drop?.has(k))continue;const x=live[k];if(skip(x))continue;if(sk[n]!==k||!same(x,snap[k]))return false;n++;}return n===sk.length;}
+// The SQLite writer uses the same comparisons for in-place tool and text edits.
+export { snapshot as messageSnapshot, same as unchangedMessage };
 export function createSync(ctx){
  const {store}=ctx;
  // A viewed transcript (up to 600 messages, megabytes) changes on almost every poll while its session streams, and the

@@ -7,13 +7,13 @@ import { finishWork } from './session-views.mjs';
 import { EDITOR_CHOICES } from './system.mjs';
 import { ENHANCE_MODES, enhanceMode } from './enhance-prompts.mjs';
 import { colors, projectColor } from './workspaces.mjs';
+import { messageSnapshot, unchangedMessage } from './sync.mjs';
 import { openDatabase } from './database.mjs';
 import { importMessages } from './transcript.mjs';
 import { claudeTranscript } from './claude-history.mjs';
 import { rolloutTranscript } from './codex-history.mjs';
 
 const omit=(key,value)=>key.startsWith('_')||key==='uiRequests'?undefined:value;
-const digest=text=>createHash('sha256').update(text).digest('base64');
 const unread=s=>!!Object.getOwnPropertyDescriptor(s,'messages')?.get;
 function hold(s,list){Object.defineProperty(s,'messages',{value:list,writable:true,enumerable:true,configurable:true});}
 
@@ -22,7 +22,7 @@ export async function openStore(ctx){
  const {store,db,atomic,checkLegacy}=source;
  try{
  const records=new Map(db.prepare('SELECT * FROM transcripts').all().map(row=>[row.session,row]));
- const pending=new Set(),fingerprints=new WeakMap();
+ const pending=new Set(),snapshots=new WeakMap();
  const rows=db.prepare('SELECT json FROM messages WHERE session=? ORDER BY pos');
  const insert=db.prepare('INSERT INTO messages VALUES(?,?,?,?) ON CONFLICT(session,pos) DO UPDATE SET id=excluded.id,json=excluded.json');
  const trim=db.prepare('DELETE FROM messages WHERE session=? AND pos>=?');
@@ -32,20 +32,25 @@ export async function openStore(ctx){
  const migration={total:0,done:0,damaged:0};
  const damaged=[];
  function write(s,list,after,state='ready'){
-  const saved=fingerprints.get(s),hashes=[],edits=[];
+  // Capture only modified positions. Share immutable text and keep old snapshots
+  // valid until the transaction commits, including after an interrupted write.
+  const saved=snapshots.get(s),next=unread(s)?null:[],edits=[];
   const row={session:s.id,state,edits:'',incomplete:Number(!!s.historyIncomplete)};
   for(const m of list)for(const f of m?.tool?.files||[])if(typeof f?.path==='string'&&f.path)edits.push({path:f.path});
   row.edits=JSON.stringify(edits);
   upsert.run(s.id,row.state,row.edits,row.incomplete);
   for(const [pos,m] of list.entries()){
-   const json=JSON.stringify(m,omit),hash=digest(json);
-   if(saved?.[pos]!==hash)insert.run(s.id,pos,m?.id??null,json);
-   hashes.push(hash);
+   if(saved && pos<saved.length && unchangedMessage(m,saved[pos])){
+    next?.push(saved[pos]);
+    continue;
+   }
+   insert.run(s.id,pos,m?.id??null,JSON.stringify(m,omit));
+   next?.push(messageSnapshot(m));
   }
   trim.run(s.id,list.length);
   after.push(()=>{
    records.set(s.id,row);
-   if(!unread(s))fingerprints.set(s,hashes);
+   if(next)snapshots.set(s,next);
    if(pending.delete(s)){migration.done++;if(state==='damaged')migration.damaged++;}
   });
  }
@@ -121,7 +126,7 @@ export async function openStore(ctx){
    if(s.messages.length>=600&&!s.messages.some(m=>m?.role==='user'))s.promptTrimmed=true;
    continue;
   }
-  Object.defineProperty(s,'messages',{configurable:true,enumerable:false,get(){const list=readTranscript(s);hold(s,list);return list;},set(list){hold(s,list);}});
+  Object.defineProperty(s,'messages',{configurable:true,enumerable:false,get(){const list=readTranscript(s);snapshots.set(s,list.map(m=>messageSnapshot(m)));hold(s,list);return list;},set(list){hold(s,list);}});
  }
  migration.total=pending.size;
  // Sidebar keys ('s:<id>' or 'f:<native file>') the user archived; archiving only hides, it never deletes.
@@ -205,8 +210,12 @@ export async function openStore(ctx){
   if(s.engine==='claude'&&s.claudeSessionId)prior=await claudeTranscript(await ctx.claudeFileFor(s.claudeSessionId),Infinity,Infinity);
   else if(s.engine==='codex'&&s.codexThreadId)prior=(await rolloutTranscript(s.codexRollout||await ctx.codexFileFor(s.codexThreadId),Infinity)).messages;
   else if(s.engine==='agy'&&s.agySessionId)prior=(await ctx.agyTranscript(s.agySessionId,Infinity)).messages;
-  else if(s.sessionFile)prior=await importMessages(s.sessionFile,Infinity,ctx.stashImages);
-  if(!prior?.length||ctx.closing||!store.sessions.includes(s))return;
+  else if(s.sessionFile){
+   const info={},file=s.sessionFile;
+   prior=await importMessages(file,Infinity,ctx.stashImages,info);
+   if(info.historyIncomplete||file!==s.sessionFile)return;
+  }
+  if(!prior?.length||!s.historyIncomplete||ctx.closing||!store.sessions.includes(s))return;
   const list=s.messages,first=list.find(m=>m.role!=='system');
   let at=first?prior.findIndex(m=>m.id===first.id||m.id===first.entryId):prior.length;
   if(at<0&&first.at)at=prior.findIndex(m=>m.at===first.at&&m.role===first.role&&m.text===first.text);
