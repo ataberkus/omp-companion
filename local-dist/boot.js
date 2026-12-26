@@ -3,7 +3,7 @@
 try {
   const root = document.documentElement;
   const t = localStorage.getItem('omp-theme');
-  if (t === 'light' || t === 'dark') root.dataset.theme = t;
+  if (t === 'light' || t === 'dark' || t === 'lavender') root.dataset.theme = t;
   root.dataset.density = localStorage.getItem('omp-density') === 'comfortable' ? 'comfortable' : 'compact';
   const w = Number(localStorage.getItem('omp-side-w'));
   if (w >= 220 && w <= 520) root.style.setProperty('--side-w', w + 'px');

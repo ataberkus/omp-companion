@@ -7443,8 +7443,9 @@ import { createPredict } from './predict.js';
     ]) + `<p class="muted" style="margin:14px 0 0;font-size:12px">Change the message box keys in <a href="#/settings" data-modal-close>Settings › Hotkeys</a>.</p>`);
     $('#modal')?.classList.add('help-sheet');
   }
-  // Theme: follow the system, or always light / dark. Saved in this browser; boot.js applies it before the first paint.
+  // Theme: follow the system, or always light / dark / lavender. Saved in this browser; boot.js applies it before the first paint.
   const THEMES = { system: ['Theme: system', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>'], light: ['Theme: light', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'], dark: ['Theme: dark', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'] };
+  THEMES.lavender = ['Theme: lavender', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.7-1.3-.7-2.1 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.8-4-8.8-9-8.8z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7.2" r="1.2" fill="currentColor"/><circle cx="15" cy="7.6" r="1.2" fill="currentColor"/></svg>'];
   function applyTheme(t) {
     if (!THEMES[t]) t = 'system';
     const root = document.documentElement;

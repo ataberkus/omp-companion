@@ -53,7 +53,7 @@
   --diff-ln-bg:#00000005;--diff-none:#00000008;
   color-scheme:light;
 }
-@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]):not([data-theme="lavender"]){
   --bg:#fafafa;--panel:#f4f4f6;--card:#fff;--raised:#fff;--hover:#ececf0;--active:#e4e4ea;
   --border:oklch(0 0 0 / .1);--input:oklch(0 0 0 / .18);--field:oklch(0 0 0 / .3);--fg:oklch(.2 0 0);--fg-soft:oklch(.3 .005 280);--muted:oklch(.45 .01 280);--faint:oklch(.52 .01 280);
   --accent:oklch(.55 .23 340);--accent-fg:#fff;--accent-fg-line:#fff6;--accent-fg-muted:#fffc;--accent-soft:oklch(.55 .23 340 / .1);--accent-line:oklch(.55 .23 340 / .4);--selection:oklch(.55 .23 340 / .22);
@@ -71,6 +71,22 @@
 }}
 :root[data-density="comfortable"]{--row-py:9px;--row-fs:14px;--bar-h:60px;--set-row-py:13px;--thread-gap:20px;--tab-h:56px;
   --chrome-gap:8px;--message-gap:6px;--draft-pad:14px 16px 6px;--draft-min:52px}
+/* Lavender: omp's dark-lavender terminal theme (Dracula-like), a softer dark than the default near-black palette.
+   Only the colors differ from the dark palette in :root; chrome shadows and overlays are inherited. */
+:root[data-theme="lavender"]{
+  --bg:#1e1f29;--panel:#191a21;--card:#252630;--raised:#282a36;--hover:#2f3141;--active:#383a4d;
+  --border:oklch(.85 .04 290 / .1);--input:oklch(.85 .04 290 / .16);--field:oklch(.85 .04 290 / .34);
+  --fg:#e6e6ef;--fg-soft:#c2c2d4;--muted:#a9b1d6;--faint:#8e9cce;
+  --accent:#bd93f9;--accent-fg:#1e1f29;--accent-fg-line:#1e1f2940;--accent-fg-muted:#1e1f29a0;--accent-soft:#bd93f921;--accent-line:#bd93f966;--selection:#bd93f94d;
+  --violet:#bd93f9;--cyan:#6fe4fb;
+  --brand:linear-gradient(135deg,#ff79c6,#bd93f9 55%,#6fe4fb);
+  --green:#50fa7b;--red:#ff6e6a;--red-soft:#ffb3b0;--amber:#f1fa8c;
+  --scroll-thumb:#44475a;--topbar-bg:#1e1f29b3;
+  --codeblock-bg:#191a21;--code-inline-bg:#44475a66;--tok-s:#ff6e6a;--tok-k:#bd93f9;
+  --plus:#50fa7b;--minus:#ff6e6a;--diff-add-fg:#69ff94;--diff-del-fg:#ff92a0;
+  --diff-add-bg:#50fa7b1a;--diff-add-ln:#50fa7b26;--diff-add-mark:#50fa7b55;--diff-del-bg:#ff6e6a1a;--diff-del-ln:#ff6e6a26;--diff-del-mark:#ff6e6a55;
+  color-scheme:dark;
+}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans);font-feature-settings:"ss01","cv11";letter-spacing:-.005em;-webkit-font-smoothing:antialiased;overflow:hidden}
@@ -1824,7 +1840,7 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 .theme-btn:hover{background:var(--hover)}
 /* Extension panels draw ANSI colours meant for a dark terminal: keep them dark in the light theme. */
 :root[data-theme="light"] .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}
-@media (prefers-color-scheme:light){:root:not([data-theme="dark"]) .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]):not([data-theme="lavender"]) .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}}
 /* The desktop app's in-app browser bar (ompBrowser in app.js). The browser is a native webview the shell lays over the
    page below it, so the height must match BROWSER_BAR in src-tauri/src/main.rs. */
 .browser-bar{position:fixed;top:0;left:0;right:0;height:40px;box-sizing:border-box;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--border)}
