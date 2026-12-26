@@ -121,7 +121,7 @@ public struct CompanionClient: Sendable {
             var (data, response) = try await session.data(for: req)
             // A budget rejection precedes dispatch. Nothing else, including an ambiguous transport error
             // or a failed confirmed attempt, can trigger a second send.
-            if method == "POST", (response as? HTTPURLResponse)?.statusCode == 402,
+            if method == "POST", path != "/api/automations", (response as? HTTPURLResponse)?.statusCode == 402,
                let refusal = try? decoder.decode(APIErrorBody.self, from: data), refusal.code == "BUDGET_LIMIT",
                let confirmBudget, !Task.isCancelled,
                await confirmBudget(path, refusal.error ?? "This request exceeds your budget."), !Task.isCancelled {

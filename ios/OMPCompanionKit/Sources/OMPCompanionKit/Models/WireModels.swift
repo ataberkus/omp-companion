@@ -603,6 +603,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
     public var historyIncomplete: Bool?
 
     // Ephemeral runtime fields from companion
+    var quotaHandoff: QuotaHandoff?
+    var quotaPending: QuotaPending?
     var setup: SetupStatus?
     var pr: PullRequest?
     public var uiRequests: [UIRequest]?
@@ -912,6 +914,8 @@ public struct SessionSummary: Codable, Identifiable, Hashable, Sendable {
         messages = c.lossyArray(TranscriptMessage.self, forKey: .messages)
         hasMore = c.lenientFlag(forKey: .hasMore)
         historyIncomplete = c.lenientFlag(forKey: .historyIncomplete)
+        quotaHandoff = c.lenient(QuotaHandoff.self, forKey: .quotaHandoff)
+        quotaPending = c.lenient(QuotaPending.self, forKey: .quotaPending)
         setup = c.lenient(SetupStatus.self, forKey: .setup)
         pr = c.lenient(PullRequest.self, forKey: .pr)
         uiRequests = c.lossyArray(UIRequest.self, forKey: .uiRequests)

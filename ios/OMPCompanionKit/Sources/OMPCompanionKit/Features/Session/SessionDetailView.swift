@@ -17,6 +17,7 @@ public struct SessionDetailView: View {
     @State private var composerAttachments: [PendingImageAttachment] = []
     @State private var composerPdfs: [PendingPdfAttachment] = []
 
+    @State private var showWorkflows = false
     @State private var showModesSheet = false
     @State private var showBtwSheet = false
     @State private var showPlanReviewSheet = false
@@ -67,6 +68,7 @@ public struct SessionDetailView: View {
     private func performMenuAction(_ action: SessionActionsMenu.Action) {
         let session = liveSession
         switch action {
+        case .workflows: showWorkflows = true
         case .modes: showModesSheet = true
         case .btw: showBtwSheet = true
         case .togglePin: Task { await store.togglePin(for: session) }
@@ -170,6 +172,9 @@ public struct SessionDetailView: View {
             .frame(width: 0, height: 0)
             .opacity(0)
             .accessibilityHidden(true)
+        }
+        .sheet(isPresented: $showWorkflows) {
+            SessionWorkflowView(store: store, session: liveSession).id(liveSession.id)
         }
         .sheet(isPresented: $showModesSheet) {
             ModeControlsSheet(store: store, session: liveSession)
@@ -1056,7 +1061,7 @@ struct SessionActionsMenu: View, Equatable {
     }
 
     enum Action {
-        case modes, btw, togglePin, rename, rewind, tree, stats, usage, formulaSize, terminal, markDone, toggleArchive,
+        case workflows, modes, btw, togglePin, rename, rewind, tree, stats, usage, formulaSize, terminal, markDone, toggleArchive,
              restartCompanion, toggleAutoRestart, shutdownPC, toggleAutoShutdown, hide, discardDraft
     }
 
@@ -1161,6 +1166,7 @@ struct SessionActionsMenu: View, Equatable {
 
         return [
             [
+                Item(action: .workflows, title: text("Engines and tasks"), systemImage: "square.stack.3d.up", isDisabled: locked),
                 Item(action: .modes, title: text("Modes, Model & Context Controls"), systemImage: "slider.horizontal.3"),
                 Item(action: .btw, title: text("Side Questions (/btw)"), systemImage: "bubble.left.and.text.bubble.right"),
             ],

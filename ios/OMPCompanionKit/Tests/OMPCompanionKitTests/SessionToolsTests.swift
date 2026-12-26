@@ -59,3 +59,30 @@ final class SessionToolsTests: XCTestCase {
         XCTAssertEqual(window.messages.map(\.id), ["a", "b", "c", "d"])
     }
 }
+
+extension SessionToolsTests {
+    func testWorkflowReportsUnknownCostAndDisabledHandoff() throws {
+        let result = try JSONDecoder().decode(EngineComparison.self, from: Data(#"""
+        {"id":"c","session":"s","entries":[
+           {"id":"a","engine":"omp","elapsedMs":2000,"cost":0,"status":"review","files":[]},
+           {"id":"b","engine":"codex","elapsedMs":1500,"status":"running","files":[]}]}
+        """#.utf8))
+        XCTAssertEqual(result.entries.first?.cost, 0)
+        XCTAssertNil(result.entries.last?.cost)
+        let session = try JSONDecoder().decode(SessionSummary.self, from: Data(#"{"id":"s"}"#.utf8))
+        XCTAssertNil(session.quotaHandoff)
+    }
+
+    func testWebhookOnlyAndRecurringTasks() throws {
+        let response = try JSONDecoder().decode(AutomationList.self, from: Data(#"""
+        {"tasks":[
+          {"id":"a","session":"s","engine":"agy","name":"hook","prompt":"A","minutes":0,"enabled":true,"hasKey":true,"due":null},
+          {"id":"b","session":"s","engine":"claude","name":"daily","prompt":"B","minutes":1440,"enabled":false,"hasKey":false,"due":1735689600000}
+        ]}
+        """#.utf8))
+        XCTAssertEqual(response.tasks.first?.hasKey, true)
+        XCTAssertNil(response.tasks.first?.due)
+        XCTAssertEqual(response.tasks.last?.minutes, 1440)
+        XCTAssertEqual(response.tasks.last?.enabled, false)
+    }
+}

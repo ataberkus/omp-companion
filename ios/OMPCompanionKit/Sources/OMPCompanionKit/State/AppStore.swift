@@ -1362,7 +1362,8 @@ public final class AppStore {
                 updateActivities()
                 if let budget = snapshot.budget, budget.warning || budget.blocked {
                     if lastBudgetAlert != budget.blocked {
-                        showToast(budget.blocked ? "Spending limit reached. Automatic jobs are paused." : "At least 80% of a spending limit has been used.", isError: true)
+                        let warning = budget.blocked ? "Spending limit reached. Automatic jobs are paused." : "At least 80% of a spending limit has been used."
+                        showToast(budget.unavailable == true ? "Spending data unavailable. Automatic jobs are paused." : warning, isError: true)
                         lastBudgetAlert = budget.blocked
                     }
                 } else {

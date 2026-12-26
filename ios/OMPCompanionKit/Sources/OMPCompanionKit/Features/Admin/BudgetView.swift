@@ -10,6 +10,7 @@ struct SpendingBudget: Codable, Hashable, Sendable {
     let warning: Bool
     let blocked: Bool
     let unknown: [String]
+    let unavailable: Bool?
 }
 
 struct BudgetView: View {
@@ -26,7 +27,9 @@ struct BudgetView: View {
                 Section("Recorded spend") {
                     period("Today", budget.day)
                     period("This month", budget.month)
-                    if budget.blocked {
+                    if budget.unavailable == true {
+                        Label("Spend data is unavailable. Automatic tasks pause while limits are enabled.", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                    } else if budget.blocked {
                         Label("Limit reached. Automatic jobs are paused.", systemImage: "pause.circle").foregroundStyle(.red)
                     } else if budget.warning {
                         Label("At least 80% of a budget has been spent.", systemImage: "exclamationmark.triangle")
