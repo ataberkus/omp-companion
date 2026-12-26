@@ -131,7 +131,8 @@ export function createOmpLive(ctx){
   leaseFn=null;
   if(!process.versions.bun||!enabled||injected)return leaseFn;
   try{const src=ompSources(ctx.ompEntry,ctx.dataDir)[0];
-   pinSdk(ctx.dataDir,src);await preheat(src);
+   // With session hosts one of them loads OMP: its files are read by then, and reading them here too would slow it down.
+   pinSdk(ctx.dataDir,src);await(ctx.hosts?ctx.omp.sdkModels().catch(()=>null):preheat(src));
    const m=await sdkAccess(src).optional(sdkFile.sessionStorage);
    if(m){if(typeof m.probeSessionLeases==='function')leasesFn=m.probeSessionLeases;if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
   catch(e){console.error('OMP live: the session lease cannot be probed:',e.message);}

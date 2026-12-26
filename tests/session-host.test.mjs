@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 import { processAlive } from '../companion/cli-live-common.mjs';
+import { createHostClient } from '../companion/host-client.mjs';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(check, what) { for (let i = 0; i < 400; i++) { const v = await check(); if (v) return v; await wait(25); } assert.fail(`Timed out: ${what}`); }
@@ -25,7 +26,7 @@ async function bench(t, prefix = 'omp-host-') {
   return until(() => readFile(path.join(dir, 'host', `${id}.json`), 'utf8').then(JSON.parse, () => null), 'the host starts');
  };
  const c = {
-  dir, pids,
+  dir, pids, spawnHost,
   /** Starts a companion. The one before it must have left (restart) or be dropped (crash). */
   async open({ build = 'one', on = true, ...opts } = {}) {
    let left;
@@ -198,4 +199,46 @@ test('a desktop update keeps the active turn and releases its idle worker',async
  await until(()=>c.s('active').status==='review','finished after the update');
  await until(()=>!processAlive(c.pids[0]),'the idle worker exited');
  assert.equal(c.s('active').status,'review');
+});
+
+test('a spare worker waits for the next session, is replaced when taken and leaves with the companion', async t => {
+ const c = await bench(t);
+ const client = createHostClient({ dataDir: c.dir, build: 'one', spawnHost: c.spawnHost });
+ client.omp.warm();
+ await client.ready();
+ client.prune();
+ assert.equal(c.pids.length, 1);
+ const open = (host, id) => { const s = { id }; let r; r = host.start({ cwd: c.dir, args: [], s, onEvent() {}, onExit() {} }); return r; };
+ const cli = open(client.claude, 'cli');
+ await cli.ready;
+ assert.equal(c.pids.length, 2, 'another engine leaves the spare to OMP');
+ const omp = open(client.omp, 'omp');
+ await omp.ready;
+ await until(() => client.pids().length === 3, 'the next spare');
+ // A helper (a command list, the accounts) borrows the spare.
+ const probe = client.omp.start({ cwd: c.dir, args: [], onEvent() {}, onExit() {} });
+ await probe.ready; await probe.kill();
+ assert.equal(c.pids.length, 3);
+ await omp.kill();
+ client.prune();
+ await until(() => !processAlive(c.pids[0]), 'the session took its worker with it');
+ assert.ok(processAlive(c.pids[2]), 'the spare stays');
+ await client.releaseSpare();
+ assert.ok(!processAlive(c.pids[2]));
+ await client.shutdown();
+ assert.ok(c.pids.every(pid => !processAlive(pid)));
+});
+
+test('an idle session keeps its process while it is shared', async t => {
+ const c = await bench(t);
+ await c.open({ hostIdleMs: 0 });
+ c.add('shared');
+ await c.send('shared', { type: 'prompt', message: 'x' });
+ c.s('shared')._status = { collab: 'Shared' };
+ await c.send('shared', { type: 'steer', message: 'finish' });
+ await until(() => c.s('shared').status === 'review', 'the turn ended');
+ await new Promise(r => setTimeout(r, 9000));
+ assert.ok(processAlive(c.pids[0]));
+ delete c.s('shared')._status.collab;
+ await until(() => !processAlive(c.pids[0]), 'then it is released');
 });

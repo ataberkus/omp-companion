@@ -18,7 +18,7 @@ async function fixture(t) {
  await fs.mkdir(host);
  const launched = [];
  const launch = async (options, copy) => { launched.push(copy); };
- const create = (version, opts) => sessionRuntime({ dataDir, resources, bun, version, launch, ...opts });
+ const create = (version, opts) => sessionRuntime({ dataDir, resources, bun, version, launch, copyWaitMs: 60_000, ...opts });
  return { dataDir, host, bun, resources, launched, create };
 }
 
@@ -71,4 +71,14 @@ test('a timeout waiting for the desktop shell never launches the same session tw
  const runtime = create('2.0.0', { launch: async () => { calls++; throw Object.assign(new Error('late'), { code: 'ETIMEDOUT' }); } });
  await assert.rejects(runtime.launch({}), /late/);
  assert.equal(calls, 1);
+});
+
+test('a session does not wait for the copy: hosts run from the app until it is complete', async t => {
+ const { launched, create } = await fixture(t);
+ const runtime = create('2.0.0', { copyWaitMs: 0 });
+ await runtime.launch({});
+ assert.deepEqual(launched, [null]);
+ assert.equal(await runtime.canDetach(), false);
+ for (let i = 0; i < 200 && !launched.at(-1); i++) { await new Promise(r => setTimeout(r, 10)); await runtime.launch({}); }
+ assert.ok(launched.at(-1)?.bun, 'the finished copy is used');
 });

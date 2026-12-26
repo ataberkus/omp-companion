@@ -10,6 +10,8 @@ import { ompSources } from './omp-sdk.mjs';
 /** How long a restart waits for commands being handled (a message being sent) before it hands over anyway. */
 const SETTLE_MS = 15_000;
 const companionDir = import.meta.dirname;
+/** How long a session with nothing to do keeps its process. Its next message then waits for a new one to open the session. */
+const IDLE_MS = 30 * 60_000;
 
 /**
  * Before the modules that start agents exist: replaces ctx.omp and the CLI runners with the host's when the setting is on.
@@ -107,22 +109,29 @@ export function createHandover(ctx) {
   scheduleSave(s);
  }
 
- /** Sessions in a host of an older build move to the current one once they have nothing to do: their next message starts there. */
- const idleSince = new WeakMap();
+ /** Sessions in a host of an older build move to the current one once they have nothing to do: their next message starts
+  *  there. Others give their process up after a long idle time, unless it holds something a new one would not have. */
+ const idleSince = new WeakMap(), checking = new WeakSet();
+ const idle = (id, r) => {
+  const s = r.remote && r.alive && !r.stopping && !locks.has(id) && !launches.has(id) && store.sessions.find(x => x.id === id);
+  return s && !working(s) && !s._live && !s._task && !s._bash && !s._compacting && !s._loop && !s._planReview && !s._status?.collab && !s._status?.vibe && !s.uiRequests?.length && !s.queuedMessages?.length;
+ };
+ function retire(r) { r.retiring = true; void r.kill(); }
  function drainHosts() {
   if (!ctx.hosts || ctx.handingOver) return;
   for (const [id, r] of runners) {
    r.sync?.();
-   const s = r.remote && r.alive && !r.stopping && !locks.has(id) && !launches.has(id) && store.sessions.find(x => x.id === id);
-   if (!s || working(s) || s._live || s._task || s._bash || s._compacting || s._loop || s.uiRequests?.length || s.queuedMessages?.length) {
-    idleSince.delete(r);
-    continue;
-   }
-   if (!idleSince.has(r)) idleSince.set(r,Date.now());
-   if (r.outdated || Date.now()-idleSince.get(r)>=(ctx.options.hostIdleMs??120000)) {
-    r.retiring = true;
-    void r.kill();
-   }
+   if (!idle(id, r)) { idleSince.delete(r); continue; }
+   if (r.outdated) { retire(r); continue; }
+   if (!idleSince.has(r)) idleSince.set(r, Date.now());
+   if (Date.now() - idleSince.get(r) < (ctx.options.hostIdleMs ?? IDLE_MS) || checking.has(r)) continue;
+   // Background jobs of its shells (a dev server) end with the process: it stays while one runs.
+   checking.add(r);
+   void (async () => {
+    const held = r.ompSessionId ? await ctx.omp.heldPids([r.ompSessionId]) : [];
+    if (held.length) idleSince.delete(r);
+    else if (runners.get(id) === r && idle(id, r) && idleSince.has(r) && !ctx.handingOver) retire(r);
+   })().catch(() => {}).finally(() => checking.delete(r));
   }
   ctx.hosts.prune();
  }

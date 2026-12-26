@@ -25,10 +25,13 @@ async function records(dataDir) {
  return result;
 }
 
-export function sessionRuntime({ dataDir, version, launch, resources = path.resolve(import.meta.dirname, '..'), bun = process.execPath }) {
+/** How long the first host waits for the copy (a finished one answers at once), and how long a new host may take to write its record. */
+const COPY_WAIT_MS = 2000, RECORD_MS = 60_000;
+
+export function sessionRuntime({ dataDir, version, launch, resources = path.resolve(import.meta.dirname, '..'), bun = process.execPath, copyWaitMs = COPY_WAIT_MS }) {
  const root = path.resolve(dataDir, 'session-runtimes'), name = 'v' + version;
  const folder = path.join(root, name);
- let preparing, starting = 0, fallback = false;
+ let copying = null, copied = false, grace, starting = 0, bundledAt = 0;
 
  async function prepare() {
   if (!versionDir.test(name)) return null;
@@ -66,13 +69,17 @@ export function sessionRuntime({ dataDir, version, launch, resources = path.reso
   }
  }
 
+ // The copy takes seconds on a fast disk and minutes under an antivirus scanner. A session never waits for it: until it
+ // is there, hosts run from the installed app (an update pauses and resumes those).
  async function start(options) {
   starting++;
   try {
-   const isolated = await (preparing ??= prepare().catch(e => {
+   copying ??= prepare().catch(e => {
     console.error('The session runtime could not be copied. Updates will pause working sessions.', e.code || '');
     return null;
-   }));
+   }).finally(() => { copied = true; });
+   grace ??= new Promise(resolve => setTimeout(resolve, copyWaitMs));
+   const isolated = await Promise.race([copying, grace]);
    if (isolated) {
     try { return await launch(options, isolated); }
     catch (e) {
@@ -81,7 +88,7 @@ export function sessionRuntime({ dataDir, version, launch, resources = path.reso
      console.error('Could not start the separate session runtime. Updates will pause working sessions.');
     }
    }
-   fallback = true;
+   bundledAt = Date.now();
    return await launch(options, null);
   } finally { starting--; }
  }
@@ -90,8 +97,9 @@ export function sessionRuntime({ dataDir, version, launch, resources = path.reso
   try {
    const current = await records(dataDir);
    // A restart can have attached to older processes, including one that fell
-   // back to a bundled executable or predates runtime records.
-   return !starting && !fallback && current.every(file => {
+   // back to a bundled executable or predates runtime records. One just started
+   // from the app has no record yet.
+   return !starting && Date.now() - bundledAt > RECORD_MS && current.every(file => {
     if (!file || path.basename(file) !== binary) return false;
     const dir = path.dirname(path.resolve(file));
     return samePath(path.dirname(dir)) === samePath(root) && versionDir.test(path.basename(dir));
@@ -107,7 +115,7 @@ export function sessionRuntime({ dataDir, version, launch, resources = path.reso
   if ([...live].some(dir => !dir)) return;
   for (const entry of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
    if (!entry.isDirectory() || entry.name === name || !(versionDir.test(entry.name) || /^\.copy-[\w-]+$/.test(entry.name))) continue;
-   if (starting && entry.name.startsWith('.copy-')) continue;
+   if (copying && !copied && entry.name.startsWith('.copy-')) continue;
    const dir = path.join(root, entry.name);
    if (!live.has(samePath(dir))) await fs.rm(dir, { recursive: true, force: true });
   }

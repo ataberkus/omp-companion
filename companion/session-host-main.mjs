@@ -217,7 +217,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
  delete process.env.OMP_SESSION_HOST;
  const record = path.join(hostDir(dataDir), `${id}.json`), endpoint = endpointFor(dataDir, id);
  const quit = () => { rmSync(record, { force: true }); process.exit(0); };
- // Fail this worker only. Let the companion preserve its transcript and offer a resume.
+ // Past the memory limit only this worker ends. Let the companion preserve its transcript and offer a resume.
  let stopping=false;
  const fail=reason=>{
   if(stopping)return;
@@ -226,10 +226,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   setTimeout(quit,18000).unref();
   void host.fail(reason);
  };
- const budget=Number(process.env.OMP_WEB_HOST_MEMORY_MB)||1536;
+ const budget=Number(process.env.OMP_WEB_HOST_MEMORY_MB)||4096;
  setInterval(()=>{if(process.memoryUsage.rss()>budget*1048576)fail('memory limit');},2000).unref();
- process.on('uncaughtException', () => fail('uncaught exception'));
- process.on('unhandledRejection', () => fail('unhandled rejection'));
+ // A stray error of an extension, an MCP server or a tool is not the session's end: noted, and the turn goes on.
+ process.on('uncaughtException', e => console.error('Session host error:', e));
+ process.on('unhandledRejection', e => console.error('Session host rejection:', e));
  // Ctrl+C in the companion's window is the companion's: it stops this host itself when it quits.
  for (const signal of ['SIGINT', 'SIGHUP', 'SIGBREAK']) try { process.on(signal, () => {}); } catch {}
  const host = createSessionHost({ environment: process.env, token, build, endpoint, engines: await realEngines({ ompEntry, dataDir }), onClose: quit });

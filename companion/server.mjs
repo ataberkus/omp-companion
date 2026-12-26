@@ -187,8 +187,9 @@ use(createSpend(ctx));
  const close=(onProgress,{update=false,canDetach=true}={})=>closing??=(async()=>{
   // Continue accepting agent events through the detach barrier. The host buffers all later events.
   let handed=!!ctx.handingOver;
-  if(update&&canDetach&&ctx.keepsSessions()&&!handed){
-   try{await ctx.detachSessions();handed=true;onProgress?.({done:1,total:1});}
+  // canDetach may be a question for the shell, asked once the spare worker is gone: it can be running from the app's own files.
+  if(update&&ctx.keepsSessions()&&!handed){
+   try{await ctx.hosts.releaseSpare();if(typeof canDetach==='function'?await canDetach():canDetach){await ctx.detachSessions();handed=true;onProgress?.({done:1,total:1});}}
    catch{console.error('Live update handoff failed. Working sessions will pause and resume after the update.');}
   }
   ctx.closing=true;
@@ -213,6 +214,8 @@ use(createSpend(ctx));
    await ctx.closeTurns(handed);
    await ctx.flushSpend();
    await saveNow();
+   // Flushed to disk without holding the thread, so closing the store has little left to write.
+   await ctx.checkpoint();
   }
  })().finally(ctx.closeStore);
  // Folder copies the companion was making when it stopped: unfinished, so removed (workspaces.mjs recoverCopies).
@@ -228,7 +231,8 @@ use(createSpend(ctx));
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
   await ctx.budget.start();
   if(ctx.closing)return;
-  ctx.messageSearch.start();
+  // Without its index only search fails; sessions still load, resume and send.
+  try{ctx.messageSearch.start();}catch(e){console.error('Message search could not start:',e.message);}
   void ctx.migrate().catch(e=>console.error("Migration stopped:",e.code||"unavailable"));
   if(!ctx.hosts || !options.omp)ctx.omp.warm?.();
   // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's

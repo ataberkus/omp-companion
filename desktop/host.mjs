@@ -307,7 +307,7 @@ async function handle(line) {
     try {
       const update = msg.resume === true;
       const progress = ({ done, total }) => send({ event: 'quit-progress', done, total });
-      const paused = await shutdown(update ? progress : undefined, { update, canDetach: update && await runtime.canDetach() });
+      const paused = await shutdown(update ? progress : undefined, { update, canDetach: () => runtime.canDetach() });
       if (update && paused?.length) {
         // Written before the reply, so the new version cannot miss the fallback note.
         let saved = true;

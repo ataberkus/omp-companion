@@ -182,7 +182,7 @@ Plan and goal mode internals and every terminal-UI command the dashboard runs (`
 | `OMP_WEB_SCREEN` | unset | `1` allows the **Screen** page to show and control this PC (Windows only). Ignored by the desktop app, which has its own tray toggle |
 | `OMP_WEB_DATA_DIR` | `~/.omp-web` | SQLite workspace, session files, private keys, snapshots and worktrees |
 | `OMP_WEB_SESSION_HOST` | enabled | Set to `0` to disable session isolation or `1` to force it on |
-| `OMP_WEB_HOST_MEMORY_MB` | `1536` | Per-host RSS threshold in MiB, checked every two seconds |
+| `OMP_WEB_HOST_MEMORY_MB` | `4096` | Per-host RSS threshold in MiB, checked every two seconds |
 | `OMP_SESSIONS_DIR` | `<agent dir>/sessions` | OMP's native session store |
 | `PI_CODING_AGENT_DIR` | `~/.omp/agent` | OMP agent directory (`config.yml`, `WATCHDOG.yml`) |
 | `OMP_ALLOWED_ORIGINS` | none | Extra browser origins allowed to connect (see below) |

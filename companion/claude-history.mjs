@@ -16,6 +16,7 @@ import { readTail, toolRecord, toolSummary, editFiles, cleanTitle } from './tran
 import { CLAUDE_EDITS, claudeToolName, claudeToolArgs, toolIntent, claudeEditDetails, claudeResultContent } from './claude-runner.mjs';
 import { cardImages, promptImages } from './images.mjs';
 import { ompSources } from './omp-sdk.mjs';
+import { jsonRecords } from './json-lines.mjs';
 
 // MAX_LINE: a tool result carrying an image read holds it as base64 twice (the result and toolUseResult), up to ~5 MB each.
 const HEAD_BYTES=128*1024,CWD_SCAN_BYTES=64*1024*1024,TAIL_BYTES=512*1024,PREVIEW_BYTES=8*1024*1024,MAX_LINE=16*1024*1024,COUNT_MAX=256*1024*1024;
@@ -157,6 +158,12 @@ export async function claudeTitle(file){
 }
 // The last messages of a transcript, from its tail only (PREVIEW_BYTES).
 export async function claudeTranscript(file,limit=150,bytes=PREVIEW_BYTES,opts={}){
+ if(bytes===Infinity){
+  // A whole file is parsed as it is read: one parse of 95 MB held every session and request for half a second.
+  const list=[];
+  for await(const {start,end,value} of jsonRecords(file))if(value&&typeof value==='object'&&end-start<=MAX_LINE)list.push(value);
+  return claudeMessages(list,limit,opts);
+ }
  const st=await fs.stat(file);
  const chunk=st.size>bytes?await readTail(file,bytes):await fs.readFile(file,'utf8');
  return claudeMessages(records(chunk,{cutStart:st.size>bytes}),limit,opts);

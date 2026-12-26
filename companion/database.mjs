@@ -3,6 +3,62 @@
 import { legacyBackup } from './legacy-backup.mjs';
 import { join } from 'node:path';
 import { statSync, readFileSync, chmodSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
+
+// Commits and checkpoints that flush the disk held this thread, and with it every session and request, for up to
+// seconds. Commits leave the flush to a checkpoint (a crash of the companion loses nothing), and those run in a thread
+// with its own connection, open only meanwhile so the files can be moved or deleted right after close.
+const CHECKPOINT = `
+const { parentPort, workerData } = require('node:worker_threads');
+const Database = process.versions.bun ? require('bun:sqlite').Database : require('node:sqlite').DatabaseSync;
+const busy = new Int32Array(workerData.busy);
+parentPort.on('message', () => {
+ let db;
+ try { db = new Database(workerData.file); db.exec('PRAGMA synchronous=NORMAL; PRAGMA wal_checkpoint(PASSIVE)'); } catch {}
+ try { db?.close(); } catch {}
+ Atomics.store(busy, 0, 0); Atomics.notify(busy, 0);
+ parentPort.postMessage(null);
+});`;
+function checkpoints(db, file) {
+ const busy = new Int32Array(new SharedArrayBuffer(4));
+ let worker, running, finish, timer, failed = false, closed = false;
+ function fail() {
+  failed = true;
+  // SQLite checkpoints within commits again.
+  if (!closed) db.exec('PRAGMA wal_autocheckpoint=1000');
+  Atomics.store(busy, 0, 0);
+  finish?.();
+ }
+ function start() {
+  try { worker = new Worker(CHECKPOINT, { eval: true, workerData: { file, busy: busy.buffer } }); }
+  catch { fail(); return; }
+  worker.on('message', () => finish?.());
+  worker.on('error', fail);
+  worker.on('exit', () => { if (!closed) fail(); });
+  worker.unref();
+ }
+ function checkpoint() {
+  if (closed || failed) return Promise.resolve();
+  return running ??= new Promise(resolve => {
+   finish = () => { running = finish = undefined; resolve(); };
+   Atomics.store(busy, 0, 1);
+   if (!worker) start();
+   if (!failed) worker.postMessage(null);
+  });
+ }
+ return {
+  checkpoint,
+  // Once per second at most, however often sessions save.
+  soon() { timer ??= setTimeout(() => { timer = undefined; void checkpoint(); }, 1000); timer.unref?.(); },
+  close() {
+   closed = true;
+   clearTimeout(timer);
+   Atomics.wait(busy, 0, 1, 5000);
+   finish?.();
+   void worker?.terminate();
+  },
+ };
+}
 
 export async function openDatabase(dataDir) {
  const Database = process.versions.bun ? (await import('bun:sqlite')).Database : (await import('node:sqlite')).DatabaseSync;
@@ -13,18 +69,19 @@ export async function openDatabase(dataDir) {
   return db;
  };
  const guard = open('workspace.lock');
- let db;
- const close = () => { try { db?.close(); } finally { guard.close(); } };
+ let db, log;
+ const close = () => { try { log?.close(); db?.close(); } finally { guard.close(); } };
  try {
   try { guard.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE'); }
   catch (e) { throw new Error('This workspace is already open. Quit the other companion before starting it here.', { cause:e }); }
   db = open('workspace.sqlite');
   const version = db.prepare('PRAGMA user_version').get().user_version;
   if (version > 1) throw new Error('This workspace needs a newer companion.');
-  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON');
+  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=0; PRAGMA foreign_keys=ON');
+  log = checkpoints(db, join(dataDir, 'workspace.sqlite'));
   const atomic = fn => {
    db.exec('BEGIN IMMEDIATE');
-   try { const result = fn(); db.exec('COMMIT'); return result; }
+   try { const result = fn(); db.exec('COMMIT'); log.soon(); return result; }
    catch (e) { db.exec('ROLLBACK'); throw e; }
   };
   if (!version) atomic(() => db.exec(`
@@ -79,6 +136,6 @@ export async function openDatabase(dataDir) {
    const add = db.prepare("INSERT INTO transcripts(session,state,edits) VALUES(?,'pending','[]')");
    for (const s of store.sessions) add.run(s.id);
   });
-  return { db, store, atomic, close, checkLegacy, sealLegacy, recordLegacy:backup.record, saved, save: text => set.run('workspace', text) };
+  return { db, store, atomic, close, checkpoint: log.checkpoint, checkLegacy, sealLegacy, recordLegacy:backup.record, saved, save: text => set.run('workspace', text) };
  } catch (e) { close(); throw e; }
 }

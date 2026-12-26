@@ -129,3 +129,31 @@ test('without FTS5 the background text index handles rapid edits to the same row
  db.exec("DELETE FROM transcripts WHERE session='one'");
  assert.equal((await run('Quoted')).results.length, 0);
 });
+
+test('a new message count, a failed list and a panel session\'s own file never rebuild the index', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omp-search-kept-')), file = join(dir, 'thread.jsonl'), own = join(dir, 'own.jsonl');
+ const source = await openDatabase(dir), { db } = source;
+ const record = text => JSON.stringify({ type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content: [{ text }] } }) + '\n';
+ await writeFile(file, record('kept entry') + record('second entry'));
+ await writeFile(own, record('panel entry'));
+ source.store.sessions.push({ id: 'panel', title: 'Panel' });
+ const row = { engine: 'codex', file, id: 'thread', title: 'Thread', size: 10 };
+ const rows = [row, { engine: 'codex', file: own, id: 'own', title: 'Own', managedId: 'panel' }];
+ const search = createMessageSearch({ ...source, migration: { done: 0, total: 0 }, keepHistoryRow: () => () => true, listCodexSessions: () => rows });
+ t.after(async () => { search.close(); source.close(); await rm(dir, { recursive: true, force: true }); });
+ const run = () => indexed(() => search.search('entry', 40, 0));
+ const docs = () => db.prepare('SELECT rowid,source,body FROM search_docs ORDER BY rowid').all().map(r => ({ ...r }));
+ assert.equal((await run()).results.length, 2);
+ const before = docs();
+ assert.deepEqual(before.map(d => d.source), ['f:' + file, 'f:' + file]);
+ search.historyRows([{ ...row, count: 2 }]);
+ assert.equal((await run()).results.length, 2);
+ search.historyRows([]);
+ await run();
+ assert.deepEqual(docs(), before);
+ // Growth writes only what is new.
+ await writeFile(file, record('kept entry') + record('second entry') + record('third entry'));
+ search.historyRows([{ ...row, size: 20 }]);
+ assert.equal((await run()).results.length, 3);
+ assert.deepEqual(docs().slice(0, 2), before);
+});

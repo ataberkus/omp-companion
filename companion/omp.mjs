@@ -20,7 +20,7 @@ import { loadMcpConfig } from './mcp-config.mjs';
 import { scopeIrc, treeRoot } from './irc-scope.mjs';
 
 export const NOT_RUNNING = 'OMP process is not running.';
-const READY_MS = 30000;
+const LOAD_MS = 5 * 60_000, READY_MS = 90_000;
 // The OMP extension every panel session loads: refuses tool calls that would create, switch, rename or delete a branch
 // or worktree (omp-git-guard.mjs).
 const GIT_GUARD = fileURLToPath(new URL('./omp-git-guard.mjs', import.meta.url));
@@ -243,10 +243,12 @@ class OmpSession {
   this.#closed = new Promise(resolve => { this.#closeDone = resolve; });
   this.#dead = new Promise((_, reject) => { this.#exitError = reject; });
   this.#dead.catch(() => {});
-  let timer;
-  // Like a stuck OMP process that was killed: the runner is being stopped, not crashing.
-  const late = new Promise((_, reject) => { timer = setTimeout(() => { this.stopping = true; reject(new Error('OMP did not become ready within 30 seconds. Check your OMP installation.')); }, READY_MS); });
-  const opening = this.#opening = (async () => this.#open(await load(), cwd, args))();
+  let timer, expire;
+  // Like a stuck OMP process that was killed: the runner is being stopped, not crashing. Loading OMP (thousands of files, in
+  // a session host's own process) has its own deadline, so a cold disk or an antivirus scan does not use up the session's.
+  const late = new Promise((_, reject) => { expire = (ms, what) => { clearTimeout(timer); timer = setTimeout(() => { this.stopping = true; reject(new Error(`OMP did not ${what} within ${ms / 1000} seconds. Check your OMP installation.`)); }, ms); }; });
+  expire(LOAD_MS, 'load');
+  const opening = this.#opening = (async () => { const rt = await load(); if (this.alive) expire(READY_MS, 'become ready'); return this.#open(rt, cwd, args); })();
   this.ready = Promise.race([opening, late, this.#dead]).finally(() => clearTimeout(timer));
   this.ready.catch(e => {
    this.#exit(e);

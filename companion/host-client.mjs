@@ -113,6 +113,8 @@ class RemoteRunner {
 /** One host process: its socket, the calls waiting for an answer, and the runners living in it. */
 class Conn {
  runners = new Map(); lastUsed = Date.now(); outdated = false; dead = false; record = null; welcome = null;
+ /** spawned: settles once its process is connected; claimed: a session ran in it; omp: an OMP one. */
+ spawned = null; claimed = false; omp = false;
  #client; #socket = null; #queue = []; #pending = new Map(); #detached = null; #leaving = false; #closed = null;
  /** gather: events of sessions not adopted yet are kept (attach); unsent: what this companion wanted to send after it handed over. */
  gather = false; #kept = new Map(); unsent = [];
@@ -177,6 +179,16 @@ class Conn {
   // Gone for good before this process goes: an update replaces the files it runs from.
   await gone(this.record?.pid);
  }
+ /** Ends a worker no session ran in. Loading OMP it may not answer for a while; it has nothing to save. */
+ async discard() {
+  await this.spawned?.catch(() => {});
+  if (this.dead) return;
+  await Promise.race([this.shutdown(), later(2000)]);
+  const { pid } = this.record;
+  if (!pid || pid === process.pid || !processAlive(pid)) return;
+  try { process.kill(pid); } catch {}
+  await gone(pid);
+ }
  // After detach the calls still open never settle here: the next companion gets their results.
  lost(e = new Error('The session host stopped.')) {
   if (this.dead) return;
@@ -230,44 +242,61 @@ export function spawnSessionHost({ dataDir, ompEntry, launch = launchHost }) {
  */
 export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({}), lookups = {}, onOrphan }) {
  // Ids go on rising from one companion to the next, so a late result never meets another call's id.
- let id = Date.now() * 1000, current = null, spawning = null, left = false;
+ let id = Date.now() * 1000, current = null, spare = false, left = false, opening = 0;
  const old = new Set(), retiring = new Set();
  const client = {
   prefs, onOrphan, nextId: () => ++id,
   async answerAsk({ name, args }) { try { return await lookups[name]?.(...args) ?? null; } catch { return null; } },
  };
- // Use a warm, unclaimed process once. Never put two sessions on the same heap.
- // Once claimed, a connection belongs to this session until shutdown or handoff.
- function conn() {
-  if (current && !current.dead) return current;
-  const c = current = new Conn(client);
-  spawning = spawnHost(build).then(record => c.open(record)).catch(e => { c.lost(e); throw e; });
-  spawning.catch(() => {});
+ function open() {
+  const c = new Conn(client);
+  c.spawned = spawnHost(build).then(record => c.open(record)).catch(e => { c.lost(e); throw e; });
+  c.spawned.catch(() => {});
   return c;
  }
+ // The worker no session has yet: it answers questions about OMP and runs short helpers. An OMP session takes it over,
+ // and it belongs to that session until shutdown or handoff: never two sessions on the same heap.
+ function conn() { return current && !current.dead ? current : current = open(); }
  const all = () => [current, ...old].filter(c => c && !c.dead);
  function start(engine, { cwd, args, s, first, onEvent, onExit }) {
-  const c = conn();
-  current = null;
-  old.add(c);
+  // The other engines run their own CLI: the worker with OMP loaded stays for an OMP session.
+  const c = !s || engine === 'omp' ? conn() : open();
+  if (s) { if (c === current) current = null; c.claimed = true; old.add(c); }
   const run = randomUUID(), r = new RemoteRunner(client, c, run, engine, { s, onEvent, onExit });
   c.send({ t: 'start', run, sid: s?.id, engine, cwd, args, first, view: r.view(), prefs: prefs() ?? {}, root: lookups.claudeProjectsDir?.() });
+  if (s && engine === 'omp') {
+   c.omp = true; opening++;
+   const next = () => { opening--; if (spare) omp.warm(); };
+   r.ready.then(next, next);
+  }
   return r;
  }
+ function retire(c) {
+  if (c.dead) return;
+  const stopping = (c.claimed ? c.shutdown() : c.discard().then(() => c.record && fs.rm(path.join(hostDir(dataDir), `${c.record.id}.json`), { force: true })))
+   .catch(e => console.error('A session host did not stop:', e.message)).finally(() => retiring.delete(stopping));
+  retiring.add(stopping);
+ }
+ function releaseSpare() { const c = current; current = null; if (c) retire(c); }
  const ask = (c, method, args) => c.request({ t: 'host_call', method, args });
  const omp = { start: o => start('omp', o), get loaded() { return all().length > 0; } };
- for (const m of ['sdkVersion', 'sdkSkippedVersion', 'sdkModels', 'liveChoices', 'mcpServers', 'setMcpEnabled']) omp[m] = (...args) => ask(conn(), m, args);
- omp.warm = () => { if (!all().length) void ask(conn(), 'warm', []).catch(() => {}); };
+ // Any worker with OMP answers questions about it: one is not started for that while a session's is there.
+ const answering = () => current && !current.dead ? current : all().find(c => c.omp && !c.outdated) ?? conn();
+ for (const m of ['sdkVersion', 'sdkSkippedVersion', 'sdkModels', 'liveChoices', 'mcpServers', 'setMcpEnabled']) omp[m] = (...args) => ask(answering(), m, args);
+ // A worker that has OMP loaded, kept ready for the next session: loading it takes seconds to minutes on a cold disk.
+ // While a session is opening it waits for that, so the two do not compete for the disk.
+ omp.warm = () => { if (left) return; spare = true; if (!opening) void ask(conn(), 'warm', []).catch(() => {}); };
  // OMP's shells and language servers may be in a host that is finishing older sessions too.
- omp.heldPids = async ids => (await Promise.all(all().map(c => ask(c, 'heldPids', [ids]).catch(() => [])))).flat().filter(Number.isInteger);
- omp.stopLsp = async (...args) => { await Promise.all(all().map(c => ask(c, 'stopLsp', args).catch(() => {}))); };
+ const claimed = () => all().filter(c => c.claimed);
+ omp.heldPids = async ids => (await Promise.all(claimed().map(c => ask(c, 'heldPids', [ids]).catch(() => [])))).flat().filter(Number.isInteger);
+ omp.stopLsp = async (...args) => { await Promise.all(claimed().map(c => ask(c, 'stopLsp', args).catch(() => {}))); };
  const records = async () => (await fs.readdir(hostDir(dataDir)).catch(() => [])).filter(n => n.endsWith('.json') && n !== 'handoff.json');
  return {
   omp, claude: { start: o => start('claude', o) }, codex: { start: o => start('codex', o) }, agy: { start: o => start('agy', o) },
   /** The host processes: what they run counts as the companion's own. */
   pids: () => all().map(c => c.record?.pid).filter(Number.isInteger),
   /** Waits for a running host, starting one if needed; rejects when it cannot be started. */
-  async ready() { conn(); await spawning; },
+  async ready() { await conn().spawned; },
   /** Connects to the hosts the last companion left, and stops any other. Resolves with the sessions they run. */
   async attach(hosts = []) {
    const found = [], known = new Set();
@@ -278,7 +307,8 @@ export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({})
      c.gather = true;
      const w = await c.open(record, { handoff, unsent });
      c.outdated = w.build !== build;
-     if (w.sessions.length || c.outdated || current) old.add(c); else { current = c; spawning = Promise.resolve(); }
+     c.claimed = w.sessions.length > 0; c.omp = w.sessions.some(x => x.engine === 'omp');
+     if (c.claimed || c.outdated || current) old.add(c); else current = c;
      for (const info of w.sessions) found.push({ ...info, conn: c });
     } catch (e) { console.error('A session host from the last run could not be used:', e.message); known.delete(`${record.id}.json`); }
    }
@@ -295,27 +325,24 @@ export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({})
   drop(info) { const r = new RemoteRunner(client, info.conn, info.run, info.engine, { onEvent() {}, onExit() {} }); info.conn.takeKept(info.run); return r.kill(); },
   /** Once every found session was adopted or dropped: later events for unknown runs are nobody's. */
   settled() { for (const c of all()) c.gather = false; },
-  /** Release empty workers. A metadata-only worker may stay warm for a minute. */
+  /** Release empty workers. The spare one stays (warm); without one, a worker used for a question only stays a minute. */
   prune() {
-   for (const c of [...old, current]) {
-    if (!c) continue;
-    if (!c.dead && (!c.idle || (c===current && Date.now()-c.lastUsed<60000))) continue;
-    old.delete(c);
-    if (c===current) current=null;
-    if (!c.dead) {
-     const stopping=c.shutdown().finally(()=>retiring.delete(stopping));
-     retiring.add(stopping);
-    }
-   }
+   for (const c of old) if (c.dead || c.idle) { old.delete(c); retire(c); }
+   if (current?.dead) current = null;
+   else if (current && !spare && current.idle && Date.now() - current.lastUsed >= 60_000) releaseSpare();
   },
+  /** Stops the worker no session has, for good. */
+  async releaseSpare() { spare = false; releaseSpare(); await Promise.all(retiring); },
   async detach() {
+   // The next companion starts its own spare worker.
+   releaseSpare();
    await Promise.all(retiring);
    const hosts = [];
    for (const c of all()) { const handoff = randomUUID(); await c.detach(handoff); hosts.push({ ...c.record, handoff, unsent: () => c.unsent }); }
    left = true;
    return hosts;
   },
-  async shutdown() { if (left) return; await Promise.all([...retiring,...all().map(c => c.shutdown())]); },
+  async shutdown() { if (left) return; spare = false; releaseSpare(); for (const c of all()) retire(c); await Promise.all(retiring); },
  };
 }
 

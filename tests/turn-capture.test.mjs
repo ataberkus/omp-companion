@@ -36,3 +36,29 @@ test('end-of-turn capture skips identical small files and keeps changed bytes, m
  assert.deepEqual(turn.files.map(f=>f.path).sort(),process.platform==='win32'?['big','changed']:['big','changed','mode']);
  assert.ok(!copied.includes('same')&&!copied.includes('empty'));
 });
+
+test('a read that never ends holds neither this prompt nor the next one in that folder',async t=>{
+ const root=await files.mkdtemp(join(tmpdir(),'omp-capture-'));
+ const cwd=join(root,'project'), dataDir=join(root,'data');
+ await files.mkdir(cwd);
+ await files.mkdir(dataDir);
+ const source=await openDatabase(dataDir);
+ t.after(async()=>{source.close();await files.rm(root,{recursive:true,force:true,maxRetries:5});});
+ const capture=createTurns({...source,dataDir}), session={id:'s',cwd};
+ await files.writeFile(join(cwd,'stuck'),'on a network drive');
+ const open=files.open;
+ let answer;
+ const waiting=new Promise(resolve=>{answer=resolve;});
+ try{
+  files.open=async(file,...args)=>{if(basename(String(file))==='stuck')await waiting;return open(file,...args);};
+  syncBuiltinESMExports();
+  let from=Date.now();
+  await capture.beginTurn(session);
+  assert.ok(Date.now()-from<6000);
+  from=Date.now();
+  await capture.beginTurn(session);
+  assert.ok(Date.now()-from<1500);
+  assert.match(JSON.parse(source.db.prepare('SELECT snapshot FROM turns').get().snapshot).warning,/could not capture/);
+ }finally{files.open=open;syncBuiltinESMExports();answer();}
+ await capture.finishTurn(session);
+});

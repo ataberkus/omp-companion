@@ -117,6 +117,7 @@ export async function openStore(ctx){
   }
   return {messages,hasMore,historyIncomplete:!!s.historyIncomplete};
  }
+ function defer(s){Object.defineProperty(s,'messages',{configurable:true,enumerable:false,get(){const list=readTranscript(s);snapshots.set(s,list.map(m=>messageSnapshot(m)));hold(s,list);return list;},set(list){hold(s,list);}});}
  for(const s of store.sessions){
   const r=records.get(s.id);
   if(r?.incomplete){s.historyIncomplete=true;if(r.state==='damaged')s.promptTrimmed=true;}
@@ -126,7 +127,7 @@ export async function openStore(ctx){
    if(s.messages.length>=600&&!s.messages.some(m=>m?.role==='user'))s.promptTrimmed=true;
    continue;
   }
-  Object.defineProperty(s,'messages',{configurable:true,enumerable:false,get(){const list=readTranscript(s);snapshots.set(s,list.map(m=>messageSnapshot(m)));hold(s,list);return list;},set(list){hold(s,list);}});
+  defer(s);
  }
  migration.total=pending.size;
  // Sidebar keys ('s:<id>' or 'f:<native file>') the user archived; archiving only hides, it never deletes.
@@ -220,21 +221,28 @@ export async function openStore(ctx){
    if(info.historyIncomplete||file!==s.sessionFile)return;
   }
   if(!prior?.length||!s.historyIncomplete||ctx.closing||!store.sessions.includes(s))return;
-  const list=s.messages,first=list.find(m=>m.role!=='system');
+  const wasUnread=unread(s),list=s.messages,first=list.find(m=>m.role!=='system');
   let at=first?prior.findIndex(m=>m.id===first.id||m.id===first.entryId):prior.length;
   if(at<0&&first.at)at=prior.findIndex(m=>m.at===first.at&&m.role===first.role&&m.text===first.text);
-  if(at<=0)return;
-  const ids=new Set(list.map(m=>m.id)),prefix=prior.slice(0,at).filter(m=>!ids.has(m.id));
-  if(!prefix.length)return;
-  s.messages=[...prefix,...list];delete s.historyIncomplete;
-  await persist(s);
+  if(at>=0){
+   // Nothing before the first message: the history is whole, and later starts need not read its file again.
+   const ids=new Set(list.map(m=>m.id)),prefix=prior.slice(0,at).filter(m=>!ids.has(m.id));
+   if(prefix.length)s.messages=[...prefix,...list];
+   delete s.historyIncomplete;
+   await persist(s);
+  }
+  // Read only for this repair: long histories would otherwise all stay in memory.
+  if(wasUnread&&!ctx.runners?.has(s.id)&&!ctx.launches?.has(s.id)&&!ctx.locks?.has(s.id)&&saveScope!==true&&!saveScope?.has(s)){defer(s);snapshots.delete(s);}
  }
  let migrationRun;
  const migrate=()=>migrationRun??=(async()=>{
+  let from=performance.now();
   for(const s of store.sessions.slice()){
    if(ctx.closing||closed)break;
    if(!pending.has(s)&&!s.historyIncomplete)continue;
-   await new Promise(resolve=>setImmediate(resolve));
+   // Sessions and requests share this thread: leave it to them for longer than each step takes.
+   await new Promise(resolve=>setTimeout(resolve,Math.min(250,(performance.now()-from)*2)));
+   from=performance.now();
    if(ctx.closing||closed)break;
    if(!store.sessions.includes(s))continue;
    try{migrateOne(s);}catch(e){console.error('Transcript migration deferred:',e.code||'unavailable');continue;}
@@ -244,6 +252,6 @@ export async function openStore(ctx){
   if(!pending.size)await source.sealLegacy(()=>closed||ctx.closing).catch(e=>console.error('Backup verification deferred:',e.code||'unavailable'));
  })();
  const closeStore=()=>{if(!closed){closed=true;clearTimeout(saveTimer);source.close();}};
- return {db,store,damaged,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,page,pageHasPrompt:hasPrompt,migration,migrate,closeStore,get saveTimer(){return saveTimer;}};
+ return {db,store,checkpoint:source.checkpoint,damaged,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,page,pageHasPrompt:hasPrompt,migration,migrate,closeStore,get saveTimer(){return saveTimer;}};
  }catch(e){source.close();throw e;}
 }
