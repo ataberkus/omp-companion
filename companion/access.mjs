@@ -16,6 +16,7 @@ const matches = (a, b) => {
 // downloads and screen control are private. New routes default to full access.
 const readable = new Set([
  '/api/protocol', '/api/state', '/api/instance', '/api/activity', '/api/tailscale',
+ '/api/search/messages', '/api/search/history',
  '/api/omp-sessions', '/api/background', '/api/transcript', '/api/search',
  ...['omp','claude','codex','agy'].flatMap(engine => ['/api/'+engine+'-sessions/preview','/api/'+engine+'-live'])
 ]);
@@ -109,6 +110,8 @@ export async function createAccess(ctx) {
   let session = valid(command?.[1]), action = route;
   req.auditBody = body => {
    if (command && commands.has(body.type)) action = body.type;
+   if (route==='worktree/setup') action += body.approved===true ? '/save' : '/read';
+   if ((route==='worktree/pr'||route==='worktree/session') && ['status','create','logs','comments','retry','continue'].includes(body.action)) action += '/' + body.action;
    session ||= valid(body.sessionId) || valid(body.id) || valid(typeof body.key==='string' && body.key.startsWith('s:') && body.key.slice(2));
   };
   req.auditResult = data => { session ||= valid(data?.id) || valid(data?.sessionId); };

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 export const exec=promisify(execFile);
 // Ends a child and everything it started, and resolves once they were told to stop. Killing only the child would leave
 // its own children running (and holding locks).
-async function killTree(child){
+export async function killTree(child){
  if(process.platform==='win32'){
   // An exited child's PID may already belong to another process.
   if(child.exitCode===null&&child.signalCode===null)await exec('taskkill',['/PID',String(child.pid),'/T','/F'],{windowsHide:true}).catch(()=>child.kill());

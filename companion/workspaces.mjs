@@ -80,6 +80,7 @@ export function createWorkspaces(ctx){
   for(const n of notes)append(s,'system',n);store.sessions.unshift(s);
   if(isolation==='copy')return startCopy(s,p,prompt);
   creatingWorktrees.delete(cwd);activity(s,sessionFile?`Resumed ${title}`:`Started ${title}`,'running');
+  if(isolation==='worktree')ctx.prepareSetup?.(s,p);
   if(prompt)await command(s,{type:'prompt',message:prompt});else await persist(s);return s;
  }
  // Folder copies being made: session id → {ac (AbortController), done (resolves {ok, r} or {ok: false, e}), after (what
@@ -121,6 +122,7 @@ export function createWorkspaces(ctx){
  }
  // Takes a session off the panel and out of the store (a cancelled or failed copy, a discarded draft).
  async function dropSession(s){
+  if(s.setup)ctx.dropSetup(s);
   const i=store.sessions.indexOf(s);if(i>=0)store.sessions.splice(i,1);
   store.archived=store.archived.filter(k=>k!=='s:'+s.id);store.pinned=store.pinned.filter(k=>k!=='s:'+s.id);dropDraft('session:'+s.id);
   await persist(s);
@@ -186,6 +188,7 @@ export function createWorkspaces(ctx){
  // other work. folder: false (a session in a project folder) ends only the agent and the processes it started (its
  // process tree, OMP's shells for its session). Resolves true once all of it has exited, false when some is still running.
  async function releaseFolder(s,{folder=true}={}){
+  if(s.setup)await ctx.stopSetup(s);
   const dir=folder?s.cwd:'',omp=ctx.omp;
   // A start under way registers its runner only once it has read the session file: waited for, so it is stopped too.
   await ctx.launches?.get(s.id)?.catch(()=>{});
@@ -232,27 +235,40 @@ export function createWorkspaces(ctx){
   if(base){[st.behind,st.ahead]=(await gitRun(root,['rev-list','--left-right','--count',`${base}...${s.branch}`],{timeout:15000})).trim().split(/\s+/).map(Number);st.commits=lines(await gitRun(root,['log','--format=%h %s','-n','20',`${base}..${s.branch}`],{timeout:15000}));}
   return st;
  }
+ async function commitWorktree(s,branch){
+  const head=(await gitRun(s.cwd,['branch','--show-current'],{timeout:10000})).trim();
+  if(head!==branch)throw error(`The worktree has ${head||'a detached HEAD'} checked out, not ${branch}. Commit its changes by hand.`,409);
+  try{
+   const exclude=s.setup?await ctx.protectFiles(s):[];
+   await gitRun(s.cwd,['add','-A',...exclude]);
+   if(s.setup)await ctx.protectFiles(s);
+   if(!(await gitRun(s.cwd,['diff','--cached','--name-only','-z'])))return;
+   await gitRun(s.cwd,['commit','-m',s.title||`Work from ${branch}`]);
+  }catch(e){throw error(`Committing the worktree failed: ${e.message}`,409);}
+  activity(s,`Committed worktree changes on ${branch}`,'update');
+ }
  // Merge (merge commit or fast-forward) / squash into the project's branch, rebase onto it, push it, or delete worktree and branch.
  // With commit, merge/squash first commit the worktree's uncommitted changes on its branch.
  // A failed merge or rebase is undone so neither folder is left mid-conflict.
  async function finishWorktree(s,action,{commit=false,paths,overwrite}={}){
   if(isCopy(s))return finishCopy(s,action,{paths,overwrite});
-  if(!['merge','squash','rebase','push','delete'].includes(action))throw error('Choose merge, squash, rebase, push or delete.');
+  if(!['commit','merge','squash','rebase','push','delete'].includes(action))throw error('Choose commit, merge, squash, rebase, push or delete.');
   if(['running','queued'].includes(s.status)||s._task||s._bash)throw error('Wait for OMP to finish first.');
   // Deleting needs only the project folder and the branch name, so an unreadable repository or worktree cannot block it.
   if(action==='delete')return {action,...await deleteWorktree(s,worktreeRoot(s))};
   let st=await worktreeStatus(s);const {root,branch,base}=st;
   if(st.rootDirty===null)throw error(st.problem,409);
+  if(s.setup)await ctx.protectFiles(s);
+  if(action==='commit'){
+   if(!st.exists||st.dirty===null)throw error(st.problem||'The worktree is missing.',409);
+   if(st.dirty)await commitWorktree(s,branch);
+  }
   if(['merge','squash','rebase'].includes(action)&&!base)throw error(`${root} is not on a branch (detached HEAD). Check out the branch to merge into first.`,409);
   if(action==='merge'||action==='squash'){
    if(st.rootDirty)throw error(`${root} has uncommitted changes. Commit or stash them before merging.`,409);
    if(commit&&st.exists&&st.dirty===null)throw error(st.problem,409);
    if(commit&&st.exists&&st.dirty){
-    const head=(await gitRun(s.cwd,['branch','--show-current'],{timeout:10000})).trim();
-    if(head!==branch)throw error(`The worktree has ${head||'a detached HEAD'} checked out, not ${branch}. Commit its changes by hand.`,409);
-    try{await gitRun(s.cwd,['add','-A']);await gitRun(s.cwd,['commit','-m',s.title||`Work from ${branch}`]);}
-    catch(e){throw error(`Committing the worktree failed: ${e.message}`,409);}
-    activity(s,`Committed worktree changes on ${branch}`,'update');
+    await commitWorktree(s,branch);
     st=await worktreeStatus(s);
    }
    if(!st.ahead)throw error(`${branch} has no commits that ${base} lacks. Commit the work in the worktree first.`,409);
@@ -314,6 +330,7 @@ export function createWorkspaces(ctx){
   try{
    await persist(s);
    await releaseFolder(s).catch(e=>console.error(`Could not end what runs in ${s.cwd}:`,e.message));
+   if(s.setup)ctx.dropSetup(s);
    removed=await finishRemoval(s);
    if(removed)activity(s,`Deleted ${what}`,'done');
    else{activity(s,`Deleted ${what}; Windows still holds the folder, so it is removed once Windows lets go of it`,'done');console.error(`Windows still holds ${s.cwd}; removing it in the background.`);}
@@ -456,7 +473,7 @@ export function createWorkspaces(ctx){
     for(const x of all){
      const mark={id:x.id,at,...(x.sessionFile?{file:path.resolve(x.sessionFile)}:{}),...(x.claudeSessionId?{claude:x.claudeSessionId}:{}),...(x.codexThreadId?{codex:x.codexThreadId}:{}),...(x.agySessionId?{agy:x.agySessionId}:{})};
      store.deletedSessions=[...(store.deletedSessions||[]),mark].slice(-2000);
-     x.deleted=at;delete x._deleting;
+     x.deleted=at;delete x._deleting;await ctx.forgetTurns?.(x);
      if(x===s&&folder&&store.sessions.includes(x)){x.hidden=true;x.messages=[];for(const k of ['sessionFile','fileSeen','claudeSessionId','codexThreadId','codexRollout','agySessionId','queuedMessages','draft'])delete x[k];}
      else{const i=store.sessions.indexOf(x);if(i>=0)store.sessions.splice(i,1);}
     }
@@ -566,5 +583,5 @@ export function createWorkspaces(ctx){
   });
   return {path:dir,files:files.slice(0,cap),truncated:truncated||files.length>cap};
  }
- return {sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,deletePlan,deleteConversation,wasDeleted,refuseDeleted,keepHistoryRow,retryRemovals,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
+ return {commitWorktree,sent,browse,searchFiles,discardDraft,draftSent,worktreeStatus,finishWorktree,deleteWorktree,deletePlan,deleteConversation,wasDeleted,refuseDeleted,keepHistoryRow,retryRemovals,creatingWorktrees,cancelCopy,afterCopy,recoverCopies,copyEstimate,ensureProject,refreshBranch,refreshBranches,createSession,markOverlaps,get branchRun(){return branchRun;}};
 }

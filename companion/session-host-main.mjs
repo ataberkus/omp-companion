@@ -2,6 +2,7 @@
 // can restart while they work. The companion starts it, sends it commands and gets their events (host-client.mjs). While the
 // companion is away (detach) events wait here, and the next companion takes them with attach.
 import { createServer } from 'node:net';
+import { sessionPorts } from './session-ports.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
@@ -28,7 +29,7 @@ function slim(f) {
  return { type: f.type, assistantMessageEvent: { type: f.assistantMessageEvent.type, delta: f.assistantMessageEvent.delta } };
 }
 
-export function createSessionHost({ token, build = '', engines, endpoint, idleMs = IDLE_MS, silentMs = SILENT_MS, onClose = () => {} }) {
+export function createSessionHost({ environment, token, build = '', engines, endpoint, idleMs = IDLE_MS, silentMs = SILENT_MS, onClose = () => {} }) {
  const sessions = new Map(), asks = new Map();
  let owner = null, detached = null, awaySince = Date.now(), lastEvent = Date.now(), nextAsk = 1, closing;
  const write = (socket, m) => { if (socket && !socket.destroyed) socket.write(JSON.stringify(m) + '\n'); };
@@ -80,6 +81,9 @@ export function createSessionHost({ token, build = '', engines, endpoint, idleMs
    if (owner) sessions.delete(run);
   };
   try {
+   // A production host owns one session. Its CLI children and OMP shell tools
+   // inherit the allocated ports without changing the companion's environment.
+   if (environment) Object.assign(environment, sessionPorts(s.setup));
    h.runner = engines(engine, { prefs: () => h.prefs, claudeFileFor: id => ask('claudeFileFor', id), claudeProjectsDir: () => root, lastTodos: id => ask('lastTodos', engine, id) }).start({ cwd, args, s, first, onEvent, onExit });
   } catch (e) { onExit(e, false); return; }
   send(h, { t: 'started', methods: methodsOf(h.runner), startedAt: h.runner.startedAt });
@@ -228,7 +232,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
  process.on('unhandledRejection', () => fail('unhandled rejection'));
  // Ctrl+C in the companion's window is the companion's: it stops this host itself when it quits.
  for (const signal of ['SIGINT', 'SIGHUP', 'SIGBREAK']) try { process.on(signal, () => {}); } catch {}
- const host = createSessionHost({ token, build, endpoint, engines: await realEngines({ ompEntry, dataDir }), onClose: quit });
+ const host = createSessionHost({ environment: process.env, token, build, endpoint, engines: await realEngines({ ompEntry, dataDir }), onClose: quit });
  process.on('SIGTERM', () => void host.close());
  mkdirSync(hostDir(dataDir), { recursive: true, mode: 0o700 });
  await host.listen();
