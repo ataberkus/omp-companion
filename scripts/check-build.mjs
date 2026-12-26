@@ -28,8 +28,8 @@ if (bunVersion === null) {
   problems.push(`Bun ${bunVersion} is too old (the app needs 1.4.4 or newer). Upgrade with: bun upgrade, then delete src-tauri/binaries/ so the new Bun is bundled.`);
 }
 
-if (!['@tauri-apps/cli', '@oh-my-pi/pi-coding-agent'].every(p => existsSync(path.join(root, 'node_modules', p, 'package.json')))) {
-  console.log('npm dependencies (Tauri CLI, OMP SDK) are missing; running npm ci…');
+if (!['@tauri-apps/cli', '@oh-my-pi/pi-coding-agent', 'web-push'].every(p => existsSync(path.join(root, 'node_modules', p, 'package.json')))) {
+  console.log('Installing missing desktop dependencies with npm ci…');
   // npm ci installs exactly the committed package-lock.json and never rewrites it, so a fresh clone stays clean.
   // npm_execpath is npm's own CLI when this runs as an npm script; calling it through node avoids npm.cmd shell quoting.
   const [cmd, args] = process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath, 'ci']] : ['npm', ['ci']];
