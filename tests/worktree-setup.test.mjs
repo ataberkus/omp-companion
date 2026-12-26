@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createWorktreeSetup, guardCopiedFiles } from '../companion/worktree-setup.mjs';
 import { pullRequest } from '../companion/github-pr.mjs';
+import { chatImages } from '../companion/images.mjs';
 
 async function fixture(t, options = {}) {
  const root = await fs.mkdtemp(join(tmpdir(),'omp-setup-')), p = { id: 'p', path: root };
@@ -50,7 +51,7 @@ test('a repository can only suggest setup. An approved recipe copies ignored fil
  await call('setup',{ path: root,...config,approved:true });
  await fs.writeFile(join(root,'.omp-worktree.json'), JSON.stringify({ command:'changed' }));
  const s = await session('first');
- await setup.holdForSetup(s,{ message:'Start once' });
+ await setup.holdForSetup(s,{ message:'Start once', images:chatImages({}) });
  await until(() => s.setup.status === 'failed');
  assert.deepEqual(sent,[]);
  assert.equal((await call('session',{id:s.id,action:'status'})).output,'install failed');
@@ -58,6 +59,7 @@ test('a repository can only suggest setup. An approved recipe copies ignored fil
  await call('session',{ id:s.id,action:'retry' });
  await until(() => sent.length === 1);
  assert.equal(sent[0].message,'Start once');
+ assert.deepEqual(chatImages(sent[0]),[]);
  assert.equal(attempts[1].command,config.command);
  assert.deepEqual(attempts[1].env,{ PORT:'3000',OMP_PORT_START:'3000',OMP_PORT_END:'3002' });
  const second = await session('second');

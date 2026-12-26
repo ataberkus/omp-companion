@@ -201,7 +201,9 @@ export function createWorktreeSetup(ctx, { git = gitRun, run = runCommand, gh } 
   if (!info.get(s.id)) throw error('The worktree setup record is missing.',409);
   if (info.get(s.id)?.pending) throw error('The first message is waiting for setup. Retry or continue without setup.',409);
   const { message, images, pdfs, preview } = body;
-  db.prepare('UPDATE worktree_runs SET pending=? WHERE session=?').run(JSON.stringify({ type: 'prompt', message, images, pdfs, preview }),s.id);
+  // Quick start passes a checked empty array. Dispatch after setup validates the wire format again.
+  const pending = { type: 'prompt', message, images:images?.length ? images : undefined, pdfs, preview };
+  db.prepare('UPDATE worktree_runs SET pending=? WHERE session=?').run(JSON.stringify(pending),s.id);
   delete s.draft;
   await ctx.persist(s);
   return s;
