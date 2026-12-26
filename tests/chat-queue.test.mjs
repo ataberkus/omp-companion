@@ -1,7 +1,8 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
@@ -120,7 +121,7 @@ test('closing while a queued prompt awaits OMP keeps it available for retry', as
   await app.close();
   await app.flush();
   app = null;
-  const saved = JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8'));
+  const saved = savedWorkspace(dir);
   assert.equal(saved.sessions[0].queuedMessages?.[0]?.text, 'Send me later');
 });
 

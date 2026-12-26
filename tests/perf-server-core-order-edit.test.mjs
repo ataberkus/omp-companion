@@ -64,28 +64,30 @@ function dashboard(sync, s, od = true) {
   return d;
 }
 
-test('a changed order goes out as an edit: appends, the 600 cap, inserts before unread steers, a cancelled steer, a steer read out of turn', () => {
+test('a changed order goes out as an edit: appends past 600, inserts before unread steers, a cancelled steer, a steer read out of turn', () => {
   const { s, sync, append, place } = setup(600), d = dashboard(sync, s);
   assert.equal(d.poll().delta, false, 'the first poll gets the whole transcript');
   const step = (expected, label) => { const r = d.poll(); assert.equal(r.tx.order, undefined, label); assert.deepEqual(r.tx.orderEdit, expected, label); assert.deepEqual(d.held.ids, ids(s), label); return r; };
   append(s, 'assistant', 'a reply', 'n1');
-  const r = step({ drop: 1, at: 599, del: 0, add: ['n1'], n: 600 }, 'one message added: the cap drops the oldest');
+  const r = step({ drop: 0, at: 600, del: 0, add: ['n1'], n: 601 }, 'one message added: no loss at the old cap');
   assert.ok(JSON.stringify(r.tx.orderEdit).length * 50 < JSON.stringify(ids(s)).length, 'far smaller than the order');
   append(s, 'thinking', 'hmm', 'n2'); append(s, 'tool', 'Done', 'tool-n3'); append(s, 'assistant', 'more', 'n4');
-  step({ drop: 3, at: 597, del: 0, add: ['n2', 'tool-n3', 'n4'], n: 600 }, 'three between polls');
+  step({ drop: 0, at: 601, del: 0, add: ['n2', 'tool-n3', 'n4'], n: 604 }, 'three between polls');
   const st = append(s, 'user', 'look at the tests too', 'st1'); st.steer = 'pending';
-  step({ drop: 1, at: 599, del: 0, add: ['st1'], n: 600 }, 'a steer');
+  step({ drop: 0, at: 604, del: 0, add: ['st1'], n: 605 }, 'a steer');
   append(s, 'assistant', 'still on it', 'n5'); append(s, 'tool', 'Done', 'tool-n6');
-  step({ drop: 2, at: 597, del: 0, add: ['n5', 'tool-n6'], n: 600 }, 'the turn goes on before the unread steer');
+  step({ drop: 0, at: 604, del: 0, add: ['n5', 'tool-n6'], n: 607 }, 'the turn goes on before the unread steer');
   assert.equal(s.messages.at(-1).id, 'st1');
   s.messages.splice(s.messages.indexOf(st), 1);
-  step({ drop: 0, at: 599, del: 1, add: [], n: 599 }, 'the steer cancelled');
+  step({ drop: 0, at: 606, del: 1, add: [], n: 606 }, 'the steer cancelled');
   const a = append(s, 'user', 'first steer', 'st2'), b = append(s, 'user', 'second steer', 'st3'); a.steer = b.steer = 'pending';
   d.poll();
   const [read] = s.messages.splice(s.messages.indexOf(b), 1); delete read.steer; place(s, read);
   assert.deepEqual(ids(s).slice(-2), ['st3', 'st2']);
-  step({ drop: 0, at: 598, del: 2, add: ['st3', 'st2'], n: 600 }, 'OMP read the second steer first: it moves up');
-  // A transcript under the cap only grows.
+  step({ drop: 0, at: 606, del: 2, add: ['st3', 'st2'], n: 608 }, 'OMP read the second steer first: it moves up');
+  // A paged view can still drop older items as new messages arrive.
+  s.messages = s.messages.slice(3);
+  step({ drop: 3, at: 605, del: 0, add: [], n: 605 }, 'the first three messages leave the window');
   const small = setup(40), e = dashboard(small.sync, small.s);
   e.poll(); small.append(small.s, 'assistant', 'hi', 'x1');
   assert.deepEqual(e.poll().tx.orderEdit, { drop: 0, at: 40, del: 0, add: ['x1'], n: 41 });
@@ -122,7 +124,7 @@ test('the order goes out whole for a reset, a reorder that moves many, a big cha
 // A page in the background polls every 8 s (app.js loop), a visible one on a working session every 1.2 s. Each visible
 // dashboard's poll records the order it sees, so while 2 or 3 of them watch a streaming session a hidden page falls
 // 13-20 orders behind between its polls (seen in Chromium: with 8 kept it got the whole order). Steps of 0.4 s, a
-// message every step at the 600 cap: the hidden page's polls are all edits.
+// message every step past the old 600 cap: the hidden page's polls are all edits.
 test('a hidden page beside visible dashboards on a streaming session still gets edits', () => {
   const { s, sync, append } = setup(600), visible = [dashboard(sync, s), dashboard(sync, s), dashboard(sync, s)], hidden = dashboard(sync, s);
   for (const d of [...visible, hidden]) d.poll();

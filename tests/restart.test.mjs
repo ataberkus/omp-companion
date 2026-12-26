@@ -1,7 +1,8 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion, internals } from '../companion/server.mjs';
@@ -50,7 +51,7 @@ async function start(t, options, extra = []) {
 test('Restart companion pauses and saves sessions before relaunching, stops only after replying, and reports a failed restart', async t => {
   const events = [];let outcome;
   const c = await start(t, state => ({ restart: async () => {
-    events.push(['prepare', JSON.parse(await readFile(state.file, 'utf8')).sessions.map(s => s.status)]);
+    events.push(['prepare', savedWorkspace(state.dir).sessions.map(s => s.status)]);
     if (outcome) throw outcome;
     return async () => { events.push(['relaunch']); };
   } }));

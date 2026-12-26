@@ -1,7 +1,8 @@
+import { savedWorkspace, withDatabase } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion, internals } from '../companion/server.mjs';
@@ -51,10 +52,10 @@ test('composer drafts sync through the companion: polls carry timestamps only, t
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/e1YAAAAASUVORK5CYII=';
 const shot = (name, data = png) => ({ image: { type: 'image', mimeType: 'image/png', data }, preview: `data:image/jpeg;base64,${png}`, name, tokens: 1 });
 
-test('composer drafts carry their images: kept as files outside workspace.json and polls, image-only drafts allowed, invalid images refused', async t => {
+test('composer drafts carry their images: kept as files outside workspace metadata and polls, image-only drafts allowed, invalid images refused', async t => {
   const c = await start(t, dir => [session('a', { cwd: dir })]);
   const files = async () => (await readdir(join(c.dir, 'drafts')).catch(() => [])).sort();
-  // A PNG carrying a marker, so finding it in workspace.json or a poll would mean the image data went there.
+  // A PNG carrying a marker, so finding it in workspace metadata or a poll would mean the image data went there.
   const marked = Buffer.concat([Buffer.from(png, 'base64'), Buffer.from('draft-image-marker')]).toString('base64');
   const [status, saved] = await c.call('/draft', { key: 'session:a', text: 'look at this', images: [shot('one.png', marked), shot('two.png')] });
   assert.equal(status, 200);
@@ -77,12 +78,12 @@ test('composer drafts carry their images: kept as files outside workspace.json a
   await c.call('/draft', { key: 'session:a', text: 'look closer', images: [shot('two.png')] });
   assert.equal((await files()).length, 1);
 
-  // Images alone are a draft, and it survives a restart with workspace.json holding only their metadata.
+  // An image-only draft survives a restart. Its image bytes stay outside the workspace.
   await c.call('/draft', { key: 'session:a', text: '', images: [shot('one.png', marked)] });
   await c.app.close();
-  const workspace = await readFile(join(c.dir, 'workspace.json'), 'utf8');
-  assert.ok(!workspace.includes(marked), 'no image data in workspace.json');
-  assert.deepEqual(JSON.parse(workspace).drafts['session:a'].images.map(i => i.name), ['one.png']);
+  const workspace = savedWorkspace(c.dir);
+  assert.ok(!JSON.stringify(workspace).includes(marked), 'no image data in workspace metadata');
+  assert.deepEqual(workspace.drafts['session:a'].images.map(i => i.name), ['one.png']);
   await c.open();
   const [, back] = await c.call('/draft?key=session:a');
   assert.equal(back.text, '');
@@ -111,12 +112,12 @@ test('drafts of removed sessions are refused and dropped, so their images never 
   assert.deepEqual(await files(), []);
   assert.deepEqual((await c.call('/state'))[1].drafts, {});
 
-  // One left by an older companion in workspace.json is dropped at startup, its image file too.
+  // One left by an older companion in workspace metadata is dropped at startup, its image file too.
   await c.call('/draft', { key: 'session:a', text: '', images: [shot('one.png')] });
   await c.app.close();
-  const file = join(c.dir, 'workspace.json'), ws = JSON.parse(await readFile(file, 'utf8'));
+  const ws = savedWorkspace(c.dir);
   ws.drafts = { 'session:missing': ws.drafts['session:a'] };
-  await writeFile(file, JSON.stringify(ws));
+  withDatabase(c.dir, db => db.prepare("UPDATE meta SET value=? WHERE key='workspace'").run(JSON.stringify(ws)), false);
   await c.open();
   assert.deepEqual((await c.call('/state'))[1].drafts, {});
   assert.deepEqual(await files(), []);

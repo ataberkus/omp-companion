@@ -373,23 +373,28 @@ test('Disk space: removing all archived worktrees takes the safe ones, keeps one
 test('Disk space: the scan also sizes every OMP data location; a missing one is reported, not an error', async t => {
   const { data, app } = await setup(t);
   assert.deepEqual((await storage(app()))[1].locations, [], 'nothing measured before a scan');
-  await mkdir(join(data, 'transcripts'), { recursive: true });
-  await writeFile(join(data, 'transcripts', 'x.json'), 'x'.repeat(3000));
+  await mkdir(join(data, 'snapshots'), { recursive: true });
+  await writeFile(join(data, 'snapshots', 'x.json'), 'x'.repeat(3000));
   await writeFile(join(data, 'stray.bin'), 'y'.repeat(700));
   await storageRun(app(), '/scan');
   const [, v] = await storage(app());
   assert.equal(v.error, '');
   const by = Object.fromEntries(v.locations.map(l => [l.key, l]));
   for (const l of v.locations) assert.equal(typeof l.bytes, 'number', l.key);
-  assert.deepEqual([by['data:transcripts'].bytes >= 3000, by['data:transcripts'].missing, by['data:transcripts'].path], [true, false, join(data, 'transcripts')]);
+  assert.deepEqual([by['data:snapshots'].bytes >= 3000, by['data:snapshots'].missing, by['data:snapshots'].path], [true, false, join(data, 'snapshots')]);
+  assert.equal(by['data:workspace.sqlite'].path, join(data, 'workspace.sqlite'));
+  assert.ok(by['data:workspace.sqlite'].bytes > 0);
+  assert.ok(by['data:workspace.sqlite-wal']);
+  assert.ok(by['data:workspace.sqlite-shm']);
+  assert.ok(by['data:transcripts'], 'v1 rollback files still have their own row');
   assert.ok(by['data:worktrees']);
   assert.deepEqual([by['data:exports'].missing, by['data:exports'].bytes], [true, 0], 'never created');
   assert.deepEqual([by['omp:blobs'].missing, by['omp:blobs'].bytes], [true, 0], 'no agent dir at all');
   assert.ok(by['data:other'].bytes >= 700, 'files no other row covers');
-  await writeFile(join(data, 'transcripts', 'big.json'), 'z'.repeat(50000));
+  await writeFile(join(data, 'snapshots', 'big.json'), 'z'.repeat(50000));
   await storageRun(app(), '/scan');
   const again = Object.fromEntries((await storage(app()))[1].locations.map(l => [l.key, l]));
-  assert.ok(again['data:transcripts'].bytes - by['data:transcripts'].bytes >= 50000);
+  assert.ok(again['data:snapshots'].bytes - by['data:snapshots'].bytes >= 50000);
   assert.ok(again['data:other'].bytes - by['data:other'].bytes < 50000, 'named folders are not counted again as Other');
 });
 

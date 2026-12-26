@@ -1,7 +1,8 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
@@ -64,6 +65,6 @@ test('automatic compaction is visible while active and only reports real outcome
   assert.equal(system(s).filter(m => /context compacted/i.test(m)).length, successes);
 
   await app.flush();
-  const saved = JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8'));
+  const saved = savedWorkspace(dir);
   assert.equal(Object.hasOwn(saved.sessions[0], '_compacting'), false);
 });

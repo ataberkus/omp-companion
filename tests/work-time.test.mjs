@@ -1,3 +1,4 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -109,7 +110,7 @@ test('work time spans steers, questions, yields and queued turns, then freezes u
   const closed = new Date().toISOString();
   await app.close();
   app = null;
-  const saved = JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions[0];
+  const saved = savedWorkspace(dir).sessions[0];
   assert.equal(saved.workStartedAt, resumed);
   assert.equal(saved.workFinishedAt, closed, 'shutdown must not keep counting offline time');
 });

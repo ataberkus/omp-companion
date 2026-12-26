@@ -1,7 +1,8 @@
+import { savedMessages } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
@@ -66,7 +67,7 @@ test('advisor controls and notes work in live and saved chat', async t => {
   assert.equal(promptCode, 200);
   assert.deepEqual(prompted.messages.find(m => m.role === 'advisor')?.notes, [{ note: 'Check <boundary>', severity: 'concern', advisor: 'Architecture' }, { note: 'Keep it simple', severity: 'nit' }]);
   await app.flush();
-  const saved = JSON.parse(await readFile(join(dir, 'transcripts', 'session.json'), 'utf8'));
+  const saved = savedMessages(dir, 'session');
   assert.equal(saved.find(m => m.role === 'advisor')?.notes[0].note, 'Check <boundary>');
   const [previewCode, preview] = await request('/omp-sessions/preview?file=' + encodeURIComponent(nativeFile));
   assert.equal(previewCode, 200);

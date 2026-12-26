@@ -1,7 +1,8 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
@@ -61,7 +62,7 @@ test('auto-approve answers only approval prompts, and approves waiting ones when
   const approved = session.messages.filter(m => m.role === 'system' && m.text.startsWith('Auto-approved: ')).map(m => m.text);
   assert.deepEqual(approved.sort(), ['Auto-approved: Allow foreground computer control?\nClick Save in Notepad', 'Auto-approved: Allow tool: bash\nCommand: npm test']);
   await app.flush();
-  assert.equal(JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions[0].autoApprove, true);
+  assert.equal(savedWorkspace(dir).sessions[0].autoApprove, true);
 
   // Off: approval prompts wait for the user like any other question.
   assert.equal((await command({ type: 'auto_approve', enabled: false }))[0], 200);

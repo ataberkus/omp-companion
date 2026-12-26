@@ -1,7 +1,8 @@
+import { savedWorkspace, savedMessages } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
@@ -9,8 +10,8 @@ import { fakeOmp } from './fake-omp.mjs';
 
 // While a parent waits on its task tool, its subagents stream and the tool repeats the same progress line: none of that
 // changes the parent's transcript, so saves must not serialize it (megabytes in real use) only to find it unchanged.
-// They still save workspace.json, which holds the subagent roster.
-test('transcript-neutral frames save workspace.json without serializing the transcript', async t => {
+// They still save workspace metadata, which holds the subagent roster.
+test('transcript-neutral frames save workspace metadata without serializing the transcript', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-neutral-save-'));
   let app, fake;
   t.after(async () => { if (app) await app.close(); await rm(dir, { recursive: true, force: true }); });
@@ -49,13 +50,13 @@ test('transcript-neutral frames save workspace.json without serializing the tran
   fake.emit({ type: 'extension_ui_request', id: 'c1', method: 'cancel', targetId: 'panel' });
   await app.flush();
   assert.equal(serialized, 0, 'the unchanged transcript was not serialized');
-  const saved = JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions[0];
+  const saved = savedWorkspace(dir).sessions[0];
   assert.deepEqual(saved.subagentList.map(a => [a.id, a.status]), [['a', 'completed'], ['b', 'running']]);
 
   // Progress that changes the tool's output is a transcript change.
   fake.emit(progress('Running 1 agent...'));
   await app.flush();
   assert.ok(serialized > 0, 'a changed tool update saves the transcript');
-  const transcript = JSON.parse(await readFile(join(dir, 'transcripts', 'session.json'), 'utf8'));
+  const transcript = savedMessages(dir, 'session');
   assert.equal(transcript.find(m => m.id === 'tool-task1').tool.result, 'Running 1 agent...');
 });

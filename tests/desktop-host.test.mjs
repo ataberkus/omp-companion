@@ -1,3 +1,4 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -199,7 +200,7 @@ test('a fresh update note resumes its sessions at launch and is deleted; an upda
   assert.deepEqual(Object.keys(note).sort(), ['at', 'resume'], 'no token: the app gets a new one at every launch');
   assert.deepEqual(note.resume, ['run']);
   assert.ok(Date.now() - note.at < 60_000);
-  assert.equal(JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions.find(s => s.id === 'run').status, 'paused');
+  assert.equal(savedWorkspace(dir).sessions.find(s => s.id === 'run').status, 'paused');
 });
 
 test('a plain quit (tray Quit, sign-out) leaves no update note, so its sessions come back paused', async t => {
@@ -209,7 +210,7 @@ test('a plain quit (tray Quit, sign-out) leaves no update note, so its sessions 
   assert.deepEqual(await request({ cmd: 'quit' }), { id: 1, ok: true });
   assert.equal(await exited, 0);
   assert.equal(await noteOf(dir), 'ENOENT');
-  assert.equal(JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions.find(s => s.id === 'run').status, 'paused');
+  assert.equal(savedWorkspace(dir).sessions.find(s => s.id === 'run').status, 'paused');
 });
 
 // Restart companion in the app: the host offers it, writes the working sessions to the resume note, tells the shell the exit
@@ -225,7 +226,7 @@ test('Restart companion leaves the working sessions in the resume note, says res
   assert.deepEqual(await next(), { event: 'restart' });
   assert.equal(await exited, 0);
   assert.deepEqual((await noteOf(dir)).resume, ['run']);
-  assert.equal(JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions.find(s => s.id === 'run').status, 'paused');
+  assert.equal(savedWorkspace(dir).sessions.find(s => s.id === 'run').status, 'paused');
 });
 
 // An install that failed tells the user to start the app again; that much later the sessions stay paused.

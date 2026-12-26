@@ -37,10 +37,10 @@ async function companion(t) {
 const scenarios = {
   basic: [null, [...many(30, i => mu('thinking_delta', 'th' + i)), ...many(30, i => mu('text_delta', 'tx' + i))]],
   'empty and undefined deltas': [null, [mu('thinking_delta', ''), mu('thinking_delta', undefined), mu('text_delta', ''), mu('text_delta', 'a'), mu('text_delta', ''), mu('text_delta', undefined), mu('thinking_delta', 'b')]],
-  'the 600-message cap, thinking and text interleaved': [s => { s.messages = filler(600); }, many(50, i => mu(i % 3 ? 'text_delta' : 'thinking_delta', 'd' + i))],
+  'thinking and text interleaved after 600 messages': [s => { s.messages = filler(600); }, many(50, i => mu(i % 3 ? 'text_delta' : 'thinking_delta', 'd' + i))],
   'unread steers stay last': [s => { s.messages = [...filler(10), { id: 'st1', role: 'user', text: 'steer', steer: 'pending', at: 'x' }, { id: 'st2', role: 'user', text: 'steer2', steer: 'received', at: 'x' }]; }, many(20, i => mu(i % 2 ? 'text_delta' : 'thinking_delta', 'd' + i))],
   'text past 100K characters': [null, many(30, i => mu('text_delta', String.fromCharCode(97 + i % 26).repeat(5000)))],
-  'the streamed message trimmed away by the cap': [s => { s.messages = filler(599); }, [mu('text_delta', 'first'), s => { s.messages = [...s.messages, ...filler(5).map((m, i) => ({ ...m, id: 'push' + i }))].slice(-600); }, ...many(5, i => mu('text_delta', 'more' + i))]],
+  'more messages arrive while streaming past 600': [s => { s.messages = filler(599); }, [mu('text_delta', 'first'), s => { s.messages = [...s.messages, ...filler(5).map((m, i) => ({ ...m, id: 'push' + i }))]; }, ...many(5, i => mu('text_delta', 'more' + i))]],
 };
 
 for (const [name, [prep, frames]] of Object.entries(scenarios)) test(`streamed deltas: ${name}`, async t => {
@@ -55,6 +55,7 @@ for (const [name, [prep, frames]] of Object.entries(scenarios)) test(`streamed d
     before(ref, role, s[key], f.assistantMessageEvent.delta);
   }
   assert.deepEqual(view(s.messages), view(ref.messages));
+  if (ref.messages.length > 600) assert.equal(s.messages[0].id, 'old-0');
 });
 
 // Stored histories repeat provider tool-call ids (entryMessages keeps every one): a live call's start, progress and end
