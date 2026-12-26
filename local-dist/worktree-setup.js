@@ -57,13 +57,13 @@ export function worktreeTools({ $, S, esc, toast, modal, closeModal, askConfirma
     const buttons = info.status === 'failed' ? sessionButton(id, 'retry', 'Retry setup') + sessionButton(id, 'continue', 'Continue anyway') : sessionButton(id, 'status', 'Refresh');
     modal('Worktree setup', `<p>${esc(info.error || info.status)}</p><pre class="wt-output">${esc(info.output || 'No command output.')}</pre><div class="wt-acts">${buttons}</div>`);
   }
-  document.addEventListener('click', event => {
+  function onClick(event) {
     const b = event.target.closest?.('[data-setup-path],[data-setup-session]');
     if (!b || b.disabled) return;
     b.disabled = true;
     const p = b.dataset.setupPath ? configure(b.dataset.setupPath) : setupAction(b.dataset.setupSession, b.dataset.setupAction);
     p.catch(e => toast(e.message, 'err')).finally(() => { b.disabled = false; });
-  });
+  }
 
   function pullRequest(s, st) {
     const box = $('#modal')?.querySelector('[data-wtsession]');
@@ -108,5 +108,5 @@ export function worktreeTools({ $, S, esc, toast, modal, closeModal, askConfirma
     });
     void run('status');
   }
-  return { setupButton, banner, pullRequest };
+  return { setupButton, banner, pullRequest, onClick };
 }

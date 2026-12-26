@@ -6998,6 +6998,7 @@ import { createPredict } from './predict.js';
   }
   document.addEventListener('click', async e => {
     const t = e.target;
+    wtTools.onClick(e);
     const searchPage = t.closest('[data-search-page]');
     if (searchPage) return messageSearch.navigate(searchPage.dataset.searchPage);
     const planToggle = t.closest('[data-plan-toggle]'), planReview = t.closest('[data-plan-review]');
