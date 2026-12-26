@@ -124,6 +124,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
     public var autoShutdown: AutoShutdownState?
     public var autoRestart: AutoShutdownState?
     public var migration: StorageMigration?
+    var budget: SpendingBudget?
 
     public init(
         projects: [WorkspaceProject] = [],
@@ -189,6 +190,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
         autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
         migration = c.lenient(StorageMigration.self, forKey: .migration)
+        budget = c.lenient(SpendingBudget.self, forKey: .budget)
     }
 }
 
@@ -218,6 +220,7 @@ public struct StatePollResponse: Codable, Sendable {
     public var autoShutdown: AutoShutdownState?
     public var autoRestart: AutoShutdownState?
     public var migration: StorageMigration?
+    var budget: SpendingBudget?
 
     // `sx` and `tx` stay strict at their own level (a store delta without its epoch/rev cannot be applied); everything
     // inside them is lenient.
@@ -246,6 +249,7 @@ public struct StatePollResponse: Codable, Sendable {
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
         autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
         migration = c.lenient(StorageMigration.self, forKey: .migration)
+        budget = c.lenient(SpendingBudget.self, forKey: .budget)
     }
 }
 
@@ -268,6 +272,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
     public var autoShutdown: AutoShutdownState?
     public var autoRestart: AutoShutdownState?
     public var migration: StorageMigration?
+    var budget: SpendingBudget?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -289,6 +294,7 @@ public struct StoreTop: Codable, Hashable, Sendable {
         autoShutdown = c.lenient(AutoShutdownState.self, forKey: .autoShutdown)
         autoRestart = c.lenient(AutoShutdownState.self, forKey: .autoRestart)
         migration = c.lenient(StorageMigration.self, forKey: .migration)
+        budget = c.lenient(SpendingBudget.self, forKey: .budget)
     }
 }
 
@@ -1367,6 +1373,7 @@ public struct QueuedMessage: Codable, Identifiable, Hashable, Sendable {
 // MARK: - Interactive UI Requests & Modes
 
 public struct UIRequest: Codable, Identifiable, Hashable, Sendable {
+    var _notification: NotificationGrant?
     public var id: String
     public var method: String // ask | select | confirm | input | editor | custom
     public var title: String?
@@ -1586,6 +1593,7 @@ public struct PlanModeState: Codable, Hashable, Sendable {
 }
 
 public struct PlanProposal: Codable, Identifiable, Hashable, Sendable {
+    var _notification: NotificationGrant?
     public var id: String
     public var title: String?
     public var content: String?

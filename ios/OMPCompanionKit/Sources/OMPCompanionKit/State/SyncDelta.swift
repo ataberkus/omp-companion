@@ -75,6 +75,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
                 next.autoShutdown = top.autoShutdown
                 next.autoRestart = top.autoRestart
                 next.migration = top.migration
+                next.budget = top.budget
             }
 
             var byId = Self.keyedByID(next.sessions)
@@ -129,6 +130,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
             if let appVersion = poll.appVersion { next.appVersion = appVersion }
             if let autoShutdown = poll.autoShutdown { next.autoShutdown = autoShutdown }
             next.migration = poll.migration
+            next.budget = poll.budget
             if let autoRestart = poll.autoRestart { next.autoRestart = autoRestart }
 
             next.sessions = fullSessions.map { incoming in

@@ -13,6 +13,7 @@ public struct CompanionClient: Sendable {
     private let token: String
     public let session: URLSession
     private let decoder: JSONDecoder
+    var confirmBudget: (@MainActor @Sendable (String, String) async -> Bool)?
 
     public init(host: HostProfile, token: String, session: URLSession? = nil) {
         self.host = host
@@ -115,9 +116,18 @@ public struct CompanionClient: Sendable {
         etag: String? = nil,
         timeout: TimeInterval = 30
     ) async throws -> (Data, HTTPURLResponse) {
-        let req = try buildRequest(method: method, path: path, query: query, bodyData: bodyData, etag: etag, timeout: timeout)
+        var req = try buildRequest(method: method, path: path, query: query, bodyData: bodyData, etag: etag, timeout: timeout)
         do {
-            let (data, response) = try await session.data(for: req)
+            var (data, response) = try await session.data(for: req)
+            // A budget rejection precedes dispatch. Nothing else, including an ambiguous transport error
+            // or a failed confirmed attempt, can trigger a second send.
+            if method == "POST", (response as? HTTPURLResponse)?.statusCode == 402,
+               let refusal = try? decoder.decode(APIErrorBody.self, from: data), refusal.code == "BUDGET_LIMIT",
+               let confirmBudget, !Task.isCancelled,
+               await confirmBudget(path, refusal.error ?? "This request exceeds your budget."), !Task.isCancelled {
+                req.setValue("confirm", forHTTPHeaderField: "X-OMP-Budget")
+                (data, response) = try await session.data(for: req)
+            }
             guard let http = response as? HTTPURLResponse else {
                 throw CompanionAPIError(kind: .unknown, serverMessage: "Non-HTTP response.")
             }
@@ -1355,9 +1365,10 @@ public struct CompanionClient: Sendable {
     /// the app is not running (when it has an APNs key: `configured`). `hostRef` comes back in each push as `hostID`, so
     /// a tap opens the session on the right host; `redact` keeps session titles off the lock screen.
     @discardableResult
-    public func registerPush(token: String, environment: String, hostRef: String, redact: Bool, name: String?) async throws -> PushRegisterResponse {
+    public func registerPush(token: String, environment: String, hostRef: String, redact: Bool, name: String?, activitySessionId: String? = nil) async throws -> PushRegisterResponse {
         var body: [String: Any] = ["token": token, "environment": environment, "hostRef": hostRef, "redact": redact]
         if let name, !name.isEmpty { body["name"] = name }
+        if let activitySessionId { body["activitySessionId"] = activitySessionId }
         return try await post("/api/push/register", jsonObject: body, timeout: 15)
     }
 

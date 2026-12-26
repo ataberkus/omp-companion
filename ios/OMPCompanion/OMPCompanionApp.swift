@@ -72,6 +72,21 @@ final class OMPAppDelegate: NSObject, UIApplicationDelegate {
         // Install before returning from launch. A cold notification tap can precede the first SwiftUI task.
         store.notificationManager.onAuthorized = { application.registerForRemoteNotifications() }
         store.notificationManager.installDelegate()
+        store.confirmBudget = { message in
+            // Present over the active sheet too, including New Session and Resume from History.
+            guard let scene = application.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }),
+                  var presenter = scene.keyWindow?.rootViewController else { return false }
+            while let next = presenter.presentedViewController { presenter = next }
+            guard !(presenter is UIAlertController), !presenter.isBeingDismissed,
+                  presenter.viewIfLoaded?.window != nil else { return false }
+            return await withCheckedContinuation { answer in
+                let alert = UIAlertController(title: "Spending limit reached", message: message, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in answer.resume(returning: false) })
+                alert.addAction(UIAlertAction(title: "Send once", style: .destructive) { _ in answer.resume(returning: true) })
+                presenter.present(alert, animated: true)
+            }
+        }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.refreshTaskId, using: nil) { [weak self] task in
             guard let refreshTask = task as? BGAppRefreshTask else {
                 task.setTaskCompleted(success: false)

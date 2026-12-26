@@ -13,6 +13,7 @@ public struct SettingsAdminView: View {
 
     private enum AdminDestination: String, Hashable, CaseIterable {
         case spend
+        case budget
         case accounts
         case settings
         case mcp
@@ -107,6 +108,13 @@ public struct SettingsAdminView: View {
 
     private var configurationLinks: [AdminLink] {
         [
+            AdminLink(
+                destination: .budget,
+                title: "Spending limits",
+                subtitle: "Daily and monthly budgets",
+                icon: "dollarsign.circle",
+                tint: palette.green
+            ),
             AdminLink(
                 destination: .spend,
                 title: String(localized: "Spend and usage", bundle: .main),
@@ -224,6 +232,8 @@ public struct SettingsAdminView: View {
             }
             .navigationDestination(for: AdminDestination.self) { dest in
                 switch dest {
+                case .budget:
+                    BudgetView(store: store)
                 case .spend:
                     SpendChartsView(store: store)
                 case .accounts:

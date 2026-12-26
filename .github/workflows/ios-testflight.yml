@@ -107,18 +107,21 @@ jobs:
           cat "$RUNNER_TEMP/asc.env"
           cat "$RUNNER_TEMP/asc.env" >> "$GITHUB_ENV"
           uuid=$(sed -n 's/^PROFILE_UUID=//p' "$RUNNER_TEMP/asc.env")
+          activity_uuid=$(sed -n 's/^ACTIVITY_PROFILE_UUID=//p' "$RUNNER_TEMP/asc.env")
           for dir in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
             mkdir -p "$dir"
             cp "$profile" "$dir/$uuid.mobileprovision"
+            cp "$profile.activity" "$dir/$activity_uuid.mobileprovision"
           done
       - name: Archive
         working-directory: ios
-        # Manual signing for the app target only: build settings on the command line would reach the local Swift
+        # Manual signing for the app and widget targets: build settings on the command line would reach the local Swift
         # package (OMPCompanionKit) too, which takes no profile.
         run: |
           set -o pipefail
           perl -0pi -e 's/CODE_SIGN_STYLE = Automatic;\n//g;
-            s/(PRODUCT_BUNDLE_IDENTIFIER = dev\.omp\.companion;)/$1\n\t\t\t\tCODE_SIGN_STYLE = Manual;\n\t\t\t\tDEVELOPMENT_TEAM = $ENV{APPLE_TEAM_ID};\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";\n\t\t\t\t"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";/g' \
+            s/(PRODUCT_BUNDLE_IDENTIFIER = dev\.omp\.companion;)/$1\n\t\t\t\tCODE_SIGN_STYLE = Manual;\n\t\t\t\tDEVELOPMENT_TEAM = $ENV{APPLE_TEAM_ID};\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{PROFILE_NAME}";\n\t\t\t\t"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";/g;
+            s/(PRODUCT_BUNDLE_IDENTIFIER = dev\.omp\.companion\.activity;)/$1\n\t\t\t\tCODE_SIGN_STYLE = Manual;\n\t\t\t\tDEVELOPMENT_TEAM = $ENV{APPLE_TEAM_ID};\n\t\t\t\tPROVISIONING_PROFILE_SPECIFIER = "$ENV{ACTIVITY_PROFILE_NAME}";\n\t\t\t\t"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "Apple Distribution";/g' \
             OMPCompanion.xcodeproj/project.pbxproj
           xcodebuild archive -quiet -project OMPCompanion.xcodeproj -scheme OMPCompanion -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/OMPCompanion.xcarchive" \
@@ -139,6 +142,7 @@ jobs:
             <key>provisioningProfiles</key>
             <dict>
               <key>dev.omp.companion</key><string>$PROFILE_NAME</string>
+              <key>dev.omp.companion.activity</key><string>$ACTIVITY_PROFILE_NAME</string>
             </dict>
             <key>testFlightInternalTestingOnly</key><true/>
             <key>uploadSymbols</key><true/>

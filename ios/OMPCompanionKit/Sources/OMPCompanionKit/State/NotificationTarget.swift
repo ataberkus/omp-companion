@@ -7,10 +7,13 @@ struct NotificationTarget: Equatable, Sendable {
     let file: String?
     let engine: String?
     let nativeID: String?
+    let action: LockScreenAction?
+    let requestID: String?
+    let notificationNonce: String?
 
     var isTerminal: Bool { file != nil || nativeID != nil }
 
-    init?(_ info: [AnyHashable: Any]) {
+    init?(_ info: [AnyHashable: Any], action: LockScreenAction? = nil) {
         func string(_ key: String) -> String? {
             guard let value = info[key] as? String, !value.isEmpty else { return nil }
             return value
@@ -18,6 +21,9 @@ struct NotificationTarget: Equatable, Sendable {
         guard let raw = string("hostID"), let host = UUID(uuidString: raw) else { return nil }
         hostID = host
         sessionID = string("sessionID")
+        self.action = action
+        requestID = string("requestID")
+        notificationNonce = string("notificationNonce")
         file = string("file")
         if let id = string("claudeSessionId") {
             engine = "claude"

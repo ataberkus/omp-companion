@@ -40,6 +40,27 @@ targets:
           APS_ENVIRONMENT: production
     dependencies:
       - package: OMPCompanionKit
+      - target: OMPActivity
+        embed: true
+  OMPActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: OMPActivity
+        excludes:
+          - Info.plist
+      - path: OMPCompanionKit/Sources/OMPCompanionKit/Models/SessionActivityAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.omp.companion.activity
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: OMPActivity/Info.plist
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
 schemes:
   OMPCompanion:
     build:

@@ -89,6 +89,7 @@ public final class AppStore {
 
     public let biometricLock = BiometricLock()
     public let notificationManager = NotificationManager()
+    private let sessionActivities = SessionActivities()
     /// The live voice call on this phone's microphone and speaker, if any.
     public let liveAudio = LiveAudioCall()
     /// Messages written while the PC was unreachable, sent by `flushOutbox` once it answers.
@@ -361,10 +362,21 @@ public final class AppStore {
         }
     }
 
+    @ObservationIgnored public var confirmBudget: (@MainActor @Sendable (String) async -> Bool)?
     public var activeClient: CompanionClient? {
         guard let host = activeHost else { return nil }
         let token = (try? credentialStore.loadSecret(for: host.id)) ?? ""
-        return CompanionClient(host: host, token: token, session: urlSession)
+        var client = CompanionClient(host: host, token: token, session: urlSession)
+        client.confirmBudget = { [weak self] path, reason in
+            guard let self, self.activeHostID == host.id, self.scenePhase == .active, !self.isLockedOut,
+                  let ask = self.confirmBudget else { return false }
+            let id = path.split(separator: "/").dropFirst(2).first.map(String.init)
+            let title = self.snapshot.sessions.first { $0.id == id }?.title
+            let context = title ?? (path == "/api/quick-start" ? "New session" : path)
+            guard await ask("\(host.name) · \(context)\n\(reason)\n\nAllow this request to incur additional costs?") else { return false }
+            return self.activeHostID == host.id && self.scenePhase == .active && !self.isLockedOut
+        }
+        return client
     }
 
     public func client(for hostID: UUID) -> CompanionClient? {
@@ -469,11 +481,12 @@ public final class AppStore {
     }
 
     private var bootstrapped = false
+    private var lastBudgetAlert: Bool?
     private var pendingNotification: NotificationTarget?
     private var routingNotification = false
 
     private func routeNotificationIfReady() {
-        guard bootstrapped, !bootstrapInProgress, !isLockedOut, !routingNotification,
+        guard bootstrapped, !bootstrapInProgress, scenePhase == .active, !isLockedOut, !routingNotification,
               let target = pendingNotification else { return }
         pendingNotification = nil
         guard hosts.contains(where: { $0.id == target.hostID }) else {
@@ -497,6 +510,7 @@ public final class AppStore {
             if let id = target.sessionID,
                !target.isTerminal || snapshot.sessions.contains(where: { $0.id == id && $0.hidden != true }) {
                 await selectSession(id, tab: .chat)
+                if target.action != nil { await answerNotification(target, id: id) }
                 return
             }
             // Never request a preview for an arbitrary path. Resolve it against this host's current history.
@@ -517,6 +531,36 @@ public final class AppStore {
                 showToast(error.localizedDescription, isError: true)
             }
         }
+    }
+
+    private func answerNotification(_ target: NotificationTarget, id: String) async {
+        guard scenePhase == .active, !isLockedOut, activeHostID == target.hostID,
+              let client = activeClient, selectedSessionID == id else { return }
+        do {
+            let fresh = try await client.fetchState(sessionId: id, since: nil, storeToken: nil)
+            guard scenePhase == .active, !isLockedOut, activeHostID == target.hostID, selectedSessionID == id else { return }
+            guard case .updated(let state, _) = fresh, state.hostProtocol?.readOnly == false,
+                  let session = (state.sx?.changed ?? state.sessions)?.first(where: { $0.id == id && $0.hidden != true }),
+                  let payload = target.command(for: session) else {
+                showToast("This request is no longer available. Review the session.", isError: true)
+                return
+            }
+            // Never replay an approval or inline answer through the outbox.
+            let updated: SessionSummary = try await client.sessionCommand(sessionId: id, payload: payload, lean: true)
+            guard activeHostID == target.hostID, !isLockedOut else { return }
+            integrateSession(updated)
+            showToast("Response sent.")
+        } catch {
+            guard activeHostID == target.hostID, !isLockedOut else { return }
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func updateActivities() {
+        guard scenePhase == .active, !isLockedOut, let hostID = activeHostID else { return }
+        let supportsActivityPush = hostProtocol.version >= 2 && !hostProtocol.readOnly
+        sessionActivities.reconcile(host: hostID, sessions: snapshot.sessions, selected: selectedSession,
+                                    client: supportsActivityPush ? activeClient : nil)
     }
 
     public func bootstrap() async {
@@ -793,6 +837,7 @@ public final class AppStore {
     }
 
     public func deleteHost(_ id: UUID) async {
+        sessionActivities.remove(host: id)
         // Withdraw this phone's push registration while the host's token is still in the Keychain.
         if let token = pushToken, let client = client(for: id) {
             Task {
@@ -1000,6 +1045,7 @@ public final class AppStore {
         hasReceivedLiveSnapshotForHost = false
         hasLoadedNativeSessions = false
         selectedSessionID = nil
+        lastBudgetAlert = nil
         selectedNativeSessionFile = nil
         searchTarget = nil
         isDetailActiveOnCompact = false
@@ -1313,6 +1359,15 @@ public final class AppStore {
                     isAppActive: scenePhase == .active,
                     isInitialSnapshot: wasInitial
                 )
+                updateActivities()
+                if let budget = snapshot.budget, budget.warning || budget.blocked {
+                    if lastBudgetAlert != budget.blocked {
+                        showToast(budget.blocked ? "Spending limit reached. Automatic jobs are paused." : "At least 80% of a spending limit has been used.", isError: true)
+                        lastBudgetAlert = budget.blocked
+                    }
+                } else {
+                    lastBudgetAlert = nil
+                }
                 updateUnseenSessions(sessions: snapshot.sessions, isInitialSnapshot: wasInitial)
 
                 detectDroppedSteers(in: selectedSession)
@@ -1630,6 +1685,7 @@ public final class AppStore {
         var mutable = snapshot
         syncReducer.integrateSessionReply(session, into: &mutable)
         snapshot = mutable
+        updateActivities()
         lastEtag = nil
         // A poll sent before this reply could carry the session's older state: drop it.
         pollGeneration &+= 1
