@@ -6,7 +6,8 @@
    unicode-range means it is only fetched for text that has one; systems whose emoji font has them use theirs first. */
 @font-face{font-family:"OMP Emoji";font-style:normal;font-display:swap;src:url(fonts/twemoji-emoji13.woff2) format('woff2');unicode-range:U+200D,U+FE0F,U+1F3F4,U+1F3FB-1F3FF,U+1F6D6-1F6D7,U+1F6DD-1F6DF,U+1F6FB-1F6FC,U+1F7F0,U+1F90C,U+1F972,U+1F977-1F979,U+1F9A3-1F9A4,U+1F9AB-1F9AD,U+1F9CB-1F9CC,U+1FA74,U+1FA7B-1FA7C,U+1FA83-1FA86,U+1FA96-1FAAC,U+1FAB0-1FABA,U+1FAC0-1FAC5,U+1FAD0-1FAD9,U+1FAE0-1FAE7,U+1FAF0-1FAF6,U+E0062-E0063,U+E0065,U+E0067,U+E006C,U+E006E,U+E0073-E0074,U+E0077,U+E007F}
 /* Palette follows omp.sh: near-black surfaces, hairline white borders, magenta → violet → cyan brand gradient. */
-:root{
+/* [data-palette] gives the theme picker's miniatures the real tokens of each theme. */
+:root,[data-palette="dark"]{
   --bg:#09090b;--panel:#0c0c0f;--card:#111114;--raised:#16161a;--hover:#1c1c21;--active:#24242a;
   --border:oklch(1 0 0 / .08);--input:oklch(1 0 0 / .14);--field:oklch(1 0 0 / .36);--fg:oklch(.97 0 0);--fg-soft:oklch(.86 .005 280);--muted:oklch(.72 .006 280);--faint:oklch(.64 .008 280);
   --accent:oklch(.7 .24 340);--accent-fg:#0a0a0c;--accent-fg-line:#0a0a0c40;--accent-fg-muted:#0a0a0ca0;--accent-soft:oklch(.7 .24 340 / .13);--accent-line:oklch(.7 .24 340 / .4);--selection:oklch(.7 .24 340 / .35);
@@ -37,7 +38,7 @@
   color-scheme:dark;
 }
 /* Light palette. data-theme="light" forces it; without data-theme it follows the OS. Keep the two blocks identical. */
-:root[data-theme="light"]{
+:root[data-theme="light"],[data-palette="light"]{
   --bg:#fafafa;--panel:#f4f4f6;--card:#fff;--raised:#fff;--hover:#ececf0;--active:#e4e4ea;
   --border:oklch(0 0 0 / .1);--input:oklch(0 0 0 / .18);--field:oklch(0 0 0 / .3);--fg:oklch(.2 0 0);--fg-soft:oklch(.3 .005 280);--muted:oklch(.45 .01 280);--faint:oklch(.52 .01 280);
   --accent:oklch(.55 .23 340);--accent-fg:#fff;--accent-fg-line:#fff6;--accent-fg-muted:#fffc;--accent-soft:oklch(.55 .23 340 / .1);--accent-line:oklch(.55 .23 340 / .4);--selection:oklch(.55 .23 340 / .22);
@@ -73,7 +74,7 @@
   --chrome-gap:8px;--message-gap:6px;--draft-pad:14px 16px 6px;--draft-min:52px}
 /* Lavender: omp's dark-lavender terminal theme (Dracula-like), a softer dark than the default near-black palette.
    Only the colors differ from the dark palette in :root; chrome shadows and overlays are inherited. */
-:root[data-theme="lavender"]{
+:root[data-theme="lavender"],[data-palette="lavender"]{
   --bg:#1e1f29;--panel:#191a21;--card:#252630;--raised:#282a36;--hover:#2f3141;--active:#383a4d;
   --border:oklch(.85 .04 290 / .1);--input:oklch(.85 .04 290 / .16);--field:oklch(.85 .04 290 / .34);
   --fg:#e6e6ef;--fg-soft:#c2c2d4;--muted:#a9b1d6;--faint:#8e9cce;
@@ -1838,6 +1839,21 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 .foot-tools{flex-wrap:wrap}
 .theme-btn{display:inline-grid;place-items:center;width:24px;height:24px;margin-left:auto;border-radius:6px}
 .theme-btn:hover{background:var(--hover)}
+/* Theme picker: a card above the sidebar footer, a bottom sheet on phones. */
+.theme-pop{position:fixed;top:auto;right:auto;left:12px;bottom:82px;width:min(272px,calc(100vw - 24px));min-width:0}
+.menu-pop .theme-opt{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 10px 6px 8px;color:var(--fg)}
+.menu-pop .theme-opt+.theme-opt{margin-top:2px}
+.menu-pop .theme-opt[aria-pressed="true"]{background:var(--active)}
+.menu-pop .theme-opt:focus-visible{outline-offset:-2px}
+.theme-swatch{flex:none;border-radius:var(--r-sm);box-shadow:0 0 0 1px var(--input)}
+.theme-swatch .sw-bg{fill:var(--bg)}.theme-swatch .sw-panel{fill:var(--active)}.theme-swatch .sw-accent{fill:var(--accent)}
+.theme-swatch .sw-fg,.theme-swatch .sw-muted{fill:none;stroke:var(--fg);stroke-width:2;stroke-linecap:round}
+.theme-swatch .sw-muted{stroke:var(--faint)}
+.theme-text{flex:1;min-width:0}
+.theme-name{display:block;font-weight:600}
+.theme-text small{display:block;color:var(--muted);font-size:12px}
+.theme-check{flex:none;color:var(--accent);visibility:hidden}
+.theme-opt[aria-pressed="true"] .theme-check{visibility:visible}
 /* Extension panels draw ANSI colours meant for a dark terminal: keep them dark in the light theme. */
 :root[data-theme="light"] .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]):not([data-theme="lavender"]) .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}}

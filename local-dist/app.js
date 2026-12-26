@@ -6006,6 +6006,8 @@ import { createPredict } from './predict.js';
         <div class="set-ctl">${perm === 'default' ? '<button class="btn sm" data-act="notifyEnable" aria-describedby="dash-notify-name">Allow notifications</button>' : `<span class="muted">${perm === 'granted' ? 'On' : perm === 'desktop' ? 'Desktop app' : perm === 'denied' ? 'Blocked' : 'Unavailable'}</span>`}</div></div>` : '',
       rowShown('dashboard Open in editor vscode cursor windsurf reveal show in folder file manager links diffs ' + EDITOR_LABELS.map(e => e[1]).join(' '), ed !== 'auto') ? `<div class="set-row ${ed !== 'auto' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-editor-name">Open in editor${ed !== 'auto' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Where file links in diffs and tool calls open, on the computer running the companion. Editors open through their <code>vscode://</code>-style links; Show in folder selects the file in the file manager.</div>${ed !== 'auto' ? '<div class="set-def">Default: <code>Automatic</code></div>' : ''}</div>
         <div class="set-ctl"><select data-editor aria-labelledby="dash-editor-name">${EDITOR_LABELS.map(([v, t]) => `<option value="${v}" ${v === ed ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div></div>` : '',
+      rowShown('dashboard Theme appearance color system light dark lavender this device', theme !== 'system') ? `<div class="set-row ${theme !== 'system' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-theme-name">Theme${theme !== 'system' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">The colors of this app. System matches your device; Lavender is a softer dark. Saved on this device.</div>${theme !== 'system' ? '<div class="set-def">Default: <code>System</code></div>' : ''}</div>
+        <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-theme-name">${Object.entries(THEMES).map(([id, t]) => `<button type="button" data-theme-pick="${id}" class="${theme === id ? 'on' : ''}" aria-pressed="${theme === id}">${t.label}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Density compact comfortable rows spacing layout this device', density() !== 'compact') ? `<div class="set-row ${density() !== 'compact' ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-density-name">Density${density() !== 'compact' ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">How tightly session rows, bars and settings rows are spaced. Saved on this device.</div>${density() !== 'compact' ? '<div class="set-def">Default: <code>Compact</code></div>' : ''}</div>
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-density-name">${['compact', 'comfortable'].map(d => `<button type="button" data-density="${d}" class="${density() === d ? 'on' : ''}" aria-pressed="${density() === d}">${d === 'compact' ? 'Compact' : 'Comfortable'}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Spell check prompts composer red underlines squiggles typing this device', S.spellcheck) ? `<div class="set-row ${S.spellcheck ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-spell-name">Spell check in prompts${S.spellcheck ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Browser spell-check underlines in the composer, the New session prompt and the steer, queued-message and handoff boxes. Off by default: prompts are full of paths and identifiers it marks as errors. Saved on this device.</div>${S.spellcheck ? '<div class="set-def">Default: <code>Off</code></div>' : ''}</div>
@@ -7000,7 +7002,7 @@ import { createPredict } from './predict.js';
       else { toast('Subagent transcript is not available yet.'); loadBg(bgFile(), true); }
       return;
     }
-    if (!t.closest('.menu')) closeMenus();
+    if (!t.closest('.menu,#themeBtn')) closeMenus();
     const copyBtn = t.closest('[data-copy]');
     if (copyBtn) { copyBlock(copyBtn); return; }
     const ct = t.closest('[data-copy-text]');
@@ -7044,6 +7046,8 @@ import { createPredict } from './predict.js';
     if (f) { setFilter(f.dataset.filter); return; }
     const ef = t.closest('[data-engine-filter]');
     if (ef) { setEngineFilter(ef.dataset.engineFilter); return; }
+    const th = t.closest('[data-theme-pick]');
+    if (th) { setTheme(th.dataset.themePick); return; }
     const dn = t.closest('button[data-density]');
     if (dn) { setDensity(dn.dataset.density); return; }
     const sp = t.closest('button[data-spellcheck]');
@@ -7079,6 +7083,15 @@ import { createPredict } from './predict.js';
       }
     }
     else if (act === 'mathSizeClose') { closeMenus(); }
+    // Theme picker (sidebar footer): stays open while you compare themes; on phones the drawer closes so the app shows.
+    else if (act === 'theme') {
+      const m = $('#themeMenu'), pop = m.querySelector('.menu-pop');
+      if (!m.classList.contains('open')) pop.innerHTML = themeOptions();
+      if (toggleMenu(m, a)) {
+        if ($('#app').classList.contains('nav-open')) setNav(false);
+        pop.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+      }
+    }
     else if (act === 'menu') {
       const m = a.closest('.menu'), open = toggleMenu(m, a);
       // The phone composer's ⋯ sits in a scrolling stack that would clip it: it opens fixed, above its button.
@@ -7399,7 +7412,7 @@ import { createPredict } from './predict.js';
       { label: 'Open Tools', keywords: 'commit worktree stats share skills plugins page', run: go('#/tools') },
       { label: 'Open Spend', keywords: 'cost money usage dollars page', run: go('#/spend') },
       { label: 'Open Screen', keywords: 'remote desktop control page', run: go('#/screen') },
-      { label: `Theme: ${THEMES[THEMES[theme] ? theme : 'system'][0].slice(7)}, switch`, keywords: 'theme dark light system appearance toggle', run: cycleTheme },
+      ...Object.entries(THEMES).map(([id, t]) => ({ label: `Theme: ${t.label}`, keywords: 'theme appearance color ' + t.desc, hint: on(theme, id), run: () => { setTheme(id); toast(`Theme: ${t.label}`); } })),
       { label: `Density: ${density()}, switch to ${density() === 'compact' ? 'comfortable' : 'compact'}`, keywords: 'density compact comfortable spacing rows', run: () => setDensity(density() === 'compact' ? 'comfortable' : 'compact') },
       ...(phone() ? [] : [{ label: sideCollapsed() ? 'Show sidebar' : 'Hide sidebar', keywords: 'sidebar collapse expand toggle fold', run: () => setSideCollapsed(!sideCollapsed()) }]),
       { label: 'Keyboard shortcuts', keywords: 'help keys hotkeys', kbd: '?', run: openHelp },
@@ -7477,20 +7490,36 @@ import { createPredict } from './predict.js';
     $('#modal')?.classList.add('help-sheet');
   }
   // Theme: follow the system, or always light / dark / lavender. Saved in this browser; boot.js applies it before the first paint.
-  const THEMES = { system: ['Theme: system', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>'], light: ['Theme: light', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'], dark: ['Theme: dark', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>'] };
-  THEMES.lavender = ['Theme: lavender', '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.7-1.3-.7-2.1 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.8-4-8.8-9-8.8z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7.2" r="1.2" fill="currentColor"/><circle cx="15" cy="7.6" r="1.2" fill="currentColor"/></svg>'];
+  const themeIcon = body => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  const THEMES = {
+    system: { label: 'System', desc: 'Matches your device', icon: themeIcon('<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>') },
+    light: { label: 'Light', desc: 'Bright background', icon: themeIcon('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>') },
+    dark: { label: 'Dark', desc: 'Near-black background', icon: themeIcon('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>') },
+    lavender: { label: 'Lavender', desc: 'A softer, purple dark', icon: themeIcon('<path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.7-1.3-.7-2.1 0-.9.7-1.5 1.6-1.5H17a4 4 0 0 0 4-4c0-4.8-4-8.8-9-8.8z"/><circle cx="7.5" cy="11" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7.2" r="1.2" fill="currentColor"/><circle cx="15" cy="7.6" r="1.2" fill="currentColor"/>') },
+  };
+  // A miniature of the app in a theme's own colors: app.css gives [data-palette] the same tokens as the theme itself.
+  // System shows light on the left and dark on the right (the nested svg clips to its half).
+  const themeArt = (palette, x = 0, w = 48) => `<svg data-palette="${palette}" x="${x}" width="${w}" height="32" viewBox="${x} 0 ${w} 32"><path class="sw-bg" d="M0 0h48v32H0z"/><path class="sw-panel" d="M0 0h14v32H0z"/><path class="sw-muted" d="M3 7h8M3 12h6M3 17h8M20 14h18"/><path class="sw-fg" d="M20 8h22"/><rect class="sw-accent" x="20" y="20" width="22" height="6" rx="3"/></svg>`;
+  const themeOptions = () => Object.entries(THEMES).map(([id, t]) => `<button type="button" class="theme-opt" data-theme-pick="${id}" aria-pressed="${id === theme}">
+    <svg class="theme-swatch" width="48" height="32" viewBox="0 0 48 32" aria-hidden="true">${id === 'system' ? themeArt('light', 0, 24) + themeArt('dark', 24, 24) : themeArt(id)}</svg>
+    <span class="theme-text"><span class="theme-name">${t.label}</span><small>${t.desc}</small></span>
+    <svg class="theme-check" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button>`).join('');
   function applyTheme(t) {
-    if (!THEMES[t]) t = 'system';
+    if (!Object.hasOwn(THEMES, t)) t = 'system';
     const root = document.documentElement;
     if (root?.dataset) { if (t === 'system') delete root.dataset.theme; else root.dataset.theme = t; }
     const b = $('#themeBtn');
-    if (b) { b.innerHTML = THEMES[t][1]; b.title = THEMES[t][0] + ' (click to change)'; b.setAttribute('aria-label', THEMES[t][0]); }
+    if (b) { b.innerHTML = THEMES[t].icon; b.title = 'Theme: ' + THEMES[t].label; b.setAttribute('aria-label', b.title); }
     return t;
+  }
+  function setTheme(t) {
+    theme = applyTheme(t);
+    try { localStorage.setItem('omp-theme', theme); } catch {}
+    document.querySelectorAll('[data-theme-pick]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.themePick === theme)); b.classList.toggle('on', b.dataset.themePick === theme); });
+    if (current().kind === 'settings') renderSettings();
   }
   let theme = 'system'; try { theme = localStorage.getItem('omp-theme') || 'system'; } catch {}
   theme = applyTheme(theme);
-  function cycleTheme() { const order = Object.keys(THEMES); theme = applyTheme(order[(order.indexOf(theme) + 1) % order.length]); try { localStorage.setItem('omp-theme', theme); } catch {} toast(THEMES[theme][0]); }
-  $('#themeBtn')?.addEventListener('click', cycleTheme);
   // Formula size: a slider in the sidebar footer (beside the theme toggle on phones) scales every rendered formula through
   // --math-scale, so nothing re-renders. Saved in this browser; the popover previews a formula at the chosen size.
   const MATH_PREVIEW = String.raw`f(t)=\dfrac{e^{t}-e^{-2t}}{t}`;

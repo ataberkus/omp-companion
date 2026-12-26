@@ -75,7 +75,7 @@
       </nav>
       <div class="foot-tools">
         <span class="menu math-size-trigger"><button type="button" class="link math-size-btn" data-act="mathSize" title="Formula size" aria-label="Formula size" aria-haspopup="dialog" aria-controls="mathSize" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 5H7l6 7-6 7h10"/></svg></button></span>
-        <button type="button" class="link theme-btn" id="themeBtn" title="Theme" aria-label="Theme"></button>
+        <button type="button" class="link theme-btn" id="themeBtn" data-act="theme" title="Theme" aria-label="Theme" aria-haspopup="dialog" aria-controls="themeMenu" aria-expanded="false"></button>
         <button type="button" class="link help-btn" data-act="help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-keyshortcuts="?"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></button>
         <button class="link" id="disconnect">Disconnect</button>
       </div>
@@ -101,6 +101,7 @@
     <div class="math-size-foot"><button type="button" id="mathScaleReset">Reset</button><button type="button" class="done" data-act="mathSizeClose">Done</button></div>
   </div>
 </div>
+<div class="menu" id="themeMenu"><div class="menu-pop theme-pop"></div></div>
 <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 <script type="module" src="/app.js"></script>
 </body>
