@@ -56,7 +56,9 @@ export async function openStore(ctx){
   const file=path.join(dataDir,'transcripts',name+'.json');
   let list=[],state='ready';
   try{
-   list=JSON.parse(readFileSync(file,'utf8'));
+   const bytes=readFileSync(file);
+   source.recordLegacy('transcripts/'+name+'.json',bytes);
+   list=JSON.parse(bytes.toString());
    if(!Array.isArray(list)||list.some(m=>m==null))throw new SyntaxError();
    list=list.filter(m=>typeof m==='object');
    for(const m of list)if(m.tool?.files&&!Array.isArray(m.tool.files))delete m.tool.files;
@@ -226,6 +228,7 @@ export async function openStore(ctx){
    if(s.historyIncomplete)await completeHistory(s).catch(()=>{s.historyIncomplete=true;});
    ctx.stateChanged?.();
   }
+  if(!pending.size)await source.sealLegacy(()=>closed||ctx.closing).catch(e=>console.error('Backup verification deferred:',e.code||'unavailable'));
  })();
  const closeStore=()=>{if(!closed){closed=true;clearTimeout(saveTimer);source.close();}};
  return {db,store,damaged,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,page,pageHasPrompt:hasPrompt,migration,migrate,closeStore,get saveTimer(){return saveTimer;}};

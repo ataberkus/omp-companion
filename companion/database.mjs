@@ -1,5 +1,6 @@
 // A separate SQLite lock covers startup, writes and shutdown. The OS releases it even on a crash.
 // The workspace itself stays in WAL mode, so read-only tools can inspect it during a run.
+import { legacyBackup } from './legacy-backup.mjs';
 import { join } from 'node:path';
 import { statSync, readFileSync, chmodSync } from 'node:fs';
 
@@ -40,13 +41,33 @@ export async function openDatabase(dataDir) {
    try { const s = statSync(join(dataDir,name),{bigint:true}); return [s.ino,s.size,s.mtimeNs].join('/'); }
    catch (e) { if (e.code !== 'ENOENT') throw e; return null; }
   }));
-  const expected = get('v1') ?? stamp();
-  function checkLegacy() {
-   if (stamp() !== expected) throw new Error('The 1.x workspace changed after migration. Stop both versions and keep a copy of both workspaces before continuing. No files were merged.');
+  const expected = stamp(), previous = get('v1'), backup = legacyBackup(dataDir);
+  let proof = get('v1Contents');
+  function changed() {
+   throw new Error('The 1.x workspace changed after migration. Stop both versions and keep a copy of both workspaces before continuing. No files were merged.');
   }
-  checkLegacy();
+  function checkLegacy() {
+   if (stamp() !== expected) changed();
+  }
+  if (previous && previous !== expected) {
+   if (!proof || await backup.digest() !== proof) changed();
+   checkLegacy();
+   set.run('v1',expected);
+  }
+  async function sealLegacy(cancelled) {
+   if (proof || cancelled()) return;
+   const digest = await backup.digest(cancelled);
+   if (!digest || cancelled()) return;
+   checkLegacy();
+   set.run('v1Contents',digest);
+   proof = digest;
+  }
   let saved = get('workspace'), store;
-  try { store = JSON.parse(saved ?? readFileSync(join(dataDir,'workspace.json'),'utf8')); }
+  try {
+   const original = saved ?? readFileSync(join(dataDir,'workspace.json'));
+   if (!saved) backup.record('workspace.json',original);
+   store = JSON.parse(original.toString());
+  }
   catch (e) {
    if (e.code !== 'ENOENT') throw new Error('Cannot read workspace: '+e.message);
    store = { projects:[], sessions:[], activity:[] };
@@ -58,6 +79,6 @@ export async function openDatabase(dataDir) {
    const add = db.prepare("INSERT INTO transcripts(session,state,edits) VALUES(?,'pending','[]')");
    for (const s of store.sessions) add.run(s.id);
   });
-  return { db, store, atomic, close, checkLegacy, saved, save: text => set.run('workspace', text) };
+  return { db, store, atomic, close, checkLegacy, sealLegacy, recordLegacy:backup.record, saved, save: text => set.run('workspace', text) };
  } catch (e) { close(); throw e; }
 }
