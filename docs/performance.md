@@ -47,3 +47,7 @@ node --expose-gc /path/to/2.0/scripts/measure-companion.mjs --memory --inline
 A separate Linux test with synthetic messages measured nine awaited saves of one session. After the initial save, each iteration appended one character to the last of 20,000 messages with 1,000 ASCII characters each. The median on Bun 1.4.4 fell from 77.74 ms to 3.65 ms. Node 24.22.3 went from 111.56 ms to 3.09 ms. The baseline was 6df7e6e. These single-machine measurements exclude the debounce delay and engine work.
 
 The writer still compares every loaded position to detect nested changes and reordering. It shares unchanged text across snapshots and serializes only changed rows. The snapshots become current after SQLite commits. The behavior tests in `tests/store-incremental.test.mjs` cover a single changed message, in-place tool edits, reordering, restart and transaction rollback.
+
+## End-of-turn file capture
+
+On the same Linux machine, three unchanged turns in a temporary non-Git folder of 5,000 files (4 KiB each) took a median 2,115 ms at the end of the turn on 6df7e6e and 531 ms after the copy optimization, using Bun 1.4.4 and in-memory SQLite. The initial snapshot still copies every included file. At the end of a turn, the companion checks the contents and mode of each file up to 256 KiB before making a second copy. A matching file needs no second copy. Larger files and changed files use the regular capture path. These results depend on the filesystem and concurrent work. They do not measure time spent in the engine.

@@ -68,7 +68,19 @@ async function list(root, dataDir, excluded) {
  return files;
 }
 
-async function capture(root, dataDir, folder, excluded) {
+// Avoid creating a second copy only to unlink it for unchanged small files.
+// A short read or a growing file follows the regular capture path.
+async function unchangedSmallFile(file, stat, prior) {
+ if (!prior || prior.mode !== (stat.mode & 0o777) || stat.size > 256 * 1024) return false;
+ const handle = await fs.open(file, 'r');
+ try {
+  const buf = Buffer.allocUnsafe(stat.size + 1);
+  const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+  return bytesRead === stat.size && createHash('sha256').update(buf.subarray(0, bytesRead)).digest('hex') === prior.hash;
+ } finally { await handle.close(); }
+}
+
+async function capture(root, dataDir, folder, excluded, before) {
  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
  const names = await list(root, dataDir, excluded), files = new Map();
  async function next() {
@@ -78,6 +90,11 @@ async function capture(root, dataDir, folder, excluded) {
     const file = await checked(root, name), stat = await fs.lstat(file).catch(missing);
     if (!stat) continue; // A tracked file already deleted in the working tree.
     if (!stat.isFile()) { excluded.add(name); continue; }
+    const prior = before?.get(name);
+    if (prior && await unchangedSmallFile(file, stat, prior)) {
+     files.set(name, prior);
+     continue;
+    }
     const dest = path.join(folder, key(name));
     await fs.copyFile(file, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
     await fs.chmod(dest, 0o600);
@@ -135,8 +152,8 @@ export function createTurns(ctx) {
   try {
    if (!samePath(await fs.realpath(s.cwd), t.root)) throw error('The session folder moved.');
    const excluded = new Set(t.excluded);
-   const after = await capture(t.root, dataDir, path.join(dir, 'after'), excluded);
    const before = new Map(t.before);
+   const after = await capture(t.root, dataDir, path.join(dir, 'after'), excluded, before);
    const skip = name => {
     if (excluded.has(name)) return true;
     for (let i = name.indexOf('/'); i !== -1; i = name.indexOf('/', i + 1)) if (excluded.has(name.slice(0,i+1))) return true;
@@ -145,7 +162,7 @@ export function createTurns(ctx) {
    for (const name of new Set([...before.keys(), ...after.keys()])) {
     const a = before.get(name) || null, b = after.get(name) || null;
     if (skip(name) || equal(a,b)) {
-     for (const side of ['before','after']) await fs.unlink(path.join(dir, side, key(name))).catch(missing);
+     for (const side of a === b ? ['before'] : ['before','after']) await fs.unlink(path.join(dir, side, key(name))).catch(missing);
     } else t.files.push({ path:name, before:a, after:b, undone:false });
    }
    t.excluded = [...excluded].sort();
