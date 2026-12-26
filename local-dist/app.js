@@ -1,4 +1,5 @@
 import { createMessageSearch } from './message-search.js';
+import { clientHeaders } from './protocol.js';
 import { turnHistory } from './turns.js';
 import { worktreeTools } from './worktree-setup.js';
 import { createLayers } from './layers.js';
@@ -20,7 +21,6 @@ import { createPredict } from './predict.js';
 
   // ---------- state & api ----------
   const KEY = 'omp-web-token';
-  const clientHeaders = { 'X-OMP-Protocol': '2', 'X-OMP-Capabilities': 'stream,paging,devices' };
   const S = {
     token: '', store: null, native: [], online: null, filter: 'all', search: '', groupBy: 'time', groupDrag: null, groupDragEnd: 0,
     tx: null, // the viewed transcript as last merged: { session, epoch, rev, messages } (see mergeTx)

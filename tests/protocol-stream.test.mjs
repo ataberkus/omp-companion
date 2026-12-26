@@ -62,3 +62,16 @@ test('state stream resumes a delta, falls back on epoch mismatch and closes when
  await call('devices/revoke',{id:device.id});
  await revoked;
 });
+
+test('the shipped browser merges the same example that Swift decodes', async () => {
+ const { clientHeaders } = await import('../local-dist/protocol.js');
+ const { createRevisions } = await import('../local-dist/revisions.js');
+ assert.equal(clientHeaders['X-OMP-Protocol'],String(protocol.version));
+ assert.deepEqual(clientHeaders['X-OMP-Capabilities'].split(','),protocol.capabilities);
+ const S={txPrev:new Map()};
+ const {mergeStore,mergeTx}=createRevisions({S,isStuck:()=>true,pageLoads:new Set()});
+ const view=examples.state.tx.session, st=mergeStore(structuredClone(examples.state),view);
+ assert.ok(mergeTx(st,view,true));
+ assert.equal(S.sx.rev,examples.state.sx.rev);
+ assert.deepEqual(st.sessions.find(s=>s.id===view).messages,examples.state.tx.messages);
+});

@@ -1,6 +1,6 @@
 // HTTP API dispatch: Host/Origin and token checks, CORS, gzip, the JSON body, then the route tables in routes/.
 import { httpFailure } from './http-errors.mjs';
-import { protocolRoutes, failureCode } from './protocol.mjs';
+import { protocol, protocolRoutes, failureCode } from './protocol.mjs';
 import { gzip } from 'node:zlib';
 import { error } from './util.mjs';
 import { acceptsGzip, varyEncoding, tagMatches } from './compress.mjs';
@@ -36,8 +36,8 @@ export function createRouter(ctx){
   if(tagMatches(req.headers['if-none-match'],tag)){res.writeHead(304,{ETag:tag,'Cache-Control':'no-store',...vary});res.end();return;}
   send(200,{'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',ETag:tag},body);};
   try{
-   res.setHeader('X-OMP-Protocol','2');
-   res.setHeader('X-OMP-Capabilities','stream,paging,devices');
+   res.setHeader('X-OMP-Protocol',String(protocol.version));
+   res.setHeader('X-OMP-Capabilities',protocol.capabilities.join(','));
    const {origin,host}=await checkOrigin(req,srv),port=srv.address()?.port;
    if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-OMP-Protocol, X-OMP-Capabilities, If-None-Match');res.setHeader('Access-Control-Expose-Headers','X-OMP-Protocol, X-OMP-Capabilities, X-OMP-Role, ETag');res.setHeader('Access-Control-Allow-Private-Network','true');}
    if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
