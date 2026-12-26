@@ -664,8 +664,8 @@ public struct ComposerView: View {
                     }
                 }
 
-                // Text editor + action strip
-                HStack(alignment: .bottom, spacing: OMPSpace.sm) {
+                // One field: the text, its expand toggle and the send/steer/stop controls share a single outline.
+                HStack(alignment: .bottom, spacing: 0) {
                     PasteAwareTextField(
                         placeholder: placeholder,
                         text: $text,
@@ -678,11 +678,6 @@ public struct ComposerView: View {
                     .padding(.leading, OMPSpace.md)
                     .padding(.trailing, OMPSpace.md + 26)
                     .padding(.vertical, OMPSpace.sm)
-                    .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
-                            .stroke(isInputFocused ? palette.accentLine : palette.border, lineWidth: 1)
-                    )
                     .overlay(alignment: isExpanded ? .topTrailing : .bottomTrailing) {
                         expandToggle
                     }
@@ -732,7 +727,7 @@ public struct ComposerView: View {
                                     Label("Stop & Send Immediately", systemImage: "bolt.circle")
                                 }
                             } label: {
-                                sendGlyph(tint: canSend ? palette.amber : palette.raised, enabled: canSend)
+                                sendGlyph(tint: canSend ? palette.accent : palette.raised, enabled: canSend)
                             } primaryAction: {
                                 Task { await dispatch(type: "steer") }
                             }
@@ -756,6 +751,12 @@ public struct ComposerView: View {
                     }
                 }
                 .frame(maxHeight: isExpanded ? .infinity : nil, alignment: .bottom)
+                .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                        .stroke(isInputFocused ? palette.accentLine : palette.borderStrong, lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
                 .padding(.horizontal, OMPSpace.md)
 
                 // Attachment & utility toolbar
@@ -1319,14 +1320,14 @@ public struct ComposerView: View {
         }
         .padding(.leading, OMPSpace.md)
         .padding(.trailing, OMPSpace.xs)
-        .background(palette.amberSoft.opacity(0.45))
+        .background(palette.surface)
         .overlay(alignment: .top) { Rectangle().fill(palette.border).frame(height: 1) }
     }
 
     private var queueIcon: some View {
         Image(systemName: "text.line.first.and.arrowtriangle.forward")
             .font(OMPFont.meta)
-            .foregroundStyle(palette.amber)
+            .foregroundStyle(palette.muted)
             .accessibilityHidden(true)
     }
 
@@ -2103,7 +2104,7 @@ public struct ComposerView: View {
     }
 }
 
-/// A quiet composer chip (model, modes, quick prompts): flat raised fill, hairline border, a 44pt-tall hit area.
+/// A quiet composer chip (model, modes, quick prompts): flat raised fill, an outline only when given one, a 44pt-tall hit area.
 private struct ComposerChip: ViewModifier {
     @Environment(\.ompPalette) private var palette
     let foreground: Color?
@@ -2126,7 +2127,7 @@ private struct ComposerChip: ViewModifier {
             .background(background ?? palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous)
-                    .stroke(stroke ?? palette.border, lineWidth: 1)
+                    .stroke(stroke ?? Color.clear, lineWidth: 1)
             )
             .frame(minHeight: 44)
             .contentShape(Rectangle())

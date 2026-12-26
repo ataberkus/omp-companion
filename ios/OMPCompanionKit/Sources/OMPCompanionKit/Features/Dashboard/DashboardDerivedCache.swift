@@ -42,6 +42,8 @@ final class DashboardDerivedCache {
     var filtered: [DashboardItem] = []
     var groupsKey: ViewKey?
     var groups: [ProjectGroup] = []
+    var inboxKey: ViewKey?
+    var inbox: [DashboardInboxSection] = []
     /// Status-filter counts shown on the filter control, for the same scope as the list.
     var countsKey: ViewKey?
     var counts: [DashboardSessionFilter: Int] = [:]

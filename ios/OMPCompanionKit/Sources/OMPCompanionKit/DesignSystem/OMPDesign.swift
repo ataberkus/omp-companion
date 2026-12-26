@@ -220,7 +220,7 @@ public enum SessionGlance: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .waiting: return "questionmark.circle.fill"
         case .error: return "exclamationmark.circle.fill"
-        case .running: return "circle.fill"
+        case .running: return "arrow.triangle.2.circlepath"
         case .starting: return "circle.dashed"
         case .review: return "checkmark.circle"
         case .done: return "checkmark.circle.fill"
@@ -233,11 +233,9 @@ public enum SessionGlance: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .waiting: return palette.amber
         case .error: return palette.red
-        case .running: return palette.violet
-        case .starting: return palette.accent
-        case .review: return palette.cyan
-        case .done: return palette.green
-        case .idle, .history: return palette.muted
+        case .running, .starting: return palette.green
+        case .review: return palette.accent
+        case .done, .idle, .history: return palette.muted
         }
     }
 
@@ -263,7 +261,7 @@ public struct SessionGlanceIndicator: View {
 
     public var body: some View {
         Image(systemName: glance.systemImage)
-            .font(.system(size: glance == .running ? size * 0.5 : size * 0.72, weight: .semibold))
+            .font(.system(size: size * 0.8, weight: .semibold))
             .foregroundStyle(glance.color(palette))
             .symbolEffect(.pulse, options: .repeating, isActive: glance == .running && !reduceMotion)
             .frame(width: size, height: size)
@@ -291,7 +289,7 @@ public struct SessionGlanceSummary: View {
             ForEach(SessionGlance.allCases.filter { $0.isSummarized && (counts[$0] ?? 0) > 0 }) { glance in
                 HStack(spacing: 3) {
                     Image(systemName: glance.systemImage)
-                        .font(.system(size: glance == .running ? 6 : 9, weight: .bold))
+                        .font(OMPFont.micro.weight(.semibold))
                     Text("\(counts[glance] ?? 0)")
                         .font(OMPFont.count)
                 }
@@ -332,7 +330,7 @@ public struct OMPSectionHeader: View {
             if let count {
                 Text("\(count)")
                     .font(OMPFont.count)
-                    .foregroundStyle(palette.muted.opacity(0.8))
+                    .foregroundStyle(palette.muted)
             }
             Spacer(minLength: 0)
         }
@@ -360,7 +358,8 @@ public struct OMPTag: View {
         HStack(spacing: 3) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(OMPFont.micro.weight(.semibold))
+                    .imageScale(.small)
                     .accessibilityHidden(true)
             }
             Text(text)
@@ -370,7 +369,7 @@ public struct OMPTag: View {
         .padding(.horizontal, 5)
         .padding(.vertical, 1)
         .foregroundStyle(tint ?? palette.muted)
-        .background((tint ?? palette.muted).opacity(0.12), in: RoundedRectangle(cornerRadius: OMPRadius.xs, style: .continuous))
+        .background((tint ?? palette.muted).opacity(0.08), in: RoundedRectangle(cornerRadius: OMPRadius.xs, style: .continuous))
     }
 }
 
@@ -393,7 +392,7 @@ public struct OMPCountBadge: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .foregroundStyle(selected ? palette.accentForeground : (tint ?? palette.muted))
-            .background(selected ? palette.accentForeground.opacity(0.18) : (tint ?? palette.muted).opacity(0.12), in: Capsule())
+            .background(selected ? palette.accentForeground.opacity(0.18) : (tint ?? palette.muted).opacity(0.08), in: Capsule())
     }
 }
 
@@ -445,18 +444,14 @@ public struct OMPSegmentedControl<Value: Hashable & Identifiable>: View {
                         if let n = count?(option), n > 0 {
                             Text("\(n)")
                                 .font(OMPFont.count)
-                                .foregroundStyle(isSelected ? palette.foreground.opacity(0.7) : palette.muted)
+                                .foregroundStyle(isSelected ? palette.accent : palette.muted)
                                 .fixedSize()
                         }
                     }
                     .padding(.horizontal, 10)
                     .frame(minHeight: 30)
-                    .foregroundStyle(isSelected ? palette.foreground : palette.muted)
-                    .background(isSelected ? palette.raised : Color.clear, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous)
-                            .stroke(isSelected ? palette.borderStrong : Color.clear, lineWidth: 1)
-                    )
+                    .foregroundStyle(isSelected ? palette.accent : palette.muted)
+                    .background(isSelected ? palette.accentSoft : Color.clear, in: RoundedRectangle(cornerRadius: OMPRadius.sm, style: .continuous))
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
@@ -465,9 +460,6 @@ public struct OMPSegmentedControl<Value: Hashable & Identifiable>: View {
                 .accessibilityLabel(count?(option).map { "\(title(option)), \($0)" } ?? title(option))
             }
         }
-        .padding(.horizontal, 2)
-        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous).stroke(palette.border, lineWidth: 1))
         .frame(minHeight: 44)
     }
 }

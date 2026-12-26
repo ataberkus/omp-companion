@@ -30,7 +30,7 @@ public struct StatusPill: View {
         }
         .padding(.horizontal, compact ? 0 : OMPSpace.xs)
         .padding(.trailing, compact ? 0 : OMPSpace.xs)
-        .background(compact ? Color.clear : glance.color(palette).opacity(0.12), in: Capsule())
+        .background(compact ? Color.clear : glance.color(palette).opacity(0.08), in: Capsule())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Status: \(status.label)")
     }
@@ -219,8 +219,6 @@ public struct OMPEmptyStateView: View {
             Image(systemName: systemImage)
                 .font(.system(size: iconSize, weight: .regular))
                 .foregroundStyle(palette.muted)
-                .frame(width: iconSize * 1.9, height: iconSize * 1.9)
-                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
                 .padding(.bottom, OMPSpace.xs)
                 .accessibilityHidden(true)
             Text(title)

@@ -23,11 +23,8 @@ struct AppSidebarView: View {
 
             Section {
                 ForEach(AppSection.allCases) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .font(OMPFont.body)
-                        .badge(badge(for: section))
+                    sectionRow(section)
                         .tag(section)
-                        .accessibilityHint(Text("Command \(String(section.shortcutKey))"))
                 }
             }
 
@@ -86,12 +83,43 @@ struct AppSidebarView: View {
         }
     }
 
-    private func badge(for section: AppSection) -> Int {
-        switch section {
-        case .sessions: return store.attentionCount
-        case .activity: return store.activityItems.reduce(0) { $0 + ($1.type == "error" ? 1 : 0) }
-        case .history, .workspaces, .settings: return 0
+    private func sectionRow(_ section: AppSection) -> some View {
+        let isSelected = store.section == section
+        return Label {
+            Text(section.title)
+                .font(OMPFont.body.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? palette.accent : palette.foreground)
+        } icon: {
+            Image(systemName: section.systemImage)
+                .font(OMPFont.body)
+                .foregroundStyle(isSelected ? palette.accent : palette.muted)
         }
+        .badge(badge(for: section))
+        .listRowBackground(
+            RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous)
+                .fill(isSelected ? palette.accentSoft : Color.clear)
+        )
+        .accessibilityHint(Text("Command \(String(section.shortcutKey))"))
+    }
+
+    /// Sessions that need the user in the accent, failed activity in red; nil shows no badge.
+    private func badge(for section: AppSection) -> Text? {
+        let count: Int
+        let tint: Color
+        switch section {
+        case .sessions:
+            count = store.attentionCount
+            tint = palette.accent
+        case .activity:
+            count = store.activityItems.reduce(0) { $0 + ($1.type == "error" ? 1 : 0) }
+            tint = palette.red
+        case .history, .workspaces, .settings:
+            return nil
+        }
+        guard count > 0 else { return nil }
+        return Text(verbatim: "\(count)")
+            .font(OMPFont.count)
+            .foregroundStyle(tint)
     }
 
     private var sessionCountsByWorkspace: [String: Int] {
@@ -133,7 +161,6 @@ struct AppSidebarView: View {
                     .font(OMPFont.body.weight(.medium))
                     .foregroundStyle(palette.accent)
                     .frame(width: 28, height: 28)
-                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: OMPSpace.xxs) {
                     Text(store.activeHost?.name ?? String(localized: "Hosts", bundle: .main))
@@ -178,8 +205,8 @@ struct AppSidebarView: View {
                         .accessibilityHidden(true)
                 }
                 Text(name)
-                    .font(OMPFont.body)
-                    .foregroundStyle(isFocused ? palette.foreground : palette.foreground.opacity(0.85))
+                    .font(OMPFont.body.weight(isFocused ? .semibold : .regular))
+                    .foregroundStyle(palette.foreground)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: OMPSpace.xs)

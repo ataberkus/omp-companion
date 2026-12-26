@@ -36,7 +36,7 @@ public struct QRScannerView: View {
         ScrollView {
             VStack(spacing: OMPSpace.lg) {
                 RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
-                    .fill(palette.brandGradient)
+                    .fill(palette.accent)
                     .frame(width: markSize, height: markSize)
                     .overlay(
                         Image(systemName: "qrcode.viewfinder")

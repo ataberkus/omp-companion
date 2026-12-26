@@ -302,7 +302,7 @@ public struct SessionDetailView: View {
             SessionGlanceIndicator(glance)
             Text(statusText)
                 .font(OMPFont.meta.weight(.medium))
-                .foregroundStyle(glance == .idle || glance == .history ? palette.muted : palette.foreground)
+                .foregroundStyle(statusTextColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
             if liveSession.isWorking, let started = SidebarLayoutHelper.parseISODate(liveSession.workStartedAt) {
@@ -311,6 +311,15 @@ public struct SessionDetailView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    /// States that ask for the user read in their status color; running work stays in ink, quiet states are muted.
+    private var statusTextColor: Color {
+        switch glance {
+        case .waiting, .error, .review: return glance.color(palette)
+        case .running, .starting: return palette.foreground
+        case .done, .idle, .history: return palette.muted
+        }
     }
 
     private var inspectorSwitcher: some View {
@@ -354,7 +363,7 @@ public struct SessionDetailView: View {
                     }
                 }
             }
-            .foregroundStyle(isSelected ? palette.foreground : palette.muted)
+            .foregroundStyle(isSelected ? palette.accent : palette.muted)
             .padding(.horizontal, OMPSpace.sm)
             .frame(minWidth: 44, minHeight: 44)
             .background {

@@ -13,6 +13,7 @@ The app keeps credentials in the iOS Keychain, masks the app switcher and can re
 
 ## Use a session
 
+- **Sessions → Group by → Inbox** shows each conversation once. Filter by **Needs you**, **Working** or **Recent**. Questions and plans appear ahead of errors, completed work to review and unread updates. New installations open in Inbox; existing installations keep their saved grouping.
 - **Search messages** in Sessions searches panel conversations and the engines’ histories. The progress indicator tracks indexing. A result opens the message with earlier and later pages. Use **Jump to latest** to return to the live transcript. The app resumes streaming from its last revision after a disconnect and polls when streaming is unavailable.
 - Reopening a conversation restores your reading position, including pages outside the latest 80 messages. Use **Show newer messages** to continue from an older page or **Jump to latest** to rejoin the live conversation. If the phone cannot load your saved position, it keeps that position for another attempt.
 - **Changes → Turns** lists the files captured for each turn, along with excluded paths and capture warnings. Undo or redo a single file or the whole available set. Newer edits require a separate confirmation. Review the conflict list before allowing an overwrite.

@@ -358,9 +358,9 @@ struct ToolExecutionCard: View {
 
     private var statusColor: Color {
         switch summary.status {
-        case .running: return palette.amber
+        case .running: return palette.green
         case .error: return palette.red
-        case .done: return palette.green
+        case .done: return palette.muted
         }
     }
 

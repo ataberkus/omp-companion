@@ -87,13 +87,13 @@ test('Enhance replaces the draft, Undo restores it, Send is blocked meanwhile', 
   assert.ok(d.calls.some(c => c.url === '/api/commands?session=a'), 'OMP is started alongside');
   assert.equal(d.input.readOnly, true);
   assert.match(d.elements.get('statusLine').innerHTML, /Enhancing \(Full spec\) with m · reading src\/a\.js…/);
-  assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Cancel enhance"[^>]*>✕</);
+  assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Cancel enhance"/);
   await d.key('Enter');
   assert.ok(!d.calls.some(c => c.body?.type === 'prompt'), 'Enter does not send while enhancing');
   await d.runPolls();
   assert.equal(d.input.value, 'Better');
   assert.equal(d.input.readOnly, false);
-  assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Enhance prompt"[^>]*>✨/);
+  assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Enhance prompt"(?![^>]*disabled)/);
   assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Restore original prompt \(Ctrl\+Z\)"[^>]*>Undo</);
   assert.equal(d.toasts().length, 0, 'the result is a composer control, not a toast');
   await d.fire('click', { target: d.act('enhanceUndo') });
@@ -216,7 +216,7 @@ const enhanceRoutes = () => ({ '/enhance': body => body ? { id: 'j', model: 'p/m
 for (const status of ['review', 'done']) {
   test(`${status}: a typed draft enables ✨ and a click enhances it`, async () => {
     const d = await boot({ sessions: [idle('a', { status })], routes: enhanceRoutes() });
-    assert.match(enhanceSlot(d), /title="Type a draft or attach an image to enhance" disabled>✨/);
+    assert.match(enhanceSlot(d), /title="Type a draft or attach an image to enhance" disabled/);
     await d.type('fix it');
     assert.doesNotMatch(enhanceSlot(d), /disabled/);
     await d.fire('click', { target: d.act('enhance') });
@@ -228,7 +228,7 @@ for (const status of ['review', 'done']) {
     assert.doesNotMatch(enhanceSlot(d), /disabled/);
     assert.doesNotMatch(d.elements.get('buttons').innerHTML, /disabled/, 'Send accepts it too');
     await d.type('/compact');
-    assert.match(enhanceSlot(d), /title="Slash and shell commands are not enhanced" disabled>✨/);
+    assert.match(enhanceSlot(d), /title="Slash and shell commands are not enhanced" disabled/);
     await d.type('');
     await d.fire('click', { target: d.act('enhance') });
     assert.deepEqual(d.posts('/enhance'), [{ session: 'a', text: '', images: shot, preview: shotPreview, mode: 'full' }]);
@@ -247,7 +247,7 @@ for (const status of ['review', 'done']) {
     const d = await boot({ sessions: [idle('a', { status })], routes: { ...enhanceRoutes(), '/sessions/a/command': () => pending.promise } });
     await d.type('hi');
     await d.key('Enter');
-    assert.match(enhanceSlot(d), /title="Wait until the message is sent" disabled>✨/);
+    assert.match(enhanceSlot(d), /title="Wait until the message is sent" disabled/);
     if (outcome === 'fails') pending.reject(new Error('down')); else pending.resolve({ id: 'a', status: 'running' });
     for (let i = 0; i < 16; i++) await new Promise(setImmediate);
     await d.type('again');
@@ -388,8 +388,8 @@ const homeHasDraft = d => {
   const html = d.elements.get('home').innerHTML;
   assert.match(html, /aria-label="Initial prompt"[^>]*>fix it<\/textarea>/);
   assert.match(d.elements.get('imagePreview').innerHTML, /src="data:image\/jpeg;base64,UFJF"/);
-  assert.match(html, /aria-label="Enhance prompt"[^>]*>✨/);
-  assert.match(html, />Start session ↵</);
+  assert.match(html, /aria-label="Enhance prompt"(?![^>]*disabled)/);
+  assert.match(html, /data-act="start"(?![^>]*disabled)[^>]*>Start session/);
 };
 // The companion lists the session as soon as it is created, before /quick-start answers (`started`).
 const created = (sessions, started) => ({
@@ -592,7 +592,7 @@ test('a failed enhance keeps the draft and its reason; a new enhance replaces it
   assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: provider unreachable · Draft kept until you send or discard it/);
   assert.match(d.elements.get('statusLine').className, /\berr\b/);
   assert.ok(errToasts(d).some(t => /provider unreachable/.test(t)), 'the toast carries the same reason');
-  assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Enhance prompt"[^>]*>✨/);
+  assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Enhance prompt"(?![^>]*disabled)/);
   status = { status: 'running', step: 'reading src/a.js' };
   await d.fire('click', { target: d.act('enhance') });
   assert.match(d.elements.get('statusLine').innerHTML, /Enhancing \(Full spec\) with m · reading src\/a\.js… · Draft kept if you leave/);

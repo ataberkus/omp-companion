@@ -6,9 +6,11 @@ public struct DashboardView: View {
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) var rowGlyphSize: CGFloat = 16
     @Bindable var store: AppStore
 
-    @AppStorage("omp-group-by") var groupByRaw: String = SidebarGroupBy.project.rawValue
+    @AppStorage("omp-group-by") var groupByRaw: String = SidebarGroupBy.inbox.rawValue
     @AppStorage("omp-focus") var focusedWorkspaceNorm: String = ""
     /// Global engine filter, like the web sidebar's: "all", "omp" or "claude".
     @AppStorage("omp-engine-filter") var engineFilter: String = "all"
@@ -17,6 +19,8 @@ public struct DashboardView: View {
     /// The row at the top of the list when it was last left, restored on the next launch.
     @AppStorage("omp.dashboard.scrollAnchor") private var savedScrollAnchor: String = ""
 
+    /// The inbox queue in focus. Not saved: each launch opens on the whole inbox, so no request starts out hidden.
+    @State var inboxQueue: DashboardInboxQueue = .all
     @State var searchText: String = ""
     @State private var showMessageSearch = false
     @State private var messageSelection: MessageHit?
@@ -80,6 +84,8 @@ public struct DashboardView: View {
                 } else if isFailedWithoutData {
                     // The error banner above explains why the list is empty.
                     EmptyView()
+                } else if groupBy == .inbox {
+                    inboxList(inboxSections)
                 } else if groupBy == .time {
                     timeGroupedSections(timeGroups)
                 } else {

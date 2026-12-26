@@ -658,7 +658,7 @@ public struct TranscriptView: View {
             HStack(spacing: OMPSpace.sm) {
                 Label("You", systemImage: "person.fill")
                     .font(OMPFont.micro.weight(.semibold))
-                    .foregroundStyle(palette.accent)
+                    .foregroundStyle(palette.foreground)
 
                 if let from = msg.from, !from.isEmpty {
                     Text(from)
@@ -758,12 +758,10 @@ public struct TranscriptView: View {
         }
         .padding(density.cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
         .overlay {
-            if msg.steer == .dropped {
-                RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
-                    .stroke(palette.red.opacity(0.6), lineWidth: 1)
-            }
+            RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                .stroke(msg.steer == .dropped ? palette.red.opacity(0.6) : palette.border, lineWidth: 1)
         }
         .contextMenu {
             #if canImport(UIKit)

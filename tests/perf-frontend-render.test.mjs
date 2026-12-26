@@ -386,7 +386,7 @@ test('home: workspace cards and recent sessions follow the last interaction (gro
   await flush();
   const home = app.els.get('home').innerHTML;
   const cards = [...home.matchAll(/<button type="button" class="ws-card[^"]*" data-go="([^"]*)"[^>]*>.*?<span class="ws-card-stats">(.*?)<\/span><\/button>/g)].map(m => [m[1], m[2].replace(/<[^>]+>/g, '')]);
-  assert.deepEqual(cards, [['C:\\Proj\\B', '1 waiting for you'], ['/proj/a', '1 working · 1 waiting for you'], ['/proj/c', '3 sessions']], 'each card at its newest row, a garbled time last');
+  assert.deepEqual(cards, [['C:\\Proj\\B', '1 needs attention'], ['/proj/a', '1 working · 1 needs attention'], ['/proj/c', '3 sessions']], 'each card at its newest row, a garbled time last');
   const recent = [...home.matchAll(/<button class="item[^"]*" data-key="s:([^"]*)"/g)].map(m => m[1]);
   assert.deepEqual(recent, ['s8', 's5', 's3', 's9', 's1'], 'by last interaction, whatever the status');
   // The sidebar lists what needs you first (failures before finished work), then the other groups in items() order.

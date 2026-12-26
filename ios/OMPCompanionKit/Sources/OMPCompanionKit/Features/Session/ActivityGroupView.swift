@@ -65,7 +65,7 @@ struct ActivityGroupView: View {
         VStack(alignment: .leading, spacing: density.rowLineSpacing) {
             HStack(spacing: OMPSpace.sm) {
                 if live {
-                    ProgressView().controlSize(.mini).tint(palette.accent)
+                    ProgressView().controlSize(.mini).tint(palette.green)
                 }
                 Text(summary.phrase)
                     .font(OMPFont.meta)
@@ -152,7 +152,7 @@ private struct ActivityStepRow: View {
                         ToolImageThumbs(store: store, images: images)
                     }
                     if running && message.tool?.status != "done" && message.tool?.status != "error" {
-                        ProgressView().controlSize(.mini).tint(palette.accent)
+                        ProgressView().controlSize(.mini).tint(palette.green)
                     } else if failed {
                         Image(systemName: "xmark.circle.fill")
                             .font(OMPFont.micro)

@@ -2,7 +2,7 @@ import SwiftUI
 
 extension DashboardView {
     var groupBy: SidebarGroupBy {
-        SidebarGroupBy(rawValue: groupByRaw) ?? .project
+        SidebarGroupBy(rawValue: groupByRaw) ?? .inbox
     }
 
     var parsedSearch: ParsedSidebarSearch {
@@ -289,6 +289,9 @@ extension DashboardView {
     /// Row ids in display order, for the scroll-position memory (attention rows first, then the groups).
     var displayedRowIDsInOrder: [String] {
         switch groupBy {
+        case .inbox:
+            // The inbox opens at the top, on what needs you, rather than where it was left.
+            return []
         case .time:
             return timeGroups.flatMap { $0.items.map(\.id) }
         case .project:
@@ -306,7 +309,7 @@ extension DashboardView {
         }
     }
 
-    private var filteredItems: [DashboardItem] {
+    var filteredItems: [DashboardItem] {
         let key = viewCacheKey()
         if derivedCache.filteredKey != key {
             derivedCache.filtered = applyFilter(filter, to: scopedItems)
@@ -316,7 +319,7 @@ extension DashboardView {
     }
 
     /// Refreshes the item cache first, so its generation in the key is current.
-    private func viewCacheKey() -> DashboardDerivedCache.ViewKey {
+    func viewCacheKey() -> DashboardDerivedCache.ViewKey {
         _ = allUnifiedItems
         return DashboardDerivedCache.ViewKey(
             itemsGeneration: derivedCache.itemsGeneration,
@@ -455,7 +458,9 @@ extension DashboardView {
         return set
     }
 
+    /// Empty outside the project view: only it reconciles the workspace order, and the keys walk every session.
     var reconcileTriggerKey: String {
+        guard groupBy == .project else { return "" }
         let keys = visibleProjectOrderKeys.joined(separator: "|")
         let present = presentNormalizedWorkspaceKeys.sorted().joined(separator: "|")
         return "\(store.hasReceivedLiveSnapshotForHost):\(store.hasLoadedNativeSessions):\(keys)::\(present)"

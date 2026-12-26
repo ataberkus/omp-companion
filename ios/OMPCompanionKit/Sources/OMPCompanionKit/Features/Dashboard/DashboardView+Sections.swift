@@ -3,17 +3,17 @@ import SwiftUI
 extension DashboardView {
     /// Rows shown up front per section, and across all sections together. With 1,000 sessions in "All" every row was built
     /// on each update; sections past the shared budget show a few rows each and a "Show more" button.
-    private static let rowPageSize = 15
+    static let rowPageSize = 15
     private static let minRowsPerSection = 5
-    private static let totalRowBudget = 120
+    static let totalRowBudget = 120
 
     /// Per-section row limits for this render, in display order. A section the user expanded keeps its own limit; the
     /// others share `totalRowBudget`. Collapsed sections pass a count of 0 and use none of it.
-    private func sectionRowLimits(_ sections: [(key: String, count: Int)]) -> [String: Int] {
+    func sectionRowLimits(_ sections: [(key: String, count: Int)], pageSize: Int = DashboardView.rowPageSize) -> [String: Int] {
         var remaining = Self.totalRowBudget
         var out: [String: Int] = [:]
         for section in sections {
-            let limit = rowLimits[section.key] ?? max(Self.minRowsPerSection, min(Self.rowPageSize, remaining))
+            let limit = rowLimits[section.key] ?? max(Self.minRowsPerSection, min(pageSize, remaining))
             out[section.key] = limit
             remaining = max(0, remaining - min(limit, section.count))
         }
@@ -21,11 +21,11 @@ extension DashboardView {
     }
 
     @ViewBuilder
-    private func cappedRows(_ items: [DashboardItem], key: String, limit: Int?, showFolder: Bool, emphasizeAttention: Bool = false) -> some View {
+    func cappedRows(_ items: [DashboardItem], key: String, limit: Int?, showFolder: Bool, emphasizeAttention: Bool = false, inbox: Bool = false) -> some View {
         let limit = limit ?? Self.rowPageSize
         let step = 100
         ForEach(items.count > limit ? Array(items.prefix(limit)) : items) { item in
-            sessionRow(item, showFolder: showFolder, emphasizeAttention: emphasizeAttention)
+            sessionRow(item, showFolder: showFolder, emphasizeAttention: emphasizeAttention, inbox: inbox)
         }
         if items.count > limit {
             Button {
@@ -180,10 +180,12 @@ extension DashboardView {
             return keys
         case .time:
             return timeGroups.map(\.bucket.title)
+        case .inbox:
+            return []
         }
     }
 
-    private var emptyStateSection: some View {
+    var emptyStateSection: some View {
         Section {
             OMPEmptyStateView(
                 systemImage: filter == .archived ? "archivebox" : "bubble.left.and.bubble.right",
@@ -206,53 +208,71 @@ extension DashboardView {
 
     // MARK: - Filter bar and view menu
 
-    /// The four-case status filter, one tap away under the title, with the focused workspace beside it when set.
+    /// One tap away under the title: the inbox's queues, or the four-case status filter in the grouped views. The focused
+    /// workspace, and in the inbox a status filter set from the view menu, show beside it with a way to clear them.
     var filterBar: some View {
         VStack(alignment: .leading, spacing: OMPSpace.xs) {
-            let counts = filterCounts
-            OMPSegmentedControl(
-                DashboardSessionFilter.allCases,
-                selection: Binding(get: { filter }, set: { filter = $0 }),
-                title: { $0.label },
-                count: { f in
-                    let n = counts[f] ?? 0
-                    return (n > 0 || f == .all) ? n : nil
-                },
-                onSelect: { _ in store.notificationManager.triggerHaptic(.selection) }
-            )
-            .accessibilityLabel("Status filter")
+            if groupBy == .inbox {
+                inboxQueueControl
+                if filter != .all {
+                    scopeChip(Text("Showing: \(filter.label)"), clearLabel: "Show all sessions") {
+                        filter = .all
+                    }
+                }
+            } else {
+                let counts = filterCounts
+                OMPSegmentedControl(
+                    DashboardSessionFilter.allCases,
+                    selection: Binding(get: { filter }, set: { filter = $0 }),
+                    title: { $0.label },
+                    count: { f in
+                        let n = counts[f] ?? 0
+                        return (n > 0 || f == .all) ? n : nil
+                    },
+                    onSelect: { _ in store.notificationManager.triggerHaptic(.selection) }
+                )
+                .accessibilityLabel("Status filter")
+            }
 
             if let focused = focusedWorkspaceDisplay {
-                HStack(spacing: OMPSpace.xs) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color.fromCSS(focused.color))
-                        .frame(width: 8, height: 8)
-                        .accessibilityHidden(true)
-                    Text("Focused on \(focused.name)")
-                        .font(OMPFont.meta.weight(.medium))
-                        .foregroundStyle(palette.foreground)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer(minLength: OMPSpace.xs)
-                    Button {
-                        focusedWorkspaceNorm = ""
-                        store.notificationManager.triggerHaptic(.selection)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(OMPFont.body)
-                            .foregroundStyle(palette.muted)
-                            .frame(minWidth: 44, minHeight: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Show all workspaces")
+                scopeChip(Text("Focused on \(focused.name)"), swatch: focused.color, clearLabel: "Show all workspaces") {
+                    focusedWorkspaceNorm = ""
                 }
-                .padding(.leading, OMPSpace.sm)
-                .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
             }
         }
         .padding(.horizontal, OMPSpace.md)
         .padding(.vertical, OMPSpace.xs)
+    }
+
+    private func scopeChip(_ text: Text, swatch: String? = nil, clearLabel: LocalizedStringKey, clear: @escaping () -> Void) -> some View {
+        HStack(spacing: OMPSpace.xs) {
+            if let swatch {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.fromCSS(swatch))
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+            }
+            text
+                .font(OMPFont.meta.weight(.medium))
+                .foregroundStyle(palette.foreground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: OMPSpace.xs)
+            Button {
+                clear()
+                store.notificationManager.triggerHaptic(.selection)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(OMPFont.body)
+                    .foregroundStyle(palette.muted)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(clearLabel)
+        }
+        .padding(.leading, OMPSpace.sm)
+        .background(palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
     }
 
     private var engineSummary: String {
@@ -268,6 +288,7 @@ extension DashboardView {
     /// "OMP, by project": the engine, grouping and density in one place, the summary showing what is set.
     private var viewSummary: String {
         switch groupBy {
+        case .inbox: return String(localized: "\(engineSummary), inbox", bundle: .main)
         case .project: return String(localized: "\(engineSummary), by project", bundle: .main)
         case .time: return String(localized: "\(engineSummary), by status", bundle: .main)
         }
@@ -285,6 +306,17 @@ extension DashboardView {
                 Label("Engine", systemImage: "cpu")
             }
             .pickerStyle(.menu)
+
+            if groupBy == .inbox {
+                Picker(selection: Binding(get: { filter }, set: { filter = $0 })) {
+                    ForEach(DashboardSessionFilter.allCases) { f in
+                        Text(f.label).tag(f)
+                    }
+                } label: {
+                    Label("Status filter", systemImage: "line.3.horizontal.decrease")
+                }
+                .pickerStyle(.menu)
+            }
 
             Picker(selection: Binding(
                 get: { groupByRaw },
@@ -324,19 +356,21 @@ extension DashboardView {
                 .disabled(!store.canPerformMutatingActions)
             }
 
-            Button {
-                Task { await store.setAllGroupsCollapsed(true, keys: allCollapsibleGroupKeys) }
-            } label: {
-                Label("Collapse All", systemImage: "rectangle.compress.vertical")
-            }
-            .disabled(!store.canPerformMutatingActions)
+            if groupBy != .inbox {
+                Button {
+                    Task { await store.setAllGroupsCollapsed(true, keys: allCollapsibleGroupKeys) }
+                } label: {
+                    Label("Collapse All", systemImage: "rectangle.compress.vertical")
+                }
+                .disabled(!store.canPerformMutatingActions)
 
-            Button {
-                Task { await store.setAllGroupsCollapsed(false, keys: allCollapsibleGroupKeys) }
-            } label: {
-                Label("Expand All", systemImage: "rectangle.expand.vertical")
+                Button {
+                    Task { await store.setAllGroupsCollapsed(false, keys: allCollapsibleGroupKeys) }
+                } label: {
+                    Label("Expand All", systemImage: "rectangle.expand.vertical")
+                }
+                .disabled(!store.canPerformMutatingActions)
             }
-            .disabled(!store.canPerformMutatingActions)
 
             if !focusedWorkspaceNorm.isEmpty {
                 Button {

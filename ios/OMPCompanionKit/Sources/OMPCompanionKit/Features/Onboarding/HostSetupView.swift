@@ -59,11 +59,10 @@ public struct HostSetupView: View {
         !normalizedPreview.isEmpty && !secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// The web Connect screen's mark: the brand gradient tile with the shield glyph.
     private var brandHeader: some View {
         VStack(spacing: OMPSpace.sm) {
             RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
-                .fill(palette.brandGradient)
+                .fill(palette.accent)
                 .frame(width: markSize, height: markSize)
                 .overlay(
                     Image(systemName: "network.badge.shield.half.filled")

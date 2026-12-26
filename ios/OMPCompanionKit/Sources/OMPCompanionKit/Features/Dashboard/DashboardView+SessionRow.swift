@@ -5,40 +5,41 @@ import UIKit
 
 extension DashboardView {
     @ViewBuilder
-    func sessionRow(_ item: DashboardItem, showFolder: Bool, emphasizeAttention: Bool = false) -> some View {
+    func sessionRow(_ item: DashboardItem, showFolder: Bool, emphasizeAttention: Bool = false, inbox: Bool = false) -> some View {
         let isSelected = horizontalSizeClass == .regular && item.session != nil && store.selectedSessionID == item.session?.id
         let glance = rowGlance(for: item)
+        let inboxState = inbox ? DashboardInboxState(item, glance: glance) : nil
+        // At accessibility text sizes the title keeps the full width and wraps; the time moves below it.
+        let isLargeText = dynamicTypeSize.isAccessibilitySize
 
         VStack(alignment: .leading, spacing: density.rowLineSpacing) {
             Button {
                 openRow(item)
             } label: {
                 HStack(alignment: .top, spacing: OMPSpace.sm) {
-                    SessionGlanceIndicator(glance)
-                        .padding(.top, 1)
+                    if let inboxState, inboxState.glance == nil {
+                        Image(systemName: "text.bubble.fill")
+                            .font(OMPFont.meta.weight(.semibold))
+                            .foregroundStyle(inboxState.color(palette))
+                            .frame(width: rowGlyphSize, height: rowGlyphSize)
+                            .padding(.top, 1)
+                    } else {
+                        SessionGlanceIndicator(inboxState?.glance ?? glance)
+                            .padding(.top, 1)
+                    }
 
                     VStack(alignment: .leading, spacing: density.rowLineSpacing) {
                         HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
                             Text(item.title)
                                 .font(OMPFont.rowTitle.weight(item.isUnseen ? .semibold : .medium))
                                 .foregroundStyle(palette.foreground)
-                                .lineLimit(density.rowTitleLineLimit)
+                                .lineLimit(isLargeText ? 3 : density.rowTitleLineLimit)
                                 .multilineTextAlignment(.leading)
 
-                            Spacer(minLength: OMPSpace.xs)
-
-                            if item.isPinned {
-                                Image(systemName: "pin.fill")
-                                    .font(.system(size: 9, weight: .semibold))
-                                    .foregroundStyle(palette.muted)
-                                    .accessibilityHidden(true)
+                            if !isLargeText {
+                                Spacer(minLength: OMPSpace.xs)
+                                pinAndAge(item)
                             }
-
-                            Text(ago(item))
-                                .font(OMPFont.count)
-                                .foregroundStyle(item.isUnseen ? palette.accent : palette.muted)
-                                .lineLimit(1)
-                                .fixedSize()
                         }
 
                         if emphasizeAttention, let session = item.session, let reason = attentionReason(for: session) {
@@ -48,7 +49,22 @@ extension DashboardView {
                                 .lineLimit(1)
                         }
 
-                        metaLine(item, showFolder: showFolder)
+                        if let inboxState {
+                            inboxStatusLine(item, state: inboxState)
+                            if let detail = inboxDetail(item) {
+                                Text(detail)
+                                    .font(OMPFont.meta)
+                                    .foregroundStyle(palette.muted)
+                                    .lineLimit(item.needsYou ? 2 : 1)
+                                    .multilineTextAlignment(.leading)
+                            }
+                        } else {
+                            metaLine(item, showFolder: showFolder)
+                        }
+
+                        if isLargeText {
+                            HStack(spacing: OMPSpace.xs) { pinAndAge(item) }
+                        }
 
                         if density.showsRowPreview, let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
                             Text(preview)
@@ -64,7 +80,7 @@ extension DashboardView {
             }
             .buttonStyle(.borderless)
 
-            if let session = item.session, session.resolvedSubagentCount > 0 || (session.totalCost ?? 0) > 0 {
+            if let session = item.session, session.resolvedSubagentCount > 0 || (!inbox && (session.totalCost ?? 0) > 0) {
                 subagentInlineBar(for: session)
                     .padding(.leading, OMPSpace.sm + 16)
             }
@@ -75,7 +91,7 @@ extension DashboardView {
         .onDisappear { scrollMemory.visibleRowIDs.remove(item.id) }
         .ompListRow(palette, density: density, selected: isSelected, tint: emphasizeAttention ? palette.amberSoft.opacity(0.18) : nil)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(for: item, glance: glance))
+        .accessibilityLabel(accessibilityLabel(for: item, state: inboxState?.label ?? glance.label, detail: inbox ? inboxDetail(item) : rowStatusLabel(for: item)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityActions { rowAccessibilityActions(item) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -161,21 +177,131 @@ extension DashboardView {
         return compact.isEmpty ? CompanionFormatters.relativeDate(item.updatedAt) : compact
     }
 
+    @ViewBuilder
+    private func pinAndAge(_ item: DashboardItem) -> some View {
+        if item.isPinned {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(palette.muted)
+                .accessibilityHidden(true)
+        }
+        Text(ago(item))
+            .font(OMPFont.count)
+            .foregroundStyle(item.isUnseen ? palette.accent : palette.muted)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    /// State, then workspace, then tags and model as far as the width and text size allow; the state never truncates
+    /// to make room for the rest.
+    private func inboxStatusLine(_ item: DashboardItem, state: DashboardInboxState) -> some View {
+        let stateText = Text(state.label)
+            .font(OMPFont.meta.weight(.semibold))
+            .foregroundStyle(state.color(palette))
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: OMPSpace.sm) {
+                stateText
+                folderLabel(item, font: OMPFont.meta)
+                rowTags(item, engineTint: nil)
+                modelText(item)
+            }
+            HStack(spacing: OMPSpace.sm) {
+                stateText
+                folderLabel(item, font: OMPFont.meta)
+                rowTags(item, engineTint: nil)
+            }
+            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                stateText
+                HStack(spacing: OMPSpace.sm) {
+                    folderLabel(item, font: OMPFont.meta)
+                    rowTags(item, engineTint: nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The question asked, the failure, or what the agent is doing right now.
+    private func inboxDetail(_ item: DashboardItem) -> String? {
+        let text: String?
+        if let request = item.session?.uiRequests?.first {
+            text = request.title ?? request.message
+        } else if item.needsReview {
+            text = nil
+        } else if item.status == .error {
+            text = item.session?.error
+        } else {
+            text = item.isWorking ? item.taskText : nil
+        }
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    private func folderLabel(_ item: DashboardItem, font: Font) -> some View {
+        HStack(spacing: OMPSpace.xs) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color.fromCSS(item.color))
+                .frame(width: 6, height: 6)
+            Text(item.folder)
+                .font(font.weight(.medium))
+                .foregroundStyle(palette.foreground.opacity(0.8))
+                .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func modelText(_ item: DashboardItem) -> some View {
+        if let model = item.modelLabel {
+            Text(model)
+                .font(OMPFont.monoMicro)
+                .foregroundStyle(palette.muted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    /// Terminal activity, engine, isolation, fork and overlap.
+    @ViewBuilder
+    private func rowTags(_ item: DashboardItem, engineTint: Color?) -> some View {
+        if let live = item.session?._cliLive ?? item.nativeSummary?.live {
+            ClaudeLiveBadge(live: live)
+        }
+
+        if item.isClaude {
+            OMPTag("Claude Code", tint: engineTint)
+        } else if item.isAgy {
+            OMPTag("Antigravity CLI", tint: engineTint)
+        } else if item.isCodex {
+            OMPTag("Codex CLI", tint: engineTint)
+        }
+
+        if item.isolated {
+            if item.session?.isolation == "copy" {
+                OMPTag(item.session?.copying == true ? String(localized: "copying…", bundle: .main) : String(localized: "copy", bundle: .main), systemImage: "doc.on.doc", tint: palette.amber, monospaced: true)
+                    .accessibilityLabel(item.session?.copying == true ? Text("Copying the folder") : Text("Folder copy"))
+            } else {
+                OMPTag(String(localized: "worktree", bundle: .main), systemImage: "arrow.triangle.branch", tint: palette.green, monospaced: true)
+            }
+        }
+
+        if item.forkTip != nil {
+            OMPTag(String(localized: "fork", bundle: .main))
+        }
+
+        if !item.overlaps.isEmpty {
+            OMPTag(String(localized: "overlap", bundle: .main), systemImage: "exclamationmark.triangle.fill", tint: palette.amber)
+        }
+    }
+
     /// Folder, what it is doing, engine and isolation tags, model and work time, spaced apart rather than dot-joined.
     @ViewBuilder
     private func metaLine(_ item: DashboardItem, showFolder: Bool) -> some View {
         HStack(spacing: OMPSpace.sm) {
             if showFolder {
-                HStack(spacing: OMPSpace.xs) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(Color.fromCSS(item.color))
-                        .frame(width: 6, height: 6)
-                    Text(item.folder)
-                        .font(OMPFont.micro.weight(.medium))
-                        .foregroundStyle(palette.foreground.opacity(0.8))
-                        .lineLimit(1)
-                }
-                .layoutPriority(1)
+                folderLabel(item, font: OMPFont.micro)
+                    .layoutPriority(1)
             }
 
             if let statusLabel = rowStatusLabel(for: item) {
@@ -186,42 +312,9 @@ extension DashboardView {
                     .layoutPriority(1)
             }
 
-            if let live = item.session?._cliLive ?? item.nativeSummary?.live {
-                ClaudeLiveBadge(live: live)
-            }
+            rowTags(item, engineTint: palette.accent)
 
-            if item.isClaude {
-                OMPTag("Claude Code", tint: palette.accent)
-            } else if item.isAgy {
-                OMPTag("Antigravity CLI", tint: palette.accent)
-            } else if item.isCodex {
-                OMPTag("Codex CLI", tint: palette.accent)
-            }
-
-            if item.isolated {
-                if item.session?.isolation == "copy" {
-                    OMPTag(item.session?.copying == true ? String(localized: "copying…", bundle: .main) : String(localized: "copy", bundle: .main), systemImage: "doc.on.doc", tint: palette.amber, monospaced: true)
-                        .accessibilityLabel(item.session?.copying == true ? Text("Copying the folder") : Text("Folder copy"))
-                } else {
-                    OMPTag(String(localized: "worktree", bundle: .main), systemImage: "arrow.triangle.branch", tint: palette.green, monospaced: true)
-                }
-            }
-
-            if item.forkTip != nil {
-                OMPTag(String(localized: "fork", bundle: .main))
-            }
-
-            if !item.overlaps.isEmpty {
-                OMPTag(String(localized: "overlap", bundle: .main), systemImage: "exclamationmark.triangle.fill", tint: palette.amber)
-            }
-
-            if let model = item.modelLabel {
-                Text(model)
-                    .font(OMPFont.monoMicro)
-                    .foregroundStyle(palette.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
+            modelText(item)
 
             Spacer(minLength: 0)
 
@@ -235,12 +328,12 @@ extension DashboardView {
         }
     }
 
-    private func accessibilityLabel(for item: DashboardItem, glance: SessionGlance) -> Text {
-        var parts: [String] = [item.title, glance.label]
+    private func accessibilityLabel(for item: DashboardItem, state: String, detail: String?) -> Text {
+        var parts: [String] = [item.title, state]
         if item.isPinned { parts.append(String(localized: "Pinned", bundle: .main)) }
         if item.isUnseen { parts.append(String(localized: "Updated since you last looked", bundle: .main)) }
         parts.append(item.folder)
-        if let status = rowStatusLabel(for: item), status != glance.label { parts.append(status) }
+        if let detail, detail != state { parts.append(detail) }
         if let model = item.modelLabel { parts.append(model) }
         parts.append(ago(item))
         return Text(parts.joined(separator: ", "))
@@ -483,11 +576,7 @@ extension DashboardView {
     }
 
     private func rowStatusColor(for item: DashboardItem) -> Color {
-        guard let status = item.status else { return palette.muted }
-        if item.needsReview || status == .review { return palette.cyan }
-        if status == .error { return palette.red }
-        if item.isWorking { return palette.violet }
-        return palette.muted
+        rowGlance(for: item).color(palette)
     }
 
     @ViewBuilder

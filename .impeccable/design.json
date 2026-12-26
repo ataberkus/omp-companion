@@ -1,0 +1,825 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-26T21:47:16Z",
+  "title": "Design System: OMP Control Room",
+  "extensions": {
+    "colorMeta": {
+      "white-sheet": {
+        "role": "neutral",
+        "displayName": "White Sheet",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "cloud-panel": {
+        "role": "neutral",
+        "displayName": "Cloud Panel",
+        "canonical": "#f2f6fc",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#232529",
+          "#3f4247",
+          "#5e6167",
+          "#7f8288",
+          "#a2a5aa",
+          "#c7c9cc",
+          "#edeef0"
+        ]
+      },
+      "mist-hover": {
+        "role": "neutral",
+        "displayName": "Mist Hover",
+        "canonical": "#e9f0fa",
+        "tonalRamp": [
+          "#090b0e",
+          "#21252b",
+          "#3d434a",
+          "#5c626a",
+          "#7d838c",
+          "#a0a5ad",
+          "#c6c9cf",
+          "#edeff1"
+        ]
+      },
+      "mist-active": {
+        "role": "neutral",
+        "displayName": "Mist Active",
+        "canonical": "#dce7f7",
+        "tonalRamp": [
+          "#080b10",
+          "#1f252f",
+          "#3a434f",
+          "#596270",
+          "#798391",
+          "#9da6b2",
+          "#c4cad2",
+          "#eceff3"
+        ]
+      },
+      "rule-line": {
+        "role": "neutral",
+        "displayName": "Rule Line",
+        "canonical": "#dfe6f0",
+        "tonalRamp": [
+          "#090b0e",
+          "#21252b",
+          "#3d434b",
+          "#5c626a",
+          "#7c838c",
+          "#a0a5ad",
+          "#c6c9cf",
+          "#edeff1"
+        ]
+      },
+      "input-line": {
+        "role": "neutral",
+        "displayName": "Input Line",
+        "canonical": "#c9d4e4",
+        "tonalRamp": [
+          "#080b11",
+          "#1f252f",
+          "#3a4350",
+          "#586270",
+          "#798392",
+          "#9da6b3",
+          "#c4cad2",
+          "#eceff3"
+        ]
+      },
+      "ink-navy": {
+        "role": "neutral",
+        "displayName": "Ink Navy",
+        "canonical": "#14213a",
+        "tonalRamp": [
+          "#060b16",
+          "#1a2539",
+          "#33425e",
+          "#52627f",
+          "#7283a2",
+          "#96a5c1",
+          "#c0cadc",
+          "#eaeff7"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Ink Soft",
+        "canonical": "#31425e",
+        "tonalRamp": [
+          "#050b16",
+          "#19253a",
+          "#31425e",
+          "#506280",
+          "#7083a3",
+          "#95a6c2",
+          "#becadd",
+          "#e9eff8"
+        ]
+      },
+      "slate-muted": {
+        "role": "neutral",
+        "displayName": "Slate Muted",
+        "canonical": "#50617a",
+        "tonalRamp": [
+          "#060b15",
+          "#1a2537",
+          "#33435a",
+          "#51627b",
+          "#72849e",
+          "#96a6be",
+          "#bfcada",
+          "#eaeff6"
+        ]
+      },
+      "slate-faint": {
+        "role": "neutral",
+        "displayName": "Slate Faint",
+        "canonical": "#596b84",
+        "tonalRamp": [
+          "#060b15",
+          "#192636",
+          "#32435a",
+          "#51637b",
+          "#71849e",
+          "#96a6bd",
+          "#bfcada",
+          "#eaeff6"
+        ]
+      },
+      "cobalt": {
+        "role": "primary",
+        "displayName": "Cobalt",
+        "canonical": "#1855ce",
+        "tonalRamp": [
+          "#000729",
+          "#001c5f",
+          "#01359d",
+          "#1956cf",
+          "#3b7af6",
+          "#72a3fe",
+          "#adcafe",
+          "#e6efff"
+        ]
+      },
+      "on-cobalt": {
+        "role": "primary",
+        "displayName": "On Cobalt",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "cobalt-soft": {
+        "role": "primary",
+        "displayName": "Cobalt Soft",
+        "canonical": "#1855ce17",
+        "tonalRamp": [
+          "#000729",
+          "#001c5f",
+          "#01359d",
+          "#1956cf",
+          "#3b7af6",
+          "#72a3fe",
+          "#adcafe",
+          "#e6efff"
+        ]
+      },
+      "cobalt-line": {
+        "role": "primary",
+        "displayName": "Cobalt Line",
+        "canonical": "#1855ce66",
+        "tonalRamp": [
+          "#000729",
+          "#001c5f",
+          "#01359d",
+          "#1956cf",
+          "#3b7af6",
+          "#72a3fe",
+          "#adcafe",
+          "#e6efff"
+        ]
+      },
+      "question-amber": {
+        "role": "secondary",
+        "displayName": "Question Amber",
+        "canonical": "#945500",
+        "tonalRamp": [
+          "#150800",
+          "#391d01",
+          "#613600",
+          "#8c5104",
+          "#b3712d",
+          "#d19761",
+          "#e8c19f",
+          "#fdebdb"
+        ]
+      },
+      "failure-crimson": {
+        "role": "secondary",
+        "displayName": "Failure Crimson",
+        "canonical": "#c13043",
+        "tonalRamp": [
+          "#1e0003",
+          "#4c010f",
+          "#7f0220",
+          "#b11c36",
+          "#d94856",
+          "#f6797e",
+          "#feb2b2",
+          "#fee9e8"
+        ]
+      },
+      "activity-teal": {
+        "role": "secondary",
+        "displayName": "Activity Teal",
+        "canonical": "#007568",
+        "tonalRamp": [
+          "#000f0c",
+          "#012c26",
+          "#044d44",
+          "#007165",
+          "#359486",
+          "#6bb5a8",
+          "#a6d4cb",
+          "#dff4ef"
+        ]
+      },
+      "night-sheet": {
+        "role": "neutral",
+        "displayName": "Night Sheet",
+        "canonical": "#101722",
+        "tonalRamp": [
+          "#080b10",
+          "#1f252f",
+          "#3a434f",
+          "#596270",
+          "#7a8391",
+          "#9da5b2",
+          "#c4cad2",
+          "#eceff3"
+        ]
+      },
+      "night-panel": {
+        "role": "neutral",
+        "displayName": "Night Panel",
+        "canonical": "#151f30",
+        "tonalRamp": [
+          "#070b13",
+          "#1d2533",
+          "#374356",
+          "#566276",
+          "#768398",
+          "#9aa6b9",
+          "#c2cad7",
+          "#ebeff5"
+        ]
+      },
+      "night-card": {
+        "role": "neutral",
+        "displayName": "Night Card",
+        "canonical": "#192437",
+        "tonalRamp": [
+          "#070b13",
+          "#1c2534",
+          "#364257",
+          "#556278",
+          "#75839a",
+          "#99a6ba",
+          "#c1cad8",
+          "#ebeff5"
+        ]
+      },
+      "night-raised": {
+        "role": "neutral",
+        "displayName": "Night Raised",
+        "canonical": "#1e2a40",
+        "tonalRamp": [
+          "#060b14",
+          "#1c2536",
+          "#35425a",
+          "#54627b",
+          "#74839d",
+          "#98a6bd",
+          "#c1cada",
+          "#eaeff6"
+        ]
+      },
+      "night-hover": {
+        "role": "neutral",
+        "displayName": "Night Hover",
+        "canonical": "#213049",
+        "tonalRamp": [
+          "#060b16",
+          "#1a2538",
+          "#33425d",
+          "#51627e",
+          "#7183a1",
+          "#96a6c0",
+          "#bfcadc",
+          "#eaeff7"
+        ]
+      },
+      "night-active": {
+        "role": "neutral",
+        "displayName": "Night Active",
+        "canonical": "#2b3d58",
+        "tonalRamp": [
+          "#050b16",
+          "#182539",
+          "#30435e",
+          "#4f627f",
+          "#6f84a2",
+          "#94a6c1",
+          "#becadd",
+          "#e9eff8"
+        ]
+      },
+      "night-rule-line": {
+        "role": "neutral",
+        "displayName": "Night Rule Line",
+        "canonical": "#28364b",
+        "tonalRamp": [
+          "#060b14",
+          "#1b2535",
+          "#344359",
+          "#536279",
+          "#73839c",
+          "#98a6bc",
+          "#c0cad9",
+          "#eaeff6"
+        ]
+      },
+      "night-input-line": {
+        "role": "neutral",
+        "displayName": "Night Input Line",
+        "canonical": "#394b67",
+        "tonalRamp": [
+          "#050b16",
+          "#182539",
+          "#31435e",
+          "#4f627f",
+          "#7083a2",
+          "#94a6c1",
+          "#becadd",
+          "#e9eff8"
+        ]
+      },
+      "night-ink": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "#ecf2ff",
+        "tonalRamp": [
+          "#090b0f",
+          "#22252c",
+          "#3d424c",
+          "#5c616c",
+          "#7d828e",
+          "#a0a5af",
+          "#c6c9d0",
+          "#edeef2"
+        ]
+      },
+      "night-ink-soft": {
+        "role": "neutral",
+        "displayName": "Night Ink Soft",
+        "canonical": "#d0ddf1",
+        "tonalRamp": [
+          "#070b12",
+          "#1e2531",
+          "#384353",
+          "#576273",
+          "#778395",
+          "#9ba6b6",
+          "#c3cad5",
+          "#ebeff4"
+        ]
+      },
+      "night-muted": {
+        "role": "neutral",
+        "displayName": "Night Muted",
+        "canonical": "#a9bad1",
+        "tonalRamp": [
+          "#060b13",
+          "#1b2634",
+          "#354356",
+          "#536277",
+          "#748499",
+          "#98a6b9",
+          "#c1cad7",
+          "#eaeff5"
+        ]
+      },
+      "night-faint": {
+        "role": "neutral",
+        "displayName": "Night Faint",
+        "canonical": "#94a8c3",
+        "tonalRamp": [
+          "#050b15",
+          "#192636",
+          "#32435a",
+          "#50637b",
+          "#71849e",
+          "#95a6bd",
+          "#bfcada",
+          "#eaeff6"
+        ]
+      },
+      "night-cobalt": {
+        "role": "primary",
+        "displayName": "Night Cobalt",
+        "canonical": "#86afff",
+        "tonalRamp": [
+          "#010825",
+          "#092054",
+          "#1c3d83",
+          "#3a5ea7",
+          "#5a80cc",
+          "#82a4e7",
+          "#b2caf7",
+          "#e6efff"
+        ]
+      },
+      "night-on-cobalt": {
+        "role": "primary",
+        "displayName": "Night On Cobalt",
+        "canonical": "#0b1931",
+        "tonalRamp": [
+          "#060b16",
+          "#192539",
+          "#32425e",
+          "#51627f",
+          "#7183a2",
+          "#95a6c1",
+          "#bfcadc",
+          "#eaeff7"
+        ]
+      },
+      "night-cobalt-soft": {
+        "role": "primary",
+        "displayName": "Night Cobalt Soft",
+        "canonical": "#82aaff20",
+        "tonalRamp": [
+          "#010726",
+          "#091f57",
+          "#1d3c87",
+          "#3a5dab",
+          "#5a7fd1",
+          "#82a4eb",
+          "#b2c9f9",
+          "#e7effe"
+        ]
+      },
+      "night-cobalt-line": {
+        "role": "primary",
+        "displayName": "Night Cobalt Line",
+        "canonical": "#82aaff70",
+        "tonalRamp": [
+          "#010726",
+          "#091f57",
+          "#1d3c87",
+          "#3a5dab",
+          "#5a7fd1",
+          "#82a4eb",
+          "#b2c9f9",
+          "#e7effe"
+        ]
+      },
+      "night-question-amber": {
+        "role": "secondary",
+        "displayName": "Night Question Amber",
+        "canonical": "#ffc476",
+        "tonalRamp": [
+          "#130900",
+          "#352000",
+          "#5b3a03",
+          "#855600",
+          "#ac7621",
+          "#cb9b5b",
+          "#e3c39b",
+          "#fbecda"
+        ]
+      },
+      "night-failure-crimson": {
+        "role": "secondary",
+        "displayName": "Night Failure Crimson",
+        "canonical": "#ff8994",
+        "tonalRamp": [
+          "#1f0004",
+          "#4b0114",
+          "#7c0b28",
+          "#a23546",
+          "#c95966",
+          "#e7848c",
+          "#f8b5b9",
+          "#fee8e9"
+        ]
+      },
+      "night-activity-teal": {
+        "role": "secondary",
+        "displayName": "Night Activity Teal",
+        "canonical": "#60d8bd",
+        "tonalRamp": [
+          "#000f0b",
+          "#012c24",
+          "#034e41",
+          "#03725f",
+          "#0c9880",
+          "#58b9a3",
+          "#9dd7c8",
+          "#dbf5ee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Inbox title; steps down as the inbox narrows."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Empty-state titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Title of an open session or page in the top bar."
+      },
+      "row-title": {
+        "displayName": "Row Title",
+        "purpose": "Session name in an inbox row."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Default text."
+      },
+      "status": {
+        "displayName": "Status",
+        "purpose": "State label in an inbox row."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Project, model and age."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Queue headers, in sentence case."
+      },
+      "count": {
+        "displayName": "Count",
+        "purpose": "Filter counts, with tabular figures."
+      },
+      "shortcut": {
+        "displayName": "Shortcut",
+        "purpose": "Key hints inside controls."
+      }
+    },
+    "shadows": [
+      {
+        "name": "composer",
+        "value": "0 4px 14px -9px var(--shadow-side)",
+        "purpose": "Message composer at rest."
+      },
+      {
+        "name": "menu",
+        "value": "0 16px 48px -12px var(--shadow)",
+        "purpose": "Menus and popovers."
+      },
+      {
+        "name": "toast",
+        "value": "0 10px 30px var(--shadow-toast)",
+        "purpose": "Transient messages."
+      },
+      {
+        "name": "dialog",
+        "value": "0 20px 60px var(--shadow)",
+        "purpose": "Modal cards over a dimmed page."
+      },
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 3px var(--accent-soft)",
+        "purpose": "Search and composer focus, with a cobalt border."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.2,.8,.2,1)",
+        "purpose": "Web entrances and layout changes."
+      },
+      {
+        "name": "dur",
+        "value": ".16s",
+        "purpose": "Standard web duration."
+      },
+      {
+        "name": "native-standard",
+        "value": "easeOut 0.16s",
+        "purpose": "SwiftUI selection and layout changes; none under Reduce Motion."
+      },
+      {
+        "name": "native-spring",
+        "value": "spring(response: 0.28, dampingFraction: 0.88)",
+        "purpose": "SwiftUI spring; none under Reduce Motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "drawer-and-tab-bar",
+        "value": "820px"
+      },
+      {
+        "name": "tasks-overlay",
+        "value": "1100px"
+      },
+      {
+        "name": "inbox-drop-model",
+        "value": "760px"
+      },
+      {
+        "name": "inbox-two-line",
+        "value": "560px"
+      },
+      {
+        "name": "inbox-counts",
+        "value": "380px"
+      },
+      {
+        "name": "landscape-phone-height",
+        "value": "500px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action in a view.",
+      "html": "<button class=\"ds-btn-primary\">New session</button>",
+      "css": ".ds-btn-primary{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:var(--accent);color:var(--accent-fg);}.ds-btn-primary:hover{filter:brightness(1.07);}.ds-btn-primary:active{filter:brightness(1.07);}.ds-btn-primary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-btn-primary:disabled{background:var(--hover);border-color:var(--border);color:var(--faint);filter:none;cursor:default}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Supporting actions.",
+      "html": "<button class=\"ds-btn-secondary\">Show all sessions</button>",
+      "css": ".ds-btn-secondary{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:var(--hover);border-color:var(--border);color:var(--fg);}.ds-btn-secondary:hover{background:var(--active);}.ds-btn-secondary:active{background:var(--active);}.ds-btn-secondary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-btn-secondary:disabled{opacity:.55;cursor:default}"
+    },
+    {
+      "name": "Ghost Button",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Quiet actions in toolbars and panels.",
+      "html": "<button class=\"ds-btn-ghost\">Cancel question</button>",
+      "css": ".ds-btn-ghost{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:transparent;color:var(--muted);}.ds-btn-ghost:hover{background:var(--hover);color:var(--fg);}.ds-btn-ghost:active{background:var(--hover);color:var(--fg);}.ds-btn-ghost:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}"
+    },
+    {
+      "name": "Review Next",
+      "kind": "button",
+      "refersTo": "button-review-next",
+      "description": "Opens the next session that needs the user; shown only when there is one.",
+      "html": "<button class=\"ds-review-next\">Review next <svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12h16m-6-6 6 6-6 6\"/></svg></button>",
+      "css": ".ds-review-next{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:var(--accent-soft);color:var(--accent);}.ds-review-next:hover{border-color:var(--accent-line);}.ds-review-next:active{border-color:var(--accent-line);}.ds-review-next:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-review-next{font-size:13px}"
+    },
+    {
+      "name": "Inbox Link",
+      "kind": "nav",
+      "refersTo": "inbox-link-current",
+      "description": "Rail entry for the inbox, shown as the current page with its attention badge.",
+      "html": "<a class=\"ds-inbox-link\" href=\"#\" aria-current=\"page\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 13l4-8h10l4 8v6H3zM3 13h5l2 3h4l2-3h5\"/></svg>Inbox<span class=\"ds-badge\">3</span></a>",
+      "css": ".ds-inbox-link{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:275px;min-height:38px;padding:8px 12px;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;text-decoration:none;color:var(--fg-soft)}.ds-inbox-link:hover,.ds-inbox-link:active{background:var(--hover)}.ds-inbox-link[aria-current]{color:var(--accent);background:var(--accent-soft)}.ds-inbox-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-badge{margin-left:auto;padding:1px 7px;border-radius:999px;font-size:12px;font-variant-numeric:tabular-nums;background:var(--accent);color:var(--accent-fg)}"
+    },
+    {
+      "name": "Queue Filters",
+      "kind": "nav",
+      "refersTo": "queue-filter",
+      "description": "Filters the inbox to one queue; the selected filter is underlined.",
+      "html": "<div class=\"ds-filters\" role=\"group\" aria-label=\"Filter inbox\"><button class=\"ds-filter\" aria-pressed=\"true\">All<span class=\"ds-count\">12</span></button><button class=\"ds-filter\" aria-pressed=\"false\">Needs you<span class=\"ds-count\">3</span></button><button class=\"ds-filter\" aria-pressed=\"false\">Working<span class=\"ds-count\">4</span></button></div>",
+      "css": ".ds-filters{display:flex;gap:28px;border-bottom:1px solid var(--border)}.ds-filter{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:flex;align-items:center;gap:7px;min-height:46px;margin-bottom:-1px;padding:0 2px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:14px;font-weight:550;cursor:pointer}.ds-filter:hover,.ds-filter:active{color:var(--fg)}.ds-filter[aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent)}.ds-filter:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-count{padding:1px 6px;min-width:20px;box-sizing:border-box;border-radius:6px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;background:var(--panel)}.ds-filter[aria-pressed=true] .ds-count{background:var(--accent-soft)}"
+    },
+    {
+      "name": "Inbox Row",
+      "kind": "custom",
+      "refersTo": "inbox-row",
+      "description": "One conversation; the whole row opens it. The status color follows the state.",
+      "html": "<button class=\"ds-row\"><span class=\"ds-row-title\">Add workspace permissions</span><span class=\"ds-row-project\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/></svg>Relay</span><span class=\"ds-row-model\">claude-sonnet-4-6</span><span class=\"ds-row-state\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2ZM10 9a2 2 0 1 1 3 1.7q-1 .6-1 1.3m0 2.5v.1\"/></svg>Waiting for answer</span><span class=\"ds-row-age\">2m</span></button>",
+      "css": ".ds-row{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,23%) minmax(174px,22%) 56px;grid-template-areas:\"title model state age\" \"project model state age\";gap:3px 18px;align-items:center;width:100%;min-width:640px;padding:11px 12px;border:0;border-bottom:1px solid var(--border);background:var(--bg);color:var(--fg);text-align:left;cursor:pointer}.ds-row:hover{background:var(--hover)}.ds-row:active{background:var(--active)}.ds-row:hover .ds-row-title{color:var(--accent)}.ds-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.ds-row-title{grid-area:title;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:1.4;font-weight:570;letter-spacing:-.012em}.ds-row-project,.ds-row-model,.ds-row-age{font-size:13px;color:var(--muted)}.ds-row-project{grid-area:project;display:flex;align-items:center;gap:6px}.ds-row-model{grid-area:model}.ds-row-state{grid-area:state;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--amber)}.ds-row-age{grid-area:age;justify-self:end;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Session Search",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Searches sessions from the rail.",
+      "html": "<label class=\"ds-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6\"/></svg><input class=\"ds-search-input\" type=\"search\" aria-label=\"Search sessions\" placeholder=\"Search sessions…\"></label>",
+      "css": ".ds-search{position:relative;display:block;width:275px;color:var(--muted)}.ds-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);pointer-events:none}.ds-search-input{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;width:100%;padding:7px 38px 7px 33px;border:1px solid var(--input);border-radius:8px;background:var(--card);color:var(--fg);font-size:13.5px;line-height:1.5;outline:none}.ds-search-input::placeholder{color:var(--faint);opacity:1}.ds-search-input:hover{border-color:var(--input)}.ds-search-input:focus-visible,.ds-search-input:active{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}"
+    },
+    {
+      "name": "Question Panel",
+      "kind": "card",
+      "refersTo": "question-option",
+      "description": "A pending decision above the composer.",
+      "html": "<div class=\"ds-question\"><strong class=\"ds-question-title\">Who can invite new members?</strong><button class=\"ds-option\">Workspace admins</button><button class=\"ds-option\">Any member</button></div>",
+      "css": ".ds-question{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:grid;gap:6px;max-width:860px;padding:13px 15px;border:1px solid var(--input);border-radius:12px;background:var(--panel);color:var(--fg)}.ds-question-title{margin-bottom:4px;font-size:14px;line-height:1.4}.ds-option{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;width:100%;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--fg);font-size:14px;line-height:1.5;text-align:left;cursor:pointer}.ds-option:hover,.ds-option:active{border-color:var(--accent);background:var(--accent-soft)}.ds-option:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}"
+    },
+    {
+      "name": "Chip",
+      "kind": "chip",
+      "refersTo": "chip",
+      "description": "A quick choice such as a folder or drive.",
+      "html": "<button class=\"ds-chip\">Home</button>",
+      "css": ".ds-chip{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--fg);font-size:13px;line-height:1.5;cursor:pointer}.ds-chip:hover{border-color:var(--accent);background:var(--hover)}.ds-chip:active{border-color:var(--accent);background:var(--accent-soft)}.ds-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Dispatch List",
+    "overview": "Control Room reads like a departure board for coding sessions. Each conversation is one row, and every row answers the same questions in the same places: what it is, which project it belongs to, what state it is in, and how long ago it changed. The list is the product. Statistics, launch controls and decoration stay out of its way.\n\nThe world is daylight cloud blue and white with navy ink, and a deep maritime slate at night. One cobalt accent carries action and selection. Amber, crimson and teal belong to session state. The palette is quiet so that a request for the user is the strongest thing on the screen.\n\nThe web and native clients share one palette and one status vocabulary, and each keeps its own platform manners. The browser has a persistent rail, keyboard shortcuts and Geist. iPhone and iPad have system tabs, a split view, swipe actions, SF Symbols and Dynamic Type.",
+    "keyCharacteristics": [
+      "Rows separated by hairlines, grouped under tinted queue headers.",
+      "Status is a symbol and a word in one color, in a fixed column on wide layouts.",
+      "Project and age stay visible at every width; the model name gives way first.",
+      "One cobalt accent on neutral blue surfaces.",
+      "Compact by default, with a comfortable density the user can choose."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Cobalt means \"act here\", \"you are here\" or \"ready for you to look at\". Finished and idle sessions are slate, never cobalt.",
+        "section": "colors"
+      },
+      {
+        "name": "The State Owns Its Color Rule",
+        "body": "Amber is a question, crimson is a failure, teal is activity. A color keeps its meaning on every surface, including the native app.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Token Rule",
+        "body": "Components use role tokens (`--bg`, `--panel`, `--fg`, `--accent`, `--amber`; `OMPPalette` on Apple platforms), because the web also ships alternative themes and iOS ships OLED Black. A literal hex in a component breaks them.",
+        "section": "colors"
+      },
+      {
+        "name": "The Steady Figures Rule",
+        "body": "Counts and ages use tabular figures so a live update does not shift the column.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence Case Rule",
+        "body": "Queue and section labels are written in sentence case. Weight and surface mark them as headers.",
+        "section": "typography"
+      },
+      {
+        "name": "The Attention First Rule",
+        "body": "Queues run Needs you, Working, Recent. Inside Needs you, questions come first, then failures, reviews and new activity.",
+        "section": "layout"
+      },
+      {
+        "name": "The Identity Survives Rule",
+        "body": "When space runs out, drop the model, then icon labels. Title, project, status and age stay.",
+        "section": "layout"
+      },
+      {
+        "name": "The 44 Rule",
+        "body": "Touch targets are at least 44 by 44, in pixels on the web and points on Apple platforms. A visually smaller control extends its hit area.",
+        "section": "layout"
+      },
+      {
+        "name": "The Floating Only Rule",
+        "body": "If an element moves with the page, separate it with tone or a line. Lists and queue headers have no shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do open the conversation directly from its row, with the whole row as the target.",
+      "Do show every status as a symbol or dot plus a word, so color is never the only signal.",
+      "Do keep project and age visible at every width, down to 320px.",
+      "Do use the role tokens so light, night, alternative themes and OLED Black all work.",
+      "Do keep 44 by 44 touch targets, including on controls that look smaller.",
+      "Do size inbox layouts by container width (760, 560 and 380px), not by the window.",
+      "Do use Dynamic Type styles, SF Symbols and system navigation on iPhone and iPad.",
+      "Do keep transitions near 160ms and honor Reduce Motion."
+    ],
+    "donts": [
+      "Don't turn the inbox into statistic tiles or a grid of cards.",
+      "Don't use amber, crimson or teal as decoration.",
+      "Don't put a shadow on a list row or queue header.",
+      "Don't imply that opening a row approves or completes the work.",
+      "Don't let a search or a focused project hide a request from the web inbox.",
+      "Don't hide a control from touch users behind hover.",
+      "Don't set body or metadata text below Slate Faint contrast (#596b84 on #ffffff, 5.4:1)."
+    ]
+  }
+}

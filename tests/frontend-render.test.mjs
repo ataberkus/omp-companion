@@ -718,7 +718,7 @@ test('finished background work shows subagents and background tasks apart, and t
 test('sidebar polls keep keyboard focus on the same row', async () => {
   // A list whose innerHTML setter builds one focusable button per data-key, like the browser would.
   const list = document => {
-    const n = { children: [], kids: [], _h: '', querySelector: () => null, closest: () => null, contains: k => n.kids.includes(k) };
+    const n = { children: [], kids: [], _h: '', classList: document.createElement('div').classList, querySelector: () => null, closest: () => null, contains: k => n.kids.includes(k) };
     n.querySelectorAll = sel => n.kids.filter(k => sel === `button[data-key="${k.dataset.key}"]`);
     Object.defineProperty(n, 'innerHTML', { get: () => n._h, set: v => {
       n._h = v;

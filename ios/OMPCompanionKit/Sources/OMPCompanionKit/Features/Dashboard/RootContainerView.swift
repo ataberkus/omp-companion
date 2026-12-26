@@ -238,7 +238,7 @@ public struct RootContainerView: View {
                     .background(palette.background)
             } else {
                 OMPEmptyStateView(
-                    systemImage: "sparkles.rectangle.stack",
+                    systemImage: "bubble.left.and.bubble.right",
                     title: String(localized: "Select or Start a Session", bundle: .main),
                     message: String(localized: "Pick a session from the sidebar, press Cmd+K to jump anywhere, or start a new session.", bundle: .main),
                     actionTitle: store.canPerformMutatingActions ? String(localized: "New Session", bundle: .main) : nil
@@ -303,24 +303,16 @@ public struct RootContainerView: View {
         NavigationStack {
             ZStack {
                 palette.background.ignoresSafeArea()
-                RadialGradient(
-                    colors: [palette.accent.opacity(0.16), .clear],
-                    center: .top,
-                    startRadius: 0,
-                    endRadius: 420
-                )
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
 
                 ScrollView {
                     VStack(spacing: OMPSpace.xl) {
                         RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
-                            .fill(palette.brandGradient)
+                            .fill(palette.accent)
                             .frame(width: 56, height: 56)
                             .overlay(
                                 Image(systemName: "terminal")
                                     .font(.system(size: 24, weight: .semibold))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(palette.accentForeground)
                             )
                             .accessibilityHidden(true)
 
@@ -359,8 +351,7 @@ public struct RootContainerView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(OMPSpace.md)
                         .frame(maxWidth: 400, alignment: .leading)
-                        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous).stroke(palette.border, lineWidth: 1))
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
                     }
                     .padding(.horizontal, OMPSpace.lg)
                     .padding(.vertical, OMPSpace.xxl)

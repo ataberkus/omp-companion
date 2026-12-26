@@ -196,7 +196,7 @@ struct PrivacyShieldView: View {
                 VStack(spacing: 20) {
                     Image(systemName: lock.biometrySystemImage)
                         .font(.system(size: 52, weight: .semibold))
-                        .foregroundStyle(palette.brandGradient)
+                        .foregroundStyle(palette.accent)
                         .accessibilityHidden(true)
                     Text("OMP Control Room Locked")
                         .font(.title2.bold())
@@ -228,7 +228,7 @@ struct PrivacyShieldView: View {
                 VStack(spacing: 12) {
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 42, weight: .semibold))
-                        .foregroundStyle(palette.brandGradient)
+                        .foregroundStyle(palette.accent)
                         .accessibilityHidden(true)
                     Text("OMP Control Room")
                         .font(.headline)

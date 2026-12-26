@@ -1,6 +1,7 @@
 import Foundation
 
 public enum SidebarGroupBy: String, CaseIterable, Identifiable, Sendable {
+    case inbox
     case time
     case project
 
@@ -8,8 +9,9 @@ public enum SidebarGroupBy: String, CaseIterable, Identifiable, Sendable {
 
     public var label: String {
         switch self {
-        case .time: return "Status"
-        case .project: return "Project"
+        case .inbox: return String(localized: "Inbox", bundle: .main)
+        case .time: return String(localized: "Status", bundle: .main)
+        case .project: return String(localized: "Project", bundle: .main)
         }
     }
 }

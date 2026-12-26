@@ -29,8 +29,9 @@ public enum ThemePreference: String, CaseIterable, Codable, Identifiable, Sendab
     }
 }
 
-/// The web Control Room's palettes (local-dist/app.css :root tokens): magenta accent, violet and cyan brand, the same
-/// grays and status colors, so the app and the web read as one product. OLED is the dark palette on true black.
+/// The Control Room palettes shared with the web client: white content on a cloud-blue panel with navy ink and one cobalt
+/// accent, and a deep maritime slate at night. Accent marks actions, selection and work ready for review; amber a
+/// question, red a failure, green (teal) running work. OLED is the dark palette on true black.
 public struct OMPPalette: Sendable {
     public let background: Color
     public let surface: Color
@@ -59,112 +60,92 @@ public struct OMPPalette: Sendable {
     public let diffAddText: Color
     public let diffDeleteBackground: Color
     public let diffDeleteText: Color
-    public let brandStart: Color
-    public let brandMid: Color
-    public let brandEnd: Color
-
-    public var brandGradient: LinearGradient {
-        LinearGradient(
-            colors: [brandStart, brandMid, brandEnd],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
 
     public static let dark = OMPPalette(
-        background: Color(hex: 0x09090B),
-        surface: Color(hex: 0x0C0C0F),
-        card: Color(hex: 0x111114),
-        raised: Color(hex: 0x1C1C21),
-        border: Color.white.opacity(0.08),
-        borderStrong: Color.white.opacity(0.14),
-        foreground: Color(hex: 0xF5F5F5),
-        muted: Color(hex: 0xA4A4A8),
-        accent: Color(hex: 0xF84FCC),
-        accentForeground: Color(hex: 0x0A0A0C),
-        accentSoft: Color(hex: 0xF84FCC).opacity(0.13),
-        accentLine: Color(hex: 0xF84FCC).opacity(0.40),
-        green: Color(hex: 0x56D298),
-        greenSoft: Color(hex: 0x56D298).opacity(0.14),
-        amber: Color(hex: 0xF1C45E),
-        amberSoft: Color(hex: 0xF1C45E).opacity(0.14),
-        red: Color(hex: 0xF66C6D),
-        redSoft: Color(hex: 0xF66C6D).opacity(0.15),
-        violet: Color(hex: 0x9362F4),
-        violetSoft: Color(hex: 0x9362F4).opacity(0.16),
-        cyan: Color(hex: 0x00DBE4),
-        codeBackground: Color(hex: 0x07070A),
-        diffAddBackground: Color(hex: 0x2EA043).opacity(0.15),
+        background: Color(hex: 0x101722),
+        surface: Color(hex: 0x151F30),
+        card: Color(hex: 0x182437),
+        raised: Color(hex: 0x223149),
+        border: Color(hex: 0xA9BAD1).opacity(0.16),
+        borderStrong: Color(hex: 0xA9BAD1).opacity(0.28),
+        foreground: Color(hex: 0xECF2FF),
+        muted: Color(hex: 0xA9BAD1),
+        accent: Color(hex: 0x86AFFF),
+        accentForeground: Color(hex: 0x101722),
+        accentSoft: Color(hex: 0x86AFFF).opacity(0.15),
+        accentLine: Color(hex: 0x86AFFF).opacity(0.55),
+        green: Color(hex: 0x60D8BD),
+        greenSoft: Color(hex: 0x60D8BD).opacity(0.14),
+        amber: Color(hex: 0xFFC476),
+        amberSoft: Color(hex: 0xFFC476).opacity(0.14),
+        red: Color(hex: 0xFF8994),
+        redSoft: Color(hex: 0xFF8994).opacity(0.15),
+        violet: Color(hex: 0xB9ADFF),
+        violetSoft: Color(hex: 0xB9ADFF).opacity(0.14),
+        cyan: Color(hex: 0x74CFEA),
+        codeBackground: Color(hex: 0x0C121B),
+        diffAddBackground: Color(hex: 0x2EA043).opacity(0.18),
         diffAddText: Color(hex: 0x7EE2A8),
-        diffDeleteBackground: Color(hex: 0xF85149).opacity(0.15),
-        diffDeleteText: Color(hex: 0xFFA198),
-        brandStart: Color(hex: 0xF84FCC),
-        brandMid: Color(hex: 0x9362F4),
-        brandEnd: Color(hex: 0x00DBE4)
+        diffDeleteBackground: Color(hex: 0xF85149).opacity(0.17),
+        diffDeleteText: Color(hex: 0xFFA198)
     )
 
     public static let oled = OMPPalette(
         background: .black,
-        surface: Color(hex: 0x050507),
-        card: Color(hex: 0x0A0A0D),
-        raised: Color(hex: 0x16161A),
-        border: Color.white.opacity(0.11),
-        borderStrong: Color.white.opacity(0.18),
-        foreground: Color(hex: 0xF8F8F8),
-        muted: Color(hex: 0xA8A8AC),
-        accent: Color(hex: 0xF84FCC),
-        accentForeground: Color(hex: 0x0A0A0C),
-        accentSoft: Color(hex: 0xF84FCC).opacity(0.16),
-        accentLine: Color(hex: 0xF84FCC).opacity(0.45),
-        green: Color(hex: 0x56D298),
-        greenSoft: Color(hex: 0x56D298).opacity(0.16),
-        amber: Color(hex: 0xF1C45E),
-        amberSoft: Color(hex: 0xF1C45E).opacity(0.16),
-        red: Color(hex: 0xF66C6D),
-        redSoft: Color(hex: 0xF66C6D).opacity(0.18),
-        violet: Color(hex: 0x9362F4),
-        violetSoft: Color(hex: 0x9362F4).opacity(0.18),
-        cyan: Color(hex: 0x00DBE4),
-        codeBackground: Color(hex: 0x050507),
-        diffAddBackground: Color(hex: 0x2EA043).opacity(0.18),
+        surface: Color(hex: 0x080D15),
+        card: Color(hex: 0x0C131E),
+        raised: Color(hex: 0x1A2638),
+        border: Color(hex: 0xA9BAD1).opacity(0.20),
+        borderStrong: Color(hex: 0xA9BAD1).opacity(0.32),
+        foreground: Color(hex: 0xECF2FF),
+        muted: Color(hex: 0xA9BAD1),
+        accent: Color(hex: 0x86AFFF),
+        accentForeground: Color(hex: 0x101722),
+        accentSoft: Color(hex: 0x86AFFF).opacity(0.18),
+        accentLine: Color(hex: 0x86AFFF).opacity(0.60),
+        green: Color(hex: 0x60D8BD),
+        greenSoft: Color(hex: 0x60D8BD).opacity(0.16),
+        amber: Color(hex: 0xFFC476),
+        amberSoft: Color(hex: 0xFFC476).opacity(0.16),
+        red: Color(hex: 0xFF8994),
+        redSoft: Color(hex: 0xFF8994).opacity(0.18),
+        violet: Color(hex: 0xB9ADFF),
+        violetSoft: Color(hex: 0xB9ADFF).opacity(0.16),
+        cyan: Color(hex: 0x74CFEA),
+        codeBackground: Color(hex: 0x080D15),
+        diffAddBackground: Color(hex: 0x2EA043).opacity(0.20),
         diffAddText: Color(hex: 0x7EE2A8),
-        diffDeleteBackground: Color(hex: 0xF85149).opacity(0.18),
-        diffDeleteText: Color(hex: 0xFFA198),
-        brandStart: Color(hex: 0xF84FCC),
-        brandMid: Color(hex: 0x9362F4),
-        brandEnd: Color(hex: 0x00DBE4)
+        diffDeleteBackground: Color(hex: 0xF85149).opacity(0.20),
+        diffDeleteText: Color(hex: 0xFFA198)
     )
 
     public static let light = OMPPalette(
-        background: Color(hex: 0xFAFAFA),
-        surface: Color(hex: 0xF4F4F6),
-        card: Color(hex: 0xFFFFFF),
-        raised: Color(hex: 0xECECF0),
-        border: Color.black.opacity(0.10),
-        borderStrong: Color.black.opacity(0.18),
-        foreground: Color(hex: 0x161616),
-        muted: Color(hex: 0x54555B),
-        accent: Color(hex: 0xC0149A),
+        background: .white,
+        surface: Color(hex: 0xF2F6FC),
+        card: .white,
+        raised: Color(hex: 0xE5ECF7),
+        border: Color(hex: 0x14213A).opacity(0.12),
+        borderStrong: Color(hex: 0x14213A).opacity(0.22),
+        foreground: Color(hex: 0x14213A),
+        muted: Color(hex: 0x50617A),
+        accent: Color(hex: 0x1855CE),
         accentForeground: .white,
-        accentSoft: Color(hex: 0xC0149A).opacity(0.10),
-        accentLine: Color(hex: 0xC0149A).opacity(0.40),
-        green: Color(hex: 0x007840),
-        greenSoft: Color(hex: 0x007840).opacity(0.12),
-        amber: Color(hex: 0x9D6300),
-        amberSoft: Color(hex: 0x9D6300).opacity(0.13),
-        red: Color(hex: 0xC2272D),
-        redSoft: Color(hex: 0xC2272D).opacity(0.11),
-        violet: Color(hex: 0x703DC6),
-        violetSoft: Color(hex: 0x703DC6).opacity(0.12),
-        cyan: Color(hex: 0x007187),
-        codeBackground: Color(hex: 0xF6F6F8),
+        accentSoft: Color(hex: 0x1855CE).opacity(0.10),
+        accentLine: Color(hex: 0x1855CE).opacity(0.50),
+        green: Color(hex: 0x007568),
+        greenSoft: Color(hex: 0x007568).opacity(0.10),
+        amber: Color(hex: 0x945500),
+        amberSoft: Color(hex: 0x945500).opacity(0.10),
+        red: Color(hex: 0xC13043),
+        redSoft: Color(hex: 0xC13043).opacity(0.09),
+        violet: Color(hex: 0x5B48B8),
+        violetSoft: Color(hex: 0x5B48B8).opacity(0.09),
+        cyan: Color(hex: 0x006A86),
+        codeBackground: Color(hex: 0xF5F8FC),
         diffAddBackground: Color(hex: 0xE6FFEC),
         diffAddText: Color(hex: 0x1A7F37),
         diffDeleteBackground: Color(hex: 0xFFEBE9),
-        diffDeleteText: Color(hex: 0xCF222E),
-        brandStart: Color(hex: 0xD425AC),
-        brandMid: Color(hex: 0x7640D2),
-        brandEnd: Color(hex: 0x00829D)
+        diffDeleteText: Color(hex: 0xCF222E)
     )
 
     public static func resolve(preference: ThemePreference, colorScheme: ColorScheme) -> OMPPalette {

@@ -27,12 +27,14 @@ import { createPredict } from './predict.js';
 
   // ---------- state & api ----------
   const KEY = 'omp-web-token';
+  const newInbox = () => ({ filter: 'all', limits: {}, scroll: 0, showSessions: false, expanded: new Set() });
   const S = {
     token: '', store: null, native: [], online: null, filter: 'all', search: '', groupBy: 'time', groupDrag: null, groupDragEnd: 0,
     tx: null, // the viewed transcript as last merged: { session, epoch, rev, messages } (see mergeTx)
     txPrev: new Map(), // session → its transcript as last merged, for the sessions viewed just before (see mergeTx)
     sx: null, // the session summaries and other store fields as last merged: { epoch, rev, top, order, sessions } (see mergeStore)
     previews: new Map(), home: { roots: null, recent: null, listing: null, filter: '', isolate: false, prompt: '' },
+    inbox: newInbox(),
     // queueOpen: the session views whose queue box lists every queued message (kept for this browser tab's session).
     attachments: [], queueOpen: (() => { try { return new Set(JSON.parse(sessionStorage.getItem('omp-queue-open') || '[]')); } catch { return new Set(); } })(), view: '', lastSig: '', nativeAt: 0,
     models: null, picker: null, nativeChoice: new Map(), nativeAdv: new Map(), expandAll: false,
@@ -151,9 +153,11 @@ import { createPredict } from './predict.js';
     if (token && !S.token) { setToken(token); refreshNative(); }
   };
   function setToken(t) {
-    if (S.token !== t) { S.role = undefined; document.body?.classList?.remove('reader'); }
-
-    if (S.token !== t) stopStream();
+    if (S.token !== t) {
+      S.role = undefined; S.inbox = newInbox();
+      document.body?.classList?.remove('reader');
+      stopStream();
+    }
     S.token = t;
     try { t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY); } catch {}
     if (!t) { messageSearch.clear(); S.store = null; S.native = []; S.nativeTag = null; S.online = null; S.stateTag = ''; S.tx = null; S.txPrev.clear(); S.sx = null; leaveScreen(); }
@@ -259,6 +263,7 @@ import { createPredict } from './predict.js';
   const modelLabel = (sel, thinking) => sel ? modelName(sel) + (thinking && thinking !== 'off' ? ' · ' + thinking : '') : '';
   const archivedKeys = () => new Set(S.store?.archived || []);
   const pinnedKeys = () => new Set(S.store?.pinned || []);
+  const pendingPlan = s => !!(s._planReview || s.planMode?.reviewPending);
   // Sort position: the session's last interaction (activeAt, kept by the companion: a message or shell command sent, a
   // question or plan answered, an Enhance started, the session created), so the order is the same after a reload, a
   // companion restart and on every device. Status never moves a row, nor does tool-call activity (updatedAt). Sessions
@@ -284,7 +289,8 @@ import { createPredict } from './predict.js';
       const at = activeAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
       const task = s._task || (s._bash ? 'Running a shell command' : s._live ? 'Live voice · ' + s._live.phase : '');
-      return { engine: engineView(s).id, key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task, needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      const plan = !s.uiRequests?.length && pendingPlan(s);
+      return { engine: engineView(s).id, key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task, plan, needsReview: !!s.uiRequests?.length || plan, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
@@ -299,6 +305,7 @@ import { createPredict } from './predict.js';
     // computed once per item: the comparator runs ~10 times per item and built two Dates each time.
     return out.map(it => ({ it, t: new Date(it.at).getTime() || 0 })).sort((a, b) => b.t - a.t).map(x => x.it);
   }
+  const waitingLabel = it => it.plan ? 'Plan ready for review' : 'Waiting for answer';
   const reviewish = it => it.needsReview || it.status === 'review' || it.status === 'error';
   // Waits for you: a question, a failure, finished work to review, or news since you last looked. Archived sessions and
   // hidden workspaces count only while a question is open, as in the sidebar.
@@ -309,6 +316,7 @@ import { createPredict } from './predict.js';
   function current() {
     let h = location.hash.slice(1);
     try { h = decodeURIComponent(h); } catch { /* malformed %-escape: route on the raw hash */ }
+    if (!h || h === '/' || h === '/inbox') return { kind: 'inbox' };
     if (h.startsWith('/s/')) return { kind: 'session', id: h.slice(3) };
     if (h.startsWith('/f/')) return { kind: 'native', file: h.slice(3) };
     if (h.startsWith('/sub/')) return { kind: 'sub', file: h.slice(5) };
@@ -421,6 +429,7 @@ import { createPredict } from './predict.js';
     renderList();
   }
   function setGroupBy(v) {
+    if (S.view === 'inbox:') S.inbox.showSessions = true;
     S.groupBy = v === 'project' ? 'project' : 'time';
     try { localStorage.setItem('omp-group-by', S.groupBy); } catch {}
     renderList();
@@ -485,20 +494,21 @@ import { createPredict } from './predict.js';
   const loadingThread = label => `<div class="working" role="status"><span class="spinner"></span> ${esc(label)}</div><div class="skel-thread" aria-hidden="true"><span class="skel u"></span><span class="skel l"></span><span class="skel l2"></span><span class="skel l3"></span><span class="skel u"></span><span class="skel l"></span><span class="skel l2"></span></div>`;
 
   const CHEV = '<svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2l3 3-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-  // A project header's live counts: working, waiting for you, new since you looked.
+  // Live counts for each workspace.
   function groupStats(arr) {
     const w = arr.filter(it => it.working && !it.needsReview).length, r = arr.filter(reviewish).length, u = arr.filter(it => it.unseen).length, t = arr.filter(it => it.live?.status === 'busy').length;
-    return (t ? `<span class="gs cli" title="${plural(t, '1 terminal session working', 'terminal sessions working')}">⌨ ${t}</span>` : '') + (w ? `<span class="gs working" title="${w} working">${w}</span>` : '') + (r ? `<span class="gs review" title="${r} waiting for you">${r}</span>` : '') + (u ? `<span class="gs unseen" title="${u} new since you looked">${u}</span>` : '');
+    return (t ? `<span class="gs cli" title="${plural(t, '1 terminal session working', 'terminal sessions working')}">⌨ ${t}</span>` : '') + (w ? `<span class="gs working" title="${w} working">${w}</span>` : '') + (r ? `<span class="gs review" title="${r} ${r === 1 ? 'needs' : 'need'} attention">${r}</span>` : '') + (u ? `<span class="gs unseen" title="${u} new since you looked">${u}</span>` : '');
   }
-  function groupHead(g, shut) {
+  function groupHead(g, shut, index) {
     const proj = g.kind === 'project', branch = g.project?.branch && g.project.branch !== 'workspace' ? g.project.branch : '';
     const tip = proj ? g.cwd + (branch ? '\n⎇ ' + branch : '') : '';
     const focused = proj && S.focus === norm(g.cwd);
-    return `<div class="group-head${proj ? ' project' : ''}${g.kind === 'attention' ? ' attention' : ''}"${proj ? ` draggable="true" style="--pc:${esc(g.color)}"` : ''}><button type="button" class="group-label" data-group="${esc(g.key)}" aria-expanded="${!shut}"${tip ? ` title="${esc(tip)}"` : ''}>${CHEV}${proj ? '<span class="swatch" aria-hidden="true"></span>' : ''}<span class="group-name">${esc(g.label)}</span>${proj ? groupStats(g.arr) : ''}<span class="gcount">${g.arr.length}</span></button>${proj && g.cwd ? `<span class="group-acts"><button type="button" class="btn sm ghost group-act${focused ? ' on' : ''}" data-focus="${esc(focused ? '' : g.cwd)}" aria-pressed="${focused}" title="${focused ? 'Show all workspaces' : 'Show only this workspace'}" aria-label="${focused ? 'Show all workspaces' : 'Show only ' + esc(g.label)}">${ICON_FOCUS}</button><button type="button" class="btn sm ghost group-act group-new" data-new-session="${esc(g.cwd)}" title="New session in ${esc(g.cwd)}" aria-label="New session in ${esc(g.label)}">${ICON_PLUS}</button><button type="button" class="btn sm ghost group-act" data-wsmenu="${esc(g.cwd)}" aria-haspopup="menu" title="Workspace options" aria-label="Workspace options: ${esc(g.label)}">${ICON_MORE}</button></span>` : ''}</div>`;
+    const marker = index ? inboxIcons.folder : proj ? '<span class="swatch" aria-hidden="true"></span>' : '';
+    return `<div class="group-head${proj ? ' project' : ''}${g.kind === 'attention' ? ' attention' : ''}"${proj ? ` draggable="true" style="--pc:${esc(g.color)}"` : ''}><button type="button" class="group-label" data-group="${esc(g.key)}" aria-expanded="${!shut}"${tip ? ` title="${esc(tip)}"` : ''}>${CHEV}${marker}<span class="group-name">${esc(g.label)}</span>${proj && !index ? groupStats(g.arr) : ''}<span class="gcount">${g.arr.length}</span></button>${proj && g.cwd ? `<span class="group-acts"><button type="button" class="btn sm ghost group-act${focused ? ' on' : ''}" data-focus="${esc(focused ? '' : g.cwd)}" aria-pressed="${focused}" title="${focused ? 'Show all workspaces' : 'Show only this workspace'}" aria-label="${focused ? 'Show all workspaces' : 'Show only ' + esc(g.label)}">${ICON_FOCUS}</button><button type="button" class="btn sm ghost group-act group-new" data-new-session="${esc(g.cwd)}" title="New session in ${esc(g.cwd)}" aria-label="New session in ${esc(g.label)}">${ICON_PLUS}</button><button type="button" class="btn sm ghost group-act" data-wsmenu="${esc(g.cwd)}" aria-haspopup="menu" title="Workspace options" aria-label="Workspace options: ${esc(g.label)}">${ICON_MORE}</button></span>` : ''}</div>`;
   }
   // One session row. The meta line leads with what the session is doing; the folder only where the group doesn't say it.
   function rowHtml(it, sel, prefix, showFolder) {
-    const status = it.status === 'history' || it.live ? '' : it.needsReview ? 'Waiting for answer' : it.task || STATUS[it.status] || it.status;
+    const status = it.needsReview ? waitingLabel(it) : it.status === 'history' || it.live ? '' : it.task || STATUS[it.status] || it.status;
     const meta = [
       it.live ? liveBadge(it.live) : it.takenOver ? '<span class="cli-taken" title="Taken over from the terminal into the panel">Taken over</span>' : '',
       status ? `<span class="st">${esc(status)}</span>` : '',
@@ -534,25 +544,36 @@ import { createPredict } from './predict.js';
   function renderList() {
     const list = $('#list');
     if (S.groupDrag) return; // a header drag in progress: moving rows under the pointer would break it; dragend re-renders
-    // A phone's closed drawer is off screen: once it holds a list, the list waits (listStale) until the drawer opens (setNav).
-    if (phone() && !$('#app')?.classList?.contains('nav-open') && list.children?.length) { listStale = true; renderConn(); return; }
+    const inbox = $('#inboxRows');
+    // Defer off-screen drawer updates. The inbox and the open drawer share one listing.
+    const defer = phone() && !$('#app')?.classList?.contains('nav-open') && list.children?.length;
+    const every = S.store && (inbox || !defer) ? items() : null;
+    if (inbox) renderInbox(inbox, every);
+    if (defer) { listStale = true; renderConn(every); return; }
     listStale = false;
     if (!S.store) { setKeyed(list, S.token ? [['skel', SKEL_LIST]] : []); return; }
     const q = searchWords().join(' ');
-    const every = items();
     const all = sidebarItems(every);
     const groups = [];
-    const add = (label, arr) => arr.length && groups.push({ key: label, label, arr, kind: 'time' });
-    // What waits for you comes first, whatever else it is. Pinned sessions get their own group after it and are left out of
-    // the date groups; while one works or waits it shows only in "Working now" / "Needs your review", above the unpinned.
-    const pinFirst = arr => arr.sort((a, b) => b.pinned - a.pinned); // stable: order otherwise kept
-    const working = pinFirst(all.filter(it => !it.needsReview && it.working));
-    const review = byUrgency(pinFirst(all.filter(it => !working.includes(it) && reviewish(it))));
-    const pinned = all.filter(it => it.pinned && !working.includes(it) && !review.includes(it));
-    const rest = all.filter(it => !it.pinned && !working.includes(it) && !review.includes(it));
-    if (S.groupBy === 'project') {
+    // The wide inbox already shows the sessions. Give its rail to workspaces, without
+    // changing the saved grouping, filters or expansion state of the full session list.
+    const canIndex = !!inbox && !phone() && !q && !S.focus && S.filter === 'all' && !Object.hasOwn(engineViews, S.engineFilter);
+    const index = canIndex && !S.inbox.showSessions;
+    const mode = $('#railMode');
+    if (mode) {
+      mode.hidden = !canIndex || !every.length;
+      if (!mode.hidden) {
+        const title = index ? 'Workspaces' : 'Sessions';
+        if (mode.firstElementChild.textContent !== title) {
+          mode.firstElementChild.textContent = title;
+          mode.lastElementChild.textContent = index ? 'Show sessions' : 'Show workspaces';
+        }
+      }
+    }
+    list.classList.toggle('workspace-index', index);
+    if (index || S.groupBy === 'project') {
       // Above the projects: everything that waits for you, from every workspace, so grouping by project loses nothing.
-      const needs = S.filter === 'archived' ? [] : byUrgency(all.filter(needsYou));
+      const needs = index || S.filter === 'archived' ? [] : byUrgency(all.filter(needsYou));
       if (needs.length) groups.push({ key: '@attention', label: 'Needs you', arr: needs, kind: 'attention' });
       const by = new Map();
       for (const it of all) { const k = norm(it.cwd); (by.get(k) || by.set(k, []).get(k)).push(it); }
@@ -566,18 +587,31 @@ import { createPredict } from './predict.js';
       const pos = g => g.kind === 'attention' ? -1 : rank.get(norm(g.cwd));
       groups.sort((a, b) => pos(a) - pos(b));
     } else {
-      add('Needs your review', review);
+      const add = (label, arr, key = label) => arr.length && groups.push({ key, label, arr, kind: 'time' });
+      const working = [], review = [], pinned = [], rest = [];
+      for (const it of all) {
+        if (it.working && !it.needsReview) working.push(it);
+        else if (reviewish(it)) review.push(it);
+        else if (it.pinned) pinned.push(it);
+        else rest.push(it);
+      }
+      const pinFirst = (a, b) => b.pinned - a.pinned;
+      add('Needs you', byUrgency(review.sort(pinFirst)), 'Needs your review'); // Keep the stored collapse key.
       add('Pinned', pinned);
-      add('Working now', working);
+      add('Working now', working.sort(pinFirst));
       const day = 86400000, startToday = new Date().setHours(0, 0, 0, 0);
       add('Today', rest.filter(it => new Date(it.at) >= startToday));
       add('Yesterday', rest.filter(it => { const t = new Date(it.at); return t < startToday && t >= startToday - day; }));
       add('Previous 7 days', rest.filter(it => { const t = new Date(it.at); return t < startToday - day && t >= startToday - 7 * day; }));
       add('Older', rest.filter(it => new Date(it.at) < startToday - 7 * day));
     }
-    const sel = selKey(), collapsed = new Set(uiGet('collapsed'));
+    const sel = selKey(), collapsed = index ? null : new Set(uiGet('collapsed'));
     // Rows of "Needs you" repeat a project's rows, so they get their own keys (a:) next to the project's (r:).
-    const parts = groups.flatMap(g => { const shut = !q && collapsed.has(g.key); return [['g:' + g.key, groupHead(g, shut)], ...(shut ? [] : g.arr).map(it => rowHtml(it, sel, g.kind === 'attention' ? 'a' : 'r', g.kind !== 'project'))]; });
+    const parts = groups.flatMap(g => {
+      const shut = index ? !S.inbox.expanded.has(g.key) : !q && collapsed.has(g.key);
+      const head = ['g:' + g.key, groupHead(g, shut, index)];
+      return shut ? [head] : [head, ...g.arr.map(it => rowHtml(it, sel, g.kind === 'attention' ? 'a' : 'r', g.kind !== 'project'))];
+    });
     if (!parts.length) parts.push(['empty', `<div class="empty-list">${q ? 'No sessions match your search.' : S.focus ? 'No sessions in this workspace.' : S.filter === 'archived' ? 'No archived sessions.' : S.engineFilter === 'claude' ? 'No Claude Code sessions yet. Pick Claude Code on New session, or run claude in a terminal.' : S.engineFilter === 'agy' ? 'No Antigravity CLI sessions yet. Pick Antigravity CLI on New session, or run agy in a terminal.' : S.engineFilter === 'codex' ? 'No Codex CLI sessions yet. Pick Codex CLI on New session, or run codex in a terminal.' : 'No sessions yet. Start one with “New session”.'}</div>`]);
     setKeyed(list, parts); // only rows whose markup changed are rebuilt: hover, focus, scroll and running animations survive polls
     document.querySelectorAll('#filters [data-filter]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.filter === S.filter)); b.classList.toggle('on', b.dataset.filter === S.filter); });
@@ -591,7 +625,7 @@ import { createPredict } from './predict.js';
       fc.hidden = !S.focus;
       setIfChanged(fc, S.focus ? `<span class="swatch" style="--pc:${esc(f?.color || p?.color || pathColor(S.focus))}" aria-hidden="true"></span><span class="fc-name" title="${esc(f?.cwd || p?.path || '')}">${esc(f?.folder || p?.name || base(S.focus))}</span><button type="button" class="btn-reset fc-x" data-focus="" aria-label="Show all workspaces" title="Show all workspaces">✕</button>` : '');
     }
-    renderConn();
+    renderConn(every);
   }
   // The sidebar's view button says what differs from the defaults (all engines, grouped by status), so a filtered list
   // never reads as "everything".
@@ -604,7 +638,7 @@ import { createPredict } from './predict.js';
     btn.setAttribute('aria-label', 'View options: ' + out.textContent);
   }
   let listStale = false;
-  function renderConn() {
+  function renderConn(every) {
     const progress = $('#migration'), m = S.store?.migration;
     if (progress) {
       progress.hidden = !m || (m.done >= m.total && !m.damaged);
@@ -613,20 +647,27 @@ import { createPredict } from './predict.js';
     $('#conn').className = 'conn ' + (S.online ? 'on' : S.online === false ? 'off' : '');
     $('#conn').title = S.online ? 'Connected to the local companion' : 'Companion not reachable';
     $('#conn').setAttribute('aria-label', $('#conn').title);
-    renderNavBadge();
+    renderNavBadge(every);
   }
-  // The mobile Sessions tab counts what the sidebar's "Needs you" holds: open questions, failures and finished work to
-  // review, news since you looked. Counted from the store, not items(): it runs on every poll while the drawer is shut.
-  function renderNavBadge() {
-    const b = $('#tabBadge');
-    if (!b || !phone() || !S.store) { if (b) b.hidden = true; return; }
-    const arch = archivedKeys();
-    let need = attn.cli.size;
-    for (const s of S.store.sessions) if (!s.hidden && (s.uiRequests?.length || ((s.status === 'review' || s.status === 'error' || attn.unseen.has(s.id)) && !arch.has('s:' + s.id)))) need++;
+  // Reuse the deduplicated listing when it is on screen. Don't rebuild all history
+  // just to update the badge on a phone while its session drawer is closed.
+  function renderNavBadge(every) {
+    const b = $('#tabBadge'), badge = $('#inboxBadge');
+    if (!S.store || (!b && !badge)) return;
+    let need = 0;
+    if (every) {
+      for (const it of every) if (needsYou(it) && !pendingHide.has(it.key)) need++;
+    } else {
+      const arch = archivedKeys();
+      need = attn.cli.size;
+      for (const s of S.store.sessions) if (!s.hidden && !pendingHide.has('s:' + s.id) && (s.uiRequests?.length || pendingPlan(s) || ((s.status === 'review' || s.status === 'error' || attn.unseen.has(s.id)) && !arch.has('s:' + s.id) && !projectOf(s)?.hidden))) need++;
+    }
     const text = need > 99 ? '99+' : need ? String(need) : '';
-    if (b.textContent !== text) b.textContent = text;
-    b.hidden = !need;
-    b.closest('.tab')?.setAttribute('aria-label', need ? `Sessions, ${need} waiting for you` : 'Sessions');
+    for (const el of [b, badge]) if (el) {
+      if (el.textContent !== text) el.textContent = text;
+      el.hidden = !need;
+      el.closest('a')?.setAttribute('aria-label', need ? `Inbox, ${need} ${need === 1 ? 'needs' : 'need'} attention` : 'Inbox');
+    }
   }
   // Which page the tab bar and the sidebar footer mark as current, and html[data-view] for view-specific layout.
   function syncNav(kind) {
@@ -672,6 +713,7 @@ import { createPredict } from './predict.js';
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
+      if (prev === 'inbox:') S.inbox.scroll = $('#inboxRows')?.scrollTop ?? 0;
       thread.keepPlace(prev); messageSearch.leave(view);
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
       if (prev === 'screen:') leaveScreen();
@@ -690,6 +732,7 @@ import { createPredict } from './predict.js';
     renderList();
   }
   function build(c) {
+    if (c.kind === 'inbox') return buildInbox();
     if (c.kind === 'home') return buildHome();
     if (c.kind === 'settings') return buildSettings();
     if (c.kind === 'tools') return buildTools();
@@ -718,7 +761,7 @@ import { createPredict } from './predict.js';
           <div class="attach-preview" id="imagePreview" hidden></div>
           <div class="composer-bar">
             <button type="button" class="btn sm ghost composer-toggle" data-act="composerToggle" aria-expanded="true" aria-controls="composerTools" aria-label="Hide composer options" title="Hide composer options"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button>
-            <span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span>
+            <span class="bar-tools" id="composerTools"><span id="modelSlot"></span><button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">${ICON_PLUS} Attach</button><span id="enhanceSlot"></span><span id="commitSlot"></span></span>
             <button type="button" class="btn ghost dismiss-keyboard" data-act="dismissKeyboard" aria-label="Dismiss keyboard" title="Dismiss keyboard"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2" y="3" width="20" height="12" rx="2"/><path d="M6 7h.1M10 7h.1M14 7h.1M18 7h.1M8 11h8M9 19l3 2 3-2"/></svg></button>
             <span class="bar-end"><span class="hint" id="hint"></span><span id="buttons"></span></span></div>
         </div>
@@ -840,7 +883,7 @@ import { createPredict } from './predict.js';
   addEventListener('resize', refit);
   window.visualViewport?.addEventListener('resize', refit);
   // Crossing into or out of the phone layout changes the composer's buttons and the plugin strip's markup.
-  phoneMq?.addEventListener?.('change', () => { refit(); syncLean(); S.lastSig = ''; update(); });
+  phoneMq?.addEventListener?.('change', () => { refit(); syncLean(); if ($('#inboxRows')) renderList(); S.lastSig = ''; update(); });
 
   // ---------- phone composer: one row, so the chat keeps the screen ----------
   // A phone shows the composer as one row (draft, options button, one or two actions) whether the session waits or works,
@@ -914,7 +957,7 @@ import { createPredict } from './predict.js';
 
   function update() {
     const c = current();
-    if (!S.token || c.kind === 'home' || c.kind === 'settings' || c.kind === 'tools' || c.kind === 'spend' || c.kind === 'screen') return;
+    if (!S.token || c.kind === 'inbox' || c.kind === 'home' || c.kind === 'settings' || c.kind === 'tools' || c.kind === 'spend' || c.kind === 'screen') return;
     if (c.kind === 'sub') { loadSub(c.file); renderSub(c.file); return; }
     if (c.kind === 'changes') { if (S.store) renderChanges(c); return; }
     if (!S.store) { $('#thread').innerHTML = loadingThread('Loading…'); return; }
@@ -933,7 +976,7 @@ import { createPredict } from './predict.js';
         if (page?.reading) renderThread(withAdvisor(page.reading, s.sessionFile), 'history', s.id, { page, ...engineSpeaker(s) });
         else renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, {
           page, compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry,
-          task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined),
+          task: s._task, asking: !!s.uiRequests?.length,
           history: features(s).transcriptEntries && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'),
           ...engineSpeaker(s),
         });
@@ -1012,14 +1055,14 @@ import { createPredict } from './predict.js';
       + `<button class="btn sm ghost enhance-undo-dismiss" data-act="enhanceUndoDismiss" type="button" aria-label="Dismiss the enhance result" title="Dismiss the enhance result">×</button>`
       + `</span>`;
   }
-  // ✨ plus its mode picker; the picker saves the mode for every composer (same as Settings › Enhance › Mode) and hides while one runs.
+  // The mode picker saves the choice for every composer and hides during enhancement.
   function enhanceButton(view, draft) {
-    if (S.enhance.has(view)) return `<button class="btn sm ghost enhance-btn on" data-act="enhance" type="button" aria-label="Cancel enhance" title="Stop enhancing (Ctrl+Shift+E)">✕</button>`;
+    if (S.enhance.has(view)) return `<button class="btn sm ghost enhance-btn on" data-act="enhance" type="button" aria-label="Cancel enhance" title="Stop enhancing (Ctrl+Shift+E)">${composerIcons.close}</button>`;
     const images = S.attachments.some(a => a.view === view && a.image);
     const why = S.sending.has(view) ? 'Wait until the message is sent'
       : !enhanceBlocked(draft, images) ? '' : draft.trim() ? 'Slash and shell commands are not enhanced' : 'Type a draft or attach an image to enhance';
     const mode = S.store?.enhanceMode || 'full';
-    return `<button class="btn sm ghost enhance-btn" data-act="enhance" type="button" aria-label="Enhance prompt" title="${why || `Rewrite this draft with project context: ${esc(enhanceModeLabel(mode))} (Ctrl+Shift+E)`}" ${why ? 'disabled' : ''}>✨</button>`
+    return `<button class="btn sm ghost enhance-btn" data-act="enhance" type="button" aria-label="Enhance prompt" title="${why || `Rewrite this draft with project context: ${esc(enhanceModeLabel(mode))} (Ctrl+Shift+E)`}" ${why ? 'disabled' : ''}>${composerIcons.enhance}</button>`
       + `<select class="enhance-mode" data-enhmode aria-label="Enhance mode" title="Enhance mode">${ENHANCE_MODES.map(([v, t, d]) => `<option value="${v}" title="${esc(d)}" ${v === mode ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`
       + enhanceUndoControl(view);
   }
@@ -1407,7 +1450,7 @@ import { createPredict } from './predict.js';
   const agyEffortOf = t => AGY_EFFORTS.includes(t) ? t : '';
   const agyEffortShown = t => agyEffortOf(t) || agyEffortOf(S.agy?.prefs?.effort);
   const agyModelLabelFull = (m, t) => { const e = agyEffortShown(t); return agyModelLabel(m) + (e ? ' · ' + e : ''); };
-  const agyModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Antigravity model and effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(agyModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
+  const agyModelChip = (m, t) => engineModelChip('Antigravity model and effort', agyModelLabelFull(m, t));
   const agyBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Antigravity CLI" title="Antigravity CLI session">Antigravity CLI</span>';
   // Codex CLI: the panel's four modes become Codex's approval policy and sandbox (codex-runner.mjs codexModePolicy).
   const isCodex = s => engineView(s) === engineViews.codex;
@@ -1428,7 +1471,7 @@ import { createPredict } from './predict.js';
   const codexEffortOf = t => t === 'off' ? 'none' : CODEX_EFFORTS.includes(t) ? t : '';
   const codexEffortShown = t => codexEffortOf(t) || codexEffortOf(S.codex?.prefs?.effort);
   const codexModelLabelFull = (m, t) => { const e = codexEffortShown(t); return codexModelLabel(m) + (e ? ' · ' + e : ''); };
-  const codexModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Codex model and reasoning effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(codexModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
+  const codexModelChip = (m, t) => engineModelChip('Codex model and reasoning effort', codexModelLabelFull(m, t));
   const codexBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Codex CLI" title="Codex CLI session">Codex CLI</span>';
   const codexRow = isCodex;
   // The tightest of Codex's rate-limit windows (5-hour, weekly) once one runs low: the header warns before a turn fails.
@@ -1506,7 +1549,7 @@ import { createPredict } from './predict.js';
   const claudeEffortOf = t => t === 'minimal' ? 'low' : CLAUDE_EFFORTS.includes(t) ? t : '';
   const claudeEffortShown = t => claudeEffortOf(t) || claudeEffortOf(S.claude?.prefs?.effort);
   const claudeModelLabelFull = (m, t) => { const e = claudeEffortShown(t); return claudeModelLabel(m) + (e ? ' · ' + e : ''); };
-  const claudeModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Claude model and effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(claudeModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
+  const claudeModelChip = (m, t) => engineModelChip('Claude model and effort', claudeModelLabelFull(m, t));
   const claudeBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Claude Code" title="Claude Code session">Claude Code</span>';
   const ompBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: OMP" title="OMP session">OMP</span>';
   // The model picker of a Claude Code session, New session with Claude Code, or a Claude Code history row: Claude's aliases or
@@ -1825,7 +1868,7 @@ import { createPredict } from './predict.js';
     if (seen || Date.now() - Date.parse(p.since) < 10000) return; // a short step is not news
     attn.cli.set(key, 'done');
     if (isDesktop || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    try { const n = new Notification(name + ' finished in a terminal: ' + title, { body: 'OMP Control Room', tag: 'omp-cli-' + key, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); const h = liveHash(key); if (h) location.hash = h; n.close(); }; } catch {}
+    try { const n = new Notification(name + ' finished in a terminal: ' + title, { body: 'OMP Control Room', tag: 'omp-cli-' + key, icon: '/favicon.svg?v=3' }); n.onclick = () => { window.focus(); const h = liveHash(key); if (h) location.hash = h; n.close(); }; } catch {}
   }
   // What changed between two answers of one engine's poll; pfx turns its ids into live keys ('' or 'o:').
   function onLive(prev, next, pfx = '') {
@@ -2156,10 +2199,10 @@ import { createPredict } from './predict.js';
       live?.conflict && (s.status === 'running' || s.status === 'queued') ? `<button type="button" class="btn-reset pill error" data-act="abort" title="${cc ? 'Claude Code' : ag ? 'Antigravity CLI' : cx ? 'Codex CLI' : 'OMP'} runs this session here and in a terminal at once, so its transcript can fork. Stop the turn here.">Open here and in a terminal: may fork · Stop here</button>` : '',
       s.branch && s.branch !== 'workspace' ? `<span${isCopyS(s) ? ` title="${esc('Folder copy of ' + (s.copyOf || p?.path || 'the project folder') + ' at ' + s.cwd)}"` : ''}>⎇ ${esc(s.branch)}${s.isolated ? isCopyS(s) ? ' (copy)' : ' (worktree)' : ''}</span>` : '',
       s.copying ? `<button type="button" class="btn-reset pill" data-act="copyCancel" title="Stop copying the folder and remove this session">Copying the folder · Cancel</button>` : '',
-      cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort"><span aria-hidden="true">◆</span> ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
-      : ag ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Antigravity model and effort"><span aria-hidden="true">◆</span> ${esc(agyModelLabelFull(s.agyModel || s.model, s.thinkingChoice))}</button>`
-      : cx ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Codex model and reasoning effort"><span aria-hidden="true">◆</span> ${esc(codexModelLabelFull(s.codexModel || s.model, s.thinkingChoice))}</button><button type="button" class="btn-reset pill${codexMode(s) === 'bypassPermissions' ? ' error' : ''}" data-act="permMode" title="${esc((CODEX_MODES.find(x => x[0] === codexMode(s)) || [])[2] || '')} · Shift+Tab cycles">${esc(codexModeLabel(codexMode(s)))}</button>`
-      : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model"><span aria-hidden="true">◆</span> ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
+      cc ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Claude model and effort">${composerIcons.model} ${esc(claudeModelLabelFull(s.claudeModel || s.model, s.thinkingChoice))}</button>`
+      : ag ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Antigravity model and effort">${composerIcons.model} ${esc(agyModelLabelFull(s.agyModel || s.model, s.thinkingChoice))}</button>`
+      : cx ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change the Codex model and reasoning effort">${composerIcons.model} ${esc(codexModelLabelFull(s.codexModel || s.model, s.thinkingChoice))}</button><button type="button" class="btn-reset pill${codexMode(s) === 'bypassPermissions' ? ' error' : ''}" data-act="permMode" title="${esc((CODEX_MODES.find(x => x[0] === codexMode(s)) || [])[2] || '')} · Shift+Tab cycles">${esc(codexModeLabel(codexMode(s)))}</button>`
+      : sessionModel(s) ? `<button type="button" class="btn-reset mdl-meta" data-act="model" title="Change model">${composerIcons.model} ${esc(modelLabel(sessionModel(s), s.thinking))}</button>` : '',
       // A cost shows with or without a token count: some engines report what a turn cost but not its tokens.
       s.tokens || s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? `<span class="meta-usage">${[s.tokens ? fmtTokens(s.tokens) + ' tokens' : '', s.cost > 0 || s.subagentCost > 0 || s.advisor?.cost > 0 ? sessionCostMeta(s) : ''].filter(Boolean).join(' · ')}${s.advisor?.cost > 0 ? ` + <span title="Advisor cost">${usd4(s.advisor.cost)}</span>` : ''}</span>` : '',
       contextMeta(s.contextTokens, s.contextWindow || modelInfo(sessionModel(s))?.contextWindow, s.contextPercent),
@@ -2179,7 +2222,7 @@ import { createPredict } from './predict.js';
     if (live) btn.unshift(takeoverButton(live));
     // Phones have Mark done under the thumb: in the empty composer, and first in this menu while a draft holds that place.
     const done = completable(s);
-    if (done && !phone()) btn.push(`<button class="btn sm${s.status === 'review' ? ' primary' : ''}" data-act="complete" aria-label="Mark done">✓ <span class="lbl">Mark done</span></button>`);
+    if (done && !phone()) btn.push(`<button class="btn sm${s.status === 'review' ? ' primary' : ''}" data-act="complete" aria-label="Mark done">${composerIcons.check} <span class="lbl">Mark done</span></button>`);
     const idle = s.status !== 'running' && s.status !== 'queued';
     const pref = (key, on, label, yes = true, no = false) => `<button data-pref="${key}" data-value="${esc(JSON.stringify(on ? no : yes))}" aria-pressed="${!!on}"><span class="check" aria-hidden="true">${on ? '✓' : ''}</span>${esc(label)}</button>`;
     // Stop lives in the composer (■) while a turn runs; the menu keeps it too, so the bar spends no room on a duplicate.
@@ -2894,7 +2937,7 @@ import { createPredict } from './predict.js';
       if (u && !u.steer && (u.entryId || u.ompAt)) { for (let i = lastUser + 1; i < messages.length; i++) if (messages[i].role === 'assistant') lastReply = i; }
       else lastUser = -1;
     }
-    const sig = [ownerId, !!opts.page?.reading, opts.page?.hasMore, opts.page?.historyIncomplete, messages[0]?.id, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
+    const sig = [ownerId, !!opts.page?.reading, opts.page?.hasMore, opts.page?.historyIncomplete, messages[0]?.id, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.asking, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
     // A spoken reply can still be streaming above a delegation, a typed command or its agent reply.
     const spoken = messages.findLast(m => m.role === 'live-assistant')?.text;
     if (sig === S.lastSig && spoken === S.lastSpoken) return;
@@ -2994,7 +3037,9 @@ import { createPredict } from './predict.js';
     if (pending && !messages.some(m => m.role === 'user' && m.text === pending.text && new Date(m.at) >= pending.at - 5000)) {
       add('pending', `<div class="msg user"><div class="who">You<time>sending…</time></div><div class="bubble md">${pending.text ? md(pending.text, true) : ''}${images(pending.imagePreview)}${pdfChips(pending.pdfs, false)}</div></div>`);
     }
-    if (opts.compacting || opts.task || opts.retry || (status === 'running' && ((tail?.role !== 'tool' && tail?.role !== 'thinking') || idle >= 20)) || status === 'queued' || (pending && status !== 'history')) {
+    if (opts.asking) {
+      add('working', `<div class="working quiet" role="status">${inboxIcons.ask} Waiting for answer</div>`);
+    } else if (opts.compacting || opts.task || opts.retry || (status === 'running' && ((tail?.role !== 'tool' && tail?.role !== 'thinking') || idle >= 20)) || status === 'queued' || (pending && status !== 'history')) {
       let label = opts.task ? esc(opts.task) : opts.compacting ? 'Compacting context…' : status === 'queued' || pending ? `Starting ${esc(opts.speaker || 'OMP')}…` : `${esc(opts.speaker || 'OMP')} is working…`;
       if (opts.retry) label = `Retrying after an error (attempt ${+opts.retry.attempt} of ${+opts.retry.maxAttempts})${opts.retry.error ? ': ' + esc(opts.retry.error.slice(0, 200)) : ''} <button class="btn sm ghost" data-act="abortRetry">Stop retrying</button>`;
       if (!opts.compacting && !opts.retry && !opts.task && !pending && status === 'running' && idle >= 20) {
@@ -3486,7 +3531,7 @@ import { createPredict } from './predict.js';
   function advisorChip(s) {
     const a = s.advisor;
     const label = !a ? 'Advisor' : !a.enabled ? 'Advisor off' : a.noModel ? 'Advisor: no model' : 'Advisor' + (a.model ? ' · ' + advisorModelLabel(a.model.split(', ')[0]) : ' on');
-    return `<button class="model-chip adv-chip ${a?.enabled && !a.noModel ? 'on' : ''}" data-act="advMenu" title="${esc(label)}: a second model that reviews each turn"><span aria-hidden="true">⚑</span> <span>${esc(label)}</span> <span aria-hidden="true">▾</span></button>`;
+    return `<button class="model-chip adv-chip ${a?.enabled && !a.noModel ? 'on' : ''}" data-act="advMenu" title="${esc(label)}: a second model that reviews each turn">${composerIcons.flag} <span>${esc(label)}</span> ${composerIcons.down}</button>`;
   }
   async function openAdvMenu(btn) {
     closeThinkMenu();
@@ -3693,7 +3738,7 @@ import { createPredict } from './predict.js';
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.readOnly = !live;
     $('#hint').textContent = live ? 'Enter sends to the subagent · Shift+Enter new line' : '';
-    setIfChanged($('#buttons'), `<button class="btn primary" data-act="send" ${live && input.value.trim() && !sending ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send ↵'}</button>`);
+    setIfChanged($('#buttons'), `<button class="btn primary" data-act="send" ${live && input.value.trim() && !sending ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send' + composerIcons.enter}</button>`);
   }
   function openSub(file) {
     const c = current();
@@ -3907,8 +3952,8 @@ import { createPredict } from './predict.js';
   function modelChip(sel, thinking, fallback, s) {
     const levels = thinkLevels(sel, s);
     const label = sel ? (levels.length || (s?._thinkingLevels && sel === sessionModel(s)) ? modelName(sel) : modelLabel(sel, thinking)) : levels.length ? (S.models?.roles?.default ? 'Default · ' + modelName(splitSel(S.models.roles.default).sel) : 'OMP default') : fallback;
-    return `<button class="model-chip" data-act="model" title="Choose model"><span aria-hidden="true">◆</span> <span>${esc(label)}</span> <span aria-hidden="true">▾</span></button>`
-      + (levels.length ? `<button class="model-chip think-chip" data-act="thinkMenu" title="Reasoning level" aria-label="Reasoning level: ${esc(thinking || 'default')}" aria-haspopup="true"><span aria-hidden="true">✦</span> <span>${esc(thinking || 'default')}</span> <span aria-hidden="true">▾</span></button>` : '');
+    return `<button class="model-chip" data-act="model" title="Choose model">${composerIcons.model} <span>${esc(label)}</span> ${composerIcons.down}</button>`
+      + (levels.length ? `<button class="model-chip think-chip" data-act="thinkMenu" title="Reasoning level" aria-label="Reasoning level: ${esc(thinking || 'default')}" aria-haspopup="true">${composerIcons.think} <span>${esc(thinking || 'default')}</span> ${composerIcons.down}</button>` : '');
   }
   // Reasoning levels of a selector, or of the default role's model when no model is picked. A running session reports its
   // live model's own levels (OMP's get_available_thinking_levels, `off` first); `off` alone means no reasoning levels.
@@ -3918,11 +3963,11 @@ import { createPredict } from './predict.js';
   };
   // Fast (priority service) toggle; only for models with a service-tier family, or the default role's model.
   const fastOk = sel => !!modelInfo(sel || splitSel(S.models?.roles?.default || '').sel)?.fast;
-  const fastChip = (sel, on) => fastOk(sel) ? `<button class="model-chip fast-chip ${on ? 'on' : ''}" data-act="fastToggle" aria-pressed="${!!on}" title="Fast mode: priority service tier"><span aria-hidden="true">⚡</span> <span>Fast ${on ? 'on' : 'off'}</span></button>` : '';
+  const fastChip = (sel, on) => fastOk(sel) ? `<button class="model-chip fast-chip ${on ? 'on' : ''}" data-act="fastToggle" aria-pressed="${!!on}" title="Fast mode: priority service tier">${composerIcons.fast} <span>Fast ${on ? 'on' : 'off'}</span></button>` : '';
   // Auto-approve answers OMP's tool-approval and computer-control prompts for this session while it is on (server: approvalPrompt).
   // A Claude Code session's permission mode, picked directly in the composer (Shift+Tab in the message box cycles it).
-  const permChip = s => { const ag = isAgy(s), cx = isCodex(s), m = ag ? agyMode(s) : cx ? codexMode(s) : claudeMode(s), modes = ag ? AGY_MODES : cx ? CODEX_MODES : CLAUDE_MODES; return `<label class="model-chip perm-chip${m === 'bypassPermissions' ? ' bypass' : ''}" title="${cx ? esc('Mode: ' + ((CODEX_MODES.find(x => x[0] === m) || [])[2] || 'what Codex CLI may do without asking') + '. Shift+Tab in the message box cycles it.') : `Permission mode: what ${ag ? 'Antigravity CLI' : 'Claude Code'} may do without asking. Shift+Tab in the message box cycles it.`}"><span aria-hidden="true">⛨</span><select data-permselect data-mode="${esc(m)}" aria-label="Permission mode">${modes.map(([v, l]) => `<option value="${v}" ${v === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; };
-  const autoChip = s => `<button class="model-chip auto-chip ${s.autoApprove ? 'on' : ''}" data-act="autoApprove" aria-pressed="${!!s.autoApprove}" title="Auto-approve: answer OMP's tool-approval and computer-control prompts with Approve. Questions and provider safety checks still ask you."><span aria-hidden="true">✓</span> <span>Auto-approve ${s.autoApprove ? 'on' : 'off'}</span></button>`;
+  const permChip = s => { const ag = isAgy(s), cx = isCodex(s), m = ag ? agyMode(s) : cx ? codexMode(s) : claudeMode(s), modes = ag ? AGY_MODES : cx ? CODEX_MODES : CLAUDE_MODES; return `<label class="model-chip perm-chip${m === 'bypassPermissions' ? ' bypass' : ''}" title="${cx ? esc('Mode: ' + ((CODEX_MODES.find(x => x[0] === m) || [])[2] || 'what Codex CLI may do without asking') + '. Shift+Tab in the message box cycles it.') : `Permission mode: what ${ag ? 'Antigravity CLI' : 'Claude Code'} may do without asking. Shift+Tab in the message box cycles it.`}">${composerIcons.shield}<select data-permselect data-mode="${esc(m)}" aria-label="Permission mode">${modes.map(([v, l]) => `<option value="${v}" ${v === m ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; };
+  const autoChip = s => `<button class="model-chip auto-chip ${s.autoApprove ? 'on' : ''}" data-act="autoApprove" aria-pressed="${!!s.autoApprove}" title="Auto-approve: answer OMP's tool-approval and computer-control prompts with Approve. Questions and provider safety checks still ask you.">${composerIcons.check} <span>Auto-approve ${s.autoApprove ? 'on' : 'off'}</span></button>`;
   function openThinkMenu(btn) {
     closeThinkMenu();
     const ctx = pickerCtx();
@@ -4217,6 +4262,20 @@ import { createPredict } from './predict.js';
   const QUEUE_MAX = 200000;
   const MOD_KEY = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘' : 'Ctrl';
   const qIcon = d => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const composerIcons = {
+    model: qIcon('<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>'),
+    down: qIcon('<path d="m6 9 6 6 6-6"/>'),
+    flag: qIcon('<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>'),
+    check: qIcon('<path d="m5 12 4 4L19 6"/>'),
+    enter: qIcon('<path d="M20 5v10H4m5-5-5 5 5 5"/>'),
+    close: qIcon('<path d="m6 6 12 12M6 18 18 6"/>'),
+    enhance: qIcon('<path d="M10 3c0 6-2 9-8 9 6 0 8 3 8 9 0-6 2-9 8-9-6 0-8-3-8-9ZM19 2v6m-3-3h6"/>'),
+    think: qIcon('<path d="M9 17v-1a7 7 0 1 1 6 0v1zM10 21h4"/>'),
+    fast: qIcon('<path d="M14 2 4 14h7l-1 8 10-12h-7z"/>'),
+    shield: qIcon('<path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5z"/>'),
+    stop: qIcon('<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/>'),
+  };
+  const engineModelChip = (title, label) => `<button class="model-chip" data-act="model" title="Choose the ${title}" aria-haspopup="dialog">${composerIcons.model} <span>${esc(label)}</span> ${composerIcons.down}</button>`;
   const Q_SEND = qIcon('<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>'), Q_EDIT = qIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>');
   const Q_PREV = qIcon('<path d="m15 18-6-6 6-6"/>'), Q_NEXT = qIcon('<path d="m9 18 6-6-6-6"/>');
   // A queued message's images: each opens in the lightbox with the others (the .queued-image group).
@@ -4505,7 +4564,7 @@ import { createPredict } from './predict.js';
     const command = /^\/\S/.test(input.value.trim());
     const choice = !s && native ? S.nativeChoice.get(current().file) : null;
     const nAdv = !s && native ? S.nativeAdv.get(current().file) ?? S.advCfg?.enabled : undefined;
-    const nAdvChip = !s && native ? `<button class="model-chip adv-chip ${nAdv ? 'on' : ''}" data-act="nativeAdv" title="Advisor for this session once it starts"><span aria-hidden="true">⚑</span> <span>Advisor ${nAdv === undefined ? 'default' : nAdv ? 'on' : 'off'}</span></button>` : '';
+    const nAdvChip = !s && native ? `<button class="model-chip adv-chip ${nAdv ? 'on' : ''}" data-act="nativeAdv" title="Advisor for this session once it starts">${composerIcons.flag} <span>Advisor ${nAdv === undefined ? 'default' : nAdv ? 'on' : 'off'}</span></button>` : '';
     // Claude Code: its own model menu and no OMP chips (fast mode, advisor); auto-approve answers its permission asks.
     const engine = engineView(s || native);
     setIfChanged($('#modelSlot'), s ? (engine.chip ? engine.chip(s[engine.id + 'Model'] ?? s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + voiceChip(s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
@@ -4516,7 +4575,7 @@ import { createPredict } from './predict.js';
     if (!s) {
       placeholder = 'Continue this session…';
       hintText = 'Enter to continue · Shift+Enter for a new line';
-      btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Starting…' : 'Continue ↵'}</button>`;
+      btns = `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Starting…' : 'Continue' + composerIcons.enter}</button>`;
       status = `<span class="grow">From ${claudeRow(native) ? 'Claude Code' : agyRow(native) ? 'Antigravity CLI' : codexRow(native) ? 'Codex CLI' : 'OMP'} history${native?.cwd ? ' · ' + esc(native.cwd) : ''}. Don't continue it here while it's still open in a terminal.</span>`;
     } else if (s.status === 'running' || s.status === 'queued') {
       placeholder = 'Steer OMP while it works…';
@@ -4527,19 +4586,19 @@ import { createPredict } from './predict.js';
       // from the same buttons (.has-draft), so the row keeps its height while typing.
       if (phone() && S.compactComposer) btns = `<div class="menu composer-more"><button class="btn ghost" type="button" data-act="menu" aria-label="More: Queue, Stop &amp; send, Stop" aria-haspopup="true" aria-expanded="false">⋯</button><div class="menu-pop">${queueBtn.replace(' class="btn"', '')}${has && !command && !busy ? `<button data-act="interrupt" title="${stopSendTitle}">■ Stop &amp; send</button>` : ''}<button class="danger" data-act="abort">■ Stop the current turn</button></div></div>`
         + `<button class="btn primary composer-send" data-act="${command ? 'send' : 'steer'}" ${has && !busy ? '' : 'disabled'} aria-label="${command ? 'Run command' : 'Steer'}" title="${command ? 'Run this slash command now (Enter)' : 'Redirect the current work at the next tool or turn boundary (Enter)'}">${SEND_ICON}</button>`
-        + `<button class="btn danger composer-abort" data-act="abort" title="Stop the current turn" aria-label="Stop the current turn">■</button>`;
+        + `<button class="btn danger composer-abort" data-act="abort" title="Stop the current turn" aria-label="Stop the current turn">${composerIcons.stop}</button>`;
       else btns = `${queueBtn}
-        <button class="btn primary" data-act="${command ? 'send' : 'steer'}" ${has && !busy ? '' : 'disabled'} title="${command ? 'Run this slash command now (Enter)' : 'Redirect the current work at the next tool or turn boundary (Enter)'}">${command ? 'Run ↵' : 'Steer ↵'}</button>
-        ${has && !command && !busy ? `<button class="btn" data-act="interrupt" title="${stopSendTitle}">■ Stop &amp; send</button>` : ''}
-        <button class="btn danger" data-act="abort" title="Stop the current turn" aria-label="Stop the current turn">■</button>`;
+        <button class="btn primary" data-act="${command ? 'send' : 'steer'}" ${has && !busy ? '' : 'disabled'} title="${command ? 'Run this slash command now (Enter)' : 'Redirect the current work at the next tool or turn boundary (Enter)'}">${command ? 'Run' : 'Steer'}${composerIcons.enter}</button>
+        ${has && !command && !busy ? `<button class="btn" data-act="interrupt" title="${stopSendTitle}">${composerIcons.stop} Stop &amp; send</button>` : ''}
+        <button class="btn danger" data-act="abort" title="Stop the current turn" aria-label="Stop the current turn">${composerIcons.stop}</button>`;
     } else {
       const fresh = s.messages ? !hasPrompt(s) : !s.prompt && !s.workStartedAt;
       placeholder = fresh ? 'What should OMP do?' : s.status === 'done' ? 'Send a message to reopen this session…' : 'Reply to continue…';
       hintText = 'Enter to send · Shift+Enter new line · / commands · !cmd shell';
       // Phones: the row holds one action. With nothing typed there is nothing to send, so work to sign off offers Mark done there.
-      btns = phone() && !has && !busy && completable(s) ? `<button class="btn composer-done${s.status === 'review' ? ' primary' : ''}" data-act="complete" aria-label="Mark done">✓ Done</button>`
+      btns = phone() && !has && !busy && completable(s) ? `<button class="btn composer-done${s.status === 'review' ? ' primary' : ''}" data-act="complete" aria-label="Mark done">${composerIcons.check} Done</button>`
         : phone() ? `<button class="btn primary composer-send" data-act="send" aria-label="${sending ? 'Sending' : 'Send'}" ${has && !busy ? '' : 'disabled'}>${SEND_ICON}</button>`
-        : `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send ↵'}</button>`;
+        : `<button class="btn primary" data-act="send" ${has && !busy ? '' : 'disabled'}>${sending ? 'Sending…' : 'Send' + composerIcons.enter}</button>`;
       // An automatic resume the companion scheduled (rate limit, lost connection; auto-approve) is shown with its time.
       const resume = s.connectionResume || s.rateLimitResume;
       // The turn's error card is already in the transcript just above: the bar points at it instead of saying it twice.
@@ -6280,6 +6339,102 @@ import { createPredict } from './predict.js';
     if (current().kind === 'settings') renderSettings();
   }
 
+  // ---------- session inbox ----------
+  const inboxLabels = { all: 'All', needs: 'Needs you', working: 'Working', recent: 'Recent' };
+  const inboxIcon = path => `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+  const inboxIcons = {
+    ask: inboxIcon('M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2ZM10 9a2 2 0 1 1 3 1.7q-1 .6-1 1.3m0 2.5v.1'),
+    error: inboxIcon('M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18Zm0 5v5m0 3v.1'),
+    review: inboxIcon('M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18Zm-4 9 3 3 5-6'),
+    working: inboxIcon('M3 11a9 9 0 0 1 15-6l2 2m0-5v5h-5m6 6a9 9 0 0 1-15 6l-2-2m0 5v-5h5'),
+    unseen: inboxIcon('M3 5h18v14H3ZM3 6l9 7 9-7'),
+    done: inboxIcon('m5 12 5 5 9-10'),
+    idle: inboxIcon('M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18Zm0 4v5l3 2'),
+    folder: inboxIcon('M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z'),
+  };
+  function buildInbox() {
+    main().innerHTML = `<section class="inbox" aria-labelledby="inboxTitle">
+      <div class="inbox-head">
+        <button class="btn sm ghost menu-btn" data-act="nav" aria-label="Show sidebar" aria-expanded="false" aria-controls="sidebar">${inboxIcon('M3 5h18v14H3ZM9 5v14')}</button>
+        <h1 id="inboxTitle">Session inbox</h1>
+        <button type="button" class="btn ghost inbox-switch" data-act="switcher" aria-label="Go to session, workspace or command" aria-haspopup="dialog">${inboxIcon('M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6')}<span>Go to…</span><kbd>${MOD} K</kbd></button>
+        <button type="button" class="btn inbox-next" data-act="inboxNext" aria-keyshortcuts="Alt+J" title="Next session that needs you (Alt+J)" hidden>Review next ${inboxIcon('M4 12h16m-6-6 6 6-6 6')}</button>
+        <a class="btn primary inbox-new" href="#/new" aria-label="New session">${ICON_PLUS}<span>New session</span></a>
+      </div>
+      <div class="inbox-filters" role="group" aria-label="Filter inbox">${Object.entries(inboxLabels).map(([id, label]) =>
+        `<button type="button" data-inbox="${id}" aria-pressed="${S.inbox.filter === id}">${label}<span class="inbox-count"></span></button>`).join('')}</div>
+      <div id="inboxOffline" role="status" hidden>Companion offline. Reconnecting…</div>
+      <div id="inboxRows" class="inbox-rows"></div>
+    </section>`;
+  }
+  function inboxRow(it, group) {
+    let state, label;
+    if (it.needsReview) { state = 'ask'; label = waitingLabel(it); }
+    else if (group === 'needs') {
+      state = reviewish(it) ? it.status : 'unseen';
+      label = state === 'unseen' ? 'New activity' : STATUS[state];
+    } else if (group === 'working') {
+      state = 'working';
+      label = it.task || (it.live?.status === 'busy' ? STATUS.cliBusy : it.status === 'queued' ? STATUS.queued : STATUS.running);
+    } else {
+      state = it.status === 'done' ? 'done' : 'idle';
+      label = it.live ? STATUS.cliIdle : it.status === 'history' ? 'History' : STATUS[it.status] || it.status;
+    }
+    const engine = engineView(it);
+    const model = it.model ? engine.modelLabel(it.model, it.thinking) : engine.name;
+    return [it.key, `<button type="button" class="item inbox-row" data-key="${esc(it.key)}" title="${esc(it.title + '\n' + it.cwd + '\n' + label)}">
+      <span class="inbox-name">${esc(it.title)}</span>
+      <span class="inbox-project">${inboxIcons.folder}<span>${esc(it.folder)}</span></span>
+      <span class="inbox-model" title="${esc(model)}">${esc(model)}</span>
+      <span class="inbox-state ${state}">${inboxIcons[state]}<span>${esc(label)}</span></span>
+      <span class="inbox-age">${esc(ago(it.at))}</span>
+    </button>`];
+  }
+  function renderInbox(el, every) {
+    $('#inboxOffline').hidden = S.online !== false;
+    if (!every) {
+      setKeyed(el, S.online === false ? [] : [['loading', SKEL_LIST]]);
+      return;
+    }
+    // An open question takes precedence even when its session is running or archived.
+    // Keep the inbox global: a sidebar search or a focused project must not hide a request.
+    const groups = { needs: [], working: [], recent: [] };
+    for (const it of every) {
+      if (pendingHide.has(it.key)) continue;
+      if (needsYou(it)) groups.needs.push(it);
+      else if (it.working) groups.working.push(it);
+      else if (!it.archived && !it.hiddenWs) groups.recent.push(it);
+    }
+    byUrgency(groups.needs);
+    const total = groups.needs.length + groups.working.length + groups.recent.length;
+    const { filter, limits } = S.inbox;
+    for (const btn of document.querySelectorAll('.inbox-filters [data-inbox]')) {
+      const key = btn.dataset.inbox;
+      const count = String(key === 'all' ? total : groups[key].length);
+      if (btn.firstElementChild.textContent !== count) btn.firstElementChild.textContent = count;
+      btn.setAttribute('aria-pressed', String(key === filter));
+    }
+    $('.inbox-filters').hidden = !total;
+    $('.inbox-next').hidden = !groups.needs.length;
+    const parts = [];
+    for (const [id, rows] of Object.entries(groups)) {
+      if (!rows.length || (filter !== 'all' && filter !== id)) continue;
+      if (filter === 'all') parts.push(['group:' + id, `<h2 class="inbox-group">${inboxLabels[id]} <span>${rows.length}</span></h2>`]);
+      const end = Math.min(rows.length, limits[id] || 30);
+      for (let i = 0; i < end; i++) parts.push(inboxRow(rows[i], id));
+      if (rows.length > end) parts.push(['more:' + id, `<button type="button" class="btn ghost inbox-more" data-act="moreInbox" data-queue="${id}" aria-label="Show more sessions in ${inboxLabels[id]}">Show more (${rows.length - end} left)</button>`]);
+    }
+    if (!parts.length) {
+      const text = !total ? 'No sessions yet' : filter === 'needs' ? 'Nothing needs you right now' : filter === 'working' ? 'No sessions are working' : 'No recent sessions';
+      const action = total ? '<button type="button" class="btn" data-inbox="all">Show all sessions</button>' : S.role === 'read' ? '<p>Sessions will appear here when they start on the host.</p>' : `<p>Open a project folder to start your first session.</p>
+        <form class="folder-head" id="pathForm"><input id="pathInput" aria-label="Folder path" placeholder="Folder path" spellcheck="false" required><button class="btn primary">Open</button></form>
+        <a class="link" href="#/new">Browse folders</a>`;
+      parts.push(['empty', `<div class="inbox-empty">${inboxIcons.folder}<h2>${text}</h2>${action}</div>`]);
+    }
+    setKeyed(el, parts);
+    if (S.inbox.scroll) { el.scrollTop = S.inbox.scroll; S.inbox.scroll = 0; }
+  }
+
   // ---------- home / new session ----------
   function buildHome() {
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button><div class="title-block"><h1>New session</h1></div></div><div class="home"><div class="home-inner" id="home"></div></div>`;
@@ -6296,7 +6451,7 @@ import { createPredict } from './predict.js';
   function renderFolderList() { const el = $('.folder-list'); if (el && S.home.listing) setIfChanged(el, folderListHtml()); }
   const homeRecentHtml = () => {
     const recent = items().filter(it => !it.archived && !it.hiddenWs).slice(0, 5);
-    const need = it => it.needsReview ? '<span class="st ask">Waiting for answer</span> · ' : ['running', 'queued', 'review', 'error'].includes(it.status) ? `<span class="st ${it.status}">${esc(STATUS[it.status] || it.status)}</span> · ` : '';
+    const need = it => it.needsReview ? `<span class="st ask">${waitingLabel(it)}</span> · ` : ['running', 'queued', 'review', 'error'].includes(it.status) ? `<span class="st ${it.status}">${esc(STATUS[it.status] || it.status)}</span> · ` : '';
     return recent.length ? `<div class="section-label">Pick up where you left off</div><div class="home-sessions">${recent.map(it => `
         <button class="item ${it.status === 'history' ? 'history' : ''}" data-key="${esc(it.key)}"><span class="dot ${it.needsReview ? 'ask' : it.status}"></span><span class="t">${esc(it.title)}</span><span class="ago">${esc(ago(it.at))}</span><span class="row2"><span class="m">${need(it)}<span class="pf" style="--pc:${esc(it.color)}">${esc(it.folder)}</span>${it.model ? ` · <span class="mdl">${esc(modelLabel(it.model, it.thinking))}</span>` : ''}</span></span></button>`).join('')}</div>` : '';
   };
@@ -6310,7 +6465,7 @@ import { createPredict } from './predict.js';
     const cards = ws.map(({ p, mine, at }) => {
       const w = mine.filter(it => it.working && !it.needsReview).length, r = mine.filter(needsYou).length, branch = p.branch && p.branch !== 'workspace' ? p.branch : '';
       const sel = l && norm(l.path) === norm(p.path);
-      return `<button type="button" class="ws-card${sel ? ' sel' : ''}" data-go="${esc(p.path)}" style="--pc:${esc(p.color)}" title="${esc(p.path)}"${sel ? ' aria-current="true"' : ''}><span class="ws-card-head"><span class="swatch" aria-hidden="true"></span><b>${esc(p.name)}</b></span><span class="ws-card-meta">${branch ? '⎇ ' + esc(branch) : 'Folder'}${at ? ' · ' + esc(ago(at)) : ''}</span><span class="ws-card-stats">${w ? `<span class="gs working">${w}</span> working` : ''}${w && r ? ' · ' : ''}${r ? `<span class="gs review">${r}</span> waiting for you` : ''}${!w && !r ? plural(mine.length, '1 session', 'sessions') : ''}</span></button>`;
+      return `<button type="button" class="ws-card${sel ? ' sel' : ''}" data-go="${esc(p.path)}" style="--pc:${esc(p.color)}" title="${esc(p.path)}"${sel ? ' aria-current="true"' : ''}><span class="ws-card-head"><span class="swatch" aria-hidden="true"></span><b>${esc(p.name)}</b></span><span class="ws-card-meta">${branch ? '⎇ ' + esc(branch) : 'Folder'}${at ? ' · ' + esc(ago(at)) : ''}</span><span class="ws-card-stats">${w ? `<span class="gs working">${w}</span> working` : ''}${w && r ? ' · ' : ''}${r ? `<span class="gs review">${r}</span> ${r === 1 ? 'needs' : 'need'} attention` : ''}${!w && !r ? plural(mine.length, '1 session', 'sessions') : ''}</span></button>`;
     });
     const known = new Set((S.store?.projects || []).map(p => norm(p.path)));
     const others = (h.recent || []).filter(r => !r.project && !known.has(norm(r.path)));
@@ -6348,7 +6503,7 @@ import { createPredict } from './predict.js';
     if (!S.agy) loadAgy();
     if (!S.codex) loadCodex();
     const html = `
-      <div><h2>Where do you want to <em>work</em>?</h2></div>
+      <div><h2>Choose a workspace</h2></div>
       <p class="sub">Pick a workspace, say what to do, press Enter.<span class="kbd-hint"> <kbd>Ctrl</kbd> <kbd>K</kbd> jumps to any session or folder.</span></p>
       <div id="homeWs">${homeWsHtml()}</div>
       ${l ? `
@@ -6362,11 +6517,11 @@ import { createPredict } from './predict.js';
           <textarea id="homePrompt" rows="3" aria-label="Initial prompt" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" aria-controls="slash"${spell()} placeholder="What should ${engLabel} do in ${esc(base(l.path))}? Type / for commands${cli ? '' : ' and skills'} (optional).">${esc(h.prompt)}</textarea>
           <div class="composer-bar">
             ${cc ? claudeModelChip(h.claudeModel || S.claude?.prefs?.model || 'sonnet', h.claudeEffort) : ag ? agyModelChip(h.agyModel || S.agy?.prefs?.model || 'gemini-4-carbon', h.agyEffort) : cx ? codexModelChip(h.codexModel || S.codex?.prefs?.model || '', h.codexEffort) : modelChip(h.model, h.thinking, defaultLabel()) + fastChip(h.model, h.fast) + voiceStartButton(S.sending.has(S.view))}
-            <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">＋ Attach</button>
+            <button class="btn sm ghost attach-btn" data-act="attach" type="button" aria-label="Attach images, PDFs, videos or other files" title="Attach images, PDFs, videos or other files">${ICON_PLUS} Attach</button>
             <button class="btn sm ghost${launchCount(h.launch) ? ' on' : ''}" data-act="homeLaunch" type="button" title="${cx ? 'Codex CLI launch options: mode, time limit, extra folders, system prompt…' : cli ? `${engLabel} launch options: permissions, allowed tools, extra folders, system prompt…` : 'OMP launch options: approvals, tools, extra folders, model roles…'}"><span aria-hidden="true">⚙</span> Options${launchCount(h.launch) ? ` · ${launchCount(h.launch)}` : ''}</button>
             <span class="hint">${cli ? '' : `<label class="check" title="Advisor: a second model that reviews each turn"><input type="checkbox" id="homeAdvisor" ${(h.advisor ?? S.advCfg?.enabled) ? 'checked' : ''}> Advisor</label>`}<label class="check" title="${cli ? `Auto-approve: answer ${engLabel}’s permission asks with Allow once from the first turn.` : 'Auto-approve: answer OMP&#39;s tool-approval and computer-control prompts with Approve from the first turn. Questions and provider safety checks still ask you.'}"><input type="checkbox" id="homeAutoApprove" ${h.autoApprove ? 'checked' : ''}> Auto-approve</label><label class="check" title="${esc(isolateHint(cli, !!h.isolate, isoMode(l)))}"><input type="checkbox" id="isolate" aria-describedby="isoHint" ${h.isolate ? 'checked' : ''}> ${isoMode(l) === 'copy' ? 'Isolated folder copy' : 'Isolated git worktree'}</label></span>
             <span id="homeEnhance">${enhanceHtml}</span>
-            <button class="btn primary" data-act="start" ${S.sending.has(S.view) || attachLoading(attached()) ? 'disabled' : ''}${attachLoading(attached()) ? ' title="Wait until the attachments finish loading"' : ''}>${S.sending.has(S.view) ? (h.isolate && isoMode(l) === 'copy' ? 'Copying the folder…' : 'Starting…') : 'Start session ↵'}</button>
+            <button class="btn primary" data-act="start" ${S.sending.has(S.view) || attachLoading(attached()) ? 'disabled' : ''}${attachLoading(attached()) ? ' title="Wait until the attachments finish loading"' : ''}>${S.sending.has(S.view) ? (h.isolate && isoMode(l) === 'copy' ? 'Copying the folder…' : 'Starting…') : 'Start session' + composerIcons.enter}</button>
           </div>
         </div>
         <div class="iso-hint muted" id="isoHint"${h.isolate ? '' : ' hidden'}>${h.isolate ? isoHintHtml(l, cli) : ''}</div>
@@ -6515,6 +6670,9 @@ import { createPredict } from './predict.js';
   function renderConnect() {
     S.view = 'connect';
     setKeyed($('#list'), []); // not innerHTML: setKeyed's record of the rendered rows must stay true for the next renderList
+    for (const el of [$('#inboxBadge'), $('#tabBadge')]) if (el) {
+      el.hidden = true; el.closest('a').setAttribute('aria-label', 'Inbox');
+    }
     main().innerHTML = `<div class="center"><form class="card" id="connectForm">
       <div class="connect-head"><div class="logo" aria-hidden="true">π</div><div><h2>Connect to your companion</h2><span>OMP Control Room</span></div></div>
       <p>Enter the password set with <code>OMP_WEB_PASSWORD</code>, a device token from Settings › Devices &amp; access, or the token printed by the companion.</p>
@@ -6658,14 +6816,14 @@ import { createPredict } from './predict.js';
   function renderNow() {
     syncUi();
     checkAttention(); // first: the sidebar marks what checkAttention finds new
-    const home = current().kind === 'home';
-    // On the home page update() renders nothing, so the sidebar's listing is still current for the recent list and cards.
-    if (home) heldItems = listItems();
+    const kind = current().kind;
+    // The sidebar and launcher's workspace cards share the same snapshot.
+    if (kind === 'home') heldItems = listItems();
     try {
       renderList(); renderAutoShutdown();
       update();
       void pullDraft();
-      if (home) renderHomeRecent();
+      if (kind === 'home') renderHomeRecent();
     } finally { heldItems = null; }
     renderedAt = Date.now(); // only once rendered: a render that throws is retried on the next poll
   }
@@ -6735,7 +6893,7 @@ import { createPredict } from './predict.js';
     if (Notification.permission !== 'granted') return;
     const detail = kind === 'question' ? s.uiRequests?.at(-1)?.title : kind === 'error' ? s.error : '';
     // Mobile Chrome only allows notifications from a service worker and throws here; the title badge still counts it.
-    try { const n = new Notification(`${s.title} ${ATTN_VERB[kind]}`, { body: detail || ((engineView(s).chip ? engineView(s).name + ' · ' : '') + 'OMP Control Room'), tag: 'omp-' + s.id, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); location.hash = '#/s/' + s.id; n.close(); }; } catch {}
+    try { const n = new Notification(`${s.title} ${ATTN_VERB[kind]}`, { body: detail || ((engineView(s).chip ? engineView(s).name + ' · ' : '') + 'OMP Control Room'), tag: 'omp-' + s.id, icon: '/favicon.svg?v=3' }); n.onclick = () => { window.focus(); location.hash = '#/s/' + s.id; n.close(); }; } catch {}
   }
   // Must run from a click: browsers ignore permission requests made without a user gesture.
   function askNotify() {
@@ -6766,9 +6924,8 @@ import { createPredict } from './predict.js';
     // Drawer layouts (narrow, or landscape phones) cover the page: keep it out of reach while open.
     if (m) m.inert = open && getComputedStyle($('#sidebar')).position === 'fixed';
     document.querySelectorAll('[data-act="nav"]').forEach(b => b.setAttribute('aria-expanded', String(open)));
-    // Into the drawer: its first control (New session is the tab bar's there). Back: the ☰ that is showing (on a landscape
-    // phone's Screen page the toolbar's, not the hidden header's) or the Sessions tab.
-    if (moveFocus) (open ? (phone() ? $('#filters [aria-pressed="true"]') : $('#newBtn')) : [...(m?.querySelectorAll('[data-act="nav"]') || []), ...document.querySelectorAll('#tabbar [data-act="nav"]')].find(b => b.getClientRects().length))?.focus();
+    // In a drawer, focus the first action; on return, focus the opener that is visible.
+    if (moveFocus) (open ? ($('#newBtn').getClientRects().length ? $('#newBtn') : $('#search')) : [...(m?.querySelectorAll('[data-act="nav"]') || []), ...document.querySelectorAll('#tabbar [data-act="nav"]')].find(b => b.getClientRects().length))?.focus();
     if (open && listStale) renderList();
   }
   function pickerCtx() {
@@ -7020,6 +7177,12 @@ import { createPredict } from './predict.js';
     const gl = t.closest('[data-group]');
     if (gl) {
       if (Date.now() - S.groupDragEnd < 400) return; // the click that may trail a header drag is not a collapse
+      if (gl.closest('.workspace-index')) {
+        const { expanded } = S.inbox;
+        if (!expanded.delete(gl.dataset.group)) expanded.add(gl.dataset.group);
+        renderList();
+        return;
+      }
       toggleCollapsed(gl.dataset.group); return;
     }
     const rm = t.closest('[data-rowmenu]');
@@ -7042,6 +7205,17 @@ import { createPredict } from './predict.js';
     if (item) { if (Date.now() - swipeEnd < 450) return; openItem(item.dataset.key); return; }
     const go = t.closest('[data-go]');
     if (go) { goFolder(go.dataset.go); return; }
+    if (t.closest('[data-page="inbox"]') && $('#app').classList.contains('nav-open')) setNav(false, true);
+    const queue = t.closest('[data-inbox]');
+    if (queue) {
+      if (!S.store) return;
+      S.inbox.filter = queue.dataset.inbox;
+      const rows = $('#inboxRows');
+      rows.scrollTop = 0;
+      renderInbox(rows, items());
+      if (!queue.isConnected) $('.inbox-filters [aria-pressed="true"]').focus();
+      return;
+    }
     const f = t.closest('[data-filter]');
     if (f) { setFilter(f.dataset.filter); return; }
     const ef = t.closest('[data-engine-filter]');
@@ -7071,6 +7245,16 @@ import { createPredict } from './predict.js';
     const act = a.dataset.act, c = current();
     if (act === 'nav') { if (sideCollapsed() && !phone()) setSideCollapsed(false); else setNav(!$('#app').classList.contains('nav-open'), true); }
     else if (act === 'sideCollapse') setSideCollapsed(!sideCollapsed());
+    else if (act === 'railMode') { S.inbox.showSessions = !S.inbox.showSessions; renderList(); }
+    else if (act === 'switcher') openSwitcher();
+    else if (act === 'inboxNext') stepAttention(1);
+    else if (act === 'moreInbox') {
+      const id = a.dataset.queue;
+      S.inbox.limits[id] = (S.inbox.limits[id] || 30) + 30;
+      const rows = $('#inboxRows'), index = Array.prototype.indexOf.call(rows.children, a);
+      renderInbox(rows, items());
+      rows.children[index]?.focus();
+    }
     else if (act === 'help') openHelp();
     // Formula size sheet (sidebar Σ, or ⋯ › Formula size… on phones): the drawer closes so the thread's formulas show
     // behind it and grow with the slider.
@@ -7378,7 +7562,7 @@ import { createPredict } from './predict.js';
   }
   // Alt+J / Alt+K: the next / previous session that needs you, across every workspace, in sidebar priority order.
   function stepAttention(dir) {
-    const list = items().filter(needsYou), sel = selKey();
+    const list = byUrgency(items().filter(it => needsYou(it) && !pendingHide.has(it.key))), sel = selKey();
     if (!list.length) { toast('Nothing needs you right now'); return; }
     const i = list.findIndex(it => it.key === sel);
     openItem(list[i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length].key);
@@ -7397,6 +7581,7 @@ import { createPredict } from './predict.js';
       ...(homeVoice() ? [{ label: 'Start live voice on the companion computer', keywords: '/live call microphone speaker', kbd: 'Alt+Shift+L', run: () => voiceAction('start') }] : []),
       ...(voice?._live ? [{ label: voice._live.muted ? 'Unmute live microphone' : 'Mute live microphone', keywords: '/live call audio', run: () => voiceAction(voice._live.muted ? 'unmute' : 'mute') }] : []),
       { label: 'Next session that needs you', keywords: 'attention waiting review jump', kbd: 'Alt+J', run: () => stepAttention(1) },
+      { label: 'Open session inbox', keywords: 'activity needs you working review', run: go('#/inbox') },
       { label: 'Show all sessions', keywords: 'filter all', hint: on(S.filter, 'all'), run: () => setFilter('all') },
       { label: 'Show active sessions', keywords: 'filter active working review', hint: on(S.filter, 'active'), run: () => setFilter('active') },
       { label: 'Show sessions in the panel', keywords: 'filter panel', hint: on(S.filter, 'panel'), run: () => setFilter('panel') },
@@ -8214,7 +8399,10 @@ import { createPredict } from './predict.js';
     if (e.target.dataset.mmadd) { const name = e.target.querySelector('input').value.trim(); if (!/^[\w.-]{1,60}$/.test(name)) return toast('Use letters, numbers, dots, dashes or underscores', 'err'); pickMapModel(e.target.dataset.mmadd, name); return; }
     if (e.target.hasAttribute('data-plugininstall')) { const v = e.target.querySelector('input').value.trim(); if (v) savePlugin('install', v); return; }
     if (e.target.id === 'mkdirForm') { createFolder(); return; }
-    if (e.target.id === 'pathForm') goFolder($('#pathInput').value.trim().replace(/^"|"$/g, ''));
+    if (e.target.id === 'pathForm') {
+      const dir = $('#pathInput').value.trim().replace(/^"|"$/g, '');
+      if (current().kind === 'inbox') newSession(dir); else goFolder(dir);
+    }
     if (e.target.id === 'connectForm') {
       const t = $('#tokenInput').value.trim();
       if (!t) return;
