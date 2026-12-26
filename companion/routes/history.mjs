@@ -1,5 +1,6 @@
 // HTTP routes for OMP's session history: listing and previewing session files, background jobs, subagent
 // transcripts, job logs and tool-result images.
+import { sidebarRows } from '../message-search.mjs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { error, text, samePath } from '../util.mjs';
@@ -8,7 +9,7 @@ import { attachmentDir, pdfName } from '../pdfs.mjs';
 import { readSessionHead, lastContext, importMessages } from '../transcript.mjs';
 import { claudeSubagentMessages, claudeSubagentsOnDisk } from '../claude-history.mjs';
 export function historyRoutes(ctx){
- const {background,store,runners,subagentThoughts,toolImageDir,imageWrites,stashImages,ompBlob,sessionFileParam,ompSessionsDir,insideSessions,listNativeSessions,dataDir}=ctx;
+ const {background,store,runners,subagentThoughts,toolImageDir,imageWrites,stashImages,ompBlob,sessionFileParam,ompSessionsDir,insideSessions,dataDir}=ctx;
  // Replies the dashboard polls with its last ETag (the session list every 20 s, a live session's background every 3 s, a
  // subagent's transcript every 4 s): one that has not changed is a 304 without a body.
  const tagged=({tagged},value)=>tagged(JSON.stringify(value));
@@ -23,7 +24,11 @@ export function historyRoutes(ctx){
  return {
   // OMP's session files, then Claude Code's, Antigravity CLI's and Codex CLI's own: a folder that cannot be read leaves them out.
   // A deleted conversation (workspaces.mjs deleteConversation) is never listed, also when its engine wrote it again.
-  'GET /api/omp-sessions':async r=>{const [omp,claude,agy,codex]=await Promise.all([listNativeSessions(),ctx.listClaudeSessions?ctx.listClaudeSessions().catch(()=>[]):[],ctx.listAgySessions?ctx.listAgySessions().catch(()=>[]):[],ctx.listCodexSessions?ctx.listCodexSessions().catch(()=>[]):[]]);const keep=ctx.keepHistoryRow?.()||(()=>true);tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions:[...omp,...claude,...agy,...codex].filter(keep)});return;},
+  'GET /api/omp-sessions':async r=>{
+   const sessions=await sidebarRows(ctx);
+   ctx.messageSearch?.historyRows(sessions);
+   tagged(r,{dir:ompSessionsDir,claudeDir:ctx.claudeProjectsDir?.(),codexDir:ctx.codexHomeDir?.()||'',sessions});
+  },
    // ETag: the file's size and time and its terminal state (omp-live.mjs), so a live preview polls it cheaply (an unchanged
    // one is a 304 without a body).
    'GET /api/omp-sessions/preview':async({req,res,url,send})=>{const file=sessionFileParam(url.searchParams.get('file'));
@@ -50,7 +55,7 @@ export function historyRoutes(ctx){
     const type=Object.keys(IMAGE_EXT).find(k=>IMAGE_EXT[k]===m[2]);
     await imageWrites.get(id);let data;try{data=await fs.readFile(path.join(toolImageDir,id));}catch{data=await ompBlob(m[1],type).catch(()=>null);}
     if(!data)throw error('This image is no longer stored.',404);
-    res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"});res.end(data);return;},
+    res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"});res.end(data);return;},
    // A PDF sent from the dashboard (attachments/<id>.pdf, see pdfs.mjs) by its content ID, shown inline by the browser's
    // own viewer, named for a save as ?name=. The router also lets this route through on the dashboard's cookie, set just
    // before it opens the file in a new tab, which carries no Authorization header. No CSP: Chromium's viewer refuses
@@ -59,7 +64,7 @@ export function historyRoutes(ctx){
     // Opened as a page, so a missing file answers in words rather than JSON.
     let data;try{data=await fs.readFile(path.join(attachmentDir(dataDir),id+'.pdf'));}catch{res.writeHead(404,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end('This PDF is no longer stored: it was cleared from Tools › Disk space.');return;}
     const name=pdfName(url.searchParams.get('name')||'').slice(0,300)||'attachment.pdf';
-    res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':data.length,'Content-Disposition':`inline; filename="${name.replace(/[^\x20-\x7e]|"/g,'_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});res.end(data);return;},
+    res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':data.length,'Content-Disposition':`inline; filename="${name.replace(/[^\x20-\x7e]|"/g,'_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(data);return;},
    // Also a session's current file outside OMP's sessions folder: a collab guest's replica of the host's transcript.
    // ?session=<id>: a Claude Code or Codex CLI session, which has no OMP session file: its subagents (subagentList, kept by
    // claude-runner.mjs / codex-runner.mjs) with their live reasoning, model, level and estimated cost, in the reply's usual shape.

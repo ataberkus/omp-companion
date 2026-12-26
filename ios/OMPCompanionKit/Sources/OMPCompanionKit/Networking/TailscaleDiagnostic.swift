@@ -97,6 +97,7 @@ public enum TailscaleErrorKind: Equatable, Sendable {
 public struct CompanionAPIError: LocalizedError, Sendable {
     public let kind: TailscaleErrorKind
     public let statusCode: Int?
+    public internal(set) var code: String?
     public let serverMessage: String?
     /// The `NSURLErrorDomain` code of a transport failure; nil for HTTP replies and errors raised here.
     public let transportCode: Int?
@@ -166,6 +167,9 @@ public enum TailscaleDiagnostic {
             }
             return CompanionAPIError(kind: .invalidToken, statusCode: 401, serverMessage: msg.isEmpty ? String(localized: "Invalid connection token.", bundle: .main) : msg)
         case 403:
+            if lower.contains("read only") || lower.contains("read-only") || lower.contains("permission") {
+                return CompanionAPIError(kind: .unknown, statusCode: 403, serverMessage: msg)
+            }
             if lower.contains("origin") {
                 return CompanionAPIError(kind: .originRejected, statusCode: 403, serverMessage: msg.isEmpty ? String(localized: "Origin not allowed.", bundle: .main) : msg)
             }

@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import { now, contentText, clip } from './util.mjs';
+import { jsonRecords } from './json-lines.mjs';
 import { cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 export function advisorMessage(m,id,at){
@@ -34,13 +35,12 @@ export function liveMessage(m,id,at){
 }
 // A collab guest's prompt as OMP stores it on the host (a `collab-prompt` custom message): a user message with its author.
 export const collabPrompt=(m,id,at)=>{if(m?.customType!=='collab-prompt')return null;const own=splitPdfRefs(contentText(m.content).trim()),text=own.text.trim(),hasImage=Array.isArray(m.content)&&m.content.some(c=>c?.type==='image');return text||hasImage||own.pdfs.length?{id,role:'user',text:attachedText(text.slice(-100000),hasImage,own.pdfs),hasImage,...(own.pdfs.length?{pdfs:own.pdfs}:{}),at,from:String(m.details?.from||'Guest').slice(0,80)}:null;};
-// Transcripts keep only their newest messages; a long autonomous run can push the user's prompt out of that window.
+// Only explicit preview requests trim the transcript. Live sessions retain the full message order.
 // capMessages returns a new array of the newest `limit` (callers such as backfillEntries detect a transcript change by
 // identity) and records a dropped message of the user's on `into` (promptTrimmed: a session, or an import's info
 // object), so hasPrompt still knows the session was prompted. Persisted on the session: it outlives restarts.
-export const MESSAGE_LIMIT=600;
 const isPrompt=m=>m?.role==='user';
-export function capMessages(into,list,limit=MESSAGE_LIMIT){
+export function capMessages(into,list,limit=Infinity){
  if(list.length>limit&&list.slice(0,-limit).some(isPrompt))into.promptTrimmed=true;
  return list.slice(-limit);
 }
@@ -170,6 +170,52 @@ export async function lastContext(file){
  for(let i=lines.length-1;i>=0;i--){if(!lines[i].includes('"usage"'))continue;let f;try{f=JSON.parse(lines[i]);}catch{continue;}const m=f.message||{};if(f.type==='message'&&m.role==='assistant'&&usageTokens(m.usage))return usageTokens(m.usage);if(f.type==='compaction')return undefined;}
  return undefined;
 }
+// A full read is needed for migration, an OMP handoff and terminal sync. An entry's
+// parent can precede any fixed tail, including when the last entry is a model usage
+// record pointing at an earlier leaf. Leave preview requests on the short read below.
+export async function readOmpEntries(file) {
+ const entries = [];
+ let leafId = null, historyIncomplete = false, cwd;
+ for await (const { value: f } of jsonRecords(file)) {
+  if (!f || typeof f.type !== 'string') { historyIncomplete = true; continue; }
+  if (f.type === 'session') { cwd = f.cwd; continue; }
+  if (f.type === 'title') continue;
+  if (f.id || f.type === 'message' || f.type === 'custom_message' || f.type === 'reset_boundary') {
+   entries.push(f);
+   leafId = f.id;
+  }
+  if (f.type === 'model_usage' && f.activeLeafId !== undefined) leafId = f.activeLeafId;
+ }
+ return { entries, leafId, historyIncomplete, cwd };
+}
+
+// A flat legacy file has no links at all. In a tree, never fall back to file
+// order or a different leaf if an ancestor is absent or a write is unfinished.
+export function activeOmpPath(r) {
+ const entries = Array.isArray(r?.entries) ? r.entries : [];
+ let historyIncomplete = !!r?.historyIncomplete;
+ if (!entries.some(e => e?.parentId !== undefined || e?.activeLeafId !== undefined)) {
+  return { entries, historyIncomplete };
+ }
+ const byId = new Map();
+ for (const e of entries) {
+  if (!e?.id || byId.has(e.id)) historyIncomplete = true;
+  else byId.set(e.id, e);
+ }
+ const path = [];
+ let id = r.leafId;
+ while (id != null) {
+  const entry = byId.get(id);
+  if (!entry) { historyIncomplete = true; break; }
+  byId.delete(id);
+  path.push(entry);
+  if (entry.type === 'reset_boundary') break;
+  if (entry.parentId === undefined && entry !== entries[0]) historyIncomplete = true;
+  id = entry.parentId;
+ }
+ return { entries: path.reverse(), historyIncomplete };
+}
+
 // The last `limit` messages of a session file, from its last 12 MB (readTail's lines). Read and parsed in two steps: the
 // last limit × 8 KB first, which usually holds them (reading and parsing all 12 MB to keep 150 blocked the event loop for
 // 60-110 ms on a large file), and the rest only when those lines yield fewer and hold no context reset. Exact: a message
@@ -178,6 +224,11 @@ export async function lastContext(file){
 // A caller that asks whether a prompt was cut (info.promptTrimmed: a resume or a session switch, once each) gets the whole
 // 12 MB parsed, as before: a prompt further up is out of the shorter tail's sight. Previews and transcripts never ask.
 export async function importMessages(file,limit=400,stash,info){
+ if(limit===Infinity){
+  const source=await readOmpEntries(file),path=activeOmpPath(source);
+  if(info&&path.historyIncomplete)info.historyIncomplete=true;
+  return entryMessages(path.entries,limit,stash,info,source.cwd);
+ }
  const parse=(buf,cut)=>{const frames=[];if(cut)buf=buf.subarray(buf.indexOf(10)+1);for(const line of buf.toString('utf8').split('\n')){try{frames.push(JSON.parse(line));}catch{}}return frames;};
  const fh=await fs.open(file,'r');try{
   const {size}=await fh.stat(),start=Math.max(0,size-12*1024*1024),at=limit>0&&!info?Math.max(start,size-limit*8192):start;
@@ -193,7 +244,7 @@ export async function importMessages(file,limit=400,stash,info){
 // OMP session entries (file lines or get_entries) as thread messages; user prompts keep their entry ID for branching.
 // stash stores tool-result images ([{mimeType,bytes}] → [{mimeType,id}]); without it they are left out. info.promptTrimmed
 // is set when a prompt of the user's falls outside the newest `limit` messages (capMessages).
-export function entryMessages(frames,limit=400,stash,info={}){
+export function entryMessages(frames,limit=400,stash,info={},cwd){
  const out=[];const tools=new Map(),shots=new Map(),asks=new Map();
  for(const f of frames){
   // OMP's /clear: the model's context starts after the latest boundary, and so does the transcript (as in OMP's TUI).
@@ -213,7 +264,6 @@ export function entryMessages(frames,limit=400,stash,info={}){
  }
  const kept=capMessages(info,out,limit);
  // Only messages that are kept get their images decoded and stored (or, for an image read without them, its file read).
- let cwd;
  for(const msg of kept){const content=shots.get(msg);if(!content)continue;cwd??=frames.find(f=>f?.type==='session')?.cwd||'';cardImages(msg.tool,content,stash,cwd);}
  // A prompt's images, stored as tool images are, so the transcript shows them (and the lightbox at full size).
  for(const msg of kept){const content=asks.get(msg);if(!content)continue;const refs=promptImages(content,stash);if(refs.length)msg.images=refs;}

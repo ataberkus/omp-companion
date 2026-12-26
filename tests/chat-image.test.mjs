@@ -1,8 +1,9 @@
+import { savedWorkspace, savedMessages } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
@@ -86,16 +87,16 @@ test('image-only, steered and resumed chat messages reach OMP while invalid imag
   assert.equal(unknownStatus, 200);
   assert.notEqual(unknown.status, 'error');
   await app.flush();
-  const saved = JSON.parse(await readFile(join(dir, 'transcripts', resumed.id + '.json'), 'utf8'));
+  const saved = savedMessages(dir, resumed.id);
   assert.equal(saved.find(m => m.role === 'user' && m.imagePreview)?.imagePreview, preview);
 });
 
-test('images in tool results are kept live and from the transcript, served by ID, and never stored in workspace.json or transcripts', async t => {
+test('images in tool results are kept live and from the transcript, served by ID, and never stored in workspace metadata or transcripts', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-tool-image-'));
   let app;
   const agentDir = process.env.PI_CODING_AGENT_DIR;
   t.after(async () => { if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = agentDir; if (app) await app.close(); await rm(dir, { recursive: true, force: true }); });
-  // A PNG with a marker no other image here has, so finding its base64 in workspace.json would mean it was stored there.
+  // A PNG with a marker no other image here has, so finding its base64 in workspace metadata would mean it was stored there.
   const marked = Buffer.concat([Buffer.from(png, 'base64'), Buffer.from('tool-image-marker-0001')]).toString('base64');
   const content = [{ type: 'text', text: 'Read image file [image/png]' }, { type: 'image', mimeType: 'image/png', data: marked },
     { type: 'image', mimeType: 'image/svg+xml', data: png }, { type: 'image', mimeType: 'image/jpeg', data: png }];
@@ -159,8 +160,10 @@ test('images in tool results are kept live and from the transcript, served by ID
   assert.equal((await image(id))[2].toString('base64'), marked, 'a pruned image is still served while OMP keeps its blob');
   assert.equal((await image(expectOne(preview.messages.find(m => m.id === 'tool-r3')?.tool?.images)))[0], 404, 'a swept blob is reported as no longer stored');
   await app.flush();
-  for (const file of ['workspace.json', ...(await readdir(join(dir, 'transcripts'))).map(f => join('transcripts', f))])
-    assert.ok(!(await readFile(join(dir, file), 'utf8')).includes(marked), file);
+  const metadata = savedWorkspace(dir);
+  assert.ok(!JSON.stringify(metadata).includes(marked), 'no tool image data in workspace metadata');
+  for (const s of metadata.sessions)
+    assert.ok(!JSON.stringify(savedMessages(dir, s.id)).includes(marked), s.id);
 });
 
 test('stored tool images stay within the configured cap', async t => {

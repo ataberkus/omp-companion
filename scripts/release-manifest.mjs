@@ -4,22 +4,39 @@
 //     writes the release version into src-tauri/tauri.conf.json, package.json and src-tauri/Cargo.toml (the runner's
 //     checkout only; nothing is committed back)
 //
-//   node scripts/release-manifest.mjs manifest <latest.json> <dir> <version> <base url>
+//   node scripts/release-manifest.mjs manifest <latest.json> <dir> <version> <base url> <notes file>
 //     renames the files in <dir> as GitHub names release assets (spaces become dots), then adds every platform it
 //     finds there to <latest.json> (created, or started over when it is for another version):
 //       *_x64-setup.exe + .sig          windows-x86_64, windows-x86_64-nsis
 //       *_aarch64.app.tar.gz + .sig     darwin-aarch64, darwin-aarch64-app
 //       *_x64.app.tar.gz + .sig         darwin-x86_64, darwin-x86_64-app
 //       omp-update-windows-x86_64.json  windows-x86_64-fast (scripts/pack-update.mjs)
-//     the same keys and URLs tauri-action wrote before the jobs ran side by side. Idempotent: the Intel job runs it
-//     again on the published latest.json to add its platform.
+//     the same keys and URLs tauri-action wrote before the jobs ran side by side.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mergeManifest } from './pack-update.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const NOTES = 'See the commits since the previous release.';
+
+
+// A promotion cannot run tests against main in place of checking the original build.
+// The workflow also compares every asset to that run's checksums before publishing.
+export function verifyPromotion(tag, commit, run, release, stable) {
+  if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(tag) || release.tag_name !== tag || !release.prerelease || release.draft) {
+    throw new Error('Select a published beta.');
+  }
+  if (run.path !== '.github/workflows/release.yml' || !['push', 'workflow_dispatch'].includes(run.event)
+    || run.head_branch !== 'main' || run.conclusion !== 'success' || run.head_sha !== commit) {
+    throw new Error('This tag does not match a successful Release run on main.');
+  }
+  if (stable) {
+    if (!/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(stable)) throw new Error('Unexpected stable tag.');
+    const previous = stable.slice(1).split('.').map(Number);
+    const change = tag.slice(1).split('.').map((v, i) => Number(v) - previous[i]).find(Boolean);
+    if (!(change > 0)) throw new Error('The beta must be newer than stable.');
+  }
+}
 
 export function setVersion(version, dir = root) {
   if (!/^\d+\.\d+\.\d+$/.test(version || '')) throw new Error(`Not a release version: "${version}"`);
@@ -41,13 +58,13 @@ const PLATFORMS = [
   [/_x64\.app\.tar\.gz$/, ['darwin-x86_64', 'darwin-x86_64-app']],
 ];
 
-export function buildManifest(latest, dir, version, baseUrl, now = new Date()) {
+export function buildManifest(latest, dir, version, baseUrl, now = new Date(), notes = '') {
   const base = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
   for (const name of fs.readdirSync(dir)) {
     if (name.includes(' ')) fs.renameSync(path.join(dir, name), path.join(dir, name.replaceAll(' ', '.')));
   }
   const files = fs.readdirSync(dir);
-  const out = latest?.version === version ? latest : { version, notes: NOTES, pub_date: now.toISOString(), platforms: {} };
+  const out = latest?.version === version ? latest : { version, notes, pub_date: now.toISOString(), platforms: {} };
   out.platforms ??= {};
   for (const [re, keys] of PLATFORMS) {
     const matches = files.filter(f => re.test(f));
@@ -70,14 +87,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (cmd === 'version') {
       setVersion(args[0]);
       console.log(`release-manifest: version ${args[0]}`);
+    } else if (cmd === 'promote') {
+      const [tag, commit, runFile, releaseFile, stableFile] = args;
+      const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+      verifyPromotion(tag, commit, read(runFile), read(releaseFile), read(stableFile)[0]?.tagName);
     } else if (cmd === 'manifest') {
-      const [latestFile, dir, version, baseUrl] = args;
-      if (!latestFile || !dir || !version || !baseUrl) throw new Error('usage: release-manifest.mjs manifest <latest.json> <dir> <version> <base url>');
+      const [latestFile, dir, version, baseUrl, notesFile] = args;
+      if (!latestFile || !dir || !version || !baseUrl || !notesFile) throw new Error('usage: release-manifest.mjs manifest <latest.json> <dir> <version> <base url> <notes file>');
       const latest = fs.existsSync(latestFile) ? JSON.parse(fs.readFileSync(latestFile, 'utf8')) : null;
-      const out = buildManifest(latest, dir, version, baseUrl);
+      const notes = fs.readFileSync(notesFile, 'utf8').trim();
+      if (!notes) throw new Error('Release notes are empty.');
+      const out = buildManifest(latest, dir, version, baseUrl, new Date(), notes);
       fs.writeFileSync(latestFile, JSON.stringify(out, null, 2));
       console.log(`release-manifest: ${latestFile} lists ${Object.keys(out.platforms).join(', ')} for ${version}`);
-    } else throw new Error('usage: release-manifest.mjs version <x.y.z> | manifest <latest.json> <dir> <version> <base url>');
+    } else throw new Error('usage: release-manifest.mjs version <x.y.z> | manifest <latest.json> <dir> <version> <base url> <notes file>');
   } catch (e) {
     console.error(`release-manifest: ${e.message}`);
     process.exit(1);

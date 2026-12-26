@@ -4,7 +4,7 @@
 //   - checks the App Store Connect app exists (Apple's API cannot create one: App Store Connect → Apps → "+");
 //   - keeps an App Store provisioning profile "OMP Control App Store" for the App ID and the certificate whose serial
 //     is CERT_SERIAL (recreated when it is invalid, for another certificate or without the push entitlement), written
-//     to PROFILE_OUT;
+//     to PROFILE_OUT, plus a separate App ID and profile for the activity extension at PROFILE_OUT.activity.
 //   - prints the build number: one above the highest App Store Connect has for VERSION, among its builds and its
 //     uploads still in flight (1 for a version without any). Run one at a time.
 // Prints KEY=value lines for $GITHUB_ENV: BUILD_NUMBER, PROFILE_NAME, PROFILE_UUID.
@@ -40,17 +40,22 @@ const get = (url) => api("GET", url);
 const log = (...a) => console.error(...a);
 
 // App ID.
-let bundle = (await get(`/v1/bundleIds?filter[identifier]=${BUNDLE_ID}&filter[platform]=IOS`)).data.find(
-  (b) => b.attributes.identifier === BUNDLE_ID,
-);
-if (!bundle) {
-  log(`Registering the App ID ${BUNDLE_ID}`);
-  bundle = (
-    await api("POST", "/v1/bundleIds", {
-      data: { type: "bundleIds", attributes: { identifier: BUNDLE_ID, name: APP_NAME, platform: "IOS" } },
-    })
-  ).data;
+async function registerBundle(identifier, name) {
+  let bundle = (await get(`/v1/bundleIds?filter[identifier]=${identifier}&filter[platform]=IOS`)).data.find(
+    (b) => b.attributes.identifier === identifier,
+  );
+  if (!bundle) {
+    log(`Registering the App ID ${identifier}`);
+    bundle = (
+      await api("POST", "/v1/bundleIds", {
+        data: { type: "bundleIds", attributes: { identifier, name, platform: "IOS" } },
+      })
+    ).data;
+  }
+  return bundle;
 }
+const bundle = await registerBundle(BUNDLE_ID, APP_NAME);
+const widget = await registerBundle(BUNDLE_ID + ".activity", APP_NAME + " Activity");
 
 // Push Notifications on the App ID (the profile carries aps-environment only from then on).
 const capabilities = (await get(`/v1/bundleIds/${bundle.id}/bundleIdCapabilities`)).data;
@@ -83,39 +88,45 @@ const cert = certs.find((c) => c.attributes.serialNumber.replace(/^0+/, "").toUp
 if (!cert) throw new Error(`No certificate with serial ${serial} in the team: IOS_DIST_CERT_P12 is not this team's`);
 
 // Provisioning profile.
-const profiles = await get(`/v1/profiles?filter[name]=${encodeURIComponent(PROFILE_NAME)}&include=bundleId,certificates&limit=50`);
-let profile = null;
-for (const p of profiles.data) {
-  const ok =
-    p.attributes.name === PROFILE_NAME &&
-    p.attributes.profileType === "IOS_APP_STORE" &&
-    p.attributes.profileState === "ACTIVE" &&
-    p.relationships.bundleId.data?.id === bundle.id &&
-    p.relationships.certificates.data?.some((c) => c.id === cert.id) &&
-    // The signed profile is a CMS envelope around a plain XML plist.
-    Buffer.from(p.attributes.profileContent ?? "", "base64").includes("aps-environment");
-  if (ok && !profile) profile = p;
-  else if (p.attributes.name === PROFILE_NAME) {
-    log(`Deleting the outdated profile ${p.id}`);
-    await api("DELETE", `/v1/profiles/${p.id}`);
+async function provision(bundle, name, file, needsPush) {
+  const profiles = await get(`/v1/profiles?filter[name]=${encodeURIComponent(name)}&include=bundleId,certificates&limit=50`);
+  let profile = null;
+  for (const p of profiles.data) {
+    const ok =
+      p.attributes.name === name &&
+      p.attributes.profileType === "IOS_APP_STORE" &&
+      p.attributes.profileState === "ACTIVE" &&
+      p.relationships.bundleId.data?.id === bundle.id &&
+      p.relationships.certificates.data?.some((c) => c.id === cert.id) &&
+      // The signed profile is a CMS envelope around a plain XML plist.
+      (!needsPush || Buffer.from(p.attributes.profileContent ?? "", "base64").includes("aps-environment"));
+    if (ok && !profile) profile = p;
+    else if (p.attributes.name === name) {
+      log(`Deleting the outdated profile ${p.id}`);
+      await api("DELETE", `/v1/profiles/${p.id}`);
+    }
   }
-}
-if (!profile) {
-  log(`Creating the profile "${PROFILE_NAME}"`);
-  profile = (
-    await api("POST", "/v1/profiles", {
-      data: {
-        type: "profiles",
-        attributes: { name: PROFILE_NAME, profileType: "IOS_APP_STORE" },
-        relationships: {
-          bundleId: { data: { type: "bundleIds", id: bundle.id } },
-          certificates: { data: [{ type: "certificates", id: cert.id }] },
+  if (!profile) {
+    log(`Creating the profile "${name}"`);
+    profile = (
+      await api("POST", "/v1/profiles", {
+        data: {
+          type: "profiles",
+          attributes: { name, profileType: "IOS_APP_STORE" },
+          relationships: {
+            bundleId: { data: { type: "bundleIds", id: bundle.id } },
+            certificates: { data: [{ type: "certificates", id: cert.id }] },
+          },
         },
-      },
-    })
-  ).data;
+      })
+    ).data;
+  }
+  fs.writeFileSync(file, Buffer.from(profile.attributes.profileContent, "base64"));
+  return profile;
 }
-fs.writeFileSync(PROFILE_OUT, Buffer.from(profile.attributes.profileContent, "base64"));
+const profile = await provision(bundle, PROFILE_NAME, PROFILE_OUT, true);
+const activityName = "OMP Control Activity App Store";
+const activity = await provision(widget, activityName, PROFILE_OUT + ".activity", false);
 
 // Build number.
 async function highestOf(url, key) {
@@ -135,3 +146,5 @@ const highest = Math.max(
 console.log(`BUILD_NUMBER=${highest + 1}`);
 console.log(`PROFILE_NAME=${PROFILE_NAME}`);
 console.log(`PROFILE_UUID=${profile.attributes.uuid}`);
+console.log(`ACTIVITY_PROFILE_NAME=${activityName}`);
+console.log(`ACTIVITY_PROFILE_UUID=${activity.attributes.uuid}`);

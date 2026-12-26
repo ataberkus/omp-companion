@@ -3,13 +3,14 @@
 // registry scope and journal entry, its reconcile across session switches (InteractiveMode#reconcileModeFromSession's
 // vibe part, on OMP's switch reconcilers), and the guided-goal interview kickoff. Goal mode itself stays with the
 // session's goal controller (io.goal).
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'vibe, /guided-goal',
  async load({ at, pkg, m }) {
   const [vibe, goalSettings, resolver, core, guided] = await Promise.all([
-   at('vibe/runtime.ts'), at('goals/settings.ts'), at('config/model-resolver.ts'), pkg('@oh-my-pi/pi-agent-core'), at('goals/guided-interview.ts'),
+   at(sdkFile.vibeRuntime), at(sdkFile.goalSettings), at(sdkFile.modelResolver), pkg(sdkPackage.agentCore), at(sdkFile.guidedInterview),
   ]);
   const sdk = {
    // The TUI names vibe workers' model with its upstream route (provider/id@upstream).

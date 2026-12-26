@@ -62,7 +62,7 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
     }
     public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
     public private(set) var activeBanner: AttentionBannerItem?
-    public var onRouteToSession: ((UUID, String) -> Void)?
+    var onRoute: ((NotificationTarget) -> Void)?
 
     private var priorAttentionFingerprints: [String: String] = [:]
     private var dismissTask: Task<Void, Never>?
@@ -96,6 +96,7 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
         guard !delegateInstalled else { return }
         delegateInstalled = true
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(LockScreenAction.categories)
         Task { await refreshAuthorizationStatus() }
     }
 
@@ -213,7 +214,7 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
                     showInAppBanner(banner)
                 }
                 if notificationsEnabled && (!isAppActive || kind == "question" || kind == "error") {
-                    scheduleLocalNotification(for: banner)
+                    scheduleLocalNotification(for: banner, session: session)
                 }
             }
 
@@ -253,7 +254,7 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
         activeBanner = nil
     }
 
-    public func scheduleLocalNotification(for banner: AttentionBannerItem) {
+    public func scheduleLocalNotification(for banner: AttentionBannerItem, session: SessionSummary? = nil) {
         let content = UNMutableNotificationContent()
         if redactsContent() {
             // Face ID lock on: the lock screen must not show what the session is about.
@@ -284,6 +285,19 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
             "sessionID": banner.sessionID,
         ]
         content.threadIdentifier = banner.sessionID
+        if !redactsContent(), let session {
+            let question = banner.kind == "question" ? session.uiRequests?.first : nil
+            let plan = banner.kind == "plan" ? session._planReview : nil
+            if let grant = question?._notification ?? plan?._notification,
+               let id = question?.id ?? plan?.id {
+                content.categoryIdentifier = grant.category
+                content.userInfo["requestID"] = id
+                content.userInfo["notificationNonce"] = grant.nonce
+                if let detail = question?.message, !detail.isEmpty {
+                    content.body += "\n" + detail
+                }
+            }
+        }
 
         let request = UNNotificationRequest(
             identifier: "omp-\(banner.sessionID)-\(banner.kind)",
@@ -299,11 +313,11 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
     ) async -> UNNotificationPresentationOptions {
         // A push from the host the app is polling right now repeats what evaluateTransitions already showed.
         guard notification.request.trigger is UNPushNotificationTrigger,
-              let hostStr = notification.request.content.userInfo["hostID"] as? String,
-              let hostID = UUID(uuidString: hostStr) else {
+              let target = NotificationTarget(notification.request.content.userInfo),
+              !target.isTerminal else {
             return [.banner, .sound, .list]
         }
-        let covered = await MainActor.run { self.coversRemoteNotifications(hostID) }
+        let covered = await MainActor.run { self.coversRemoteNotifications(target.hostID) }
         return covered ? [] : [.banner, .sound, .list]
     }
 
@@ -312,13 +326,17 @@ public final class NotificationManager: NSObject, UNUserNotificationCenterDelega
         didReceive response: UNNotificationResponse
     ) async {
         let info = response.notification.request.content.userInfo
-        guard let hostStr = info["hostID"] as? String,
-              let hostID = UUID(uuidString: hostStr),
-              let sessionID = info["sessionID"] as? String else {
-            return
+        let action: LockScreenAction?
+        switch response.actionIdentifier {
+        case UNNotificationDefaultActionIdentifier: action = nil
+        case "OMP_APPROVE": action = .approve
+        case "OMP_APPROVE_PLAN": action = .approvePlan
+        case "OMP_ANSWER":
+            guard let response = response as? UNTextInputNotificationResponse else { return }
+            action = .reply(response.userText)
+        default: return
         }
-        await MainActor.run {
-            self.onRouteToSession?(hostID, sessionID)
-        }
+        guard let target = NotificationTarget(info, action: action) else { return }
+        await MainActor.run { self.onRoute?(target) }
     }
 }

@@ -1,6 +1,7 @@
 // /debug: OMP runs it only in its terminal UI (debug/index.tsx, DebugTools). The tools that do not need a terminal run
 // here on the same SDK pieces. One process holds every panel session, so agents of other sessions are left out of what a
 // session's tools report; terminal state, the protocol probe and the TUI transcript have no counterpart without a terminal.
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { builtinEntry } from './command-hosts.mjs';
@@ -15,13 +16,13 @@ const message = e => e instanceof Error ? e.message : String(e);
 export const host = {
  name: 'debug',
  async load({ at, optional, pkg, m }) {
-  const menu = await optional('debug/menu.ts');
+  const menu = await optional(sdkFile.debugMenu);
   if (!menu) return null;
   const entry = builtinEntry(m.builtinRegistry, 'debug');
   const tools = menu.DEBUG_TOOLS.filter(t => !TERMINAL.has(t.id));
   // The tools themselves load on first use: they are rarely run, and one that moved costs only itself.
   let loaded;
-  const load = () => loaded ??= Promise.all([at('debug/report-bundle.ts'), at('debug/profiler.ts'), at('debug/system-info.ts'), at('debug/agents.ts'), at('debug/remote-debugger.ts'), pkg('@oh-my-pi/pi-natives'), pkg('@oh-my-pi/pi-utils')])
+  const load = () => loaded ??= Promise.all([at(sdkFile.reportBundle), at(sdkFile.profiler), at(sdkFile.systemInfo), at(sdkFile.debugAgents), at(sdkFile.remoteDebugger), pkg(sdkPackage.natives), pkg(sdkPackage.utils)])
    .then(([bundle, profiler, system, agents, remote, natives, utils]) => ({ ...bundle, ...profiler, ...system, ...agents, ...remote, getWorkProfile: natives.getWorkProfile, getSessionsDir: utils.getSessionsDir, formatBytes: utils.formatBytes, maxAgeDays: menu.ARTIFACT_CACHE_MAX_AGE_DAYS }))
    .catch(e => { loaded = undefined; throw e; });
   return io => new DebugCommand(io, { ...entry, ...(entry.subcommands ? { subcommands: entry.subcommands.filter(s => !TERMINAL.has(s.name)) } : {}) }, tools, load);

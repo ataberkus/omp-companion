@@ -91,6 +91,9 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 /// app_local_data/update.json: choices and markers that outlive a restart.
 #[derive(Serialize, Deserialize, Default)]
 struct Saved {
+    /// Pre-channel installs stay on GitHub's stable-only /latest endpoint.
+    #[serde(default)]
+    beta: bool,
     /// Later on this version: no prompt and no notification until a newer one.
     #[serde(default)]
     later: Option<String>,
@@ -115,6 +118,8 @@ fn load(app: &AppHandle) -> Saved {
 }
 
 fn store(app: &AppHandle, change: impl FnOnce(&mut Saved)) {
+    static WRITER: Mutex<()> = parking_lot::const_mutex(());
+    let _guard = WRITER.lock();
     let Some(file) = saved_file(app) else { return };
     let mut saved = load(app);
     change(&mut saved);
@@ -399,10 +404,84 @@ fn act(app: &AppHandle, action: &str) {
 
 // ---------- checking ----------
 
-/// Asks the endpoint. The plugin compares versions: the same or an older release is no update.
-pub fn check(app: &AppHandle) -> Result<Option<Update>, Failure> {
-    let updater = app.updater().map_err(|e| Failure::Other(e.to_string()))?;
-    tauri::async_runtime::block_on(updater.check()).map_err(|e| Failure::network(chain(&e)))
+pub fn beta(app: &AppHandle) -> bool {
+    load(app).beta
+}
+
+pub fn select_channel(app: &AppHandle, use_beta: bool) {
+    let shell = app.state::<Shell>();
+    let mut flow = FLOW.lock();
+    if use_beta == beta(app) || flow.job.is_some() || flow.install || flow.applying || shell.quitting.load(Ordering::SeqCst) {
+        drop(flow);
+        return refresh_menu(app);
+    }
+    // Startup can install a prepared Windows version without a network check.
+    // Invalidate it before switching, including the install-on-quit offer.
+    #[cfg(windows)]
+    if let Some(install) = install_dir() {
+        fast::drop_staged(&install);
+        if fast::staged(&install).is_some() {
+            drop(flow);
+            refresh_menu(app);
+            return error_dialog(app, "The prepared update is in use. Close the app and try again.");
+        }
+    }
+    shell.update.lock().take();
+    flow.ready = None;
+    flow.percent = None;
+    flow.ui = Value::Null;
+    flow.retry = Retry::Check;
+    store(app, |s| {
+        s.beta = use_beta;
+        s.later = None;
+    });
+    drop(flow);
+    refresh_menu(app);
+    if beta(app) != use_beta {
+        return error_dialog(app, "The update channel could not be saved.");
+    }
+    check_now(app);
+}
+
+/// Use published numeric tags with a manifest. A promoted beta stays on this
+/// feed. Build the URL here instead of following a link in the release notes.
+fn newest_release(releases: &[Value]) -> Option<semver::Version> {
+    releases.iter().filter_map(|release| {
+        if release["draft"] != false || !release["assets"].as_array()?.iter().any(|asset| asset["name"] == "latest.json") {
+            return None;
+        }
+        let v = semver::Version::parse(release["tag_name"].as_str()?.strip_prefix('v')?).ok()?;
+        (v.pre.is_empty() && v.build.is_empty()).then_some(v)
+    }).max()
+}
+
+fn beta_endpoint(app: &AppHandle) -> Result<Url, Failure> {
+    const REPO: &str = "ataberkus/omp-companion";
+    let http = client(app)?;
+    let bytes = tauri::async_runtime::block_on(async {
+        http.get(format!("https://api.github.com/repos/{REPO}/releases"))
+            .timeout(Duration::from_secs(30)).send().await?.error_for_status()?.bytes().await
+    }).map_err(|e| Failure::network(chain(&e)))?;
+    let releases: Vec<Value> = serde_json::from_slice(&bytes).map_err(|e| Failure::Other(e.to_string()))?;
+    let version = newest_release(&releases).ok_or_else(|| Failure::Other("No published releases with an update manifest.".into()))?;
+    Url::parse(&format!("https://github.com/{REPO}/releases/download/v{version}/latest.json")).map_err(|e| Failure::Other(e.to_string()))
+}
+
+pub struct Checked {
+    beta: bool,
+    update: Update,
+}
+
+/// Keep the plugin's normal version comparison and signature checks on both channels.
+pub fn check(app: &AppHandle) -> Result<Option<Checked>, Failure> {
+    let beta = beta(app);
+    let updater = if beta {
+        app.updater_builder().endpoints(vec![beta_endpoint(app)?]).and_then(|builder| builder.build())
+    } else {
+        app.updater()
+    }.map_err(|e| Failure::Other(e.to_string()))?;
+    let found = tauri::async_runtime::block_on(updater.check()).map_err(|e| Failure::network(chain(&e)))?;
+    Ok(found.map(|update| Checked { beta, update }))
 }
 
 /// Check for updates with the update window: it says what it found (the window's Retry, and the check action).
@@ -429,8 +508,8 @@ pub fn check_now(app: &AppHandle) {
 
 /// Check for updates and update without asking: the dashboard's ⋯ menu (also from a phone, through the companion). A
 /// prepared update installs at once; a newer release found by the background check downloads and installs as soon as its
-/// signature is verified; otherwise the check runs now. Sessions are paused and saved by the install, and the new version
-/// resumes the ones that were working. Returns what the caller can show, since the app restarts before it could ask
+/// signature is verified; otherwise the check runs now. The install hands off running turns, and the new version
+/// resumes any that had to pause. Returns what the caller can show, since the app restarts before it could ask
 /// anything else.
 pub fn auto(app: &AppHandle) -> Value {
     let current = current(app);
@@ -459,14 +538,15 @@ pub fn auto(app: &AppHandle) -> Value {
         return json!({ "ok": true, "state": "installing", "version": version, "current": current });
     }
     // A release the background check found is already downloading (or about to): the job installs it when it finishes.
-    if let Some(version) = app.state::<Shell>().update.lock().as_ref().map(|u| u.version.clone()) {
+    let pending = app.state::<Shell>().update.lock().as_ref().map(|u| u.version.clone());
+    if let Some(version) = pending {
         start_job(app);
         log(app, format!("update: installing {version} without asking once it is ready"));
         return json!({ "ok": true, "state": "downloading", "version": version, "current": current });
     }
     match check(app) {
         Ok(Some(update)) => {
-            let version = update.version.clone();
+            let version = update.update.version.clone();
             log(app, format!("update: found {version}; installing without asking"));
             offer(app, update);
             json!({ "ok": true, "state": "downloading", "version": version, "current": current })
@@ -497,13 +577,18 @@ fn cancel_auto() {
 
 /// A newer release: remember it, start downloading it in the background and offer it in the tray. A newer one found
 /// while an older one downloads replaces it.
-pub fn offer(app: &AppHandle, update: Update) {
+pub fn offer(app: &AppHandle, checked: Checked) {
     let shell = app.state::<Shell>();
+    let mut flow = FLOW.lock();
+    // An in-flight check for the previous channel must never become an offer.
+    if checked.beta != beta(app) {
+        return;
+    }
+    let update = checked.update;
     let version = update.version.clone();
     let known = shell.update.lock().replace(update).is_some_and(|old| old.version == version);
     if !known {
         log(app, format!("found {version}"));
-        let mut flow = FLOW.lock();
         if flow.job.as_ref().is_some_and(|v| *v != version) {
             CANCEL.store(true, Ordering::SeqCst);
         }
@@ -511,6 +596,7 @@ pub fn offer(app: &AppHandle, update: Update) {
             flow.ready = None;
         }
     }
+    drop(flow);
     refresh_menu(app);
     start_job(app);
 }
@@ -1258,7 +1344,7 @@ fn apply_flow(app: &AppHandle) {
         state["detail"] = json!(detail);
         state
     };
-    set_ui(app, phase("save", Some(0.0), "Pausing and saving sessions"));
+    set_ui(app, phase("save", Some(0.0), "Saving sessions and handing off running turns"));
     show(app, true);
     let started = Instant::now();
     stop_companion(app, true);
@@ -1622,6 +1708,20 @@ pub fn wait_for_pid(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_defaults_to_stable_and_only_offers_published_manifests() {
+        let old: Saved = serde_json::from_str(r#"{"later":"1.2.0"}"#).unwrap();
+        assert!(!old.beta);
+        let releases = vec![
+            json!({"tag_name":"v2.0.9", "draft":false, "assets":[{"name":"latest.json"}]}),
+            json!({"tag_name":"v2.1.0", "draft":true, "assets":[{"name":"latest.json"}]}),
+            json!({"tag_name":"v2.0.11", "draft":false, "assets":[]}),
+            json!({"tag_name":"v2.0.10", "draft":false, "prerelease":true, "assets":[{"name":"latest.json"}]}),
+        ];
+        assert_eq!(newest_release(&releases).unwrap().to_string(), "2.0.10");
+        assert_eq!(newest_release(&releases[1..3]), None);
+    }
 
     // A file signed with a throwaway key by `tauri signer sign --app-version 1.2.3`, as release.yml signs the archives.
     const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRGQjJDM0FENjcxREQ4OEEKUldTSzJCMW5yY095VDRxWVpPRVZ2NXUvWGlYQnp4WG0zbklRdXF5Qmg1TUZBbFpHbmdkL2FsbGMK";

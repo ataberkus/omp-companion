@@ -21,14 +21,14 @@
 // When the process list cannot be read, a file written in the last minute shows as live with no process (noProcess):
 // take over then only opens it in the panel. A companion given its own sessions folder or OMP runtime (the tests, a
 // sandbox) lists no processes unless it is also given options.ompProcessList.
+import { sdkAccess, sdkFile } from './omp-compat.mjs';
 import * as fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { error, now, samePath } from './util.mjs';
 import { readSessionHead, toolRecord, toolSummary } from './transcript.mjs';
-import { ompSources, preheat } from './omp-sdk.mjs';
+import { ompSources, pinSdk, preheat } from './omp-sdk.mjs';
 import { openOmpInPanel } from './routes/sessions.mjs';
 import { PENDING_MS, DONE_MIN_MS, processAlive, iso, windowsProcesses, windowsStarts, unixProcesses, linuxArgv, sameStart, startMs, closeProcess, liveLoop, changeFeed, takeoverBook } from './cli-live-common.mjs';
 import { openTranscripts } from './omp-files.mjs';
@@ -130,8 +130,10 @@ export function createOmpLive(ctx){
   if(leaseFn!==undefined)return leaseFn;
   leaseFn=null;
   if(!process.versions.bun||!enabled||injected)return leaseFn;
-  try{const src=ompSources(ctx.ompEntry,ctx.dataDir)[0],f=path.join(src,'session','session-storage.ts');
-   if(existsSync(f)){await preheat(src);const m=await import(pathToFileURL(f).href);if(typeof m.probeSessionLeases==='function')leasesFn=m.probeSessionLeases;if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
+  try{const src=ompSources(ctx.ompEntry,ctx.dataDir)[0];
+   pinSdk(ctx.dataDir,src);await preheat(src);
+   const m=await sdkAccess(src).optional(sdkFile.sessionStorage);
+   if(m){if(typeof m.probeSessionLeases==='function')leasesFn=m.probeSessionLeases;if(typeof m.tryAcquireSessionLease==='function')leaseFn=m.tryAcquireSessionLease;}}
   catch(e){console.error('OMP live: the session lease cannot be probed:',e.message);}
   return leaseFn;
  }

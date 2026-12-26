@@ -14,7 +14,7 @@ import { PROTOCOL, fromWire, handoffFile, hostDir, readLines } from './host-prot
 const METHODS = ['prompt', 'steer', 'followUp', 'interrupt', 'abort', 'stopCommands', 'removeQueued', 'queueItems', 'answer', 'state', 'entries', 'tree', 'commands',
  'subagents', 'subagentTranscript', 'lastAssistantText', 'copyText', 'sessionStats', 'branchMessages', 'exportHtml', 'navigate', 'setLabel', 'setTodos', 'setSessionName',
  'compact', 'handoff', 'newSession', 'switchSession', 'branch', 'restore', 'setModel', 'cycleModel', 'availableModels', 'setThinking', 'setThinkingLevel', 'cycleThinking',
- 'setPref', 'setPermissionMode', 'prefsChanged', 'bash', 'abortBash', 'liveAudio', 'loginProviders', 'login', 'cancelLogin', 'btw', 'btwCancel', 'btwHistory',
+ 'setBudgetBlocked', 'setPref', 'setPermissionMode', 'prefsChanged', 'bash', 'abortBash', 'liveAudio', 'loginProviders', 'login', 'cancelLogin', 'btw', 'btwCancel', 'btwHistory',
  'cancelSubagent', 'steerSubagent', 'messageSubagent', 'predictWord', 'predictFeedback', 'setPlanMode', 'reviewPlan', 'approvePlan'];
 /** Session fields no runner reads: large, or changing with every event. */
 const HIDDEN = new Set(['messages', 'uiRequests', 'queuedMessages', 'subagentList', 'updatedAt', 'activeAt', 'lastActivityAt', 'status', 'error']);
@@ -46,7 +46,7 @@ class RemoteRunner {
   conn.runners.set(run, this);
  }
  /** The conn's build is not this companion's: it finishes its turn there, then runs in the current host. */
- get outdated() { return this.#conn.outdated; }
+ get outdated() { return this.retiring || this.#conn.outdated; }
  view() {
   if (!this.#s) return {};
   this.#base = fieldsOf(this.#s, this.#engine);
@@ -112,7 +112,7 @@ class RemoteRunner {
 
 /** One host process: its socket, the calls waiting for an answer, and the runners living in it. */
 class Conn {
- runners = new Map(); outdated = false; dead = false; record = null; welcome = null;
+ runners = new Map(); lastUsed = Date.now(); outdated = false; dead = false; record = null; welcome = null;
  #client; #socket = null; #queue = []; #pending = new Map(); #detached = null; #leaving = false; #closed = null;
  /** gather: events of sessions not adopted yet are kept (attach); unsent: what this companion wanted to send after it handed over. */
  gather = false; #kept = new Map(); unsent = [];
@@ -140,7 +140,9 @@ class Conn {
   const text = JSON.stringify(m) + '\n';
   if (this.#socket) this.#socket.write(text); else this.#queue.push(text);
  }
+ get idle() { return !this.runners.size && !this.#pending.size && !this.#leaving; }
  request(m) {
+  this.lastUsed = Date.now();
   if (this.dead && !this.#leaving) return Promise.reject(new Error('The session host stopped.'));
   const id = this.#client.nextId();
   return new Promise((resolve, reject) => { this.#pending.set(id, { resolve, reject }); this.send({ ...m, id }); });
@@ -194,11 +196,11 @@ const HOST_MAIN = fileURLToPath(new URL('./session-host-main.mjs', import.meta.u
  * process has none, and every command an agent runs would open a window. Bun ends its own children with it but lets theirs
  * go, so cmd starts it (`start /b`: in cmd's hidden console) and exits.
  */
-function launchHost({ config, dataDir, logFile }) {
- const bun = process.versions.bun ? process.execPath : 'bun', log = openSync(logFile, 'a', 0o600);
+export function launchHost({ config, dataDir, logFile, bun = process.versions.bun ? process.execPath : 'bun', script = HOST_MAIN }) {
+ const log = openSync(logFile, 'a', 0o600);
  try {
   const common = { windowsHide: true, cwd: dataDir, stdio: ['ignore', log, log], env: { ...process.env, OMP_SESSION_HOST: config } };
-  const child = process.platform === 'win32' ? spawn('cmd.exe', ['/d', '/s', '/c', `"start "" /b "${bun}" "${HOST_MAIN}""`], { ...common, windowsVerbatimArguments: true }) : spawn(bun, [HOST_MAIN], { ...common, detached: true });
+  const child = process.platform === 'win32' ? spawn('cmd.exe', ['/d', '/s', '/c', `"start "" /b "${bun}" "${script}""`], { ...common, windowsVerbatimArguments: true }) : spawn(bun, [script], { ...common, detached: true });
   child.unref();
   return new Promise((resolve, reject) => {
    child.once('error', reject);
@@ -229,12 +231,13 @@ export function spawnSessionHost({ dataDir, ompEntry, launch = launchHost }) {
 export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({}), lookups = {}, onOrphan }) {
  // Ids go on rising from one companion to the next, so a late result never meets another call's id.
  let id = Date.now() * 1000, current = null, spawning = null, left = false;
- const old = new Set();
+ const old = new Set(), retiring = new Set();
  const client = {
   prefs, onOrphan, nextId: () => ++id,
   async answerAsk({ name, args }) { try { return await lookups[name]?.(...args) ?? null; } catch { return null; } },
  };
- // The host new sessions start in. One is started when none runs; what is sent meanwhile waits in the connection.
+ // Use a warm, unclaimed process once. Never put two sessions on the same heap.
+ // Once claimed, a connection belongs to this session until shutdown or handoff.
  function conn() {
   if (current && !current.dead) return current;
   const c = current = new Conn(client);
@@ -244,14 +247,17 @@ export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({})
  }
  const all = () => [current, ...old].filter(c => c && !c.dead);
  function start(engine, { cwd, args, s, first, onEvent, onExit }) {
-  const c = conn(), run = randomUUID(), r = new RemoteRunner(client, c, run, engine, { s, onEvent, onExit });
+  const c = conn();
+  current = null;
+  old.add(c);
+  const run = randomUUID(), r = new RemoteRunner(client, c, run, engine, { s, onEvent, onExit });
   c.send({ t: 'start', run, sid: s?.id, engine, cwd, args, first, view: r.view(), prefs: prefs() ?? {}, root: lookups.claudeProjectsDir?.() });
   return r;
  }
  const ask = (c, method, args) => c.request({ t: 'host_call', method, args });
  const omp = { start: o => start('omp', o), get loaded() { return all().length > 0; } };
  for (const m of ['sdkVersion', 'sdkSkippedVersion', 'sdkModels', 'liveChoices', 'mcpServers', 'setMcpEnabled']) omp[m] = (...args) => ask(conn(), m, args);
- omp.warm = () => void ask(conn(), 'warm', []).catch(() => {});
+ omp.warm = () => { if (!all().length) void ask(conn(), 'warm', []).catch(() => {}); };
  // OMP's shells and language servers may be in a host that is finishing older sessions too.
  omp.heldPids = async ids => (await Promise.all(all().map(c => ask(c, 'heldPids', [ids]).catch(() => [])))).flat().filter(Number.isInteger);
  omp.stopLsp = async (...args) => { await Promise.all(all().map(c => ask(c, 'stopLsp', args).catch(() => {}))); };
@@ -272,7 +278,7 @@ export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({})
      c.gather = true;
      const w = await c.open(record, { handoff, unsent });
      c.outdated = w.build !== build;
-     if (c.outdated || current) old.add(c); else { current = c; spawning = Promise.resolve(); }
+     if (w.sessions.length || c.outdated || current) old.add(c); else { current = c; spawning = Promise.resolve(); }
      for (const info of w.sessions) found.push({ ...info, conn: c });
     } catch (e) { console.error('A session host from the last run could not be used:', e.message); known.delete(`${record.id}.json`); }
    }
@@ -289,15 +295,27 @@ export function createHostClient({ dataDir, build, spawnHost, prefs = () => ({})
   drop(info) { const r = new RemoteRunner(client, info.conn, info.run, info.engine, { onEvent() {}, onExit() {} }); info.conn.takeKept(info.run); return r.kill(); },
   /** Once every found session was adopted or dropped: later events for unknown runs are nobody's. */
   settled() { for (const c of all()) c.gather = false; },
-  /** Hosts of another build stop once their last session has left. */
-  prune() { for (const c of [...old]) if (c.dead) old.delete(c); else if (!c.runners.size) { old.delete(c); void c.shutdown(); } },
+  /** Release empty workers. A metadata-only worker may stay warm for a minute. */
+  prune() {
+   for (const c of [...old, current]) {
+    if (!c) continue;
+    if (!c.dead && (!c.idle || (c===current && Date.now()-c.lastUsed<60000))) continue;
+    old.delete(c);
+    if (c===current) current=null;
+    if (!c.dead) {
+     const stopping=c.shutdown().finally(()=>retiring.delete(stopping));
+     retiring.add(stopping);
+    }
+   }
+  },
   async detach() {
+   await Promise.all(retiring);
    const hosts = [];
    for (const c of all()) { const handoff = randomUUID(); await c.detach(handoff); hosts.push({ ...c.record, handoff, unsent: () => c.unsent }); }
    left = true;
    return hosts;
   },
-  async shutdown() { if (left) return; await Promise.all(all().map(c => c.shutdown())); },
+  async shutdown() { if (left) return; await Promise.all([...retiring,...all().map(c => c.shutdown())]); },
  };
 }
 

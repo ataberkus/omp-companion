@@ -1,3 +1,5 @@
+import { dashboardSource } from './dashboard-source.mjs';
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -18,7 +20,7 @@ test('sessions can be pinned and unpinned, pins persist and exclude archiving', 
     return { status: res.status, data: await res.json() };
   };
   const start = async () => { app.server.listen(0, '127.0.0.1'); await once(app.server, 'listening'); };
-  const saved = async () => JSON.parse(await readFile(join(dataDir, 'workspace.json'), 'utf8'));
+  const saved = async () => savedWorkspace(dataDir);
   await start();
 
   const file = 'f:' + join(dataDir, 'native.jsonl');
@@ -58,7 +60,7 @@ async function dashboard(store, storage = {}) {
     addEventListener: (type, fn, capture) => { if (!capture) listeners.set(type, fn); },
   };
   const reply = data => ({ ok: true, status: 200, json: async () => structuredClone(data) });
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     document, window: { addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/unopened', pathname: '/' }, URLSearchParams, AbortSignal,
     localStorage: { getItem: k => storage[k] ?? null, setItem: (k, v) => { storage[k] = v; } }, sessionStorage: { getItem: () => 'test-token' },

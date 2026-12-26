@@ -31,8 +31,7 @@ use tauri_plugin_updater::Update;
 use tauri_plugin_window_state::StateFlags;
 
 const TITLE: &str = "OMP Control Room";
-// OMP runs inside the companion, so an OMP crash ends it: the shell restarts it, but gives up after this many crashes
-// within RESTART_WINDOW (something is broken for good, and restarting would only lose the error).
+// Engine crashes normally affect just their session. Restart a failed companion up to this many times within RESTART_WINDOW.
 const RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(600);
 const RESTART_DELAYS: [u64; RESTARTS] = [1, 5, 15];
@@ -139,7 +138,7 @@ fn startup_action(app: &AppHandle, action: &str) {
                 let _ = tx.send(true);
             }
         }
-        "quit" => quit(app, false),
+        "quit" => quit(app, QuitReason::User),
         "logs" => {
             if let Ok(dir) = app.path().app_log_dir() {
                 let _ = fs::create_dir_all(&dir);
@@ -283,6 +282,14 @@ fn on_event(app: AppHandle) -> impl Fn(Value) + Send + 'static {
                 let _ = app.notification().builder().title(TITLE).body(text).show();
             }
         }
+        Some("update-paused") => {
+            let detail = if msg["saved"].as_bool() == Some(true) {
+                "Working sessions had to pause for this update. They will resume when the app reopens."
+            } else {
+                "Working sessions paused for this update. The resume list could not be saved. Resume them in the dashboard."
+            };
+            let _ = app.notification().builder().title(TITLE).body(detail).show();
+        }
         Some("restart") => {
             if let Some(shell) = app.try_state::<Shell>() {
                 shell.restarting.store(true, Ordering::SeqCst);
@@ -357,12 +364,23 @@ fn on_request(app: AppHandle) -> impl Fn(Value, host::Reply) + Send + 'static {
 // The program is always the app's own: the request only names its data folder, its log and its settings.
 fn start_session_host(app: &AppHandle, msg: &Value) -> Result<(), String> {
     let (bun, script) = paths(app)?;
+    // The JS host stages a complete copy before asking. A caller can only select
+    // the current release in the desktop user's own data directory.
+    if msg["isolated"].as_bool() == Some(true) {
+        let data = match std::env::var_os("OMP_WEB_DATA_DIR").filter(|d| !d.is_empty()) {
+            Some(dir) => PathBuf::from(dir),
+            None => app.path().home_dir().map_err(|e| e.to_string())?.join(".omp-web"),
+        };
+        let root = data.join("session-runtimes").join(format!("v{}", app.package_info().version));
+        let runtime = root.join(format!("bun{}", std::env::consts::EXE_SUFFIX));
+        return host::spawn_session_host(&runtime, &root.join("companion/session-host-main.mjs"), msg);
+    }
     let root = script.parent().and_then(|desktop| desktop.parent()).ok_or("The app's files were not found.")?;
     host::spawn_session_host(&bun, &root.join("companion").join("session-host-main.mjs"), msg)
 }
 
 fn main_url(shell: &Shell) -> Url {
-    format!("http://127.0.0.1:{}/#token={}", shell.port, shell.token).parse().unwrap()
+    format!("http://127.0.0.1:{}/", shell.port).parse().unwrap()
 }
 
 fn boot(app: AppHandle) {
@@ -393,8 +411,10 @@ fn boot(app: AppHandle) {
     });
     #[cfg(windows)]
     {
-        let handle = app.clone();
-        thread::spawn(move || quit_on_installer_request(handle));
+        for reason in [QuitReason::Update, QuitReason::Uninstall] {
+            let handle = app.clone();
+            thread::spawn(move || quit_on_installer_request(handle, reason));
+        }
     }
     // An app update started by the previous version hands over its token (update::install_ready), so the window and
     // copied phone links reconnect to the new version instead of asking for a token that changed. Normal launches have
@@ -650,7 +670,7 @@ fn utc_now() -> String {
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-fn check_for_update(app: &AppHandle) -> Result<Option<Update>, update::Failure> {
+fn check_for_update(app: &AppHandle) -> Result<Option<update::Checked>, update::Failure> {
     update::check(app)
 }
 
@@ -673,7 +693,7 @@ fn update_loop(app: AppHandle) {
 }
 
 // Remembers the release, starts its background download and puts it in the tray; src/update.rs announces it once ready.
-fn offer_update(app: &AppHandle, update: Update) {
+fn offer_update(app: &AppHandle, update: update::Checked) {
     update::offer(app, update);
 }
 
@@ -896,6 +916,9 @@ fn create_main(app: &AppHandle, quiet: bool) {
         .min_inner_size(360.0, 600.0)
         .disable_drag_drop_handler()
         .visible(false)
+        // The dashboard can finish loading its modules after the native load callback.
+        // Only the main webview gets this signal. It never carries the credential.
+        .initialization_script("if(window.top===window)window.ompRequestDesktopConnection=()=>location.assign('/__desktop/connect');")
         .on_navigation(main_nav_guard(app.clone()))
         .on_new_window(main_new_window_handler(app.clone()))
         // The dashboard badges document.title with sessions that need attention ("(2) OMP Control Room"); the taskbar
@@ -920,6 +943,12 @@ fn create_main(app: &AppHandle, quiet: bool) {
                 }
                 return;
             }
+            // Keep the load callback for dashboards that don't signal readiness.
+            if let Some(shell) = window.app_handle().try_state::<Shell>() {
+                if same_origin(payload.url(), shell.port) && payload.url().path() == "/" {
+                    connect_dashboard(window.app_handle());
+                }
+            }
             // A reloaded dashboard redraws the bar of a browser that is still open.
             browser_state(window.app_handle());
             if !DASHBOARD_LOADED.swap(true, Ordering::SeqCst) {
@@ -942,6 +971,17 @@ fn create_main(app: &AppHandle, quiet: bool) {
     }
 }
 
+// Check the live document too. A navigation may have occurred since the request.
+fn connect_dashboard(app: &AppHandle) {
+    let Some(shell) = app.try_state::<Shell>() else { return };
+    let Some(main) = app.get_webview("main") else { return };
+    let origin = json!(main_url(&shell).origin().ascii_serialization());
+    let token = json!(shell.token);
+    let _ = main.eval(format!(
+        "window.top===window && location.origin==={origin} && location.pathname==='/' && window.ompDesktopConnect?.({token})"
+    ));
+}
+
 // The startup page's buttons (/__startup/<action>) are acted on here; once the companion runs, the dashboard's guards apply.
 fn main_nav_guard(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
     move |url| {
@@ -952,6 +992,11 @@ fn main_nav_guard(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             return false;
         }
         match app.try_state::<Shell>() {
+            Some(shell) if same_origin(url, shell.port) && url.path() == "/__desktop/connect" => {
+                let app = app.clone();
+                thread::spawn(move || connect_dashboard(&app));
+                false
+            }
             Some(shell) => nav_guard(app.clone(), shell.port)(url),
             None => false,
         }
@@ -1052,7 +1097,14 @@ fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, li
     }
     items.push(&autostart_item);
     items.push(&separator);
+    let channel;
     if let Some(item) = &update_item {
+        let beta = update::beta(app);
+        let stable_item = CheckMenuItem::with_id(app, "channel_stable", "Stable", true, !beta, None::<&str>)?;
+        let beta_item = CheckMenuItem::with_id(app, "channel_beta", "Beta", true, beta, None::<&str>)?;
+        let enabled = !matches!(update, UpdateItem::Update(update::TrayItem::Downloading(_) | update::TrayItem::Installing));
+        channel = Submenu::with_items(app, "Update channel", enabled, &[&stable_item, &beta_item])?;
+        items.push(&channel);
         items.push(item);
     }
     items.push(&quit);
@@ -1188,7 +1240,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let app = app.clone();
     thread::spawn(move || match id.as_str() {
         "autostart" => toggle_autostart(&app),
-        "quit" => quit(&app, false),
+        "quit" => quit(&app, QuitReason::User),
         "start_retry" => startup_action(&app, "retry"),
         // Only in the running menu: the companion's own settings.
         _ if app.try_state::<Shell>().is_none() => {}
@@ -1196,6 +1248,8 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         "screen" => toggle_screen(&app),
         "update" => install_update(&app),
         "check_update" => check_now(&app),
+        "channel_stable" => update::select_channel(&app, false),
+        "channel_beta" => update::select_channel(&app, true),
         "update_window" => update::focus(&app),
         _ => {
             let Some(i) = id.strip_prefix("link:").and_then(|i| i.parse::<usize>().ok()) else { return };
@@ -1302,18 +1356,25 @@ fn on_app_menu_event(app: &AppHandle, event: MenuEvent) {
     }
     // Off the event loop: quit() asks and waits for the companion.
     let app = app.clone();
-    thread::spawn(move || quit(&app, false));
+    thread::spawn(move || quit(&app, QuitReason::User));
 }
 
-// for_update: a newer installer asked (quit_on_installer_request), so there is no prompt and the new version resumes the
-// sessions that were working. The tray's and the app menu's Quit ask first and leave them paused.
-fn quit(app: &AppHandle, for_update: bool) {
+// An uninstaller must end the session processes too. Only an update leaves them running.
+#[derive(Clone, Copy, PartialEq)]
+enum QuitReason {
+    User,
+    Update,
+    #[cfg(windows)]
+    Uninstall,
+}
+
+fn quit(app: &AppHandle, reason: QuitReason) {
     let Some(shell) = app.try_state::<Shell>() else { return quit_starting(app) };
     // An update being installed quits by itself.
     if update::applying() || shell.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
-    if !for_update {
+    if reason == QuitReason::User {
         let busy = busy_sessions(&shell);
         if busy > 0 {
             let message = if busy == 1 {
@@ -1335,17 +1396,16 @@ fn quit(app: &AppHandle, for_update: bool) {
             }
         }
     }
-    stop_companion(app, for_update);
+    stop_companion(app, reason == QuitReason::Update);
     // An update ready to install goes in on the way out (not when an installer asked: it installs its own version).
-    if !for_update {
+    if reason == QuitReason::User {
         update::apply_on_quit(app);
     }
     app.exit(0);
 }
 
-// Quit and updates: the tray goes first so nothing starts new work, then close() pauses running sessions, saves
-// workspace.json and stops every OMP session. For an update (resume) the host also writes the IDs of the sessions it
-// paused to its update note before replying, and the next launch resumes them; Quit, sign-out and crash recovery don't.
+// The tray goes first so nothing starts new work. Updates detach running turns
+// or leave a resume note for sessions that had to pause. Quit stops all hosts.
 // wait_exit then ends whatever Bun leaves running (or Bun itself, should close() hang), so nothing holds the port or OMP's
 // files once the app exits.
 fn stop_companion(app: &AppHandle, resume: bool) {
@@ -1358,16 +1418,15 @@ fn stop_companion(app: &AppHandle, resume: bool) {
 }
 
 // A newer installer started by hand sets this event before it replaces the app's files (installer-hooks.nsh,
-// OMP_STOP_APP): quit without asking, so sessions are paused and saved and Bun's files come free, and leave the update
-// note so the version it installs resumes the sessions that were working. The uninstaller sets it too; its note goes
-// stale unread unless the app is installed and started again within minutes.
+// OMP_STOP_APP). An uninstall sets a separate event so it cannot leave a session running.
 // The installer waits for this process to end and closes it by force only after that times out. Windows only: the macOS
 // updater replaces the app bundle from inside the app.
 #[cfg(windows)]
-fn quit_on_installer_request(app: AppHandle) {
+fn quit_on_installer_request(app: AppHandle, reason: QuitReason) {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-    let name: Vec<u16> = format!("Local\\{}.quit-for-update", app.config().identifier).encode_utf16().chain(Some(0)).collect();
+    let action = if reason == QuitReason::Update { "update" } else { "uninstall" };
+    let name: Vec<u16> = format!("Local\\{}.quit-for-{action}", app.config().identifier).encode_utf16().chain(Some(0)).collect();
     // Manual reset, initially unset; the name is per user session, like the per-user install.
     let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
     if event.is_null() {
@@ -1377,7 +1436,7 @@ fn quit_on_installer_request(app: AppHandle) {
     let signaled = unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0;
     unsafe { CloseHandle(event) };
     if signaled {
-        quit(&app, true);
+        quit(&app, reason);
     }
 }
 

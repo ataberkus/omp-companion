@@ -43,6 +43,6 @@ export function createAccounts(ctx){
  }
  const accountsChanged=()=>{accountGen++;accountCache=undefined;refreshAccounts().catch(()=>{});};
  // Fill the account cache shortly after startup, so the first Choose provider accounts… opens instantly.
- const accountTimer=setTimeout(()=>refreshAccounts().catch(()=>{}),1000);accountTimer.unref();
+ const accountTimer=ctx.hosts?undefined:setTimeout(()=>refreshAccounts().catch(()=>{}),1000);accountTimer?.unref();
  return {listAccounts,accountsChanged,accountTimer};
 }

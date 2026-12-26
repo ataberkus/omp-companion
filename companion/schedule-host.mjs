@@ -3,6 +3,7 @@
 // so prompts scheduled here or in a terminal go out on time, and reports the pending ones ({ type: 'schedule_state' }):
 // the companion keeps them on the session, shows them on every client, and reopens the session when one is due while its
 // OMP is not running (schedule.mjs).
+import { sdkFile } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 
 // OMP's own limit on asking the provider for its reset time (SCHEDULE_RESET_LOOKUP_MS).
@@ -13,7 +14,7 @@ const USAGE = 'Usage: /schedule <2h30m|14:05|reset> <prompt>, /schedule list, /s
 export const host = {
  name: 'schedule',
  async load({ optional, m }) {
-  const sdk = await optional('session/scheduled-prompts.ts');
+  const sdk = await optional(sdkFile.scheduledPrompts);
   if (!sdk) return null;
   for (const name of ['parseScheduleCommand', 'resolveScheduleWhen', 'formatScheduledList', 'formatScheduledConfirmation']) if (typeof sdk[name] !== 'function') throw new Error(`OMP's ${name} was not found`);
   const entry = builtinEntry(m.builtinRegistry, 'schedule');
@@ -37,8 +38,20 @@ class ScheduleCommand {
   this.#changed();
   // Overdue prompts go out as soon as it starts: only once what the user just sent (often what opened the session) is
   // OMP's, so the scheduled one queues behind it instead of making OMP refuse it as busy.
-  const start = () => { this.#starting = setTimeout(() => io.inputPending() ? start() : scheduler.start(), START_MS); };
-  start();
+  this.#start();
+ }
+ #blocked = false;
+ #start() {
+  this.#starting = setTimeout(() => {
+   if (!this.#blocked) this.#io.inputPending() ? this.#start() : this.#io.session.scheduledPrompts.start();
+  }, START_MS);
+ }
+ setBudgetBlocked(blocked) {
+  if (this.#blocked === blocked) return;
+  this.#blocked = blocked;
+  clearTimeout(this.#starting);
+  if (blocked) this.#io.session.scheduledPrompts.stop();
+  else this.#start();
  }
  commands() { return [this.#entry]; }
  #list() { return this.#io.session.scheduledPrompts.prompts.map(({ id, text, dueAt }) => ({ id, text, dueAt })); }

@@ -55,6 +55,8 @@
 	<string>Talk to OMP in live voice calls from this iPhone.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose screenshots and photos to attach to OMP prompts.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

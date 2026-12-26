@@ -23,6 +23,13 @@ import { createOriginCheck, tailnetAddress, tailscaleKeeper, tailscaleSelf, port
 import { updateOmp, installOmp, defaultDataDir, startupUpdate } from './update.mjs';
 import { createCliJobs } from './cli-tools.mjs';
 import { createWorkspaces } from './workspaces.mjs';
+import { createWorktreeSetup } from './worktree-setup.mjs';
+import { createMessageSearch } from './message-search.mjs';
+import { createAutomations } from './automations.mjs';
+import { createCrossEngine } from './cross-engine.mjs';
+import { createBudget } from './budget.mjs';
+import { createWebPush } from './web-push.mjs';
+import { createTurns } from './turns.mjs';
 import { createStorage } from './storage.mjs';
 import { openStore } from './store.mjs';
 import { createDrafts } from './drafts.mjs';
@@ -52,6 +59,8 @@ import { createSpend } from './spend.mjs';
 import { busySessions, createLifecycle } from './lifecycle.mjs';
 import { createHandover, openSessionHost } from './session-handover.mjs';
 import { createStatic } from './routes/static.mjs';
+import { createAccess } from './access.mjs';
+import { createStream } from './stream.mjs';
 import { createRouter } from './router.mjs';
 export { addInstallDirs, busySessions, installOmp, portBusy, startupUpdate, tailnetAddress, tailscaleKeeper, tailscaleSelf, updateOmp };
 addInstallDirs();
@@ -67,11 +76,8 @@ export async function createCompanion(options={}){
  // OMP_WEB_PASSWORD: a password you choose becomes the connection token, so the same Bearer check enforces it. It is never served in the page.
  const password=options.password??process.env.OMP_WEB_PASSWORD??'';
  if(password&&!/^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/.test(password))throw new Error('OMP_WEB_PASSWORD must be printable ASCII without leading or trailing spaces (browsers cannot send other characters in the Authorization header).');
- // The connection token: options.token (a restart or app update hands its token over), else the password, else the one
- // saved in dataDir/connection-token, created once. Kept across launches so a paired phone keeps working after the PC
- // reboots or the app updates or quits; with the app closed, delete the file to revoke every paired device (the next launch
- // makes a new one). A handed-over token is saved there too: phones paired with it must still get in after the next reboot.
- let token=options.token||password;
+ // The workspace lock must be held when migrating a shared token.
+ let token;
  // OMP_WEB_NO_TOKEN=1 embeds the token in the served page: any device that can reach the port gets full control. A password turns it off.
  const exposeToken=!password&&(options.exposeToken??process.env.OMP_WEB_NO_TOKEN==='1');
  // OMP_WEB_PUBLIC_HOSTS: extra host names (a Tailscale MagicDNS name, say) accepted in Host and Origin by exact match on the port.
@@ -87,7 +93,6 @@ export async function createCompanion(options={}){
  const omp=options.omp||ompHost(ompEntry,{dataDir});
  stage('files');
  await fs.mkdir(dataDir,{recursive:true,mode:0o700});
- if(!password)token=await savedToken(dataDir,token);
  // One system prompt file per Enhance mode and tests/smoke setting, plus videoReview for the mode it changes (video);
  // enhance-system.md is `full` with all off.
  const enhanceOverlay=path.join(dataDir,'enhance-overlay.yml'),enhanceGuard=path.join(dataDir,'enhance-guard.mjs'),enhanceClaudeGuard=path.join(dataDir,'enhance-claude-guard.mjs');
@@ -107,6 +112,9 @@ export async function createCompanion(options={}){
  const use=api=>Object.defineProperties(ctx,Object.getOwnPropertyDescriptors(api));
  stage('sessions');
  use(await openStore(ctx));
+ try{ctx.access=await createAccess(ctx);token=ctx.token;}
+ catch(e){ctx.closeStore();throw e;}
+ use(createWebPush(ctx));
  use(await createDrafts(ctx));
  use(await createPush(ctx));
  ctx.canRestart=typeof options.restart==='function';
@@ -126,12 +134,14 @@ export async function createCompanion(options={}){
  use(createAccounts(ctx));
  use(createRateLimit(ctx));
  use(createSchedule(ctx));
+ use(createTurns(ctx));
  use(createRunner(ctx));
  use(createSessionCommand(ctx));
  use(createSettings(ctx));
  use(createPlugins(ctx));
  use(createEnhance(ctx));
  use(createWorkspaces(ctx));
+ use(createWorktreeSetup(ctx));
  use(createStorage(ctx));
  use(createSync(ctx));
  use(createHistory(ctx));
@@ -150,6 +160,11 @@ use(createSpend(ctx));
  use(createStatic(ctx));
  use(createLifecycle(ctx));
  use(createHandover(ctx));
+ use(createStream(ctx));
+ ctx.budget=createBudget(ctx);
+ ctx.crossEngine=createCrossEngine(ctx);
+ ctx.automations=createAutomations(ctx);
+ ctx.messageSearch=createMessageSearch(ctx);
  use(createRouter(ctx));
  const {store,persist,saveNow,commandProbes,armResume,resumeAfterRestart,restartWhenIdle,cliProcs,stopAllEnhance,refreshTimer,accountTimer,setScreen,dropViewer,onRequest,pauseSessions,onUpgrade}=ctx;
  // serve(): one more listener for this companion (the desktop app's tailnet address), sharing its sessions, token and screen;
@@ -157,7 +172,7 @@ use(createSpend(ctx));
  // Each listener tracks every socket it accepted, upgraded ones included: closeAllConnections() skips a socket handed to
  // 'upgrade', so a refused screen WebSocket whose phone went offline (no FIN ever comes) kept server.close() waiting forever.
  const servers=new Set(),sockets=new WeakMap();
- const serve=()=>{const srv=createServer((req,res)=>onRequest(req,res,srv)),open=new Set();sockets.set(srv,open);srv.on('connection',s=>{open.add(s);s.once('close',()=>open.delete(s));});srv.on('upgrade',(req,socket,head)=>onUpgrade(req,socket,head,srv));servers.add(srv);return srv;};
+ const serve=()=>{const srv=createServer((req,res)=>onRequest(req,res,srv)),open=new Set();sockets.set(srv,open);srv.on('connection',s=>{open.add(s);s.once('close',()=>open.delete(s));});srv.on('upgrade',(req,socket,head)=>req.url==='/api/stream'?ctx.streamUpgrade(req,socket,head,srv):onUpgrade(req,socket,head,srv));servers.add(srv);return srv;};
  const server=serve();
  // closeServer(srv): stops one listener and ends all its connections; resolves once it is closed (at once if it was not listening).
  // HTTP connections go at once (closeAllConnections). An upgraded one (the screen viewer's close frame may still be on its
@@ -168,7 +183,38 @@ use(createSpend(ctx));
  const unserve=srv=>{servers.delete(srv);return closeServer(srv);};
  // The screen viewer goes first. Resolves with the IDs of the visible sessions it paused (pauseSessions): the desktop app's
  // update quit hands them to the new version to resume. onProgress: see pauseSessions.
-const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);await ctx.hosts?.shutdown();return paused;};
+ let closing;
+ const close=(onProgress,{update=false,canDetach=true}={})=>closing??=(async()=>{
+  // Continue accepting agent events through the detach barrier. The host buffers all later events.
+  let handed=!!ctx.handingOver;
+  if(update&&canDetach&&ctx.keepsSessions()&&!handed){
+   try{await ctx.detachSessions();handed=true;onProgress?.({done:1,total:1});}
+   catch{console.error('Live update handoff failed. Working sessions will pause and resume after the update.');}
+  }
+  ctx.closing=true;
+  ctx.messageSearch.close();
+  await ctx.automations.close();
+  await ctx.budget.close();
+  await ctx.closeSetups();
+  await ctx.migrate();
+  ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();
+  clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');
+  for(const c of cliProcs.values())c.kill();
+  clearTimeout(ctx.saveTimer);
+  const enhanceStops=stopAllEnhance(),probeStops=[...commandProbes].map(r=>r.kill());
+  const sessionStops=handed?Promise.resolve([]):pauseSessions(onProgress);
+  try{
+   await Promise.all([...servers].map(closeServer));
+   const paused=await sessionStops;
+   await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);
+   return paused;
+  }finally{
+   await ctx.hosts?.shutdown();
+   await ctx.closeTurns(handed);
+   await ctx.flushSpend();
+   await saveNow();
+  }
+ })().finally(ctx.closeStore);
  // Folder copies the companion was making when it stopped: unfinished, so removed (workspaces.mjs recoverCopies).
  stage('cleanup');
  await ctx.recoverCopies().catch(e=>console.error('Folder copy cleanup failed:',e.message));
@@ -180,7 +226,11 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  let started;
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
-  ctx.omp.warm?.();
+  await ctx.budget.start();
+  if(ctx.closing)return;
+  ctx.messageSearch.start();
+  void ctx.migrate().catch(e=>console.error("Migration stopped:",e.code||"unavailable"));
+  if(!ctx.hosts || !options.omp)ctx.omp.warm?.();
   // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's
   // drafts (drafts.mjs), and only a send or an explicit discard ends one. One a crash cut off mid first send (its
   // transcript has the prompt) is no draft any more; one discarded whose worktree or folder copy Windows still held
@@ -195,6 +245,7 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
   // Prompts scheduled in a session no OMP runs for now: shown, and sent when due.
   for(const s of store.sessions)if(s.scheduled){ctx.showSchedule(s);ctx.armSchedule(s);}
   // Claude Code sessions open in a terminal (claude-live.mjs): watched from now on, stopped by close().
+ ctx.automations.start();
  ctx.claudeLive.start();ctx.agyLive.start();ctx.codexLive.start();ctx.ompLive.start();
   // Sessions that were working when the last companion restarted or the desktop app updated (options.resume, from the restart
   // or update note) carry on; an automatic resume is re-armed above instead. Normal starts, quits and crash recovery pass none, so they stay paused.
@@ -204,19 +255,7 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  if(!options.deferStart)await start();
 // closeScreen: the desktop host rebinds a listener (LAN toggle, tailnet), and a device that lost access must not keep watching; the viewer reconnects if still allowed.
 // flush: runs any batched save now and resolves once everything changed so far is on disk.
-return {server,serve,closeServer,unserve,store,token,password:Boolean(password),start,close,flush:saveNow,setScreen,restartWhenIdle,closeScreen:()=>dropViewer(1001,'The companion changed its network access.')};
-}
-// The token saved in dataDir, or a new one written there. A file that does not hold one (empty, edited) is replaced.
-// handed: the token a restart or app update carried over. It is the one every open window and paired phone uses, so it
-// replaces the saved one: a version that predates the file, or a file deleted while the app ran, would otherwise give the
-// next cold start (a reboot) a token no paired phone knows.
-async function savedToken(dataDir,handed){
- const file=path.join(dataDir,'connection-token'),valid=t=>/^[0-9a-f]{64}$/.test(t);
- const saved=(await fs.readFile(file,'utf8').catch(()=>'')).trim();
- if(handed&&!valid(handed))return handed;
- const token=handed||(valid(saved)?saved:randomBytes(32).toString('hex'));
- if(token!==saved)await fs.writeFile(file,token,{mode:0o600});
- return token;
+return {migrate:ctx.migrate,server,serve,closeServer,unserve,store,token,password:Boolean(password),start,close,flush:saveNow,setScreen,restartWhenIdle,closeScreen:()=>dropViewer(1001,'The companion changed its network access.')};
 }
 const mainEntry=process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url);
 // Sessions run OMP's SDK, which needs Bun: started by Node, the companion runs itself under Bun with the same arguments
@@ -259,15 +298,14 @@ if(mainEntry&&process.versions.bun){
  update?.sdkLate?.then(r=>r.status==='installed'&&app.restartWhenIdle());
  app.server.listen(port,host,async()=>{
   app.start().catch(e=>console.error('Starting the companion\'s background work failed:',e.message));
-  // The token travels in the URL fragment, which browsers never send to the server or in Referer headers. A password is never printed.
-  const frag=process.env.OMP_WEB_NO_TOKEN==='1'||app.password?'':`#token=${app.token}`;
-  const link=`http://${wild?'127.0.0.1':host}:${port}/${frag}`;
-  const lan=wild?Object.values(os.networkInterfaces()).flat().filter(n=>n.family==='IPv4'&&!n.internal).map(n=>`http://${n.address}:${port}/${frag}`):[];
-  const extra=String(process.env.OMP_WEB_PUBLIC_HOSTS||'').split(',').map(h=>h.trim().toLowerCase()).filter(Boolean).map(h=>`http://${h}:${port}/${frag}`);
+  // Credentials are entered separately so a copied URL never grants access.
+  const link=`http://${wild?'127.0.0.1':host}:${port}/`;
+  const lan=wild?Object.values(os.networkInterfaces()).flat().filter(n=>n.family==='IPv4'&&!n.internal).map(n=>`http://${n.address}:${port}/`):[];
+  const extra=String(process.env.OMP_WEB_PUBLIC_HOSTS||'').split(',').map(h=>h.trim().toLowerCase()).filter(Boolean).map(h=>`http://${h}:${port}/`);
   // This PC's MagicDNS name works without OMP_WEB_PUBLIC_HOSTS while the companion listens on its tailnet address.
   const ts=wild||tailnetAddress(host)?await tailscaleSelf():null;
-  const tailnet=ts?.name&&(wild||ts.ips.includes(host))?[`http://${ts.name}:${port}/${frag}`]:[];
-  const auth=app.password?'Password required (OMP_WEB_PASSWORD).\n':frag?`Connection token: ${app.token}\n`:'No token required: anyone who can reach this port has full control.\n';
+  const tailnet=ts?.name&&(wild||ts.ips.includes(host))?[`http://${ts.name}:${port}/`]:[];
+  const auth=app.password?'Password required (OMP_WEB_PASSWORD).\n':process.env.OMP_WEB_NO_TOKEN!=='1'?`Connection token: ${app.token}\n`:'No token required: anyone who can reach this port has full control.\n';
   const screen=process.env.OMP_WEB_SCREEN!=='1'?'':process.platform==='win32'?'Screen sharing is on (OMP_WEB_SCREEN=1): the password or token also lets a device see and control this PC.\n':'OMP_WEB_SCREEN is ignored: screen sharing works on Windows only.\n';
   console.log(`\nOMP Control Room\n\nOpen: ${link}\n${lan.map(l=>`LAN:  ${l}\n`).join('')}${tailnet.map(l=>`Tailscale: ${l}\n`).join('')}${extra.map(l=>`Host: ${l}\n`).join('')}${auth}${screen}\nYour provider credentials remain in OMP. Keep this process running.\n`);
   // After a restart the dashboard that asked for it reconnects by itself, so no second browser tab.

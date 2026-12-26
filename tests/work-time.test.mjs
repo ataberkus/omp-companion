@@ -1,3 +1,5 @@
+import { dashboardSource } from './dashboard-source.mjs';
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -109,7 +111,7 @@ test('work time spans steers, questions, yields and queued turns, then freezes u
   const closed = new Date().toISOString();
   await app.close();
   app = null;
-  const saved = JSON.parse(await readFile(join(dir, 'workspace.json'), 'utf8')).sessions[0];
+  const saved = savedWorkspace(dir).sessions[0];
   assert.equal(saved.workStartedAt, resumed);
   assert.equal(saved.workFinishedAt, closed, 'shutdown must not keep counting offline time');
 });
@@ -121,7 +123,7 @@ test('sidebar work timers carry minutes into hours and keep completed durations 
   const timers = new Map();
   const node = () => ({ innerHTML: '', value: '', style: {}, scrollHeight: 20, classList: { remove() {}, toggle() {} }, addEventListener() {}, setAttribute() {}, querySelector: () => null, focus() {} });
   const elements = new Map(['app', 'main', 'list', 'conn', 'input', 'thread', 'topbar', 'newBtn', 'scrim', 'groupBy', 'disconnect'].map(id => [id, node()]));
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     Date, document: {
       hidden: false, getElementById: id => elements.get(id), querySelector: selector => elements.get(selector.slice(1)) || null,
       querySelectorAll: () => [], addEventListener() {},

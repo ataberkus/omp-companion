@@ -34,6 +34,7 @@ public struct QuickStartSheet: View {
     /// The engine last picked here; until there is one, Settings › Default engine decides.
     @AppStorage("omp.newSessionEngine") private var lastEngine: String = ""
 
+    @State private var showWorktreeSetup = false
     @State private var showFolderPicker = false
     @State private var showLaunchOptions = false
     @State private var showEnhanceSheet = false
@@ -327,6 +328,13 @@ public struct QuickStartSheet: View {
                     .tint(palette.accent)
                     .padding(.vertical, density.formRowVerticalPadding)
                     .task(id: "\(folderPath)|\(isolate)") { await loadIsolation() }
+
+                    if isolate && folderIsolation == "worktree" {
+                        Button { showWorktreeSetup = true } label: {
+                            Label("Configure worktree setup", systemImage: "hammer")
+                        }
+                        .disabled(!store.canPerformMutatingActions)
+                    }
                 } header: {
                     OMPSectionHeader(String(localized: "Workspace folder", bundle: .main))
                 }
@@ -705,6 +713,9 @@ public struct QuickStartSheet: View {
                     if let m = xPrefs.model, !m.isEmpty, codexModel.isEmpty { codexModel = m }
                 }
             }
+            .sheet(isPresented: $showWorktreeSetup) {
+                WorktreeSetupView(store: store, path: folderPath.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
             .sheet(isPresented: $showFolderPicker) {
                 HostDirectoryPickerSheet(store: store, initialPath: folderPath) { chosen in
                     folderPath = chosen
@@ -873,7 +884,7 @@ public struct QuickStartSheet: View {
                 engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : isCodex ? CodexCLI.engine : nil
             )
             lastEngine = engine
-            store.integrateSession(created)
+            store.integrateSession(created, from: client)
             if mode.isLive { await keepUnsentPrompt(in: created, client: client) }
             store.notificationManager.triggerHaptic(.success)
             // Closed while it started: the session opens, but no microphone.
@@ -918,7 +929,7 @@ public struct QuickStartSheet: View {
             if here {
                 try await store.liveAudio.start(sessionID: created.id, client: client)
             } else {
-                store.integrateSession(try await client.sendSessionPrompt(sessionId: created.id, type: "prompt", message: "/live start", control: true))
+                store.integrateSession(try await client.sendSessionPrompt(sessionId: created.id, type: "prompt", message: "/live start", control: true), from: client)
             }
         } catch {
             store.showToast(error.localizedDescription, isError: true)

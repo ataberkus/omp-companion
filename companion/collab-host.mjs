@@ -7,6 +7,7 @@
 // events stream into the dashboard (marked `mirrored`), the user's messages go to the host's agent, Stop interrupts it, the
 // host's subagents are listed, stopped and steered through its Agent Hub (their transcripts copied on demand next to the
 // replica), and local session operations are refused until /leave.
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { builtinEntry } from './command-hosts.mjs';
@@ -17,9 +18,9 @@ export const host = {
  async load(env) {
   const { at, pkg, m } = env;
   const [kit, controller, guest, registry, utils, display, render, width, qr, ask, hookEditor, hints] = await Promise.all([
-   loadTuiKit(env), at('collab/controller.ts'), at('collab/guest.ts'), at('collab/registry.ts'), pkg('@oh-my-pi/pi-utils'),
-   at('extensibility/inventory/display-text.ts'), at('utils/render-utils.ts'), at('utils/text-width.ts'), at('ui/transcript/figures/qr.ts'),
-   at('modes/view-model/overlays/ask-dialog.ts'), at('modes/view-model/overlays/hook-editor.ts'), at('ui/keys/hints.ts'),
+   loadTuiKit(env), at(sdkFile.collabController), at(sdkFile.collabGuest), at(sdkFile.collabRegistry), pkg(sdkPackage.utils),
+   at(sdkFile.displayText), at(sdkFile.renderUtils), at(sdkFile.textWidth), at(sdkFile.qr),
+   at(sdkFile.askDialog), at(sdkFile.hookEditor), at(sdkFile.keyHints),
   ]);
   const entries = ['collab', 'join', 'leave'].map(n => builtinEntry(m.builtinRegistry, n));
   const sdk = {

@@ -18,9 +18,9 @@ const companionDir = import.meta.dirname;
  */
 export async function openSessionHost(ctx) {
  const { options, dataDir, store, ompEntry } = ctx, given = options.sessionHost;
- const possible = given !== false && (!options.omp || !!given) && ctx.canRestart;
- const wanted = () => possible && (!!given?.spawnHost || store.sessionHost === true || process.env.OMP_WEB_SESSION_HOST === '1');
- Object.assign(ctx, { hosts: null, hostPids: () => ctx.hosts?.pids() ?? [], keepsSessions: () => !!ctx.hosts && wanted(), sessionHostView: () => possible ? { on: wanted(), active: !!ctx.hosts, fixed: process.env.OMP_WEB_SESSION_HOST === '1' } : undefined });
+ const possible = given !== false && (!options.omp || !!given?.spawnHost) && (!!process.versions.bun || !!given?.spawnHost);
+ const wanted = () => possible && (!!given?.spawnHost || process.env.OMP_WEB_SESSION_HOST === '1' || (store.sessionHost !== false && process.env.OMP_WEB_SESSION_HOST !== '0'));
+ Object.assign(ctx, { hosts: null, hostPids: () => ctx.hosts?.pids() ?? [], keepsSessions: () => !!ctx.hosts && wanted(), sessionHostView: () => possible ? { on: wanted(), active: !!ctx.hosts, fixed: ['0','1'].includes(process.env.OMP_WEB_SESSION_HOST) } : undefined });
  const left = await readHandoff(dataDir);
  if (!left && !wanted() && !(await fs.readdir(hostDir(dataDir)).catch(() => [])).some(n => n.endsWith('.json'))) return;
  const client = createHostClient({ dataDir, build: given?.build ?? buildId(companionDir, ompEntry + (ompSources(ompEntry, dataDir)[0] ?? '')), spawnHost: given?.spawnHost ?? spawnSessionHost({ dataDir, ompEntry, launch: given?.launch }),
@@ -28,7 +28,7 @@ export async function openSessionHost(ctx) {
   lookups: { claudeFileFor: id => ctx.claudeFileFor?.(id), claudeProjectsDir: () => ctx.claudeProjectsDir?.(), lastTodos: (engine, id) => engine === 'codex' ? ctx.codexLastTodos?.(id) : ctx.agyLastTodos?.(id) } });
  const found = await client.attach(possible ? left?.hosts : []);
  if (wanted() || found.length) {
-  try { await client.ready(); } catch (e) { console.error('Sessions run inside the companion this time: the session host did not start:', e.message); if (!found.length) { await client.shutdown(); return leaveBehind(); } }
+  // Start on demand. A failed launch is a resumable error on its own session.
   Object.assign(ctx, { hosts: client, omp: client.omp, claudeHost: client.claude, codexHost: client.codex, agyHost: client.agy, handover: { found, state: left } });
   return;
  }
@@ -108,12 +108,21 @@ export function createHandover(ctx) {
  }
 
  /** Sessions in a host of an older build move to the current one once they have nothing to do: their next message starts there. */
+ const idleSince = new WeakMap();
  function drainHosts() {
   if (!ctx.hosts || ctx.handingOver) return;
   for (const [id, r] of runners) {
    r.sync?.();
-   const s = r.outdated && r.alive && !r.stopping && !locks.has(id) && !launches.has(id) && store.sessions.find(x => x.id === id);
-   if (s && !working(s) && !s._live && !s._task && !s._bash && !s.uiRequests?.length) void r.kill();
+   const s = r.remote && r.alive && !r.stopping && !locks.has(id) && !launches.has(id) && store.sessions.find(x => x.id === id);
+   if (!s || working(s) || s._live || s._task || s._bash || s._compacting || s._loop || s.uiRequests?.length || s.queuedMessages?.length) {
+    idleSince.delete(r);
+    continue;
+   }
+   if (!idleSince.has(r)) idleSince.set(r,Date.now());
+   if (r.outdated || Date.now()-idleSince.get(r)>=(ctx.options.hostIdleMs??120000)) {
+    r.retiring = true;
+    void r.kill();
+   }
   }
   ctx.hosts.prune();
  }

@@ -17,6 +17,7 @@ public struct SessionDetailView: View {
     @State private var composerAttachments: [PendingImageAttachment] = []
     @State private var composerPdfs: [PendingPdfAttachment] = []
 
+    @State private var showWorkflows = false
     @State private var showModesSheet = false
     @State private var showBtwSheet = false
     @State private var showPlanReviewSheet = false
@@ -67,6 +68,7 @@ public struct SessionDetailView: View {
     private func performMenuAction(_ action: SessionActionsMenu.Action) {
         let session = liveSession
         switch action {
+        case .workflows: showWorkflows = true
         case .modes: showModesSheet = true
         case .btw: showBtwSheet = true
         case .togglePin: Task { await store.togglePin(for: session) }
@@ -97,6 +99,9 @@ public struct SessionDetailView: View {
             sessionHeader
             // Connecting, offline (the offline cache), stale data or messages waiting on this phone, with Retry.
             SyncStatusStrip(store: store)
+            if liveSession.isolated == true {
+                WorktreeStatusBar(store: store, session: liveSession)
+            }
             detailContent
         }
         // Pinned to the top and filling the screen: a tab whose content is shorter than the screen (Changes' empty state)
@@ -167,6 +172,9 @@ public struct SessionDetailView: View {
             .frame(width: 0, height: 0)
             .opacity(0)
             .accessibilityHidden(true)
+        }
+        .sheet(isPresented: $showWorkflows) {
+            SessionWorkflowView(store: store, session: liveSession).id(liveSession.id)
         }
         .sheet(isPresented: $showModesSheet) {
             ModeControlsSheet(store: store, session: liveSession)
@@ -885,7 +893,7 @@ public struct SessionDetailView: View {
     private func startLogin(_ provider: String) async {
         guard let client = store.activeClient else { return }
         do {
-            store.integrateSession(try await client.startLogin(sessionId: liveSession.id, provider: provider))
+            store.integrateSession(try await client.startLogin(sessionId: liveSession.id, provider: provider), from: client)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }
@@ -894,7 +902,7 @@ public struct SessionDetailView: View {
     private func cancelLogin() async {
         guard let client = store.activeClient else { return }
         do {
-            store.integrateSession(try await client.cancelLogin(sessionId: liveSession.id))
+            store.integrateSession(try await client.cancelLogin(sessionId: liveSession.id), from: client)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }
@@ -984,7 +992,7 @@ public struct SessionDetailView: View {
         }
         do {
             let updated = try await client.sendSessionPrompt(sessionId: liveSession.id, type: type, message: message)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.showToast(String(localized: "Resent dropped steer", bundle: .main))
             store.notificationManager.triggerHaptic(.success)
         } catch {
@@ -996,7 +1004,7 @@ public struct SessionDetailView: View {
         guard let client = store.activeClient else { return }
         do {
             let res = try await client.branchSession(sessionId: liveSession.id, entryId: entryId)
-            store.integrateSession(res.session)
+            store.integrateSession(res.session, from: client)
             if !res.text.isEmpty { composerText = res.text }
             store.showToast(String(localized: "Branched from turn", bundle: .main))
         } catch {
@@ -1008,7 +1016,7 @@ public struct SessionDetailView: View {
         guard let client = store.activeClient else { return }
         do {
             let res = try await client.editLastMessage(sessionId: liveSession.id)
-            store.integrateSession(res.session)
+            store.integrateSession(res.session, from: client)
             if !res.text.isEmpty { composerText = res.text }
             store.showToast(String(localized: "Rewound prompt into composer", bundle: .main))
         } catch {
@@ -1020,7 +1028,7 @@ public struct SessionDetailView: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.regenerateLastMessage(sessionId: liveSession.id)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.showToast(String(localized: "Regenerating last turn", bundle: .main))
         } catch {
             store.showToast(error.localizedDescription, isError: true)
@@ -1053,7 +1061,7 @@ struct SessionActionsMenu: View, Equatable {
     }
 
     enum Action {
-        case modes, btw, togglePin, rename, rewind, tree, stats, usage, formulaSize, terminal, markDone, toggleArchive,
+        case workflows, modes, btw, togglePin, rename, rewind, tree, stats, usage, formulaSize, terminal, markDone, toggleArchive,
              restartCompanion, toggleAutoRestart, shutdownPC, toggleAutoShutdown, hide, discardDraft
     }
 
@@ -1158,6 +1166,7 @@ struct SessionActionsMenu: View, Equatable {
 
         return [
             [
+                Item(action: .workflows, title: text("Engines and tasks"), systemImage: "square.stack.3d.up", isDisabled: locked),
                 Item(action: .modes, title: text("Modes, Model & Context Controls"), systemImage: "slider.horizontal.3"),
                 Item(action: .btw, title: text("Side Questions (/btw)"), systemImage: "bubble.left.and.text.bubble.right"),
             ],

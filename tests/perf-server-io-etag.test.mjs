@@ -14,14 +14,13 @@ const transcript = (id, text) => line({ type: 'session', id, cwd: '/w', timestam
 
 test('polled history replies answer 304 while unchanged', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-history-etag-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const sessions = join(dir, 'sessions'), file = join(sessions, '--w--', 'parent.jsonl'), sub = join(sessions, '--w--', 'parent', 'agent.jsonl');
   await mkdir(join(sessions, '--w--', 'parent'), { recursive: true });
   await writeFile(file, transcript('parent', 'Hello'));
   await writeFile(sub, transcript('agent', 'Subtask'));
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [], sessions: [], activity: [] }));
   const app = await createCompanion({ dataDir: dir, omp: fakeOmp(), ompSessionsDir: sessions });
-  t.after(() => app.close());
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
   // Written while the listing is warming up: the first request must still see it.
   await writeFile(join(sessions, '--w--', 'later.jsonl'), transcript('later', 'Written after start'));
   app.server.listen(0, '127.0.0.1');
@@ -67,7 +66,6 @@ test('polled history replies answer 304 while unchanged', async t => {
 
 test('subagents and logs with the same modification time keep one order, so the background ETag holds', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-history-ties-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const sessions = join(dir, 'sessions'), file = join(sessions, '--w--', 'parent.jsonl'), subs = join(sessions, '--w--', 'parent');
   await mkdir(subs, { recursive: true });
   await writeFile(file, transcript('parent', 'Hello'));
@@ -77,7 +75,7 @@ test('subagents and logs with the same modification time keep one order, so the 
   for (const n of names) { const f = join(subs, n + '.async.log'); await writeFile(f, 'log ' + n); await utimes(f, when, when); }
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [], sessions: [], activity: [] }));
   const app = await createCompanion({ dataDir: dir, omp: fakeOmp(), ompSessionsDir: sessions });
-  t.after(() => app.close());
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   const url = `http://127.0.0.1:${app.server.address().port}/api/background?file=` + encodeURIComponent(file);

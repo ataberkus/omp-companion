@@ -22,6 +22,8 @@ function same(live,snap){if(live===null||typeof live!=='object')return (snap===n
  return !Array.isArray(snap)&&sameFields(live,snap);}
 function sameFields(live,snap,drop){let n=0;const sk=Object.keys(snap);
  for(const k in live){if(!own.call(live,k)||drop?.has(k))continue;const x=live[k];if(skip(x))continue;if(sk[n]!==k||!same(x,snap[k]))return false;n++;}return n===sk.length;}
+// The SQLite writer uses the same comparisons for in-place tool and text edits.
+export { snapshot as messageSnapshot, same as unchangedMessage };
 export function createSync(ctx){
  const {store}=ctx;
  // A viewed transcript (up to 600 messages, megabytes) changes on almost every poll while its session streams, and the
@@ -50,11 +52,13 @@ export function createSync(ctx){
  function orderEdit(h,n){const k=Math.max(0,h.indexOf(n[0])),len=h.length-k;let p=0,q=0;
   while(p<len&&p<n.length&&h[k+p]===n[p])p++;while(q<len-p&&q<n.length-p&&h[h.length-1-q]===n[n.length-1-q])q++;
   const add=n.slice(p,n.length-q);return add.length*4<n.length?{drop:k,at:p,del:len-p-q,add,n:n.length}:null;}
- function transcriptDelta(s,since,od=false){
+ function transcriptDelta(s,since,od=false,limit=0){
+  // A paged reader and a 1.x device keep independent orders and epochs.
+  const key=limit?JSON.stringify([s.id,limit]):s.id;
   const list=s.messages||[],ids=new Set();
-  for(const m of list){if(typeof m?.id!=='string'||ids.has(m.id)){txSync.delete(s.id);return null;}ids.add(m.id);}
-  const c=txSync.get(s.id)||{epoch:randomBytes(6).toString('base64url'),rev:0,orderRev:0,order:[],orders:[],entries:new Map()};
-  txSync.delete(s.id);txSync.set(s.id,c);if(txSync.size>8)txSync.delete(txSync.keys().next().value);
+  for(const m of list){if(typeof m?.id!=='string'||ids.has(m.id)){txSync.delete(key);return null;}ids.add(m.id);}
+  const c=txSync.get(key)||{epoch:randomBytes(6).toString('base64url'),rev:0,orderRev:0,order:[],orders:[],entries:new Map()};
+  txSync.delete(key);txSync.set(key,c);if(txSync.size>8)txSync.delete(txSync.keys().next().value);
   const entries=new Map(),next=c.rev+1;let changed=false,reordered=list.length!==c.order.length;
   for(let i=0;i<list.length;i++){const m=list[i],prev=c.entries.get(m.id);
    if(prev&&same(m,prev.snap))entries.set(m.id,prev);else{entries.set(m.id,{snap:snapshot(m),rev:next});changed=true;}

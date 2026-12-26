@@ -13,7 +13,6 @@ import { fakeOmp } from './fake-omp.mjs';
 // reply is the catalog and the jobs as they were.
 test('Tools jobs carry revisions for polls that ask for them', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-cli-revs-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   // A .ts entry runs as `bun omp.ts …` (the companion's OMP-source path): a shebang script without an extension does not
   // run on Windows, where only .exe/.com files spawn without a shell.
   const cli = join(dir, 'omp.ts'), go = join(dir, 'go');
@@ -24,7 +23,7 @@ const wait = setInterval(() => { if (fs.existsSync(${JSON.stringify(go)})) { cle
 `);
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [], sessions: [], activity: [] }));
   const app = await createCompanion({ dataDir: dir, omp: fakeOmp(), ompCommand: cli });
-  t.after(() => app.close());
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   const base = `http://127.0.0.1:${app.server.address().port}/api`, H = { Authorization: 'Bearer ' + app.token, 'Content-Type': 'application/json' };

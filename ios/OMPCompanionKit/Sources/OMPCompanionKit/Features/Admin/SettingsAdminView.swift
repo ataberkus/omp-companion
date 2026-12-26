@@ -13,6 +13,7 @@ public struct SettingsAdminView: View {
 
     private enum AdminDestination: String, Hashable, CaseIterable {
         case spend
+        case budget
         case accounts
         case settings
         case mcp
@@ -20,6 +21,7 @@ public struct SettingsAdminView: View {
         case tools
         case storage
         case system
+        case devices
     }
 
     /// A row that opens an admin page. Its title and subtitle are what Search matches.
@@ -107,6 +109,13 @@ public struct SettingsAdminView: View {
     private var configurationLinks: [AdminLink] {
         [
             AdminLink(
+                destination: .budget,
+                title: "Spending limits",
+                subtitle: "Daily and monthly budgets",
+                icon: "dollarsign.circle",
+                tint: palette.green
+            ),
+            AdminLink(
                 destination: .spend,
                 title: String(localized: "Spend and usage", bundle: .main),
                 subtitle: String(localized: "Daily and per-model cost charts", bundle: .main),
@@ -146,6 +155,13 @@ public struct SettingsAdminView: View {
 
     private var maintenanceLinks: [AdminLink] {
         [
+            AdminLink(
+                destination: .devices,
+                title: "Device access",
+                subtitle: "Connection, paired devices and recent actions",
+                icon: "iphone.and.arrow.forward",
+                tint: palette.green
+            ),
             AdminLink(
                 destination: .tools,
                 title: String(localized: "OMP CLI tools and jobs", bundle: .main),
@@ -216,6 +232,8 @@ public struct SettingsAdminView: View {
             }
             .navigationDestination(for: AdminDestination.self) { dest in
                 switch dest {
+                case .budget:
+                    BudgetView(store: store)
                 case .spend:
                     SpendChartsView(store: store)
                 case .accounts:
@@ -226,6 +244,8 @@ public struct SettingsAdminView: View {
                     McpServersAdminView(store: store)
                 case .plugins:
                     PluginsAdminView(store: store)
+                case .devices:
+                    DevicesView(store: store)
                 case .tools:
                     CliToolsAdminView(store: store)
                 case .storage:

@@ -7,24 +7,18 @@ import { now, error, contentText, samePath, clip, antigravityFailure } from './u
 import { toolImages, cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView, EDITOR_MAX } from './session-views.mjs';
-import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
+import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readOmpEntries, activeOmpPath, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
-import { createClaudeRunner } from './claude-runner.mjs';
-import { createAgyRunner } from './agy-runner.mjs';
-import { createCodexRunner } from './codex-runner.mjs';
+import { engines, engineFor } from './engines/index.mjs';
 import { isCopy, copyPrompt } from './folder-copy.mjs';
 // What a session resumed after a restart is told: its interrupted turn is in OMP's session file, so it carries on from there.
 const RESTART_PROMPT='Continue where you left off; the companion was restarted.';
 // ...and, when OMP restored subagents the restart cut off, that they run again under their old ids (so it does not spawn them anew).
 const restoredPrompt=ids=>`${RESTART_PROMPT} Your interrupted subagents (${ids.join(', ')}) were restored and go on with their tasks; their results arrive as before.`;
 export function createRunner(ctx){
- const {omp,append,place,notice,commands,locks,dataDir,activity,persist,scheduleSave,runners,launches,subagentThoughts,stashImages,attention,slashList,rateLimitHint,connectionHint,scheduleResume,cancelResume,dropSteers}=ctx;
+ const {append,place,notice,commands,locks,dataDir,activity,persist,scheduleSave,runners,launches,subagentThoughts,stashImages,attention,slashList,rateLimitHint,connectionHint,scheduleResume,cancelResume,dropSteers}=ctx;
  // Defined by modules created after this one: called through ctx once they exist.
- // Claude Code sessions (engine 'claude') run on claude-runner.mjs, which has the OMP runner's shape.
- const claudeHost=ctx.claudeHost||createClaudeRunner({prefs:()=>ctx.store?.claude,history:{claudeFileFor:id=>ctx.claudeFileFor?.(id),claudeProjectsDir:()=>ctx.claudeProjectsDir?.()}});
- const agyHost=ctx.agyHost||createAgyRunner({lastTodos:id=>ctx.agyLastTodos?.(id)??null});
- // Codex CLI sessions (engine 'codex') run on codex-runner.mjs: one `codex app-server` per session.
- const codexHost=ctx.codexHost||createCodexRunner({lastTodos:id=>ctx.codexLastTodos?.(id)??null});
+ const hosts=new Map(Object.values(engines).map(engine=>[engine,engine.host(ctx)]));
  const sendQueued=(...args)=>ctx.sendQueued(...args);
  const checkAutoShutdown=(...args)=>ctx.checkAutoShutdown(...args);
  const command=(...args)=>ctx.command(...args);
@@ -34,20 +28,22 @@ export function createRunner(ctx){
  // parked mid-turn go on first, as `omp --restore` has them (registered before the prompt, so a turn waiting on them
  // finds them); a restore that fails only costs those subagents, with a warning.
  function resumeAfterRestart(s){
+  const stopping=()=>ctx.closing||(ctx.pausing&&!ctx.handingOver);
+  if(ctx.budget.blocked()){notice(s,'warning','Automatic resume paused by the spending limit.');scheduleSave(s);return Promise.resolve();}
   s.status='queued';s.error=undefined;append(s,'system','Companion restarted; resuming this session.');
   return lock(s.id,async()=>{
-   if(ctx.closing||s.status!=='queued')return;
+   if(stopping()||s.status!=='queued')return;
    try{
-    const runner=await start(s);if(ctx.closing)return;
+    const runner=await start(s);if(stopping())return;
     let restored;try{restored=await runner.restore();}catch(e){notice(s,'warning',`Subagents could not be restored: ${e.message}`);}
-    if(ctx.closing)return;
+    if(stopping())return;
     // OMP already goes on with the session's own turn (agent_start marks it running).
     if(restored?.turn)return;
     // command() reports a failed send as the session's error instead of throwing.
     const ids=Array.isArray(restored?.subagents)?restored.subagents:[];
     const r=await command(s,{type:'prompt',message:ids.length?restoredPrompt(ids):RESTART_PROMPT,resume:true});
     if(r?.status==='error')throw new Error(r.error||'OMP did not accept the prompt.');
-   }catch(e){if(ctx.closing)return;finishWork(s);s.status='error';s.error=`Automatic resume failed: ${e.message}`;notice(s,'error',s.error);await persist(s);}
+   }catch(e){if(stopping())return;finishWork(s);s.status='error';s.error=`Automatic resume failed: ${e.message}`;notice(s,'error',s.error);attention(s,'error',s.error);await persist(s);}
   });
  }
  function settle(s,promptId=s._promptId,run=s._run){
@@ -55,17 +51,19 @@ export function createRunner(ctx){
    if(s.status!=='running'||s._promptId!==promptId||s._run!==run||s._settled||s._interrupt||s.uiRequests?.length)return;
    // Completion and idle polling can report the same run before a queued prompt starts.
    s._settled=true;dropSteers(s);
+   await ctx.finishTurn(s);
    if(s._planReview||s.planMode?.reviewPending){s.status='review';finishWork(s);scheduleSave(s);attention(s,'review','Plan ready for review');return;}
+   ctx.crossEngine?.onSettle(s);
    if(s.queuedMessages?.length)await sendQueued(s);
    else{s.status='review';activity(s,`${s.title} is ready for review`,'review');attention(s,'review');}
    if(s.status!=='running')finishWork(s);
    scheduleSave(s);
-  }).catch(e=>{s.status='error';finishWork(s);s.error=`Could not send queued message: ${e.message}`;void persist(s);}).finally(checkAutoShutdown);
+  }).catch(e=>{s.status='error';finishWork(s);s.error=`Could not send queued message: ${e.message}`;attention(s,'error',s.error);void persist(s);}).finally(checkAutoShutdown);
  }
  // Late frames of a run whose retries ended (retriesStopped) leave its error as it is, until the next run starts.
  const retryStopped=s=>!!s._retryStopped&&s.status==='error';
  // The first report of a run's error (s.error): its transcript card, the activity feed and the attention ping, once.
- function failed(s){const m=append(s,'system',s.error);if(m)m.level='error';activity(s,`${s.title}: ${s.error}`,'error');attention(s,'error',s.error);}
+ function failed(s){ctx.crossEngine?.onFailure(s);const m=append(s,'system',s.error);if(m)m.level='error';activity(s,`${s.title}: ${s.error}`,'error');attention(s,'error',s.error);}
  // A retry saga that ended without a successful turn (OMP gave up, or the retry was stopped: Stop retrying, or an abort of
  // the retried run the companion did not start) leaves the session in error with the error OMP was retrying, reported
  // once with OMP's note. A session the user stopped (■) or completed keeps its status. A lost connection OMP already
@@ -77,20 +75,20 @@ export function createRunner(ctx){
   if(s.status==='paused'||s.status==='done')return;
   const shown=s.status==='error';
   s.status='error';s.error=s.error||retry?.error||finalError||'OMP stopped retrying.';s._retryStopped=true;
-  if(!shown){activity(s,`${s.title}: ${s.error}`,'error');attention(s,'error',s.error);}
+  if(!shown){ctx.crossEngine?.onFailure(s);activity(s,`${s.title}: ${s.error}`,'error');attention(s,'error',s.error);}
  }
  // Transcript-neutral frames (see the end of event()).
  // agent_pause (OMP 18.22): an intermediate loop end inside one run; its messages already arrived as message events.
  const NEUTRAL=new Set(['subagent_event','subagent_progress','subagent_lifecycle','turn_start','turn_end','agent_pause']),NEUTRAL_UI=new Set(['setStatus','setWidget','custom','cancel']);
  // A streamed thought or reply grows its own message, the last one bar unread steers: looked up from the end, since deltas
  // are most of OMP's event stream and a 600-message transcript scanned from the front cost three scans per delta. Exact:
- // the id is a fresh randomUUID, so it appears once. The copy keeps the 600 cap and backfillEntries' identity check.
+ // the id is a fresh randomUUID, so it appears once. The copy keeps backfillEntries' identity check.
  function streamDelta(s,role,key,delta){
   const id=s[key]??=randomUUID(),list=s.messages;let m;
   for(let i=list.length-1;i>=0;i--)if(list[i].id===id){m=list[i];break;}
   const value=(m?.text||'')+delta;
   if(!m||!value){append(s,role,value,id);return;}
-  m.text=value.slice(-100000);s.messages=list.slice(-600);
+  m.text=value.slice(-100000);s.messages=list.slice();
  }
   // Frames only Claude Code sessions send (claude-runner.mjs): its session id, model and permission mode, context, quota
  // windows, a turn's cost and tokens, and tools the user always allowed.
@@ -115,7 +113,7 @@ export function createRunner(ctx){
    // The panel has the transcript up to here: a later terminal turn is what syncClaudeSession adds.
    s.claudeSyncedAt=now();
    const u=f.usage||{},tokens=(u.input||0)+(u.output||0)+(u.cacheRead||0)+(u.cacheWrite||0),cost=Number(f.cost)||0;
-   s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;
+   s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;ctx.budget.charge(s,f.cost);
    if(f.contextWindow>0)s.contextWindow=f.contextWindow;if(f.contextTokens>0)s.contextTokens=f.contextTokens;
    s.contextPercent=s.contextWindow>0&&s.contextTokens>0?Math.min(100,s.contextTokens/s.contextWindow*100):undefined;
    if(f.sessionId)s.claudeSessionId=f.sessionId;
@@ -172,7 +170,7 @@ export function createRunner(ctx){
    // The cost agy reported for the turn (agy-runner.mjs; none when it reports none), its tokens already counted by the
    // turn's message_end: on the session, as the last turn's, and in the Spend ledger under Antigravity CLI.
    const cost=Number(f.cost)>0?Number(f.cost):0,u=f.usage||{};
-   s.cost=(s.cost||0)+cost;s._turnCost=cost;
+   s.cost=(s.cost||0)+cost;s._turnCost=cost;ctx.budget.charge(s,f.cost);
    if(f.costState?.sessionId)s.agyCost=f.costState;
    ctx.recordAgySpend?.(f.model||s.model,cost,{input:u.inputTokens,output:u.outputTokens,cacheRead:u.cachedReadTokens,cacheWrite:u.cachedWriteTokens});
    scheduleSave(s);
@@ -222,7 +220,7 @@ export function createRunner(ctx){
    s.codexSyncedAt=now();
    if(f.threadId)s.codexThreadId=f.threadId;
    const u=f.usage||{},tokens=Number(f.tokens)||0,cost=Number(f.cost)||0;
-   s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;
+   s.tokens=(s.tokens||0)+tokens;s.cost=(s.cost||0)+cost;ctx.budget.charge(s,f.cost);
    if(typeof f.costMicros==='number')s.codexCostMicros=f.costMicros;
    if(f.contextWindow>0)s.contextWindow=f.contextWindow;if(f.contextTokens>0)s.contextTokens=f.contextTokens;
    s.contextPercent=s.contextWindow>0&&s.contextTokens>0?Math.min(100,s.contextTokens/s.contextWindow*100):undefined;
@@ -322,7 +320,7 @@ function event(s,f){
     // An abort of the retried run ends the saga in its error; the user's Stop (abort drops _retry first) pauses.
     else if(m.stopReason==='aborted'&&!s._interrupt){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s))s.status='paused';}
     if(m.stopReason==='error')offerLogin(s,m.errorMessage,m.provider);
-    const th=thinkingText(m.content);if(th)append(s,'thinking',th.slice(-40000),s._thinkId||randomUUID());const v=contentText(m.content);if(v){const msg=append(s,'assistant',v,s._streamId||randomUUID());if(msg&&m.provider&&m.model)msg.model=`${m.provider}/${m.model}`;}if(m.provider&&m.model){s.provider=m.provider;s.model=m.model;}delete s._streamId;delete s._thinkId;if(m.usage&&!f.mirrored){s.tokens+=(m.usage.totalTokens||((m.usage.input||0)+(m.usage.output||0)));s.cost+=m.usage.cost?.total||0;}}
+    const th=thinkingText(m.content);if(th)append(s,'thinking',th.slice(-40000),s._thinkId||randomUUID());const v=contentText(m.content);if(v){const msg=append(s,'assistant',v,s._streamId||randomUUID());if(msg&&m.provider&&m.model)msg.model=`${m.provider}/${m.model}`;}if(m.provider&&m.model){s.provider=m.provider;s.model=m.model;}delete s._streamId;delete s._thinkId;if(m.usage&&!f.mirrored){s.tokens+=(m.usage.totalTokens||((m.usage.input||0)+(m.usage.output||0)));s.cost+=m.usage.cost?.total||0;if(engineFor(s).capabilities.transcriptEntries)ctx.budget.charge(s,m.usage.cost?.total);}}
    // A collab guest's prompt (collab-prompt): on the host, and in guests' sessions mirrored from it. A guest's own prompt,
    // already shown when sent (and forwarded, never run here), is the one it echoes: it takes the author, nothing is added.
    const prompt=m.role==='custom'&&collabPrompt(m,randomUUID(),now());
@@ -351,9 +349,9 @@ function event(s,f){
    // A terminal prompt_result follows the run's last agent_end, so OMP has stopped retrying by now. Its error is the
    // run's own; one message_end already reported stays as shown (an Antigravity CLI failure OMP ended under another reason).
    if(f.status==='error'){const shown=s.status==='error'&&s.error;s.status='error';s.error=shown||f.error?.message||'OMP reported an error.';if(!shown)failed(s);offerLogin(s,s.error,s.provider);scheduleResume(s);}
-   else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing)activity(s,`Stopped ${s.title}`,'paused');}}
+   else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing){activity(s,`Stopped ${s.title}`,'paused');ctx.push?.notify({sessionId:s.id,kind:'stopped',workStartedAt:s.workStartedAt});}}}
    else if(f.status==='completed'&&f.sessionSettled===true)settle(s);
-   if(f.status==='error'||f.status==='aborted')finishWork(s);
+   if(f.status==='error'||f.status==='aborted'){finishWork(s);void ctx.finishTurn(s);}
    dropSteers(s);
   }
   if(f.type==='prompt_result'&&f.agentInvoked===false&&f.status==='error')notice(s,'error',f.error?.message||'OMP command failed.');
@@ -461,11 +459,11 @@ function event(s,f){
   if(f.type==='plan_review')s._planReview=f.proposal;
   if(f.type==='plan_review_clear'&&s._planReview?.id===f.proposalId)delete s._planReview;
   // A Claude Code session has no /btw (an OMP side question).
-  if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,s.engine==='claude'?slashList(f.commands).filter(c=>c.name!=='btw'):slashList(f.commands));
+  if(f.type==='available_commands_update'&&Array.isArray(f.commands))commands.set(s.id,engineFor(s).announced(slashList(f.commands)));
   // A prompt OMP accepted and then failed (say, the provider rejected it).
-  if(f.type==='prompt_error'&&f.id===s._promptId){s.error=f.error;s.status='error';delete s._interrupt;offerLogin(s,f.error,s.provider);}
+  if(f.type==='prompt_error'&&f.id===s._promptId){void ctx.finishTurn(s);s.error=f.error;s.status='error';ctx.crossEngine?.onFailure(s);attention(s,'error',s.error);delete s._interrupt;offerLogin(s,f.error,s.provider);}
   // Streaming deltas, tool output and the like arrive many times a second: batched lazily unless the status moved.
-  // Frames that cannot change the transcript save workspace.json only (updatedAt, lastActivityAt, subagentList; _status,
+  // Frames that cannot change the transcript save workspace metadata only (updatedAt, lastActivityAt, subagentList; _status,
   // _widgets and uiRequests are not saved), so a parent waiting on its streaming subagents doesn't re-serialize its
   // transcript (megabytes) every 5 s to find it unchanged. A handler here that starts changing s.messages leaves the list.
   if(NEUTRAL.has(f.type)||(f.type==='message_update'&&!['thinking_delta','text_delta'].includes(f.assistantMessageEvent?.type))||(f.type==='extension_ui_request'&&NEUTRAL_UI.has(f.method)))neutral=true;
@@ -481,7 +479,7 @@ function event(s,f){
  // "Log in to <provider>", which runs /login's flow for it. Only providers OMP can sign in to (its login list) get it.
  const AUTH_FAILURE=/No API key found|not (?:logged|signed) in|(?:log|sign) ?in again|re-?(?:login|authenticate)|(?:run|use) \/login|signed out automatically|authentication (?:failed|required|error)|unauthori[sz]ed|\b401\b|invalid[_ ]grant|(?:token|credentials?|login|session) (?:has |have )?(?:expired|been revoked)|expired (?:oauth )?(?:token|credentials?)|refresh token/i;
  function offerLogin(s,message,provider){
-  if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex')return;
+  if(!engineFor(s).capabilities.providerLogin)return;
   const text=String(message||'');if(!AUTH_FAILURE.test(text))return;
   const named=text.match(/No API key found for "?([\w.-]+)"?/i)?.[1]||provider,runner=runners.get(s.id);
   if(!named||!runner?.alive||typeof runner.loginProviders!=='function')return;
@@ -521,7 +519,7 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
     for(const a of s.subagentList||[])if(/run|pend|start|queue/i.test(a.status))a.status='stopped';
     // Stopped on purpose (Remove, a restart to apply launch options): working sessions pause, a done or failed one keeps its status and error.
     // A crash the turn already reported (its error card and ping, failed()) is not reported a second time.
-    if(!ctx.closing&&!ctx.pausing){finishWork(s);const kept=stopping&&(['done','error'].includes(s.status)||runner().outdated),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
+    if(!ctx.closing&&!ctx.pausing){void ctx.finishTurn(s);finishWork(s);const kept=stopping&&(['done','error'].includes(s.status)||runner().outdated),shown=s.status==='error'&&s.error===e.message;s.status=kept?s.status:stopping?'paused':'error';if(!kept)s.error=stopping?undefined:e.message;if(!stopping&&!shown)attention(s,'error',e.message);void persist(s);}}});
  async function start(s){
   // A deleted session's worktree or folder copy (workspaces.mjs deleteWorktree) is gone or being removed, and a deleted
   // conversation (deleteConversation) is gone or being deleted: nothing starts for either.
@@ -531,6 +529,7 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
   // A folder copy still being made, or one that failed, has no folder to start in (workspaces.mjs startCopy).
   if(s.copying)throw error('Wait for the folder copy to finish.',409);
   if(s.copyFailed)throw error(s.copyFailed,409);
+  if(s.setup&&!['ready','skipped'].includes(s.setup.status))throw error('Finish worktree setup first.',409);
   if(launches.has(s.id))return launches.get(s.id);
   const promise=(async()=>{
    for(const [key,thought] of subagentThoughts)if(thought.parentId===s.id)subagentThoughts.delete(key);
@@ -560,16 +559,17 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
-  const runner=(s.engine==='claude'?claudeHost:s.engine==='agy'?agyHost:s.engine==='codex'?codexHost:omp).start({cwd:s.cwd,args,s,first:!hasPrompt(s),...hooks(s,()=>runner)});
+  const engine=engineFor(s),features=engine.capabilities;
+  const runner=hosts.get(engine).start({cwd:s.cwd,args,s,first:!hasPrompt(s),...hooks(s,()=>runner)});
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
    // OMP gave it, or one renamed in a terminal, is the session's own (it was sent back as a user rename on every start).
-  try{await runner.ready;if((s.engine!=='agy'&&s.engine!=='codex'||s.engine==='codex'&&s.renamed)&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
+  try{await runner.ready;if(ctx.budget.blocked())await runner.setBudgetBlocked?.(true);if((features.rename||features.renameOnRequest&&s.renamed)&&!s.autoTitle&&s.title&&s.title!==fileTitle&&(s.renamed||!fileTitle))await runner.setSessionName?.(s.title);
    // The advisor the user chose while no OMP ran (a quick-start or resume option): applied before the first prompt, so its
    // first review is on the model it should use. A local command: it asks no model.
-   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
+   if(features.advisor&&s.advisorChoice){s._silentAdvisorUntil=Date.now()+5000;await runner.prompt({message:`/advisor ${s.advisorChoice}`}).then(()=>{delete s.advisorChoice;}).catch(e=>notice(s,'warning',`Advisor: ${e.message}`));}
    // Per-session toggles live in the OMP session, so a restarted runner gets them back.
-   if(s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex')for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
+   if(features.preferences)for(const [key,value] of Object.entries(s.prefs||{}))await runner.setPref(key,value).catch(e=>notice(s,'warning',e.message));
    await refresh(s,runner);return runner;}catch(e){runners.delete(s.id);runner.kill();
     // OMP could not open the session at all. With nothing to keep there is nothing to resume: the path is dropped so the
     // user's next send starts a fresh session instead of failing on the same one forever. A session with turns keeps it,
@@ -585,9 +585,9 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
 // configured). It is never asked of an assistant message that arrived on its own (an imported or terminal turn, a collab
 // mirror, a helper), and never before the user has sent anything: opening a session runs no model request.
 function titleSession(s,runner){
- if(!s.autoTitle||!runner?.alive)return;
+ if(!s.autoTitle||!runner?.alive||ctx.budget.blocked())return;
  // Claude Code titles nothing over stream-json: its session is named after the user's first prompt.
- if(s.engine==='claude'||s.engine==='agy'||s.engine==='codex'){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
+ if(engineFor(s).capabilities.panelTitle){const m=s.messages?.find(x=>x.role==='user'&&x.text&&!/^\/\S/.test(x.text));const t=m&&cleanTitle(m.text).slice(0,80);if(t){s.title=t;delete s.autoTitle;}return;}
  // /rename names the conversation OMP holds, and OMP admits a prompt before its message joins that conversation (prewalk
  // and other setup run in between): asked at admission, the first prompt's /rename finds nothing to name and answers
  // "Could not generate a session title". So the request waits for the prompt's user message to land (event()).
@@ -611,12 +611,12 @@ function titleSession(s,runner){
   // Likewise a streaming OMP is working whatever s.status says: a run reported aborted or failed can keep going
   // (e.g. Stop & send's own prompt_result reporting the interrupted run), and OMP rejects prompts while it streams.
   if(state?.isStreaming===true&&!['running','queued','done'].includes(s.status)){startWork(s);s.status='running';s.error=undefined;delete s._settled;}
-  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
+  if(state?.isSettled===true&&engineFor(s).capabilities.advisor&&!s._advisorChecked&&s.status!=='running'){s._advisorChecked=true;await advisorStatus(s,runner);}if(state?.model&&typeof state.model==='object'){s.model=state.model.id;s.provider=state.model.provider;}if(state?.thinkingLevel)s.thinking=state.thinkingLevel;if(typeof state?.isCompacting==='boolean')s._compacting=state.isCompacting;if(Array.isArray(state?.todoPhases))s.todos=state.todoPhases;if(state?.sessionFile)s.sessionFile=state.sessionFile;const cu=state?.contextUsage;if(typeof cu?.percent==='number')s.contextPercent=cu.percent;if(typeof cu?.tokens==='number')s.contextTokens=cu.tokens;if(typeof cu?.contextWindow==='number')s.contextWindow=cu.contextWindow;if(typeof runner.subagents==='function'){const subs=await runner.subagents();const list=Array.isArray(subs?.subagents)?subs.subagents:[];s.subagentList=list.map(subagentView);}
   if(Array.isArray(state?.configWarnings))configWarnings(s,state.configWarnings);
   // The header's total adds what the subagents cost (history.mjs refreshSubagentCost).
   ctx.refreshSubagentCost?.(s);
   if(state?.isSettled===true&&s.messages?.some(m=>m.ompAt)){await bindEntries(s,runner);scheduleSave(s,true);}
-  if(state?.isSettled===true&&s.engine!=='claude'&&s.engine!=='agy'&&s.engine!=='codex'&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
+  if(state?.isSettled===true&&engineFor(s).capabilities.transcriptEntries&&needsBackfill(s))await backfillEntries(s,async()=>{const r=await runner.entries();return {entries:r?.entries,leafId:r?.leafId};});}catch{}}
  // A prompt recorded without OMP's entry ID: sent before the companion bound prompts, or a binding that failed.
  // Slash commands and steers OMP hasn't read are not session entries; nor are collab prompts (custom entries, `from`).
  const unbound=m=>m.role==='user'&&!m.entryId&&!m.ompAt&&!m.steer&&!m.from&&!/^\/\S/.test(m.text);
@@ -632,24 +632,31 @@ async function backfillEntries(s,read){
 // OMP's entries on its active path (read() of backfillEntries) as the transcript, the companion's notes kept in time order.
 // False, changing nothing, when they hold none of OMP's prompts; null when the transcript changed meanwhile (try later).
 function adoptEntries(s,before,r){
- const entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
- for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
- const info={},rebuilt=entryMessages(entries.filter(e=>path.has(e?.id)),400,stashImages,info);
- // A message sent (or any transcript change) while reading wins; the rebuild is dropped and tried again later.
- if(!rebuilt.some(m=>m.entryId))return false;
+ // A message sent (or any transcript change) while reading wins. Try again later.
  if(s.messages!==before||['running','queued'].includes(s.status))return null;
+ if(!r)return null;
+ const path=activeOmpPath(r);
+ if(path.historyIncomplete){
+  if(!s.historyIncomplete){s.historyIncomplete=true;scheduleSave(s);}
+  return false;
+ }
+ const info={},rebuilt=entryMessages(path.entries,Infinity,stashImages,info,r.cwd);
+ if(!rebuilt.some(m=>m.entryId)&&!path.entries.some(e=>e.type==='reset_boundary'))return false;
+ delete s.historyIncomplete;
+ const ids=new Set(rebuilt.map(m=>m.id));
  const t=m=>new Date(m.at).getTime()||0;
  // The rebuild is the same conversation: a prompt cut from it (or from the old transcript) still counts.
  if(info.promptTrimmed)s.promptTrimmed=true;
- s.messages=capMessages(s,[...rebuilt,...(before||[]).filter(m=>m.role==='system')].sort((a,b)=>t(a)-t(b)));delete s._entryCursor;scheduleSave(s);
+ s.messages=capMessages(s,[...rebuilt,...(before||[]).filter(m=>m.role==='system'&&!ids.has(m.id))].sort((a,b)=>t(a)-t(b)));delete s._entryCursor;scheduleSave(s);
  return true;
 }
 // The transcript after a move inside the session tree: OMP's active path from the running OMP alone (its file's last entry
 // may be on the branch left), without the branch it left or the notes that belonged to it.
 async function showPath(s,runner){
- const r=await runner.entries(),entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
- for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
- const info={};s.messages=entryMessages(entries.filter(e=>path.has(e?.id)),400,stashImages,info);
+ const path=activeOmpPath(await runner.entries());
+ if(path.historyIncomplete){s.historyIncomplete=true;scheduleSave(s);return;}
+ const info={};s.messages=entryMessages(path.entries,Infinity,stashImages,info);
+ delete s.historyIncomplete;
  if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
  s._backfilled=true;delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;
  await refresh(s,runner);
@@ -663,7 +670,7 @@ async function fileMoved(s){
 }
 // A session whose transcript file was damaged (store.mjs) gets its messages back from OMP's own session file.
 async function restoreTranscript(s){
- if(!s.sessionFile||['claude','agy','codex'].includes(s.engine)||runners.get(s.id)?.alive)return;
+ if(!s.sessionFile||!engineFor(s).capabilities.transcriptEntries||runners.get(s.id)?.alive)return;
  const before=s.messages;
  if(adoptEntries(s,before,await fileEntries(s.sessionFile))===true)append(s,'system',"Its messages were read again from OMP's own session file.");
 }
@@ -683,15 +690,7 @@ async function syncFromFile(s){
  const at=new Date(Date.parse(head.updatedAt)||st.mtimeMs).toISOString();if(!(s.updatedAt>=at))s.updatedAt=at;
  s.fileSeen=mark;scheduleSave(s);return true;
 }
- // The session file's entries and the leaf OMP resumes from when it loads them: the last entry, unless a model_usage entry
- // names another active leaf (OMP's own rule).
- async function fileEntries(file){
-  const entries=[];for(const line of (await readTail(file,12*1024*1024)).split('\n')){let f;try{f=JSON.parse(line);}catch{continue;}if(f?.id&&f.type!=='session')entries.push(f);}
-  const own=e=>e.type==='model_usage'&&e.activeLeafId!==undefined?e.activeLeafId:e.id,ids=new Set(entries.map(e=>e.id));
-  let leafId=entries.length?own(entries.at(-1)):null;
-  if(leafId!==null&&!ids.has(leafId))leafId=entries.findLast(e=>own(e)===e.id)?.id??null;
-  return {entries,leafId};
- }
+ const fileEntries=readOmpEntries;
  // Gives prompts typed in this panel their OMP entry ID once OMP has stored them (it is settled), matched by the exact
  // timestamp OMP echoed in message_start. Reads only entries newer than the last pass; one attempt per message.
  async function bindEntries(s,runner){
@@ -711,8 +710,9 @@ async function syncFromFile(s){
   // OMP writes a new session's file lazily (after its first reply): none yet is an empty transcript. The new
   // transcript replaces the old one, so whether a prompt was trimmed comes from this import alone.
   const info={};
-  s.messages=await importMessages(file,400,stashImages,info).catch(e=>{if(e.code==='ENOENT')return [];throw error(`Could not read OMP's new session file: ${e.message}`);});
+  s.messages=await importMessages(file,Infinity,stashImages,info).catch(e=>{if(e.code==='ENOENT')return [];throw error(`Could not read OMP's new session file: ${e.message}`);});
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
+  if(info.historyIncomplete)s.historyIncomplete=true;else delete s.historyIncomplete;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};
  return {start,hooks,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,restoreTranscript,syncFromFile,fileMoved,retriesStopped,offerLogin};

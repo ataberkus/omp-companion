@@ -15,6 +15,7 @@ public struct GitDiffView: View {
 
     private enum DiffSectionTab: String, CaseIterable, Identifiable {
         case workingTree
+        case turns
         case commits
         case worktree
 
@@ -156,6 +157,8 @@ public struct GitDiffView: View {
             switch section {
             case .workingTree:
                 workingTreeContent
+            case .turns:
+                TurnHistoryView(store: store, sessionID: session.id).id(session.id)
             case .commits:
                 commitsContent
             case .worktree:
@@ -222,6 +225,7 @@ public struct GitDiffView: View {
     private func tabTitle(_ tab: DiffSectionTab) -> String {
         switch tab {
         case .workingTree: return String(localized: "Working tree", bundle: .main)
+        case .turns: return String(localized: "Turns", bundle: .main)
         case .commits: return String(localized: "Commits", bundle: .main)
         case .worktree: return isCopy ? String(localized: "Copy", bundle: .main) : String(localized: "Worktree", bundle: .main)
         }
@@ -1223,6 +1227,7 @@ public struct GitDiffView: View {
             if let wt = worktreeStatus, wt.mode == "copy" {
                 copyContent(wt)
             } else if let wt = worktreeStatus {
+                PullRequestSection(store: store, session: session).id(session.id)
                 Section {
                     truncatedValueRow(String(localized: "Branch", bundle: .main), value: wt.branch ?? "-")
                     truncatedValueRow(String(localized: "Base branch", bundle: .main), value: wt.base ?? "-")
@@ -1329,9 +1334,12 @@ public struct GitDiffView: View {
     // MARK: - Networking
 
     private func loadActiveSection() async {
+        if section == .turns { errorMessage = nil }
         switch section {
         case .workingTree:
             await loadWorkingTree()
+        case .turns:
+            break
         case .commits:
             await loadGitLog()
         case .worktree:
@@ -1457,7 +1465,7 @@ public struct GitDiffView: View {
                 type: live ? "steer" : "prompt",
                 message: DiffReviewStore.reviewMessage(notes, cwd: session.cwd)
             )
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             let sent = Set(notes.map(\.id))
             let reviewStore = DiffReviewStore()
             let remaining = reviewStore.notes(scope: scope).filter { !sent.contains($0.id) }

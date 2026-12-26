@@ -1,7 +1,8 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion, internals } from '../companion/server.mjs';
@@ -24,7 +25,7 @@ test('Shut down PC pauses and saves sessions first; a refused shutdown is report
   const file = join(dir, 'workspace.json');
   await writeFile(file, JSON.stringify({ projects: [{ id: 'project', path: dir, name: 'Project' }], sessions: [session('run', 'paused'), session('rev', 'review')], activity: [] }));
   let saved, outcome;
-  app = await createCompanion({ dataDir: dir, omp, shutdownHost: async () => { saved = JSON.parse(await readFile(file, 'utf8')); if (outcome) throw outcome; } });
+  app = await createCompanion({ dataDir: dir, omp, shutdownHost: async () => { saved = savedWorkspace(dir); if (outcome) throw outcome; } });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   const call = async (path, body) => {
@@ -40,7 +41,7 @@ test('Shut down PC pauses and saves sessions first; a refused shutdown is report
   assert.equal(status('rev'), 'review', 'other sessions keep their status, as on quit');
 
   outcome = Object.assign(new Error('Could not shut down this PC: Access is denied.'), { status: 500 });
-  assert.deepEqual(await call('/shutdown', {}), [500, { error: 'Could not shut down this PC: Access is denied.' }]);
+  assert.deepEqual(await call('/shutdown', {}), [500, { error: 'Internal server error.', code: 'INTERNAL_ERROR' }]);
   const [code, state] = await call('/state');
   assert.equal(code, 200, 'the companion keeps serving after a refused shutdown');
   assert.equal(state.sessions.find(s => s.id === 'run').status, 'paused');

@@ -36,7 +36,7 @@ export function createSchedule(ctx){
    if(next.dueAt>Date.now())return armSchedule(s);
    // An open session sends it (OMP's own scheduler); so does an omp in a terminal that has the file.
    if(runners.get(s.id)?.alive)return;
-   if(ctx.pausing||s.copying||(s.sessionFile&&ctx.ompLive?.terminalHolds(s.sessionFile)))return armSchedule(s,RETRY_MS);
+   if(ctx.budget?.blocked()||ctx.pausing||s.copying||(s.sessionFile&&ctx.ompLive?.terminalHolds(s.sessionFile)))return armSchedule(s,RETRY_MS);
    await start(s);
   }).catch(e=>{append(s,'system',`A scheduled prompt could not be sent: ${e.message} It goes out when this session next opens.`);scheduleSave(s);});
  }

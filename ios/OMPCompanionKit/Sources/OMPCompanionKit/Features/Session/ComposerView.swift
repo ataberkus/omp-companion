@@ -163,7 +163,7 @@ public struct ComposerView: View {
                     next = try await client.sendSessionPrompt(sessionId: id, type: "prompt", message: "/live \(action)", control: true)
                 }
                 if isHere, action == "mute" || action == "unmute" { store.liveAudio.settleMute(action == "mute") }
-                store.integrateSession(next)
+                store.integrateSession(next, from: client)
                 if action == "start" { store.startPolling() }
             } catch {
                 if isHere, action == "mute" { store.liveAudio.settleMute(false) }
@@ -874,7 +874,7 @@ public struct ComposerView: View {
                         model: model.isEmpty ? nil : model,
                         thinking: thinking.isEmpty ? nil : thinking
                     ) {
-                        store.integrateSession(updated)
+                        store.integrateSession(updated, from: client)
                     }
                 }
             }
@@ -1243,7 +1243,7 @@ public struct ComposerView: View {
     private func runClaudeCommand(_ op: (CompanionClient) async throws -> SessionSummary) async {
         guard let client = store.activeClient else { return }
         do {
-            store.integrateSession(try await op(client))
+            store.integrateSession(try await op(client), from: client)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }
@@ -1839,7 +1839,7 @@ public struct ComposerView: View {
                 preview: previews.isEmpty ? nil : previews,
                 pdfs: wirePdfs
             )
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.setLocalDraft("", sessionID: session.id)
             store.notificationManager.triggerHaptic(.success)
             if isExpanded {
@@ -1927,7 +1927,7 @@ public struct ComposerView: View {
         let queuedBefore = session.queuedMessages?.count ?? 0
         do {
             let updated = try await client.sendSessionPrompt(sessionId: session.id, type: queue ? "follow_up" : "prompt", message: message)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.success)
             if queue {
                 store.showToast((updated.queuedMessages?.count ?? 0) > queuedBefore
@@ -1976,7 +1976,7 @@ public struct ComposerView: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.sendFollowUpNow(sessionId: session.id, itemId: item.id)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.lightTap)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
@@ -1987,7 +1987,7 @@ public struct ComposerView: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.cancelFollowUp(sessionId: session.id, itemId: item.id)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }

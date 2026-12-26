@@ -1,6 +1,6 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 for (const kind of ['session', 'home']) test(`${kind} slash completion finds skills by bare name and inserts the qualified command`, async () => {
@@ -22,7 +22,7 @@ for (const kind of ['session', 'home']) test(`${kind} slash completion finds ski
     querySelectorAll: () => [],
     addEventListener: (type, fn, capture) => { if (!capture) listeners.set(type, fn); },
   };
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     document, window: { innerHeight: 900, addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: kind === 'home' ? '#/new' : '#/s/session', pathname: '/' }, URLSearchParams, AbortSignal,
     localStorage: { getItem: () => null }, sessionStorage: { getItem: () => 'test-token' },

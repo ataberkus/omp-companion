@@ -1,70 +1,136 @@
-// Workspace persistence: workspace.json plus one transcript file per session under the data dir. Loads and
-// normalizes the store at startup, reads transcripts on first use, and serializes saves (persist, scheduleSave).
+// Workspace summaries and message rows are committed together. An unread session holds no message bodies.
 import { createHash, randomUUID } from 'node:crypto';
-import * as fs from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
+import { readFileSync, copyFileSync, constants } from 'node:fs';
 import * as path from 'node:path';
-import { now, replaceFile } from './util.mjs';
+import { now, error } from './util.mjs';
 import { finishWork } from './session-views.mjs';
 import { EDITOR_CHOICES } from './system.mjs';
 import { ENHANCE_MODES, enhanceMode } from './enhance-prompts.mjs';
 import { colors, projectColor } from './workspaces.mjs';
-import { MESSAGE_LIMIT } from './transcript.mjs';
+import { messageSnapshot, unchangedMessage } from './sync.mjs';
+import { openDatabase } from './database.mjs';
+import { importMessages } from './transcript.mjs';
+import { claudeTranscript } from './claude-history.mjs';
+import { rolloutTranscript } from './codex-history.mjs';
+
+const omit=(key,value)=>key.startsWith('_')||key==='uiRequests'?undefined:value;
+const unread=s=>!!Object.getOwnPropertyDescriptor(s,'messages')?.get;
+function hold(s,list){Object.defineProperty(s,'messages',{value:list,writable:true,enumerable:true,configurable:true});}
+
 export async function openStore(ctx){
- const {dataDir}=ctx;
- const stateFile=path.join(dataDir,'workspace.json');
- // Each session's transcript (s.messages: ~99% of the bytes, 100+ MB with a few hundred sessions) is its own transcripts/<id>.json;
- // workspace.json keeps the rest (well under 1 MB). One file for everything meant every event's save stringified ~100 MB
- // (~300 ms of CPU) and rewrote it with flush (seconds each), back to back: 100% disk while sessions streamed.
- const transcriptDir=path.join(dataDir,'transcripts');
- const transcriptFile=id=>path.join(transcriptDir,(/^[\w-]{1,100}$/.test(id)?id:createHash('sha256').update(String(id)).digest('hex'))+'.json');
- // A companion killed mid-save (console closed, Task Manager) leaves its <file>.<pid>.tmp behind; no later process reuses that name.
- // Only dead PIDs' files go: a live companion sharing this dir may be writing its own. Also the pre-PID shared workspace.json.tmp.
- const alive=pid=>{try{process.kill(pid,0);return true;}catch(e){return e.code==='EPERM';}};
- for(const f of await fs.readdir(dataDir)){const m=/^(?:workspace|transcript-digests)\.json\.(?:(\d+)\.)?tmp$/.exec(f);if(m&&!(m[1]&&alive(Number(m[1]))))await fs.rm(path.join(dataDir,f),{force:true}).catch(()=>{});}
- for(const f of await fs.readdir(transcriptDir).catch(()=>[])){const m=/\.json\.(\d+)\.tmp$/.exec(f);if(m&&!alive(Number(m[1])))await fs.rm(path.join(transcriptDir,f),{force:true}).catch(()=>{});}
- let store,stateText;
- try{stateText=await fs.readFile(stateFile,'utf8');store=JSON.parse(stateText);}catch(e){if(e.code!=='ENOENT')throw new Error(`Cannot read workspace: ${e.message}`);store={projects:[],sessions:[],activity:[]};}
- // Transcripts as last written, by session ID: a digest of each one's JSON, so a save rewrites only those that changed (the
- // JSON itself, kept for that comparison, cost as much memory as the transcripts). A workspace.json from before the split
- // still embeds them; those sessions have no entry here, so the first save moves them out.
- const savedTranscripts=new Map(),textDigest=text=>createHash('sha1').update(text).digest('base64');
- // Each transcript's digest as the last full save recorded it (persist), for the startup check below. Its own file, not a
- // workspace.json key: there it made every save of 400 sessions ~28 KB bigger to serialize, write and flush.
- const digestFile=path.join(dataDir,'transcript-digests.json');let recorded={},digestText;
- try{digestText=await fs.readFile(digestFile,'utf8');const d=JSON.parse(digestText);if(d&&typeof d==='object'&&!Array.isArray(d))recorded=d;else digestText=undefined;}catch{digestText=undefined;}
- // Every transcript is read and checked at startup (one that does not parse is set aside, below), eight at a time, but kept
- // only once something reads it: 400 sessions' transcripts held at once cost more memory than the rest of the companion
- // (~400 MB parsed for 160 MB of files) and slowed every garbage collection. Until then s.messages reads it from disk on
- // first use (deferTranscript). Parsing them all took most of a start (0.5-1 s for 100+ MB): a file whose bytes match the
- // digest recorded when it was written is that valid JSON, so only the others are parsed (a changed, truncated or older file).
- // Review sessions are always parsed, to note their edit/write tool file records ({path}): markOverlaps checks them on every
- // poll, and reading s.messages for that read and kept every review transcript. An unread transcript is this file. Only
- // review sessions: running and queued ones load paused (below), and nothing makes a session active again without reading
- // its transcript (start, a prompt, a resume). Walked as markOverlaps walks s.messages, so data it would trip over leaves no
- // entry and markOverlaps reads the transcript then, as before.
- // Transcripts trimmed before promptTrimmed existed: a full window (only the cap fills one) without a message of the
- // user's lost its prompt to the cap, since agent output only follows a prompt. Such sessions get the flag now, from every
- // transcript parsed here: one that matches its digest was written or parsed by a companion that already sets the flag.
- const trimmedBefore=(s,list)=>{if(s.promptTrimmed===undefined&&Array.isArray(list)&&list.length>=MESSAGE_LIMIT&&!list.some(m=>m?.role==='user'))s.promptTrimmed=true;};
- const editsAtStart=new WeakMap(),noteEdits=(s,list)=>{try{const out=[];for(const m of list||[])for(const f of m.tool?.files||[])if(typeof f?.path==='string'&&f.path)out.push({path:f.path});editsAtStart.set(s,out);}catch{}};
- // A transcript that does not parse costs only its own session: the file is moved aside (a save would overwrite it) and the
- // session opens with a note; an OMP session's messages are then read again from OMP's own file (restoreTranscript). One that
- // could not be read or moved may be intact, so this run never writes it and the next start tries it again.
- const damaged=[],unwritable=new Set(),asideFile=id=>`${transcriptFile(id)}.damaged`;
- const setAside=async(s,e)=>{
-  let kept=transcriptFile(s.id);
-  if(e.code)unwritable.add(s.id);else try{await fs.rename(kept,asideFile(s.id));kept=asideFile(s.id);}catch{unwritable.add(s.id);}
-  console.error(`Cannot read the transcript of session ${s.id}: ${e.message} (kept at ${kept})`);
-  s.promptTrimmed=true;damaged.push(s);
-  s.messages=[{id:randomUUID(),role:'system',level:'warning',at:now(),text:`${e.code?`This session's saved messages could not be read (${e.message}).`:"This session's saved messages were damaged on disk."} The file is kept at ${kept}.${unwritable.has(s.id)?' Until OMP Companion restarts and can read it, new messages here are not saved to it.':''}`}];
- };
- for(let i=0;i<store.sessions.length;i+=8)await Promise.all(store.sessions.slice(i,i+8).map(async s=>{if(Array.isArray(s.messages)){trimmedBefore(s,s.messages);return;}s.messages=[];
-  try{const raw=await fs.readFile(transcriptFile(s.id)),sum=textDigest(raw);
-   if(sum!==recorded[s.id]||s.status==='review'){const list=JSON.parse(raw.toString('utf8'));if(!Array.isArray(list))throw new Error('not a list of messages');trimmedBefore(s,list);if(s.status==='review')noteEdits(s,list);}
-   savedTranscripts.set(s.id,sum);deferTranscript(s);}
-  catch(e){if(e.code!=='ENOENT')await setAside(s,e);}}));
+ const {dataDir}=ctx,source=await openDatabase(dataDir);
+ const {store,db,atomic,checkLegacy}=source;
+ try{
+ const records=new Map(db.prepare('SELECT * FROM transcripts').all().map(row=>[row.session,row]));
+ const pending=new Set(),snapshots=new WeakMap();
+ const rows=db.prepare('SELECT json FROM messages WHERE session=? ORDER BY pos');
+ const insert=db.prepare('INSERT INTO messages VALUES(?,?,?,?) ON CONFLICT(session,pos) DO UPDATE SET id=excluded.id,json=excluded.json');
+ const trim=db.prepare('DELETE FROM messages WHERE session=? AND pos>=?');
+ const upsert=db.prepare('INSERT INTO transcripts VALUES(?,?,?,?) ON CONFLICT(session) DO UPDATE SET state=excluded.state,edits=excluded.edits,incomplete=excluded.incomplete');
+ const drop=db.prepare('DELETE FROM transcripts WHERE session=?');
+ const hasPrompt=s=>!!s.promptTrimmed||(unread(s)?!!db.prepare("SELECT 1 FROM messages WHERE session=? AND json_extract(json,'$.role')='user' LIMIT 1").get(s.id):s.messages.some(m=>m?.role==='user'));
+ const migration={total:0,done:0,damaged:0};
+ const damaged=[];
+ function write(s,list,after,state='ready'){
+  // Capture only modified positions. Share immutable text and keep old snapshots
+  // valid until the transaction commits, including after an interrupted write.
+  const saved=snapshots.get(s),next=unread(s)?null:[],edits=[];
+  const row={session:s.id,state,edits:'',incomplete:Number(!!s.historyIncomplete)};
+  for(const m of list)for(const f of m?.tool?.files||[])if(typeof f?.path==='string'&&f.path)edits.push({path:f.path});
+  row.edits=JSON.stringify(edits);
+  upsert.run(s.id,row.state,row.edits,row.incomplete);
+  for(const [pos,m] of list.entries()){
+   if(saved && pos<saved.length && unchangedMessage(m,saved[pos])){
+    next?.push(saved[pos]);
+    continue;
+   }
+   insert.run(s.id,pos,m?.id??null,JSON.stringify(m,omit));
+   next?.push(messageSnapshot(m));
+  }
+  trim.run(s.id,list.length);
+  after.push(()=>{
+   records.set(s.id,row);
+   if(next)snapshots.set(s,next);
+   if(pending.delete(s)){migration.done++;if(state==='damaged')migration.damaged++;}
+  });
+ }
+ function migrateOne(s){
+  if(!pending.has(s))return;
+  checkLegacy();
+  const name=/^[\w-]{1,100}$/.test(s.id)?s.id:createHash('sha256').update(String(s.id)).digest('hex');
+  const file=path.join(dataDir,'transcripts',name+'.json');
+  let list=[],state='ready';
+  try{
+   const bytes=readFileSync(file);
+   source.recordLegacy('transcripts/'+name+'.json',bytes);
+   list=JSON.parse(bytes.toString());
+   if(!Array.isArray(list)||list.some(m=>m==null))throw new SyntaxError();
+   list=list.filter(m=>typeof m==='object');
+   for(const m of list)if(m.tool?.files&&!Array.isArray(m.tool.files))delete m.tool.files;
+  }catch(e){
+   if(e.code!=='ENOENT'){
+    if(!(e instanceof SyntaxError))throw e;
+    state='damaged';
+    // Preserve the original in place for rollback even if a second copy cannot be made.
+    try{copyFileSync(file,path.join(dataDir,name+'.json.damaged'),constants.COPYFILE_EXCL);}catch{}
+    list=[{id:randomUUID(),role:'system',level:'warning',at:now(),text:'This session’s saved messages were damaged on disk. The original 1.x transcript was kept.'}];
+    s.promptTrimmed=true;damaged.push(s);
+   }
+  }
+  if(list.length>=600||s.promptTrimmed||state==='damaged'){
+   s.historyIncomplete=true;
+   if(!list.some(m=>m.role==='user'))s.promptTrimmed=true;
+  }
+  const after=[];
+  atomic(()=>write(s,list,after,state));after.forEach(f=>f());ctx.messageSearch?.schedule();
+  return list;
+ }
+ function readTranscript(s){
+  const first=migrateOne(s);
+  if(first)return first;
+  return rows.all(s.id).map(r=>JSON.parse(r.json));
+ }
+ function unreadEdits(s){
+  if(!unread(s))return null;
+  return JSON.parse(records.get(s.id)?.edits||'[]');
+ }
+ function page(s,before,limit,{around,after}={}){
+  migrateOne(s);
+  if(around||after){
+   const id=around||after,sql=unread(s);
+   const pos=sql?db.prepare('SELECT pos FROM messages WHERE session=? AND id=?').get(s.id,id)?.pos:s.messages.findIndex(m=>m.id===id);
+   if(pos==null||pos<0)throw error('The message moved. Search again.',409);
+   const start=after?pos+1:Math.max(0,pos-Math.floor(limit/2));
+   const rows=sql?db.prepare('SELECT json FROM messages WHERE session=? AND pos>=? ORDER BY pos LIMIT ?').all(s.id,start,limit+1).map(r=>JSON.parse(r.json)):s.messages.slice(start,start+limit+1);
+   return {messages:rows.slice(0,limit),hasMore:start>0,hasNewer:rows.length>limit,historyIncomplete:!!s.historyIncomplete};
+  }
+  let messages,hasMore;
+  if(unread(s)){
+   const end=before?db.prepare('SELECT pos FROM messages WHERE session=? AND id=?').get(s.id,before)?.pos:2147483647;
+   if(end===undefined)throw error('The message moved. Reload the conversation.',409);
+   const items=db.prepare('SELECT json FROM messages WHERE session=? AND pos<? ORDER BY pos DESC LIMIT ?').all(s.id,end,limit+1);
+   hasMore=items.length>limit;messages=items.slice(0,limit).reverse().map(r=>JSON.parse(r.json));
+  }else{
+   const end=before?s.messages.findIndex(m=>m.id===before):s.messages.length;
+   if(end<0)throw error('The message moved. Reload the conversation.',409);
+   messages=s.messages.slice(Math.max(0,end-limit),end);hasMore=end>limit;
+  }
+  return {messages,hasMore,historyIncomplete:!!s.historyIncomplete};
+ }
+ for(const s of store.sessions){
+  const r=records.get(s.id);
+  if(r?.incomplete){s.historyIncomplete=true;if(r.state==='damaged')s.promptTrimmed=true;}
+  if(r?.state==='pending')pending.add(s);
+  if(Array.isArray(s.messages)){
+   if(s.promptTrimmed||s.messages.length>=600)s.historyIncomplete=true;
+   if(s.messages.length>=600&&!s.messages.some(m=>m?.role==='user'))s.promptTrimmed=true;
+   continue;
+  }
+  Object.defineProperty(s,'messages',{configurable:true,enumerable:false,get(){const list=readTranscript(s);snapshots.set(s,list.map(m=>messageSnapshot(m)));hold(s,list);return list;},set(list){hold(s,list);}});
+ }
+ migration.total=pending.size;
  // Sidebar keys ('s:<id>' or 'f:<native file>') the user archived; archiving only hides, it never deletes.
+ store.activity=Array.isArray(store.activity)?store.activity:[];
  store.archived=Array.isArray(store.archived)?store.archived.filter(k=>typeof k==='string'):[];
  // Sidebar keys the user pinned to the top; a key is never both pinned and archived.
  store.pinned=Array.isArray(store.pinned)?store.pinned.filter(k=>typeof k==='string'&&!store.archived.includes(k)):[];
@@ -108,55 +174,76 @@ export async function openStore(ctx){
  // refreshed state), which only a crash can lose; OMP's own session file still has the turn. Quit and pause save everything.
  // Scopes as in persist(); the batch saves their union. saveNow runs a pending batch at once.
  let saveTimer,saveDue=Infinity,saveScope;
- const scheduleSave=(scope,lazy=false)=>{saveScope=widen(saveScope,scope);const due=Date.now()+(lazy?5000:300);if(due>=saveDue)return;
+ const scheduleSave=(scope,lazy=false)=>{ctx.stateChanged?.();saveScope=widen(saveScope,scope);const due=Date.now()+(lazy?5000:300);if(due>=saveDue)return;
   clearTimeout(saveTimer);saveDue=due;saveTimer=setTimeout(saveNow,due-Date.now());};
  const saveNow=()=>{clearTimeout(saveTimer);const scope=saveScope;saveTimer=saveScope=undefined;saveDue=Infinity;return scope?persist(scope===true?undefined:[...scope]):saveChain;};
  let saveChain=Promise.resolve();
- // A transcript not read since startup: the first read of s.messages (or a new value for it) reads it from disk, and from
- // then on it is an ordinary array. Not enumerable until then, so a summary or workspace.json never reads it. Its file is
- // what was last saved, so saves skip it (unread).
- function deferTranscript(s){Object.defineProperty(s,'messages',{configurable:true,enumerable:false,get(){const list=readTranscript(s);holdTranscript(s,list);return list;},set(list){holdTranscript(s,list);}});}
- function holdTranscript(s,list){editsAtStart.delete(s);Object.defineProperty(s,'messages',{value:list,writable:true,enumerable:true,configurable:true});}
- function unread(s){return !!Object.getOwnPropertyDescriptor(s,'messages')?.get;}
- // The file records noted at startup while the transcript is unread; null once read or replaced, or when none were noted.
- function unreadEdits(s){return unread(s)?editsAtStart.get(s)??null:null;}
- function readTranscript(s){try{return JSON.parse(readFileSync(transcriptFile(s.id),'utf8'));}catch(e){if(e.code==='ENOENT')return [];throw new Error(`Cannot read the transcript of session ${s.id}: ${e.message}`);}}
- // Save scope: the sessions whose transcripts may have changed; undefined = all of them, [] = workspace.json only.
- // Scopes union: true = every session, else a Set of sessions.
  function widen(acc,scope){if(scope===undefined||acc===true)return true;acc??=new Set();for(const s of [scope].flat())acc.add(s);return acc;}
- const omit=(key,value)=>key.startsWith('_')||key==='uiRequests'?undefined:value;
- // Per-process temp name: a second companion on another port sharing this data dir would otherwise rename our shared temp file away before we do (ENOENT).
- const writeAtomic=async(file,data)=>{const tmp=`${file}.${process.pid}.tmp`;try{await fs.writeFile(tmp,data,{mode:0o600,flush:true});await replaceFile(tmp,file);}catch(e){await fs.rm(tmp,{force:true}).catch(()=>{});throw e;}};
- // One write in flight plus at most one queued; the queued one covers every caller that joined it (the union of their scopes)
- // and serializes when it starts. Snapshotting per call instead pinned a full copy of the store (~40 MB) per pending save,
- // and a slow disk ran the heap out. Everything is serialized at one instant, so the files on disk match one state.
- // Transcripts are written before workspace.json lists their session, and deleted only once it no longer does.
- // A failed save's scope joins the next one. workspace.json is written only when its JSON changed, starting from the file
- // as loaded: the startup save of a store that loads unchanged (a clean quit) rewrote and flushed the same bytes.
- let lastSaved=stateText,lastDigests=digestText,nextSave,nextScope;
- const persist=scope=>{nextScope=widen(nextScope,scope);if(nextSave)return nextSave;nextSave=saveChain=saveChain.catch(()=>{}).then(async()=>{
-  const scoped=nextScope;nextSave=nextScope=undefined;
-  try{
-   const sessions=new Set(store.sessions),ids=new Set(store.sessions.map(s=>s.id)),changed=[];
-   for(const s of sessions)if(!unread(s)&&!unwritable.has(s.id)&&(scoped===true||scoped.has(s)||!savedTranscripts.has(s.id))){const text=JSON.stringify(s.messages||[],omit),sum=textDigest(text);if(sum!==savedTranscripts.get(s.id))changed.push([s.id,text,sum]);}
-   // Saves of everything (startup, quit, pause) record each transcript's digest as it is on disk once the save is done, for
-   // the next startup's check: written after the save's own files, without flush (a lost file only means parsing), and only
-   // when it changed. Other saves leave it, so a crash after them makes the transcripts they changed be parsed, as does any
-   // digest that no longer matches its file (a failed write, another companion).
-   let digests;if(scoped===true){const due=new Map(changed.map(([id,,sum])=>[id,sum])),o={};for(const id of ids){const d=due.get(id)??savedTranscripts.get(id);if(d)o[id]=d;}digests=JSON.stringify(o);}
-   const snapshot=JSON.stringify(store,function(key,value){return key==='messages'&&sessions.has(this)?undefined:omit(key,value);});
-   const gone=[...savedTranscripts.keys(),...unwritable].filter(id=>!ids.has(id));
-   if(changed.length)await fs.mkdir(transcriptDir,{recursive:true,mode:0o700});
-   // A few at a time: the first save after an upgrade writes every transcript (hundreds of flushed files). All settle
-   // before a failure is reported, so no write of this save overlaps the next one's.
-   const settled=async writes=>{const failed=(await Promise.allSettled(writes)).find(r=>r.status==='rejected');if(failed)throw failed.reason;};
-   const writeTranscripts=async()=>{for(let i=0;i<changed.length;i+=8)await settled(changed.slice(i,i+8).map(async([id,text,sum])=>{await writeAtomic(transcriptFile(id),text);savedTranscripts.set(id,sum);}));};
-   const writeIndex=async()=>{if(snapshot!==lastSaved){await writeAtomic(stateFile,snapshot);lastSaved=snapshot;}};
-   // A transcript reaches disk before workspace.json first lists its session; otherwise both are written at once.
-   if(changed.some(([id])=>!savedTranscripts.has(id))){await writeTranscripts();await writeIndex();}else await settled([writeTranscripts(),writeIndex()]);
-   for(const id of gone){await fs.rm(transcriptFile(id),{force:true});await fs.rm(asideFile(id),{force:true});savedTranscripts.delete(id);unwritable.delete(id);}
-   if(digests&&digests!==lastDigests){const tmp=`${digestFile}.${process.pid}.tmp`;try{await fs.writeFile(tmp,digests,{mode:0o600});await replaceFile(tmp,digestFile);lastDigests=digests;}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}}
-  }catch(e){nextScope=widen(nextScope,scoped===true?undefined:[...scoped]);throw e;}
- });saveChain.catch(e=>console.error('Workspace save failed:',e.message));return saveChain;};
- return {store,damaged,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,get saveTimer(){return saveTimer;}};
+ let lastDeletion=store.deletedSessions.at(-1);
+ let lastSaved=source.saved,nextSave,nextScope,closed=false;
+ const persist=scope=>{
+  if(closed)return Promise.resolve();
+  nextScope=widen(nextScope,scope);
+  if(nextSave)return nextSave;
+  nextSave=saveChain=saveChain.catch(()=>{}).then(()=>{
+   const scoped=nextScope;nextSave=nextScope=undefined;
+   try{
+    checkLegacy();
+    const sessions=new Set(store.sessions),ids=new Set(store.sessions.map(s=>s.id)),after=[];
+    const snapshot=JSON.stringify(store,function(key,value){return key==='messages'&&sessions.has(this)?undefined:omit(key,value);});
+    atomic(()=>{
+     for(const s of sessions)if(!unread(s)&&(scoped===true||scoped.has(s)||!records.has(s.id)||pending.has(s)))write(s,s.messages||[],after,records.get(s.id)?.state==='damaged'?'damaged':'ready');
+     for(const id of records.keys())if(!ids.has(id)){drop.run(id);after.push(()=>records.delete(id));}
+     if(snapshot!==lastSaved)source.save(snapshot);
+     if(lastDeletion!==store.deletedSessions.at(-1))ctx.messageSearch?.purgeDeleted();
+    });
+    after.forEach(f=>f());lastSaved=snapshot;lastDeletion=store.deletedSessions.at(-1);ctx.messageSearch?.schedule();
+    ctx.stateChanged?.();
+   }catch(e){nextScope=widen(nextScope,scoped===true?undefined:[...scoped]);throw e;}
+  });
+  saveChain.catch(e=>console.error('Workspace save failed:',e.message));return saveChain;
+ };
+ // Match on engine entry IDs first. Keep panel-only cards and never guess across an ambiguous boundary.
+ async function completeHistory(s){
+  if(!s.historyIncomplete||ctx.closing||!store.sessions.includes(s))return;
+  let prior;
+  if(s.engine==='claude'&&s.claudeSessionId)prior=await claudeTranscript(await ctx.claudeFileFor(s.claudeSessionId),Infinity,Infinity);
+  else if(s.engine==='codex'&&s.codexThreadId){
+   const id=s.codexThreadId,result=await rolloutTranscript(s.codexRollout||await ctx.codexFileFor(id),Infinity);
+   if(result.historyIncomplete||id!==s.codexThreadId)return;
+   prior=result.messages;
+  }
+  else if(s.engine==='agy'&&s.agySessionId)prior=(await ctx.agyTranscript(s.agySessionId,Infinity)).messages;
+  else if(s.sessionFile){
+   const info={},file=s.sessionFile;
+   prior=await importMessages(file,Infinity,ctx.stashImages,info);
+   if(info.historyIncomplete||file!==s.sessionFile)return;
+  }
+  if(!prior?.length||!s.historyIncomplete||ctx.closing||!store.sessions.includes(s))return;
+  const list=s.messages,first=list.find(m=>m.role!=='system');
+  let at=first?prior.findIndex(m=>m.id===first.id||m.id===first.entryId):prior.length;
+  if(at<0&&first.at)at=prior.findIndex(m=>m.at===first.at&&m.role===first.role&&m.text===first.text);
+  if(at<=0)return;
+  const ids=new Set(list.map(m=>m.id)),prefix=prior.slice(0,at).filter(m=>!ids.has(m.id));
+  if(!prefix.length)return;
+  s.messages=[...prefix,...list];delete s.historyIncomplete;
+  await persist(s);
+ }
+ let migrationRun;
+ const migrate=()=>migrationRun??=(async()=>{
+  for(const s of store.sessions.slice()){
+   if(ctx.closing||closed)break;
+   if(!pending.has(s)&&!s.historyIncomplete)continue;
+   await new Promise(resolve=>setImmediate(resolve));
+   if(ctx.closing||closed)break;
+   if(!store.sessions.includes(s))continue;
+   try{migrateOne(s);}catch(e){console.error('Transcript migration deferred:',e.code||'unavailable');continue;}
+   if(s.historyIncomplete)await completeHistory(s).catch(()=>{s.historyIncomplete=true;});
+   ctx.stateChanged?.();
+  }
+  if(!pending.size)await source.sealLegacy(()=>closed||ctx.closing).catch(e=>console.error('Backup verification deferred:',e.code||'unavailable'));
+ })();
+ const closeStore=()=>{if(!closed){closed=true;clearTimeout(saveTimer);source.close();}};
+ return {db,store,damaged,uiKeys,persist,saveNow,scheduleSave,unread,unreadEdits,readTranscript,page,pageHasPrompt:hasPrompt,migration,migrate,closeStore,get saveTimer(){return saveTimer;}};
+ }catch(e){source.close();throw e;}
 }

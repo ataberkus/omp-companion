@@ -1,6 +1,6 @@
 {
   "name": "omp-control-room",
-  "version": "1.2.0",
+  "version": "2.0.0",
   "description": "Browser, desktop and iOS control room for oh-my-pi (OMP) coding-agent sessions",
   "private": true,
   "type": "module",
@@ -14,9 +14,13 @@
     "test": "node --test \"tests/*.test.mjs\""
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.1"
+    "@tauri-apps/cli": "^2.12.1",
+    "ajv": "^8.20.0",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.66.1"
   },
   "dependencies": {
-    "@oh-my-pi/pi-coding-agent": "19.8.4"
+    "@oh-my-pi/pi-coding-agent": "19.8.4",
+    "web-push": "4.0.0"
   }
 }

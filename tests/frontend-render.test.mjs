@@ -1,3 +1,4 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -8,7 +9,7 @@ import { createContext, runInContext } from 'node:vm';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
-const source = await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8');
+const source = dashboardSource;
 const katexSource = await readFile(new URL('../local-dist/vendor/katex/katex.min.js', import.meta.url), 'utf8');
 const flush = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 const at = (s = 0) => new Date(Date.UTC(2026, 0, 1) + s * 1000).toISOString();
@@ -157,8 +158,21 @@ test('Restart companion saves the pending draft, then reloads once the new compa
   await flush();
   app.els.get('input').value = 'half a thought';
   app.listeners.input[0]({ target: app.els.get('input') });
+  const create = app.document.createElement;
+  let accept;
+  app.document.createElement = tag => {
+    const el = create(tag);
+    el.addEventListener = (type, fn) => {
+      if (el.id === 'choice' && type === 'submit') accept = () => fn({ preventDefault() {}, stopPropagation() {} });
+    };
+    el.querySelector = sel => sel === 'form [data-modal-close]' ? create('button') : null;
+    return el;
+  };
   const act = { dataset: { act: 'restartCompanion' }, closest: () => null };
   app.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } });
+  assert.equal(instance, 'old', 'restart waits for confirmation');
+  accept();
+  app.document.createElement = create;
   await flush();
   assert.deepEqual(drafts, [[{ key: 'session:s1', text: 'half a thought' }, 'old']], 'the draft reaches the old companion before it stops');
   assert.equal(app.location.reloads, 0);
@@ -219,11 +233,11 @@ test('/state is asked for the viewed session only, switching sessions fetches at
   } });
   await flush();
   const asked = c => c.url.startsWith('/api/state?') && Object.fromEntries(new URL(c.url, 'http://x').searchParams);
-  assert.ok(app.calls.some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's1', since: '', store: '' })), 'nothing held yet: since and store are empty');
+  assert.ok(app.calls.some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's1', since: '', limit: '80', store: '' })), 'nothing held yet: since and store are empty');
   assert.match(app.thread(), /first session reply/);
   const n = app.calls.length;
   await app.go('#/s/s2');
-  assert.ok(app.calls.slice(n).some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's2', since: '', store: '' })), 'no wait for the next poll');
+  assert.ok(app.calls.slice(n).some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's2', since: '', limit: '80', store: '' })), 'no wait for the next poll');
   assert.match(app.thread(), /Loading…/);
   assert.match(app.els.get('topbar').innerHTML, /Chat s2/, 'the top bar shows the new session at once');
   assert.match(app.els.get('buttons').innerHTML, /data-act="follow_up"/, 'the composer already has the running session’s buttons');
@@ -375,7 +389,7 @@ test('polls rebuild only the thread parts that changed; the rest keep their elem
   assert.deepEqual([thread.stats.inserted, thread.stats.rewrites], [1, rewrites], 'and nothing is rewritten whole');
   assert.equal(thread.innerHTML, await full());
 
-  // The oldest message drops off the front (the companion keeps 600) as a new one arrives: nothing else moves.
+  // The oldest message leaves the page as a new one arrives: nothing else moves.
   const kept = [...thread.children];
   messages = [...messages.slice(1), reply('a12', 'a new reply', 12)];
   thread.stats.inserted = 0;
@@ -784,11 +798,11 @@ const markDone = /data-act="complete"/, editLast = /data-act="editLast"/;
 // Waits for a condition with a generous deadline: the full suite runs test files in parallel on a busy machine.
 async function until(ok, ms = 20000) { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await new Promise(r => setTimeout(r, 10)); }
 
-test('a long autonomous run trims its only prompt out of the transcript; Mark done and Edit last stay, and the flag survives a restart', async t => {
+test('a long run keeps its prompt across a restart and offers Mark done and Edit last even when the prompt is on an earlier page', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'omp-trimmed-prompt-'));
   let app;
   t.after(async () => { await app?.close(); await rm(dataDir, { recursive: true, force: true }); });
-  // One prompt, then 701 tool and assistant messages (more than the 600 the companion keeps) before the turn settles.
+  // A single prompt is followed by more than 600 tool and assistant messages before the turn settles.
   const omp = fakeOmp({
     prompt(c) {
       setImmediate(() => {
@@ -816,15 +830,17 @@ test('a long autonomous run trims its only prompt out of the transcript; Mark do
   const s = app.store.sessions.find(x => x.id === 's1');
   await until(() => s.status === 'review');
   assert.equal(s.status, 'review');
-  assert.equal(s.messages.length, 600);
-  assert.ok(!s.messages.some(m => m.role === 'user'), 'the prompt is out of the kept window');
-  assert.equal(s.promptTrimmed, true);
+  assert.ok(s.messages.length > 700);
+  assert.deepEqual(s.messages.filter(m => m.role === 'user').map(m => m.text), ['Implement the gaps']);
+  assert.equal(s.promptTrimmed, undefined);
   assert.ok(omp.sessions[0].args.includes('--plan-yolo'), 'the first launch gets its first-launch-only flag');
 
   const page = await livePage(app, '#/s/s1');
   await until(() => markDone.test(page.els.get('topbar').innerHTML));
   assert.match(page.els.get('topbar').innerHTML, markDone);
-  assert.match(page.els.get('topbar').innerHTML, editLast, 'edit_last reads OMP’s entries, not the trimmed transcript');
+  assert.match(page.els.get('topbar').innerHTML, editLast);
+  assert.doesNotMatch(page.thread(), /Implement the gaps/);
+  assert.match(page.thread(), /Load earlier messages/);
   const act = { dataset: { act: 'complete' }, closest: () => null };
   page.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } });
   await until(() => s.status === 'done');
@@ -834,13 +850,15 @@ test('a long autonomous run trims its only prompt out of the transcript; Mark do
   assert.doesNotMatch(page.els.get('topbar').innerHTML, markDone, 'a session never prompted has no Mark done');
   assert.doesNotMatch(page.els.get('topbar').innerHTML, editLast);
 
-  // Restarted: the flag comes back from workspace.json, and the session is no longer on its first launch.
+  // A restart restores the prompt, so the session is past its first launch.
   await app.close();
   const omp2 = fakeOmp();
   app = await createCompanion({ dataDir, omp: omp2, ompSessionsDir: join(dataDir, 'omp-sessions') });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
-  assert.equal(app.store.sessions.find(x => x.id === 's1').promptTrimmed, true);
+  const restored = app.store.sessions.find(x => x.id === 's1');
+  assert.equal(restored.promptTrimmed, undefined);
+  assert.deepEqual(restored.messages.map(m => m.id), s.messages.map(m => m.id));
   assert.equal(app.store.sessions.find(x => x.id === 's2').promptTrimmed, undefined);
   await post('s1', { type: 'todos', phases: [] });
   assert.ok(omp2.last && !omp2.last.args.includes('--plan-yolo'), 'a relaunch does not force plan mode again');

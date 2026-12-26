@@ -17,3 +17,23 @@ try {
   if (lean) document.documentElement.classList.add('lean');
   if (low) document.documentElement.classList.add('low-data');
 } catch {}
+// A desktop update can land between fetching HTML and loading its graph.
+window.addEventListener('error', e => {
+  if (e.target?.type !== 'module' || !e.target.src) return;
+  try {
+    const key = 'omp-retry-graph';
+    if (Date.now() - Number(sessionStorage.getItem(key)) < 30000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    location.reload();
+  } catch {}
+}, true);
+
+// The shell never caches authenticated pages. A failed registration still
+// leaves the ordinary dashboard available over the same connection.
+if (window.isSecureContext && 'serviceWorker' in navigator) {
+  window.ompServiceWorker = navigator.serviceWorker.register('/service-worker.js', { scope: '/', updateViaCache: 'none' }).catch(() => null);
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault();
+    window.ompInstall = event;
+  });
+}

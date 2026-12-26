@@ -5,13 +5,14 @@
 // resumes), every session shows a widget while the gate is engaged, and Stop or closing a session that holds a Resume
 // dialog resumes too, so nothing stays frozen without a control. Pausing one session alone needs a per-session gate in
 // OMP: agent-loop.ts polls only the process-wide `agentPauseGate` singleton (pi-agent-core src/pause.ts).
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'pause',
  async load({ at, pkg, m }) {
   // OMP 19 moved formatCoarseDuration out of @oh-my-pi/pi-tui/chrome/format into the SDK's view model.
-  const [{ agentPauseGate }, { formatCoarseDuration }] = await Promise.all([pkg('@oh-my-pi/pi-agent-core'), at('modes/view-model/chrome/format.ts')]);
+  const [{ agentPauseGate }, { formatCoarseDuration }] = await Promise.all([pkg(sdkPackage.agentCore), at(sdkFile.format)]);
   if (typeof agentPauseGate?.pause !== 'function') throw new Error('OMP ships no agentPauseGate');
   const entry = builtinEntry(m.builtinRegistry, 'pause');
   const hold = new PauseHold(agentPauseGate, formatCoarseDuration);

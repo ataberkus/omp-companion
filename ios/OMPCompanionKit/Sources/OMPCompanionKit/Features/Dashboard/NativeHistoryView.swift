@@ -223,6 +223,7 @@ public struct NativeHistoryView: View {
                 }
             }
             .sheet(item: $previewingItem, onDismiss: {
+                if store.searchTarget?.file != nil { store.searchTarget = nil }
                 // Opened only now the preview is gone: switching tab and pushing the session while the sheet was still
                 // going away left the phone on an empty screen with just the session's title.
                 if let resumed = resumedSession {
@@ -667,46 +668,14 @@ private struct NativeSessionPreviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: density.transcriptSpacing) {
-                    headerCard
-
-                    if let errorMessage {
-                        Label {
-                            Text(errorMessage)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                        }
-                        .font(OMPFont.meta)
-                        .foregroundStyle(palette.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(density.cardPadding)
-                        .background(palette.redSoft, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
-                    }
-
-                    if isLoading && preview == nil {
-                        SkeletonListPlaceholder(count: 4)
-                    } else if let preview {
-                        if preview.messages.isEmpty {
-                            OMPEmptyStateView(
-                                systemImage: "text.bubble",
-                                title: String(localized: "Empty transcript", bundle: .main),
-                                message: String(localized: "Resume this session below to send a prompt.", bundle: .main)
-                            )
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: density.transcriptSpacing) {
-                                ForEach(preview.messages) { msg in
-                                    previewMessageCard(msg)
-                                }
-                            }
-                        }
-                    }
+            Group {
+                if let hit = store.searchTarget, hit.file == summary.file {
+                    MessageContextView(store: store, hit: hit) { previewMessageCard($0) }
+                        .id(hit)
+                } else {
+                    previewScrollView
                 }
-                .padding(.horizontal, OMPSpace.md)
-                .padding(.vertical, OMPSpace.md)
             }
-            .scrollDismissesKeyboard(.interactively)
             .background(palette.background)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
@@ -760,6 +729,49 @@ private struct NativeSessionPreviewSheet: View {
                 }
             }
         }
+    }
+
+    private var previewScrollView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: density.transcriptSpacing) {
+                headerCard
+
+                if let errorMessage {
+                    Label {
+                        Text(errorMessage)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                    }
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.red)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(density.cardPadding)
+                    .background(palette.redSoft, in: RoundedRectangle(cornerRadius: OMPRadius.md, style: .continuous))
+                }
+
+                if isLoading && preview == nil {
+                    SkeletonListPlaceholder(count: 4)
+                } else if let preview {
+                    if preview.messages.isEmpty {
+                        OMPEmptyStateView(
+                            systemImage: "text.bubble",
+                            title: String(localized: "Empty transcript", bundle: .main),
+                            message: String(localized: "Resume this session below to send a prompt.", bundle: .main)
+                        )
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: density.transcriptSpacing) {
+                            ForEach(preview.messages) { msg in
+                                previewMessageCard(msg)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.md)
+        }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var headerTitle: String {
@@ -971,7 +983,7 @@ private struct NativeSessionPreviewSheet: View {
                 // The host was switched while the takeover ran: its session belongs to the other host's list.
                 guard store.activeHost?.id == hostID else { return }
                 hasOpened = true
-                store.integrateSession(session)
+                store.integrateSession(session, from: client)
                 store.notificationManager.triggerHaptic(.success)
                 onLiveChanged()
                 onResumed(session)
@@ -1379,7 +1391,7 @@ private struct NativeSessionPreviewSheet: View {
             guard store.activeHost?.id == hostID else { return }
             hasOpened = true
             // In the list before the sheet goes: the session's detail opens with it, the prompt sent here included.
-            store.integrateSession(session)
+            store.integrateSession(session, from: client)
             store.notificationManager.triggerHaptic(.success)
             onResumed(session)
             dismiss()

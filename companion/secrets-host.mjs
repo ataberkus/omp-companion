@@ -1,6 +1,7 @@
 // /secrets: OMP runs it only in its terminal UI (slash-commands/builtin-session.ts handleSecretsTui). The companion runs
 // the same calls on OMP's secret store and the session's obfuscator. A value is only ever typed into the dashboard's masked
 // field and handed to OMP: it is never part of a command, the transcript, a draft, a notice or an error.
+import { sdkFile } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 
 const USAGE = 'Usage: /secrets [list | add [name] | rm <name|#n>]';
@@ -8,7 +9,7 @@ const USAGE = 'Usage: /secrets [list | add [name] | rm <name|#n>]';
 export const host = {
  name: 'secrets',
  async load({ optional, m }) {
-  const [ids, detect, settings] = await Promise.all([optional('secrets/id.ts'), optional('secrets/detect.ts'), optional('secrets/settings.ts')]);
+  const [ids, detect, settings] = await Promise.all([optional(sdkFile.secretId), optional(sdkFile.secretDetect), optional(sdkFile.secretSettings)]);
   if (!m.builtinRegistry.BUILTIN_SLASH_COMMANDS_INTERNAL.some(c => c.name === 'secrets')) return null;
   const sdk = { normalize: ids?.normalizeSecretId, unsafe: detect?.isUnsafeSecretName, pasteEnabled: settings?.isSecretsPasteEnabled, enabled: settings?.cfgSecretsEnabled };
   for (const [name, value] of Object.entries(sdk)) if (value === undefined) throw new Error(`OMP's ${name} for /secrets was not found`);

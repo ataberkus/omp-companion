@@ -1,12 +1,13 @@
 // /fork, /clear and /logout: OMP runs them only in its terminal UI (command-controller.ts, selector-controller.ts); the
 // companion runs the same session calls OMP's RPC host exposes (handleRpcSessionChange fork, resetSessionContext, and
 // /logout's listLogoutAccounts/logoutCredential), with the dashboard's dialogs for OMP's pickers.
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 
 export const host = {
  name: 'fork, /clear, /logout',
  async load({ at, pkg, m }) {
-  const [logout, oauth] = await Promise.all([at('slash-commands/helpers/logout.ts'), pkg('@oh-my-pi/pi-ai/oauth')]);
+  const [logout, oauth] = await Promise.all([at(sdkFile.logout), pkg(sdkPackage.oauth)]);
   // Only the bare /fork: its pane/window variants open terminal multiplexer panes.
   const fork = { ...builtinEntry(m.builtinRegistry, 'fork'), subcommands: undefined, input: undefined };
   const entries = [fork, builtinEntry(m.builtinRegistry, 'clear'), builtinEntry(m.builtinRegistry, 'logout')];

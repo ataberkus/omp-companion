@@ -13,6 +13,9 @@ public struct CompanionClient: Sendable {
     private let token: String
     public let session: URLSession
     private let decoder: JSONDecoder
+    /// The store revision observed when this client was obtained for an operation.
+    var replyGeneration: UInt64?
+    var confirmBudget: (@MainActor @Sendable (String, String) async -> Bool)?
 
     public init(host: HostProfile, token: String, session: URLSession? = nil) {
         self.host = host
@@ -83,6 +86,8 @@ public struct CompanionClient: Sendable {
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
+        req.setValue(String(ProtocolSchema.version), forHTTPHeaderField: "X-OMP-Protocol")
+        req.setValue(ProtocolSchema.capabilities.joined(separator: ","), forHTTPHeaderField: "X-OMP-Capabilities")
         req.setValue(nil, forHTTPHeaderField: "Origin")
         if let etag, !etag.isEmpty {
             req.setValue(etag, forHTTPHeaderField: "If-None-Match")
@@ -113,9 +118,18 @@ public struct CompanionClient: Sendable {
         etag: String? = nil,
         timeout: TimeInterval = 30
     ) async throws -> (Data, HTTPURLResponse) {
-        let req = try buildRequest(method: method, path: path, query: query, bodyData: bodyData, etag: etag, timeout: timeout)
+        var req = try buildRequest(method: method, path: path, query: query, bodyData: bodyData, etag: etag, timeout: timeout)
         do {
-            let (data, response) = try await session.data(for: req)
+            var (data, response) = try await session.data(for: req)
+            // A budget rejection precedes dispatch. Nothing else, including an ambiguous transport error
+            // or a failed confirmed attempt, can trigger a second send.
+            if method == "POST", path != "/api/automations", (response as? HTTPURLResponse)?.statusCode == 402,
+               let refusal = try? decoder.decode(APIErrorBody.self, from: data), refusal.code == "BUDGET_LIMIT",
+               let confirmBudget, !Task.isCancelled,
+               await confirmBudget(path, refusal.error ?? "This request exceeds your budget."), !Task.isCancelled {
+                req.setValue("confirm", forHTTPHeaderField: "X-OMP-Budget")
+                (data, response) = try await session.data(for: req)
+            }
             guard let http = response as? HTTPURLResponse else {
                 throw CompanionAPIError(kind: .unknown, serverMessage: "Non-HTTP response.")
             }
@@ -123,9 +137,11 @@ public struct CompanionClient: Sendable {
                 return (Data(), http)
             }
             guard (200...299).contains(http.statusCode) else {
-                let errMsg = (try? decoder.decode(APIErrorBody.self, from: data).error)
-                    ?? String(data: data, encoding: .utf8)
-                throw TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: errMsg, url: req.url?.absoluteString)
+                let body = try? decoder.decode(APIErrorBody.self, from: data)
+                let message = body?.error ?? String(data: data, encoding: .utf8)
+                var error = TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: message, url: req.url?.absoluteString)
+                error.code = body?.code
+                throw error
             }
             return (data, http)
         } catch {
@@ -144,7 +160,7 @@ public struct CompanionClient: Sendable {
         }
     }
 
-    private func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
+    func get<T: Decodable>(_ path: String, query: [URLQueryItem] = [], timeout: TimeInterval = 30) async throws -> T {
         let (data, _) = try await sendRaw(method: "GET", path: path, query: query, timeout: timeout)
         return try decode(T.self, from: data, path: path)
     }
@@ -163,13 +179,13 @@ public struct CompanionClient: Sendable {
         return .updated(try decode(T.self, from: data, path: path), etag: nextEtag)
     }
 
-    private func post<T: Decodable>(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> T {
+    func post<T: Decodable>(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> T {
         let bodyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [])
         let (data, _) = try await sendRaw(method: "POST", path: path, query: query, bodyData: bodyData, timeout: timeout)
         return try decode(T.self, from: data, path: path)
     }
 
-    private func postRaw(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> Data {
+    func postRaw(_ path: String, jsonObject: [String: Any], query: [URLQueryItem] = [], timeout: TimeInterval = 45) async throws -> Data {
         let bodyData = try JSONSerialization.data(withJSONObject: jsonObject, options: [])
         let (data, _) = try await sendRaw(method: "POST", path: path, query: query, bodyData: bodyData, timeout: timeout)
         return data
@@ -199,9 +215,11 @@ public struct CompanionClient: Sendable {
                 throw CompanionAPIError(kind: .unknown, serverMessage: "Non-HTTP response.")
             }
             guard (200...299).contains(http.statusCode) else {
-                let errMsg = (try? decoder.decode(APIErrorBody.self, from: data).error)
-                    ?? String(data: data, encoding: .utf8)
-                throw TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: errMsg, url: req.url?.absoluteString)
+                let body = try? decoder.decode(APIErrorBody.self, from: data)
+                let message = body?.error ?? String(data: data, encoding: .utf8)
+                var error = TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: message, url: req.url?.absoluteString)
+                error.code = body?.code
+                throw error
             }
             return try decode(VideoUploadResponse.self, from: data, path: path)
         } catch {
@@ -228,12 +246,50 @@ public struct CompanionClient: Sendable {
         ]
         if let sessionId, !sessionId.isEmpty {
             items.append(URLQueryItem(name: "since", value: since ?? ""))
+            items.append(URLQueryItem(name: "limit", value: "80"))
         }
         if orderDelta {
             items.append(URLQueryItem(name: "od", value: "1"))
         }
         items.append(URLQueryItem(name: "store", value: storeToken ?? ""))
-        return try await getTagged("/api/state", query: items, etag: etag, timeout: 25)
+        let (data, http) = try await sendRaw(method: "GET", path: "/api/state", query: items, etag: etag, timeout: 25)
+        if http.statusCode == 304 { return .notModified }
+        var poll = try decode(StatePollResponse.self, from: data, path: "/api/state")
+        poll.hostProtocol = HostProtocol(response: http)
+        return .updated(poll, etag: http.value(forHTTPHeaderField: "ETag"))
+    }
+
+    func stateStream() async throws -> StateStream {
+        let ticket: ScreenTicketResponse = try await post("/api/stream-ticket", jsonObject: [:], timeout: 8)
+        guard var parts = URLComponents(url: try makeURL(path: "/api/stream"), resolvingAgainstBaseURL: false)
+        else { throw CompanionAPIError(kind: .invalidURL) }
+        parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+        parts.query = nil
+        guard let url = parts.url else { throw CompanionAPIError(kind: .invalidURL) }
+        let socket = session.webSocketTask(with: url, protocols: ["omp.v\(ProtocolSchema.version).\(ticket.ticket)"])
+        socket.maximumMessageSize = 64 * 1024 * 1024
+        return StateStream(socket: socket)
+    }
+
+    func earlierMessages(sessionID: String, before: String, limit: Int) async throws -> TranscriptPage {
+        try await get("/api/sessions/\(sessionID)/messages", query: [
+            URLQueryItem(name: "before", value: before),
+            URLQueryItem(name: "limit", value: String(limit))
+        ])
+    }
+
+    func devices() async throws -> DeviceDirectory {
+        try await get("/api/devices")
+    }
+
+    func createDevice(name: String, role: String) async throws -> String {
+        struct Issued: Decodable { let token: String }
+        let result: Issued = try await post("/api/devices", jsonObject: ["name": name, "role": role])
+        return result.token
+    }
+
+    func revokeDevice(_ id: String) async throws {
+        _ = try await postRaw("/api/devices/revoke", jsonObject: ["id": id])
     }
 
     public func fetchTailscaleInfo() async throws -> TailscaleInfoResponse {
@@ -1311,9 +1367,13 @@ public struct CompanionClient: Sendable {
     /// the app is not running (when it has an APNs key: `configured`). `hostRef` comes back in each push as `hostID`, so
     /// a tap opens the session on the right host; `redact` keeps session titles off the lock screen.
     @discardableResult
-    public func registerPush(token: String, environment: String, hostRef: String, redact: Bool, name: String?) async throws -> PushRegisterResponse {
+    public func registerPush(token: String, environment: String, hostRef: String, redact: Bool, name: String?, activitySessionId: String? = nil, activityStartedAt: String? = nil) async throws -> PushRegisterResponse {
         var body: [String: Any] = ["token": token, "environment": environment, "hostRef": hostRef, "redact": redact]
         if let name, !name.isEmpty { body["name"] = name }
+        if let activitySessionId {
+            body["activitySessionId"] = activitySessionId
+            if let activityStartedAt { body["activityStartedAt"] = activityStartedAt }
+        }
         return try await post("/api/push/register", jsonObject: body, timeout: 15)
     }
 

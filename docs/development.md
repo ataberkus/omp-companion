@@ -1,11 +1,36 @@
 # Development
 
+Use Node 24 with npm and Bun 1.4.4, matching the desktop test matrix. Work with a temporary data directory and a free port whenever testing a second companion. For example, in a POSIX shell run the following from the checkout.
+
 ```sh
-node --test "tests/*.test.mjs"
+export OMP_WEB_DATA_DIR="$(mktemp -d)"
+export OMP_WEB_PORT=24895
+export OMP_WEB_NO_OPEN=1
+export OMP_WEB_NO_UPDATE=1
+npm ci
+npx playwright install chromium
+node --test --test-concurrency=1 "tests/*.test.mjs"
 ```
 
-`companion/` is the server; it runs on Bun (`node companion/server.mjs` starts it under Bun) and stays importable by Node for the tests. `companion/server.mjs` is the entry point and public API: `createCompanion()` builds one shared context per companion and wires the domain modules beside it into it (`store.mjs` persistence, `runner.mjs` live sessions, `session-command.mjs` session commands, `settings.mjs`, `workspaces.mjs`, `screen.mjs` and the rest, each with a header saying what it covers), with the HTTP routes in `companion/routes/` dispatched by `companion/router.mjs`. `local-dist/` is the prebuilt dashboard, which you edit directly because the frontend source isn't in this repo. `src-tauri/` is the Tauri shell for the Windows and macOS app; it starts the bundled Bun with `desktop/host.mjs`, which runs the companion and talks to the shell over stdin/stdout (on macOS after `desktop/shell-env.mjs` has read the login shell's environment). Sessions run in-process through OMP's SDK (`companion/omp.mjs`): each one is an OMP `AgentSession` built with OMP's own CLI option builders, so launch flags, resume and continue behave as in `omp`, and hosted with OMP's in-process controllers for dialogs, side questions, subagents, prompt results, settling and goals (plus plan mode and OMP's own `/goal` host when the SDK ships them; otherwise `companion/plan-host.mjs` and `companion/goal-host.mjs` host them). Terminal-UI commands run through the hosts listed in `companion/command-hosts.mjs`, whose header documents the host contract; `companion/custom-ui.mjs` bridges `ctx.ui.custom` components to the dashboard's terminal panel. `companion/omp-sdk.mjs` chooses the SDK copy sessions load and installs the release matching the `omp` CLI. Error messages that mention RPC refer to the plan/goal hosts, which OMP ships under `modes/rpc/`.
+The browser fixtures also accept `OMP_TEST_CHROMIUM` pointing to an installed Chromium. On a new macOS checkout, run `node scripts/stage-runtime.mjs` to prepare Tauri's runtime resources. On both desktop targets run `cargo test` from `src-tauri/`. The [desktop guide](desktop-app.md) covers packaging and releases. See [iOS](ios.md) for Xcode, signing and physical-device checks.
 
-**Not supported:** attaching to already-running terminal sessions and automatic Git merges.
+## Runtime
 
-[← Back to the README](../README.md)
+- `companion/server.mjs` exports `createCompanion()`. The executable entry hands off to Bun. Tests can import it from Node and inject a scripted engine. Each companion owns its own context, store, listeners and lifecycle. HTTP dispatch in `router.mjs` checks Host and Origin before authentication. Full access is the default requirement for new routes. Grant read access explicitly in `access.mjs` after checking for side effects.
+- `database.mjs` opens the versioned SQLite store and workspace lock. `store.mjs` owns migration, transactional saves and message paging. The application stores session summaries separately from ordered messages. Search indexes are derived data. See [recovery](data-and-recovery.md) and [performance](performance.md).
+- `engines/index.mjs` defines the registry. Adapters choose models, configure sessions and declare capabilities. `runner.mjs` applies engine events. `session-command.mjs` handles common commands. `omp-compat.mjs` maps private OMP imports. The nightly SDK compatibility workflow runs `node scripts/check-omp-sdk.mjs` against a local provider and the newest SDK.
+- `desktop/host.mjs` runs the companion and communicates with the Tauri shell over standard input and output. The shell starts the session processes. See [process ownership, update handover and recovery](session-hosts.md).
+- `local-dist/` contains the editable browser source. Serve it directly. Top-level JavaScript files use relative imports. The companion pins the module graph to a content-derived path so a tab cannot silently mix releases. The test-only VM harness uses esbuild in memory. Playwright tests run the shipped modules directly.
+- Keep interactive surfaces in `local-dist/layers.js`. Route actions through the main click dispatcher. Check keyboard focus, Escape, a narrow viewport and a full desktop window. Exercise rendered behaviour in tests.
+
+## Shared protocol
+
+`companion/protocol.json` is the versioned schema for state, revision cursors and error envelopes. The server advertises the core protocol and capabilities in response headers and serves the schema at authenticated `GET /api/protocol`. Browser and iOS requests include `X-OMP-Protocol` and `X-OMP-Capabilities`. Older iOS versions may omit both.
+
+After changing the protocol, run `node scripts/ios-protocol.mjs`. Commit both the generated Swift constants and `local-dist/protocol.js` alongside the schema. No build step is needed to serve the browser. The schema's examples array holds the full state, a delta against that state, a page and an error in that order. Node validates the document as served, checks live replies and exercises the browser merge. Swift tests decode and merge the same examples.
+
+A client requests a single-use ticket from `POST /api/stream-ticket`, opens `/api/stream` and sends the ticket through the WebSocket subprotocol. Each view supplies its session and last store and transcript cursors. The server uses the same delta implementation as HTTP. A cursor that no longer fits gets a fresh snapshot. Clients fall back to `/api/state` if the stream cannot open. Message pages use `GET /api/sessions/{id}/messages`. Historical pages have their own cursors and do not replace live revisions.
+
+Changes to authentication need coverage for read-only requests, revoked credentials, existing connections, proxy headers and legacy clients. Keep passwords, access tokens and transcript text out of URLs, error traces and audit entries.
+
+[Back to the README](../README.md)

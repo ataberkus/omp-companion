@@ -586,7 +586,7 @@ public struct InteractivePromptCard: View {
         defer { isSubmitting = false }
         do {
             let updated = try await client.answerUIRequest(sessionId: session.id, requestId: request.id, payloadFields: fields)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(successHaptic)
         } catch {
             errorMessage = error.localizedDescription
@@ -601,7 +601,7 @@ public struct InteractivePromptCard: View {
         defer { isSubmitting = false }
         do {
             let updated = try await client.answerUIRequest(sessionId: session.id, requestId: request.id, payloadFields: ["cancelled": true])
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.lightTap)
         } catch {
             errorMessage = error.localizedDescription
@@ -834,7 +834,7 @@ public struct CustomTerminalPanelView: View {
         }
         do {
             let updated = try await client.sendCustomPanelInput(sessionId: sessionId, requestId: request.id, input: effective)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.lightTap)
         } catch {
             panelError = error.localizedDescription
@@ -847,7 +847,7 @@ public struct CustomTerminalPanelView: View {
         lastSentDimensions = key
         do {
             let updated = try await client.resizeCustomPanel(sessionId: sessionId, requestId: request.id, columns: columns, rows: rows)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
         } catch {
             lastSentDimensions = ""
         }
@@ -1052,7 +1052,7 @@ public struct PlanReviewSheet: View {
                 executionModel: execModel,
                 savePath: cleanSavePath?.isEmpty == true ? nil : cleanSavePath
             )
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.success)
             dismiss()
         } catch {

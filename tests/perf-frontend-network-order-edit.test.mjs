@@ -29,16 +29,16 @@ function companion(sessions) {
 }
 const transcript = (id, n) => Array.from({ length: n }, (_, i) => reply(`${id}-${i}`, `reply ${i} in ${id}`, i));
 
-test('once a transcript is held, polls send od=1; appends, steers, a cancelled steer and the 600 cap arrive as edits and read like a full load', async () => {
+test('once a transcript is held, polls send od=1; appends, steers, a cancelled steer and edits past 600 messages arrive as edits and read like a full load', async () => {
   const s1 = session('s1', transcript('s1', 598), { status: 'running' }), c = companion([s1, session('s2', transcript('s2', 3))]);
   const app = boot({ respond: c.respond });
   await flush();
-  assert.deepEqual(query(app.states()[0].url), { session: 's1', since: '', store: '' }, 'nothing held yet: no od');
+  assert.deepEqual(query(app.states()[0].url), { session: 's1', since: '', limit: '80', store: '' }, 'nothing held yet: no od');
   assert.deepEqual(c.sent, ['whole']);
   let steer;
   const steps = [
     ['an append', () => c.append(s1, 'assistant', 'a new reply', 'n1')],
-    ['two more: the cap drops the oldest', () => { c.append(s1, 'thinking', 'considering', 'n2'); c.append(s1, 'assistant', 'and more', 'n3'); }],
+    ['two more: the oldest survives', () => { c.append(s1, 'thinking', 'considering', 'n2'); c.append(s1, 'assistant', 'and more', 'n3'); }],
     ['a steer', () => { steer = c.append(s1, 'user', 'look at the docs too', 'st1'); steer.steer = 'pending'; }],
     ['the turn goes on before the unread steer', () => { c.append(s1, 'tool', 'Done · read', 'tool-n4'); c.append(s1, 'assistant', 'still going', 'n5'); }],
     ['the steer cancelled', () => s1.messages.splice(s1.messages.indexOf(steer), 1)],
@@ -51,7 +51,7 @@ test('once a transcript is held, polls send od=1; appends, steers, a cancelled s
     assert.deepEqual(c.sent.slice(n), ['edit'], `${label}: an edit, no refetch`);
     assert.equal(app.thread(), await c.full(), `${label}: reads like a full load`);
   }
-  assert.deepEqual([s1.messages.length, s1.messages[0].id], [599, 's1-4'], 'the cap dropped the four oldest');
+  assert.deepEqual([s1.messages.length, s1.messages[0].id], [603, 's1-0'], 'the entire transcript is retained');
   // A reorder goes out as the whole order, which the page takes as before.
   s1.messages.reverse();
   await app.poll();
@@ -108,7 +108,7 @@ test('switching back to a session viewed before (S.txPrev) gets an edit of the o
   const st = c.append(s1, 'user', 'a steer', 'st'); st.steer = 'pending'; c.append(s1, 'tool', 'Done', 'tool-away');
   const n = c.sent.length;
   await app.go('#/s/s1');
-  assert.deepEqual(query(app.states().at(-1).url), { session: 's1', since, od: '1', store: query(app.states().at(-1).url).store }, 'asked with the rev held from the earlier view');
+  assert.deepEqual(query(app.states().at(-1).url), { session: 's1', since, od: '1', limit: '80', store: query(app.states().at(-1).url).store }, 'asked with the rev held from the earlier view');
   assert.deepEqual(c.sent.slice(n), ['edit'], 'an edit across six order changes, not the order or the whole transcript');
   assert.equal(app.thread(), await c.full());
   assert.equal(held.since, '');
@@ -120,16 +120,16 @@ test('switching back to a session viewed before (S.txPrev) gets an edit of the o
 
 // Two polls out at once with the same rev (a poll, and the refresh after a send): the older lands first and moves the
 // held transcript on; the newer one's edit is of the order both were sent with. Applied to the order the first left
-// (600 messages, the cap dropping one per append) it would fit in length and show n1 twice.
+// (600 messages, the live window dropping one per append) it would fit in length and show n1 twice.
 test('a poll that lands after another applies its edit to the order it was sent with', async () => {
   const s1 = session('s1', transcript('s1', 600), { status: 'running' }), c = companion([s1]), gates = [];
   let hold = false;
   const app = boot({ respond: async url => { const r = c.respond(url); if (hold && url.startsWith('/api/state')) { const g = gate(); gates.push(g); await g.p; } return r; } });
   await flush();
   hold = true;
-  c.append(s1, 'assistant', 'first', 'n1');
+  c.append(s1, 'assistant', 'first', 'n1'); s1.messages.shift();
   const a = app.loops().at(-1).fn(); await flush();
-  c.append(s1, 'assistant', 'second', 'n2');
+  c.append(s1, 'assistant', 'second', 'n2'); s1.messages.shift();
   const b = app.loops().at(-1).fn(); await flush();
   const [qa, qb] = app.states().slice(-2).map(x => query(x.url));
   assert.equal(qa.since, qb.since, 'both sent with the rev held');
@@ -142,4 +142,46 @@ test('a poll that lands after another applies its edit to the order it was sent 
   await app.poll();
   assert.equal(c.sent.at(-1), 'edit');
   assert.equal(app.thread(), await c.full());
+});
+
+test('an earlier page in flight follows a rolling window without becoming part of its order edit', async () => {
+  const older = gate(), sessionMessages = transcript('s1', 162), s = session('s1', sessionMessages.slice(-80));
+  const server = companion([s]), requests = [];
+  const app = boot({ respond: async url => {
+    if (url.startsWith('/api/sessions/s1/messages?')) {
+      const q = query(url);
+      requests.push(q);
+      const at = sessionMessages.findIndex(m => m.id === q.before);
+      await older.p;
+      return { body: { messages: sessionMessages.slice(Math.max(0, at - 80), at), hasMore: at > 80, historyIncomplete: true } };
+    }
+    if (url.startsWith('/api/state')) {
+      server.tamper = tx => ({ ...tx, hasMore: true, historyIncomplete: true });
+      return server.respond(url);
+    }
+  } });
+  await flush();
+  assert.ok(!app.thread().includes('reply 81 in s1'));
+  assert.ok(app.thread().includes('Some earlier messages could not be recovered.'));
+  await app.click('loadEarlier');
+  await app.click('loadEarlier');
+  assert.deepEqual(requests, [{ before: 's1-82', limit: '80' }]);
+  s.messages.shift();
+  server.append(s, 'assistant', 'streamed reply', 'new');
+  await app.poll();
+  assert.equal(server.sent.at(-1), 'edit');
+  older.open();
+  await flush();
+  assert.ok(app.thread().includes('reply 2 in s1'));
+  assert.ok(app.thread().includes('reply 82 in s1'));
+  assert.ok(app.thread().includes('streamed reply'));
+  await app.click('loadEarlier');
+  assert.equal(requests[1].before, 's1-2');
+  s.messages.shift();
+  server.append(s, 'assistant', 'next reply', 'next');
+  await app.poll();
+  assert.deepEqual(server.sent, ['whole', 'edit', 'edit']);
+  assert.ok(!app.thread().includes('Load earlier messages'));
+  assert.ok(app.thread().includes('next reply'));
+  for (const m of sessionMessages) assert.equal(app.thread().split(m.text).length, 2, m.id);
 });

@@ -120,7 +120,7 @@ main[hidden]{display:none}
     ? '<div class="bar indeterminate" role="progressbar" aria-label="In progress"><i></i></div>'
     : `<div class="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(progress)}"><i style="width:${pct(progress)}%"></i></div>`;
   const busy = (n) => n > 0
-    ? `<p class="warn">${n === 1 ? '1 session is' : `${n} sessions are`} still working. ${n === 1 ? 'It is' : 'They are'} paused and saved before the update, and resume${n === 1 ? 's' : ''} when the app is back.</p>`
+    ? `<p class="warn">${n === 1 ? '1 session is' : `${n} sessions are`} still working. The app keeps working sessions running during the update. If a session needs to pause, you’ll get a notification and it will resume when the app reopens.</p>`
     : '';
   const notes = (s) => `<div class="notes" tabindex="0" role="region" aria-label="Release notes">${markdown(s.notes)}</div>`;
 

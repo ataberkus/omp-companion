@@ -33,7 +33,7 @@ export function systemRoutes(ctx){
     if(!ctx.screenOn)throw screenOff();
     for(const [k,t] of screenTickets)if(t.expires<Date.now())screenTickets.delete(k);
     if(screenTickets.size>=20)throw error('Too many screen requests. Try again in a minute.',429);
-    const ticket=randomBytes(32).toString('hex');screenTickets.set(ticket,{expires:Date.now()+30000,address:req.socket.remoteAddress});json({ticket});return;
+    const ticket=randomBytes(32).toString('hex');screenTickets.set(ticket,{device:req.device,expires:Date.now()+30000,address:req.socket.remoteAddress});json({ticket});return;
    },
    // Pauses and saves sessions first, like a quit: the OS may kill this process before any signal handler runs.
    // If the OS refuses, the panel keeps working and the paused sessions can be continued.
@@ -66,7 +66,7 @@ export function systemRoutes(ctx){
    'POST /api/session-host':async({body,json})=>{
     if(typeof body.on!=='boolean')throw error('Choose on or off.');
     if(!ctx.sessionHostView())throw error('This companion cannot keep sessions running through a restart.',409);
-    if(body.on)ctx.store.sessionHost=true;else delete ctx.store.sessionHost;
+    ctx.store.sessionHost=body.on;
     await ctx.persist([]);json(ctx.sessionHostView());return;
    },
    // Arms or cancels "Restart companion when all work is done". It and the automatic shutdown replace each other.
@@ -81,6 +81,6 @@ export function systemRoutes(ctx){
    },
    // The iPhone app registers its APNs device token here (push.mjs): {token, environment, hostRef, redact, name}, or
    // {token, remove:true} to stop. configured says whether this companion has an APNs key and can push at all.
-   'POST /api/push/register':async({body,json})=>{json(await push.register(body));return;},
+   'POST /api/push/register':async({req,body,json})=>{json(await push.register(body,req.device.id));return;},
  };
 }

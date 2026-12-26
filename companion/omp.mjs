@@ -5,15 +5,15 @@
 // (shipped under modes/rpc/); the companion uses them so it behaves exactly like OMP's other hosts. OMP builds without
 // the /goal or plan-mode hosts get the companion's (goal-host.mjs, plan-host.mjs), built on OMP's goal controller and the
 // TUI's plan-mode pieces; built-ins OMP ships only for its terminal UI run on the companion's hosts (command-hosts.mjs).
-import { existsSync } from 'node:fs';
+import { sdkAccess, sdkFile, sdkPackage } from './omp-compat.mjs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { GoalController, goalSlashHost } from './goal-host.mjs';
 import { loadPlanMode } from './plan-host.mjs';
 import { loadCommandHosts, unhostedMessage } from './command-hosts.mjs';
-import { RUNTIME_FILES, RUNTIME_PACKAGES, ompSources, preheat, setAside, versionAt } from './omp-sdk.mjs';
+import { pinSdk, ompSources, preheat, setAside, versionAt } from './omp-sdk.mjs';
 import { loadCustomUI, customUI } from './custom-ui.mjs';
 import { loadFormDialog } from './form-dialog.mjs';
 import { loadMcpConfig } from './mcp-config.mjs';
@@ -53,29 +53,23 @@ function runtime(src) {
 }
 
 async function loadRuntime(src) {
- if (!existsSync(path.join(src, 'sdk.ts'))) throw new Error(`OMP's SDK was not found in ${src}. Run npm install, or point OMP_BIN at a checkout's packages/coding-agent/src/cli.ts.`);
  // No OMP auto-titles (the companion titles sessions), as in OMP's headless hosts.
  process.env.PI_NO_TITLE = '1';
- const at = rel => import(pathToFileURL(path.join(src, rel)).href);
- const optional = rel => existsSync(path.join(src, rel)) ? at(rel) : null;
- const pkg = spec => import(pathToFileURL(Bun.resolveSync(spec, src)).href);
- const names = Object.keys(RUNTIME_FILES);
- const [modules, oauth, themeRuntime, forkPlan, goalSlash, mcpReauth, restore, mcpManager] = await Promise.all([
-  Promise.all(names.map(name => at(RUNTIME_FILES[name]))),
-  pkg(RUNTIME_PACKAGES.oauth), pkg(RUNTIME_PACKAGES.themeRuntime),
+ const { at, optional, pkg, text, runtime } = sdkAccess(src);
+ const [m, oauth, themeRuntime, forkPlan, goalSlash, mcpReauth, restore, mcpManager] = await Promise.all([
+  runtime(), pkg(sdkPackage.oauth), pkg(sdkPackage.themeRuntime),
   // Plan-mode and /goal hosting ship only in some OMP builds; state() reports plan mode only when it does.
-  optional('modes/rpc/rpc-plan-mode.ts'), optional('modes/rpc/rpc-goal-slash.ts'),
-  at('mcp/oauth-reauth.ts'),
+  optional(sdkFile.rpcPlanMode), optional(sdkFile.rpcGoalSlash),
+  at(sdkFile.mcpReauth),
   // `omp --restore` (task/restore.ts): a session goes on with the subagent turns its last process cut off.
-  at('task/restore.ts'),
-  at('mcp/manager.ts'),
+  at(sdkFile.restore),
+  at(sdkFile.mcpManager),
  ]);
- const m = Object.fromEntries(names.map((name, i) => [name, modules[i]]));
  // OMP 19 replaced pi-tui's theme singleton with a theme service (ui/theme/service.ts) and a reactive current theme;
  // extensions get it through the ExtensionTheme facade (bold, italic, … helpers), as OMP's RPC host gives it.
  const theme = () => m.renderOutput.extensionTheme(themeRuntime.currentTheme());
  // Builds without OMP's RPC plan mode get the companion's (plan-host.mjs); without its pieces plan mode stays unsupported.
- const plan = forkPlan ?? await loadPlanMode({ at, pkg, text: rel => Bun.file(path.join(src, rel)).text() })
+ const plan = forkPlan ?? await loadPlanMode({ at, pkg, text })
   .catch(e => { console.error(`Plan mode is unavailable with this OMP build: ${e.message}`); return null; });
  const goal = goalSlash
   ? { goalSlash, goalController: (session, dropped) => new m.goal.RpcGoalController(session, dropped, 'interactive') }
@@ -94,7 +88,7 @@ async function loadRuntime(src) {
  modelRegistry.refreshInBackground();
  m.themeService.ensureTheme();
  settings.startWatching();
- const commandHosts = await loadCommandHosts({ at, optional, pkg, text: rel => Bun.file(path.join(src, rel)).text(), m });
+ const commandHosts = await loadCommandHosts({ at, optional, pkg, text, m });
  // ctx.ui.custom (custom-ui.mjs) draws extension panels and the bash tool's `pty: true` terminal in the dashboard. Without
  // it, custom() resolves undefined as in OMP's RPC host, and bash runs without a PTY as OMP's headless hosts do.
  const custom = await loadCustomUI({ at, pkg }).catch(e => { console.error(`Custom extension UI is unavailable with this OMP build: ${e.message}`); return null; });
@@ -134,7 +128,7 @@ function scopeMcpCwd(MCPManager) {
 // unsupported (state() reports no goalMode) instead of keeping sessions from starting.
 async function companionGoal(at, pkg, goal) {
  try {
-  const [goalSettings, registry, format] = await Promise.all([at('goals/settings.ts'), at('slash-commands/builtin-registry.ts'), at('modes/view-model/chrome/format.ts')]);
+  const [goalSettings, registry, format] = await Promise.all([at(sdkFile.goalSettings), at(sdkFile.builtinRegistry), at(sdkFile.format)]);
   const goalCommand = registry.BUILTIN_SLASH_COMMAND_DEFS.find(c => c.name === 'goal');
   if (!goalCommand) throw new Error('OMP defines no /goal command');
   return {
@@ -157,6 +151,7 @@ export function ompHost(entry, { dataDir } = {}) {
  const load = () => loaded ??= (async () => {
   const sources = ompSources(entry, dataDir);
   pendingSrc = sources[0];
+  pinSdk(dataDir, pendingSrc);
   // A newer copy that does not load is set aside (omp-sdk.mjs setAside): the next start neither imports it nor warns again.
   const rt = await loadFirst(sources, (src, e) => { if (dataDir) void setAside(dataDir, src, e.message); });
   loadedSrc = rt.src;
@@ -187,7 +182,7 @@ export function ompHost(entry, { dataDir } = {}) {
   async liveChoices() {
    if (!process.versions.bun) return {};
    const rt = await load();
-   const [voices, devices] = await Promise.all([rt.optional('live/voices.ts'), rt.optional('live/devices.ts')]);
+   const [voices, devices] = await Promise.all([rt.optional(sdkFile.liveVoices), rt.optional(sdkFile.liveDevices)]);
    return { 'live.voice': voices?.LIVE_VOICE_OPTIONS, ...Object.fromEntries(devices?.liveDeviceSettingOptions() ?? []) };
   },
   /** Returns the session at once; `ready` settles when it can take commands. */
@@ -199,14 +194,14 @@ export function ompHost(entry, { dataDir } = {}) {
   /** PIDs of the processes the OMP shells of these OMP session ids still hold (background jobs included: a stopped
    *  session's shells are kept while one runs). Empty when OMP is not loaded in this process. */
   async heldPids(ids) {
-   const shells = await part('exec/bash-executor.ts');
+   const shells = await part(sdkFile.bashExecutor);
    if (typeof shells?.heldShellProcesses !== 'function') return [];
    return ids.flatMap(id => { try { return shells.heldShellProcesses(id).map(p => p.pid); } catch { return []; } });
   },
   /** Stops OMP's language servers working in dir (every session shares them, and they outlive the session that started
    *  them) and waits until they have exited. */
   async stopLsp(dir) {
-   const lsp = await part('lsp/client.ts');
+   const lsp = await part(sdkFile.lspClient);
    if (typeof lsp?.shutdownStaleClients !== 'function') return;
    await lsp.shutdownStaleClients(dir, []).catch(e => console.error(`Could not stop the language servers in ${dir}: ${e.message}`));
   },
@@ -912,6 +907,7 @@ class OmpSession {
  setThinking(level) { return this.#serial('set_thinking_level', 30000, async () => { this.#guard('thinking'); this.#planIdle(); this.#session.setThinkingLevel(level); }); }
  cycleThinking() { return this.#serial('cycle_thinking_level', 30000, async () => { this.#guard('thinking'); this.#planIdle(); const level = this.#session.cycleThinkingLevel(); return level ? { level } : null; }); }
  /** The dashboard's per-session toggles. */
+ async setBudgetBlocked(value) { for (const h of this.#hosted) h.setBudgetBlocked?.(value); }
  setPref(key, value) {
   return this.#serial(PREF_COMMANDS[key] ?? 'set_pref', 30000, async () => {
    const s = this.#session;

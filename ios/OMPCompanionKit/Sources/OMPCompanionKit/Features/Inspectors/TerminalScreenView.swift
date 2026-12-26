@@ -42,7 +42,7 @@ public struct TerminalScreenView: View {
                                     Task {
                                         if let client = store.activeClient,
                                            let updated = try? await client.cancelCustomPanel(sessionId: session.id, requestId: req.id) {
-                                            store.integrateSession(updated)
+                                            store.integrateSession(updated, from: client)
                                         }
                                     }
                                 }

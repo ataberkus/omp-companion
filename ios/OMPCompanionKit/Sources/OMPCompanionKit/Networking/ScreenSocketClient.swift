@@ -333,13 +333,11 @@ public final class ScreenSocketClient {
         do {
             let ticketResp = try await client.requestScreenTicket()
             guard !userClosed else { return }
-            guard let wsURL = makeWebSocketURL(baseURL: client.host.baseURL, ticket: ticketResp.ticket) else {
+            guard let wsURL = makeWebSocketURL(baseURL: client.host.baseURL) else {
                 state = .error("Invalid WebSocket URL for host.")
                 return
             }
-            var request = URLRequest(url: wsURL)
-            request.setValue(nil, forHTTPHeaderField: "Origin")
-            let wsTask = client.session.webSocketTask(with: request)
+            let wsTask = client.session.webSocketTask(with: wsURL, protocols: ["omp-screen.\(ticketResp.ticket)"])
             wsTask.maximumMessageSize = 64 * 1024 * 1024
             self.task = wsTask
             wsTask.resume()
@@ -852,13 +850,13 @@ public final class ScreenSocketClient {
         return ScreenDirtyPatch(x: x, y: y, width: w, height: h, frameWidth: fw, frameHeight: fh, jpegData: jpeg)
     }
 
-    private func makeWebSocketURL(baseURL: String, ticket: String) -> URL? {
+    private func makeWebSocketURL(baseURL: String) -> URL? {
         let normalized = HostProfile.normalizeBaseURL(baseURL)
         guard var comps = URLComponents(string: normalized) else { return nil }
         comps.scheme = comps.scheme?.lowercased() == "https" ? "wss" : "ws"
         let basePath = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         comps.path = basePath.isEmpty ? "/api/screen/ws" : "/\(basePath)/api/screen/ws"
-        comps.queryItems = [URLQueryItem(name: "ticket", value: ticket)]
+        comps.query = nil
         return comps.url
     }
 }

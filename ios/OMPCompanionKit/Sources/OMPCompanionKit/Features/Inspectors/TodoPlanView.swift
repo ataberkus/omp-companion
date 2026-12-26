@@ -400,7 +400,7 @@ public struct TodoPlanView: View {
         defer { isUpdatingTodos = false }
         do {
             let updatedSession = try await client.setTodos(sessionId: session.id, phases: updatedPhases)
-            store.integrateSession(updatedSession)
+            store.integrateSession(updatedSession, from: client)
             store.notificationManager.triggerHaptic(.selection)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
@@ -427,7 +427,7 @@ public struct TodoPlanView: View {
         defer { isUpdatingTodos = false }
         do {
             let updatedSession = try await client.setTodos(sessionId: session.id, phases: updatedPhases)
-            store.integrateSession(updatedSession)
+            store.integrateSession(updatedSession, from: client)
             store.notificationManager.triggerHaptic(.success)
         } catch {
             store.showToast(error.localizedDescription, isError: true)

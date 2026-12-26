@@ -3,13 +3,14 @@
 // render into dashboard widgets and are posted to the chat once settled, and Stop stands in for the terminal's Esc.
 // /cleanse runs OMP's cleanse pieces in the session's folder: runCleanse itself always works in the process's project
 // directory (getProjectDir), which in the companion is not the session's.
+import { sdkFile } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 import { fenced, loadTuiKit, tuiContext } from './tui-context.mjs';
 
 export const tan = {
  name: 'tan',
  async load(env) {
-  const [kit, { TanCommandController }] = await Promise.all([loadTuiKit(env), env.at('modes/controllers/tan-command-controller.ts')]);
+  const [kit, { TanCommandController }] = await Promise.all([loadTuiKit(env), env.at(sdkFile.tanController)]);
   const entries = [builtinEntry(env.m.builtinRegistry, 'tan')];
   return io => {
    // The TUI draws a card for the dispatch while its agent is named; the dashboard lists the tan once its job runs.
@@ -25,7 +26,7 @@ export const tan = {
 export const seance = {
  name: 'seance',
  async load(env) {
-  const command = await env.optional('slash-commands/seance.ts');
+  const command = await env.optional(sdkFile.seance);
   if (!command) return null;
   const [kit, { SEANCE_SLASH_COMMAND }] = await Promise.all([loadTuiKit(env), command]);
   const entries = [builtinEntry(env.m.builtinRegistry, 'seance')];
@@ -42,7 +43,7 @@ export const seance = {
 export const omfg = {
  name: 'omfg',
  async load(env) {
-  const [kit, { OmfgController }] = await Promise.all([loadTuiKit(env), env.at('modes/controllers/omfg-controller.ts')]);
+  const [kit, { OmfgController }] = await Promise.all([loadTuiKit(env), env.at(sdkFile.omfgController)]);
   const entries = [builtinEntry(env.m.builtinRegistry, 'omfg')];
   return io => {
    const ctx = tuiContext(io, kit), panel = ctx.docked('omfg');
@@ -99,8 +100,8 @@ export const cleanse = {
  async load(env) {
   const { at } = env;
   const [kit, panel, renderUtils, checkers, loop, agent, balance] = await Promise.all([
-   loadTuiKit(env), at('ui/overlays/panels/cleanse-panel.tsx'), at('utils/render-utils.ts'),
-   at('cleanse/checkers.ts'), at('cleanse/loop.ts'), at('cleanse/agent.ts'), at('cleanse/balance.ts'),
+   loadTuiKit(env), at(sdkFile.cleansePanel), at(sdkFile.renderUtils),
+   at(sdkFile.cleanseCheckers), at(sdkFile.cleanseLoop), at(sdkFile.cleanseAgent), at(sdkFile.cleanseBalance),
   ]);
   const sdk = {
    CleansePanel: panel.CleansePanel, CleanseRun: panel.CleanseRun, shortenPath: renderUtils.shortenPath,

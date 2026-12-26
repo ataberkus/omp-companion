@@ -6,9 +6,8 @@
 ; started again at the end. Settings, sessions and saved data live outside the install folder and are kept. The same or
 ; a newer installed version, the updater (/UPDATE), passive (/P) and silent (/S) runs keep the template's behaviour.
 ;
-; Graceful stop. Before files are replaced or removed, a running app is asked to quit as for an in-app update
-; (sessions paused and saved, OMP stopped, the bundled Bun ended, and the working ones noted so the next launch resumes
-; them) through the named event it waits on
+; A running app hands off live turns for an update and shuts down all session
+; hosts for an uninstall. Each has its own named event
 ; (quit_on_installer_request in src-tauri/src/main.rs). Only an app still running after OMP_QUIT_WAIT, or one too old to
 ; be asked, is closed by the template's check (asks first, except in passive and silent runs). The companion's Bun
 ; saves sessions when the app goes away, so it gets OMP_BUN_WAIT to end on its own before that check closes it too.
@@ -71,7 +70,7 @@ Function OmpUpdateInPlace
     Return
   ${EndIf}
   ${WordFind} $1 "." "-1{" $1
-  MessageBox MB_OKCANCEL|MB_ICONQUESTION "Update $(^Name) $0 to $1?$\n$\nIt is updated where it is installed, without uninstalling it first. Your settings, sessions and saved data are kept.$\n$\nIf $(^Name) is running, it closes first and starts again when the update is done; sessions that were working pause for the update and carry on by themselves." IDOK omp_update
+  MessageBox MB_OKCANCEL|MB_ICONQUESTION "Update $(^Name) $0 to $1?$\n$\nIt is updated where it is installed, without uninstalling it first. Your settings, sessions and saved data are kept.$\n$\nIf $(^Name) is running, it closes first and starts again when the update is done; working sessions carry on, with a pause and automatic resume if needed." IDOK omp_update
   Quit
   omp_update:
   Exec '"$EXEPATH" /P /UPDATE /R'
@@ -99,11 +98,11 @@ FunctionEnd
   ${Loop}
 !macroend
 
-!macro OMP_STOP_APP
+!macro OMP_STOP_APP action
   ; EVENT_MODIFY_STATE. The name must match quit_on_installer_request in src-tauri/src/main.rs.
-  System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Local\${BUNDLEID}.quit-for-update") p.r1'
+  System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Local\${BUNDLEID}.quit-for-${action}") p.r1'
   ${If} $1 <> 0
-    DetailPrint "Closing ${PRODUCTNAME}: pausing and saving sessions..."
+    DetailPrint "Closing ${PRODUCTNAME}: saving sessions..."
     System::Call 'kernel32::SetEvent(p r1)'
     System::Call 'kernel32::CloseHandle(p r1)'
     !insertmacro OMP_WAIT_FOR_EXIT "$INSTDIR\${MAINBINARYNAME}.exe" ${OMP_QUIT_WAIT}
@@ -134,7 +133,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro OMP_STOP_APP
+  !insertmacro OMP_STOP_APP update
   ; Only in a folder holding this app: a fresh install into a folder of the user's own must not touch its contents.
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     ; What an earlier update's background delete didn't finish.
@@ -176,7 +175,7 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro OMP_STOP_APP
+  !insertmacro OMP_STOP_APP uninstall
   ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
     !insertmacro OMP_REMOVE_RESOURCES
   ${EndIf}

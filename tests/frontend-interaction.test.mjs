@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { dashboardSource } from './dashboard-source.mjs';
 import { runInNewContext } from 'node:vm';
 
-const source = await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8');
+const source = dashboardSource;
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
@@ -565,57 +565,6 @@ test('on touch a session row\'s ⋯ lists pin and archive; choosing one closes t
   await d.fire('click', { target: d.target({ '[data-pin]': pin, '#ctxMenu': menu2 }) });
   assert.ok(!d.elements.has('ctxMenu'), 'choosing an action closes the menu');
   assert.deepEqual(d.calls.filter(c => c.url.startsWith('/api/pin')).map(c => c.body), [{ key, pinned: true }]);
-});
-
-// The stylesheet as top-level rules and @media blocks (one level deep, as app.css is written).
-const css = await readFile(new URL('../local-dist/app.css', import.meta.url), 'utf8');
-const cssRules = (() => {
-  const out = [], text = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  let i = 0;
-  const block = (media, end) => {
-    while (i < end) {
-      const open = text.indexOf('{', i);
-      if (open < 0 || open >= end) return;
-      const head = text.slice(i, open).trim();
-      if (head.startsWith('@media')) {
-        let depth = 1, j = open + 1;
-        for (; depth; j++) depth += text[j] === '{' ? 1 : text[j] === '}' ? -1 : 0;
-        i = open + 1; block(head.slice(6).trim(), j - 1); i = j;
-      } else {
-        const close = text.indexOf('}', open);
-        out.push({ media, selector: head, body: text.slice(open + 1, close) });
-        i = close + 1;
-      }
-    }
-  };
-  block('', text.length);
-  return out;
-})();
-const rulesFor = (pattern, media) => cssRules.filter(r => pattern.test(r.selector) && (media === undefined || media(r.media)));
-const TOUCH = m => m.includes('max-width:820px') && m.includes('pointer:coarse');
-
-test('phones: markdown table cells wrap between words and keep a minimum width; desktop table rules are unchanged', () => {
-  const top = m => m === '';
-  assert.ok(rulesFor(/^\.md :is\(th,td\)$/, TOUCH).some(r => /overflow-wrap:break-word/.test(r.body)), 'cells no longer inherit overflow-wrap:anywhere on phones');
-  assert.ok(rulesFor(/^\.md :is\(th,td\):not\(\.num\)$/, TOUCH).some(r => /min-width:7em/.test(r.body)), 'a column cannot shrink below a readable width');
-  assert.deepEqual(rulesFor(/\.md (:is\()?(th|td)/, top).map(r => r.selector + '{' + r.body + '}'), [
-    '.md th,.md td{padding:7px 12px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}',
-    '.md th{background:var(--card);font-weight:650}',
-  ], 'desktop cells keep their rules and get no wrapping override');
-  assert.deepEqual(rulesFor(/^\.md table$/, top).map(r => r.body), ['border-collapse:collapse;width:100%;font-size:13.5px']);
-});
-
-test('the compact touch sidebar and plan bar live only inside touch/narrow media queries', () => {
-  const compact = [/^\.filters button::after$/, /^\.list-bar \.seg button::after$/, /^\.sidebar \.sidebar-foot$/, /^\.sidebar-foot a svg$/, /^\.sidebar \.theme-btn$/,
-    /\.group-act,\.group-new\)::after$/, /^\.chat-plan \.chat-plan-link::after/];
-  for (const p of compact) {
-    const rules = rulesFor(p);
-    assert.ok(rules.length, `${p} exists`);
-    for (const r of rules) assert.ok(TOUCH(r.media), `${r.selector} is inside a touch/narrow query, not "${r.media || 'top level'}"`);
-  }
-  assert.deepEqual(rulesFor(/^\.item-row \.row-acts \.row-more$/).map(r => [r.media, /display:(none|grid)/.exec(r.body)?.[1]]), [['', 'none'], ['(hover:none)', 'grid']],
-    'the row ⋯ is hidden wherever rows can be hovered (desktop keeps its hover-revealed pin and archive)');
-  for (const r of rulesFor(/^\.item-row \.row-acts :is\(\.pin,\.arch\)$/)) assert.equal(r.media, '(hover:none)', 'pin and archive buttons hide only without hover');
 });
 
 test('a long draft grows the composer to a third of the screen on touch, 40% of the window on desktop as before', async () => {

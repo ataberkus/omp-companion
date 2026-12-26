@@ -12,6 +12,7 @@
 // decoded as the terminal driver decodes stdin and routed by the host to the focused node, so focus, widget keys and
 // key matching behave as in a terminal. Close in the dashboard, Stop and session shutdown abort it like an aborted signal
 // does in the TUI: the view is disposed and the promise rejects with an AbortError.
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import { randomUUID } from 'node:crypto';
 
 // The terminal a view starts with until the dashboard reports its panel's size, and the sizes a panel may take.
@@ -21,14 +22,14 @@ const panelSize = ({ columns, rows }) => ({ columns: clamp(columns, 20, 300), ro
 
 export async function loadCustomUI({ at, pkg }) {
  const [tui, { memoryTerminal }, { decodeInput }, { currentTheme }, { KeybindingsManager }, output, { extensionOverlay }] = await Promise.all([
-  pkg('@oh-my-pi/pi-tui'), pkg('@oh-my-pi/pi-tui/testing/memory-terminal'), pkg('@oh-my-pi/pi-tui/driver/input/decoder'),
-  pkg('@oh-my-pi/pi-tui/theme/runtime'), at('config/keybindings/keybindings.ts'), at('ui/extensions/render-output.tsx'),
-  at('modes/controllers/extension-ui-blocks.tsx'),
+  pkg(sdkPackage.tui), pkg(sdkPackage.memoryTerminal), pkg(sdkPackage.inputDecoder),
+  pkg(sdkPackage.themeRuntime), at(sdkFile.keybindings), at(sdkFile.renderOutput),
+  at(sdkFile.extensionUIBlocks),
  ]);
  // Every terminal look OMP registers (the PTY console's, dialogs' and panels' painters). OMP's shell loads them when its
  // terminal renderer first starts; the companion when its first view opens, so sessions that never open one skip them.
  let styles;
- const loadStyles = () => styles ??= at('ui/styles/index.ts').catch(e => { styles = undefined; throw e; });
+ const loadStyles = () => styles ??= at(sdkFile.styles).catch(e => { styles = undefined; throw e; });
  return {
   signal: tui.signal, createSurface: tui.createSurface, startHost: tui.startHost, memoryTerminal, decodeInput, currentTheme,
   KeybindingsManager, extensionOutput: output.extensionOutput, isExtensionRows: output.isExtensionRows, singleNode: output.singleNode,

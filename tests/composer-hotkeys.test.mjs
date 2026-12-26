@@ -1,6 +1,6 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 async function composer(status, saved) {
@@ -16,7 +16,7 @@ async function composer(status, saved) {
     createElement: tag => node(tag),
     addEventListener: (type, fn, capture) => { if (!capture) listeners.set(type, fn); },
   };
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     document, window: { innerHeight: 900, addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/session', pathname: '/' }, URLSearchParams, AbortSignal,
     localStorage: { getItem: key => key === 'omp-hotkeys' && saved ? JSON.stringify(saved) : null, setItem() {} }, sessionStorage: { getItem: () => 'test-token' },

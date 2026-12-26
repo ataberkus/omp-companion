@@ -1,5 +1,6 @@
 // Screen sharing: viewer input as helper commands, the helper process, and the single-viewer WebSocket
 // (/api/screen/ws) with its ticket check.
+import { httpFailure } from './http-errors.mjs';
 import { STATUS_CODES } from 'node:http';
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
@@ -159,14 +160,17 @@ export function createScreen(ctx){
    if(url.pathname!=='/api/screen/ws')throw error('Route not found.',404);
    if(ctx.closing)throw error('The companion is closing.',503);
    if(!screenOn)throw screenOff();
-   const id=url.searchParams.get('ticket')||'',t=screenTickets.get(id);screenTickets.delete(id);
-   if(!t||t.expires<Date.now()||t.address!==req.socket.remoteAddress)throw error('Screen ticket missing or expired. Open the Screen page again.',401);
+   // 1.x iOS used a single-use ticket in the query. New viewers use a subprotocol.
+   const protocol=/^omp-screen\.[a-f0-9]{64}$/.test(req.headers['sec-websocket-protocol'])?req.headers['sec-websocket-protocol']:'';
+   const id=protocol.slice('omp-screen.'.length)||url.searchParams.get('ticket')||'',t=screenTickets.get(id);screenTickets.delete(id);
+   if(!t||!ctx.access.active(t.device)||t.device.role!=='full'||t.expires<Date.now()||t.address!==req.socket.remoteAddress)throw error('Screen ticket missing or expired. Open the Screen page again.',401);
    const key=String(req.headers['sec-websocket-key']||'');
    if(String(req.headers.upgrade).toLowerCase()!=='websocket'||req.headers['sec-websocket-version']!=='13'||!/^[A-Za-z0-9+/]{22}==$/.test(key))throw error('WebSocket handshake required.',400);
-   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`);
+   socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n${protocol?'Sec-WebSocket-Protocol: '+protocol+'\r\n':''}Sec-WebSocket-Accept: ${createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`);
+   ctx.access.watch(t.device,socket);
    startViewer(socket,head,req.socket.remoteAddress);
   // Destroyed 2 s later as in wsClose: a peer that went offline never closes its side, which would keep the socket open forever.
-  }catch(e){const status=e.status||500;socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${e.message}`);setTimeout(()=>socket.destroy(),2000).unref();}
+  }catch(e){const {status,message}=httpFailure(e);socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${message}`);setTimeout(()=>socket.destroy(),2000).unref();}
  }
  return {setScreen,screenSupported,screenTickets,screenOff,dropViewer,onUpgrade,get viewer(){return viewer;},get screenOn(){return screenOn;}};
 }

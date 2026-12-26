@@ -1,7 +1,8 @@
+import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion, internals } from '../companion/server.mjs';
@@ -50,7 +51,7 @@ async function start(t, options, extra = []) {
 test('Restart companion pauses and saves sessions before relaunching, stops only after replying, and reports a failed restart', async t => {
   const events = [];let outcome;
   const c = await start(t, state => ({ restart: async () => {
-    events.push(['prepare', JSON.parse(await readFile(state.file, 'utf8')).sessions.map(s => s.status)]);
+    events.push(['prepare', savedWorkspace(state.dir).sessions.map(s => s.status)]);
     if (outcome) throw outcome;
     return async () => { events.push(['relaunch']); };
   } }));
@@ -65,7 +66,7 @@ test('Restart companion pauses and saves sessions before relaunching, stops only
 
   events.length = 0;
   outcome = Object.assign(new Error('Could not write the restart note.'), { status: 500 });
-  assert.deepEqual(await c.call('/restart', {}), [500, { error: 'Could not write the restart note.' }]);
+  assert.deepEqual(await c.call('/restart', {}), [500, { error: 'Internal server error.', code: 'INTERNAL_ERROR' }]);
   assert.deepEqual(events.map(e => e[0]), ['prepare'], 'a failed restart never stops the companion');
   const [code, after] = await c.call('/state?session=');
   assert.equal(code, 200, 'the companion keeps serving');
@@ -128,7 +129,7 @@ test('a resumed session first has OMP restore the subagents the restart cut off,
   }));
   const c = await start(t, () => ({ omp, resume: ['run', 'turn'] }), [['turn', 'paused']]);
   const byId = id => c.app.store.sessions.find(s => s.id === id);
-  assert.ok(await waitFor(() => byId('run').status === 'running' && byId('turn').status === 'running'));
+  assert.ok(await waitFor(() => byId('run').status === 'running' && byId('turn').status === 'running' && omp.sent('prompt').length));
   const run = omp.sessions.find(s => sessionOf(s).endsWith('run'));
   assert.deepEqual(run.calls.map(x => x.method).filter(m => m === 'restore' || m === 'prompt'), ['restore', 'prompt'], 'subagents are restored before the prompt goes out');
   assert.deepEqual(omp.sent('prompt').map(([input]) => input.message), ['Continue where you left off; the companion was restarted. Your interrupted subagents (0-Scout, 1-Fix) were restored and go on with their tasks; their results arrive as before.'], 'a session whose own turn OMP restored gets no extra prompt');
@@ -138,7 +139,7 @@ test('a failed subagent restore warns and still resumes the session', async t =>
   const omp = fakeOmp({ prompt() { this.emit({ type: 'agent_start' }); return {}; }, restore() { throw new Error('registry unavailable'); } });
   const c = await start(t, () => ({ omp, resume: ['run'] }));
   const run = c.app.store.sessions.find(s => s.id === 'run');
-  assert.ok(await waitFor(() => run.status === 'running'));
+  assert.ok(await waitFor(() => run.status === 'running' && omp.sent('prompt').length));
   assert.deepEqual(omp.sent('prompt').map(([input]) => input.message), ['Continue where you left off; the companion was restarted.']);
   assert.ok(run.messages.some(m => /Subagents could not be restored: registry unavailable/.test(m.text)));
 });

@@ -1,6 +1,6 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
 // Execute the dashboard unchanged; only browser I/O is replaced for this sidebar check.
@@ -17,7 +17,7 @@ test('pending questions take review priority until the last question clears', as
     querySelectorAll: () => [],
     addEventListener: (type, fn, capture) => { if (!capture) listeners.set(type, fn); },
   };
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     document, window: { addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/unopened', pathname: '/' }, URLSearchParams, AbortSignal,
     localStorage: { getItem: () => null }, sessionStorage: { getItem: () => 'test-token' },
@@ -73,7 +73,7 @@ test('a panel session\'s OMP history row merges into it: newer time and title, o
   ] };
   const node = () => ({ innerHTML: '', value: '', style: {}, scrollHeight: 20, classList: { remove() {}, toggle() {} }, addEventListener() {}, setAttribute() {}, querySelector: () => null, focus() {} });
   const elements = new Map(['app', 'main', 'list', 'conn', 'input', 'thread', 'topbar', 'newBtn', 'scrim', 'groupBy', 'disconnect'].map(id => [id, node()]));
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     document: { hidden: false, getElementById: id => elements.get(id), querySelector: s => elements.get(s.slice(1)) || null, querySelectorAll: () => [], addEventListener() {} },
     window: { addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/unopened', pathname: '/' }, URLSearchParams, AbortSignal,

@@ -1,13 +1,14 @@
 // /skills: OMP runs it only in its terminal UI (slash-commands/builtin-skills.ts). Its own handler runs here on a
 // stand-in for the terminal (tui-context.mjs): reports go to the chat, the "install skill with scripts?" question to the
 // dashboard, and an install, update or forget refreshes this session's skills, which the Tools page cannot do.
+import { sdkFile } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 import { loadTuiKit, tuiContext, fenced } from './tui-context.mjs';
 
 export const host = {
  name: 'skills',
  async load({ at, optional, pkg, m }) {
-  const skills = await optional('slash-commands/builtin-skills.ts');
+  const skills = await optional(sdkFile.builtinSkills);
   if (!skills) return null;
   const spec = skills.BUILTIN_SKILLS_SLASH_COMMANDS?.find(c => c.name === 'skills');
   if (typeof spec?.handleTui !== 'function') throw new Error('OMP’s /skills handler was not found');

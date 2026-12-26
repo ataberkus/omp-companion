@@ -18,6 +18,7 @@ async function start(t, sessions, transcripts) {
   await mkdir(join(dir, 'transcripts'));
   for (const [id, list] of Object.entries(transcripts)) await writeFile(join(dir, 'transcripts', id + '.json'), typeof list === 'string' ? list : JSON.stringify(list(dir)));
   state.app = await createCompanion({ dataDir: dir, omp: fakeOmp() });
+  await state.app.migrate();
   state.app.server.listen(0, '127.0.0.1');
   await once(state.app.server, 'listening');
   state.call = async path => (await fetch(`http://127.0.0.1:${state.app.server.address().port}/api${path}`, { headers: { Authorization: `Bearer ${state.app.token}` } })).json();
@@ -63,12 +64,14 @@ test('the noted records follow the overlap check\'s own rules, and a transcript 
   });
   await c.call('/state?session=none&since=&store=');
   assert.deepEqual(c.app.store.sessions.map(s => [s.id, s._overlaps?.map(o => [o.id, o.count])]), [['a', [['b', 1]]], ['b', [['a', 1]]], ['e', undefined]]);
-  // A file that is not a list of messages (e) was set aside at startup, so its session holds only the note about it.
-  assert.deepEqual(['a', 'b', 'e'].map(c.held), [false, false, true]);
+  // A damaged transcript has its own warning, loaded just like other messages.
+  assert.deepEqual(['a', 'b', 'e'].map(c.held), [false, false, false]);
+  assert.match(c.app.store.sessions[2].messages[0].text, /damaged/);
 
   const n = await start(t, [{ id: 'n', status: 'review' }], { n: '[null]' });
   await n.call('/state?session=none&since=&store=');
-  assert.equal(n.held('n'), true, 'a transcript startup could not walk is read by the overlap check, as before');
+  assert.equal(n.held('n'), false);
+  assert.match(n.app.store.sessions[0].messages[0].text, /damaged/);
 });
 
 // The check as it was before keys were kept per tool.files array and pairs found through shared files: every record

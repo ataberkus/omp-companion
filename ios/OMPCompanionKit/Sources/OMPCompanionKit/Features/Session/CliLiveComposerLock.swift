@@ -190,7 +190,7 @@ struct CliLiveComposerLock: View {
                     : String(localized: "Takes over when Claude Code finishes its turn in the terminal.", bundle: .main)
             } else if let taken = r.session {
                 note = nil
-                store.integrateSession(taken)
+                store.integrateSession(taken, from: client)
                 store.notificationManager.triggerHaptic(.success)
             }
         } catch {

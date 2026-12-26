@@ -56,6 +56,7 @@ final class CompanionClientTests: XCTestCase {
         XCTAssertEqual(Self.queryItems(viewed), [
             URLQueryItem(name: "session", value: "s1"),
             URLQueryItem(name: "since", value: "t1.4"),
+            URLQueryItem(name: "limit", value: "80"),
             URLQueryItem(name: "od", value: "1"),
             URLQueryItem(name: "store", value: "e1.2"),
         ])
@@ -67,6 +68,21 @@ final class CompanionClientTests: XCTestCase {
             URLQueryItem(name: "session", value: ""),
             URLQueryItem(name: "store", value: ""),
         ])
+    }
+
+    func testEarlierPageUsesOpaqueMessageID() async throws {
+        StubURLProtocol.handler = { request in
+            StubURLProtocol.reply(request, body: #"{"messages":[{"id":"a"}],"hasMore":false}"#)
+        }
+        let page = try await makeClient().earlierMessages(sessionID: "s", before: "a&b", limit: 40)
+        let request = try XCTUnwrap(Self.requests().first)
+        XCTAssertEqual(request.url?.path, "/api/sessions/s/messages")
+        XCTAssertEqual(Self.queryItems(request), [
+            URLQueryItem(name: "before", value: "a&b"),
+            URLQueryItem(name: "limit", value: "40")
+        ])
+        XCTAssertEqual(page.messages.first?.id, "a")
+        XCTAssertFalse(page.hasMore)
     }
 
     func testFetchStateETagRoundTrip() async throws {
@@ -181,5 +197,48 @@ final class CompanionClientTests: XCTestCase {
         let info = try await client.fetchTailscaleInfo()
         XCTAssertEqual(info.tailnetUrls, [])
         XCTAssertEqual(Self.requests(to: "pc.tail1234.ts.net").first?.url?.absoluteString, "https://pc.tail1234.ts.net/companion/api/tailscale")
+    }
+}
+
+extension CompanionClientTests {
+    func testSharedProtocolExamplesAndResumeFrame() async throws {
+        StubURLProtocol.handler = { request in
+            if request.url?.path == "/api/state" {
+                return StubURLProtocol.reply(request, headers: [
+                    "X-OMP-Protocol": "2", "X-OMP-Capabilities": "stream,paging,devices", "X-OMP-Role": "read"
+                ], body: ProtocolSchema.stateExample)
+            }
+            return StubURLProtocol.reply(request, status: 404, body: ProtocolSchema.errorExample)
+        }
+        let client = makeClient()
+        let result = try await client.fetchState(sessionId: "s", since: nil, storeToken: nil)
+        guard case .updated(let state, _) = result else { return XCTFail("Missing update") }
+        XCTAssertEqual(state.hostProtocol?.version, ProtocolSchema.version)
+        XCTAssertEqual(state.hostProtocol?.capabilities, ProtocolSchema.capabilities)
+        XCTAssertEqual(state.hostProtocol?.readOnly, true)
+        let request = try XCTUnwrap(Self.requests().first)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-OMP-Protocol"), "2")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-OMP-Capabilities"), "stream,paging,devices")
+        let reducer = SyncDeltaReducer()
+        let snapshot = reducer.apply(poll: state, viewedSessionId: "s", currentSnapshot: StoreSnapshot()).snapshot
+        XCTAssertEqual(snapshot.sessions.first?.messages?.first?.text, "Hello")
+        let subscription = StreamSubscription(sessionID: "s", reducer: reducer)
+        XCTAssertEqual(subscription.store, "store.3")
+        XCTAssertEqual(subscription.since, "tx.2")
+        let delta = try JSONDecoder().decode(StatePollResponse.self, from: Data(ProtocolSchema.deltaExample.utf8))
+        let next = reducer.apply(poll: delta, viewedSessionId: "s", currentSnapshot: snapshot)
+        XCTAssertFalse(next.needsFullTranscriptRetry)
+        XCTAssertEqual(next.snapshot.sessions.first?.messages?.map(\.id), ["m", "n"])
+        let page = try JSONDecoder().decode(TranscriptPage.self, from: Data(ProtocolSchema.pageExample.utf8))
+        XCTAssertEqual(page.messages.first?.id, snapshot.sessions.first?.messages?.first?.id)
+        XCTAssertFalse(page.hasMore)
+        reducer.reset()
+        XCTAssertEqual(StreamSubscription(sessionID: "s", reducer: reducer).since, "")
+        do {
+            _ = try await client.devices()
+            XCTFail("Expected a typed error")
+        } catch let error as CompanionAPIError {
+            XCTAssertEqual(error.code, "NOT_FOUND")
+        }
     }
 }

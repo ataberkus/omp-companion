@@ -1,298 +1,29 @@
+import { createThreadView } from './thread-view.js';
+import { PAGE_SIZE } from './transcript-pages.js';
+import { createDrafts } from './drafts.js';
+import { createMessageSearch } from './message-search.js';
+import { webPushSettings } from './web-push.js';
+import { createAutomationsUI } from './automations.js';
+import { createCrossEngineUI } from './cross-engine.js';
+import { clientHeaders } from './protocol.js';
+import { turnHistory } from './turns.js';
+import { worktreeTools } from './worktree-setup.js';
+import { createLayers } from './layers.js';
+import { $, esc, base, norm, ago, agoText, clock, memo, trim, reduceMotion, fmtTokens, STATUS } from './format.js';
+import { createMarkdown } from './markdown.js';
+import { createScreen } from './screen.js';
+import { createTools } from './tools.js';
+import { createSpend } from './spend.js';
+import { createRevisions } from './revisions.js';
+import { qrSvg } from './qr.js';
+import { createPredict } from './predict.js';
+
 // OMP Control Room: sessions in the sidebar, the conversation in the middle, one composer that knows what "continue" means.
 (() => {
   'use strict';
-  const $ = (sel, el = document) => el.querySelector(sel);
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const base = p => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p || '');
-  const norm = p => String(p || '').replace(/\//g, '\\').toLowerCase();
-  // toLocale*String with options builds a new ICU formatter on every call (50-250 µs; a render makes hundreds), so ago() and
-  // clock() share one each. One older than a second is rebuilt, so a time-zone or locale change still shows within a second.
-  const fmts = {};
-  const dateFmt = (k, locale, opts) => { const f = fmts[k], now = Date.now(); return f && now - f.at < 1000 ? f.fmt : (fmts[k] = { fmt: new Intl.DateTimeFormat(locale, opts), at: now }).fmt; };
-  const ago = iso => {
-    const s = (Date.now() - new Date(iso).getTime()) / 1000;
-    if (!isFinite(s)) return '';
-    if (s < 45) return 'now';
-    if (s < 3600) return Math.max(1, Math.round(s / 60)) + 'm';
-    if (s < 86400) return Math.round(s / 3600) + 'h';
-    if (s < 86400 * 7) return Math.round(s / 86400) + 'd';
-    return dateFmt('ago', 'en', { month: 'short', day: 'numeric' }).format(new Date(iso));
-  };
-  // ago() yields '5m' or a date; only relative units read well with "ago".
-  const agoText = iso => { const a = ago(iso); return /\d[mhd]$/.test(a) ? a + ' ago' : a === 'now' ? 'just now' : a ? 'on ' + a : ''; };
-  const clock = iso => { const d = new Date(iso); return isNaN(d) ? '' : dateFmt('clock', undefined, { hour: '2-digit', minute: '2-digit' }).format(d); }; // numeric only, so the system's 12/24h choice stays
-  // Bounded memo: a hit moves the key to the newest end, the oldest entry falls out past `cap`.
-  function memo(cache, key, fn, cap = 400) {
-    if (cache.has(key)) { const v = cache.get(key); cache.delete(key); cache.set(key, v); return v; }
-    const v = fn();
-    cache.set(key, v);
-    if (cache.size > cap) cache.delete(cache.keys().next().value);
-    return v;
-  }
-  const trim = (map, cap) => { while (map.size > cap) map.delete(map.keys().next().value); };
-  const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const fmtTokens = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0);
-  const STATUS = { queued: 'Starting', running: 'Working', review: 'Ready for review', paused: 'Idle', error: 'Error', done: 'Done', history: 'OMP history', cliBusy: 'Working in a terminal', cliIdle: 'Open in a terminal' };
-
-  // ---------- markdown ----------
-  const KEYWORDS = 'const|let|var|function|return|if|else|elif|for|while|do|switch|case|break|continue|import|from|export|default|class|extends|new|async|await|def|lambda|fn|pub|struct|enum|impl|trait|use|mut|match|type|interface|true|false|null|undefined|None|True|False|nil|self|this|public|private|protected|static|void|int|char|bool|float|double|auto|namespace|try|catch|except|finally|throw|raise|with|yield|in|of|not|and|or|is|package|func|go|defer|select|echo|then|fi|done|esac|foreach|param';
-  const HASH_COMMENT = /^(py|python|sh|bash|shell|zsh|yaml|yml|toml|rb|ruby|ps1|powershell|pwsh|r|perl|dockerfile|make|makefile|conf|ini)$/i;
-  const C_COMMENT = /^(js|jsx|mjs|cjs|ts|tsx|mts|cts|javascript|typescript|c|h|cc|cpp|cxx|hpp|hh|c\+\+|cs|csharp|java|kt|kts|kotlin|go|rs|rust|swift|scala|dart|php|jsonc|json5|groovy|gradle|zig|proto|sol|scss|less)$/i;
-  function highlight(code, lang) {
-    if (/^(diff|patch)$/i.test(lang || '')) {
-      return code.split('\n').map(l => {
-        const cls = l.startsWith('+') ? 'tok-add' : l.startsWith('-') ? 'tok-del' : l.startsWith('@@') ? 'tok-n' : '';
-        return cls ? `<span class="${cls}">${esc(l)}</span>` : esc(l);
-      }).join('\n');
-    }
-    const hash = HASH_COMMENT.test(lang || '');
-    const re = new RegExp('(' + [C_COMMENT.test(lang || '') && String.raw`\/\/[^\n]*|\/\*[\s\S]*?\*\/`, hash && String.raw`#[^\n]*`, '(?!)'].filter(Boolean).join('|') + String.raw`)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|` + '`(?:[^`\\\\]|\\\\.)*`' + String.raw`)|\b(` + KEYWORDS + String.raw`)\b|\b(0x[\da-fA-F]+|\d+(?:\.\d+)?)\b`, 'g');
-    let out = '', last = 0, m;
-    while ((m = re.exec(code))) {
-      out += esc(code.slice(last, m.index));
-      const cls = m[1] ? 'c' : m[2] ? 's' : m[3] ? 'k' : 'n';
-      out += `<span class="tok-${cls}">${esc(m[0])}</span>`;
-      last = re.lastIndex;
-    }
-    return out + esc(code.slice(last));
-  }
-
-  // ---------- math ----------
-  // KaTeX 0.19.1, vendored in local-dist/vendor/katex (woff2 fonts only), loads the first time a message has math. Until it
-  // has loaded, or when it can't (a missing file, the tests' vm), a formula shows its TeX source as text.
-  const KATEX = '/vendor/katex/';
-  // The companion names each KaTeX file's version (meta omp-katex: css, js, copy-tex), so the files are cached for good.
-  const katexV = (document.querySelector?.('meta[name="omp-katex"]')?.content || '').split(' ');
-  const katexUrl = (name, i) => KATEX + name + (katexV[i] ? '?v=' + katexV[i] : '');
-  // trust: false leaves \href, \url and \includegraphics inert; maxSize and maxExpand cap crafted input.
-  const KATEX_OPTS = { throwOnError: false, trust: false, strict: 'ignore', output: 'htmlAndMathml', maxSize: 50, maxExpand: 1000 };
-  const MATH_MAX = 20000; // longer TeX shows as source: KaTeX's own limits don't bound plain length
-  let katexLoad = null, katexFailures = 0;
-  function loadKatex() {
-    if (katexLoad || globalThis.katex || !document.head || !document.createElement) return;
-    const els = [];
-    const add = (tag, attrs) => new Promise((ok, fail) => { const el = Object.assign(document.createElement(tag), attrs, { onload: ok, onerror: fail }); els.push(el); document.head.appendChild(el); });
-    katexLoad = Promise.all([add('link', { rel: 'stylesheet', href: katexUrl('katex.min.css', 0) }), add('script', { src: katexUrl('katex.min.js', 1) })])
-      .then(() => { if (!globalThis.katex) throw new Error('KaTeX did not load'); })
-      .then(() => {
-        // Copying a selection with formulas puts their TeX on the clipboard, as $…$ and $$…$$.
-        add('script', { src: katexUrl('contrib/copy-tex.min.js', 2) }).catch(() => {});
-        // Markup rendered while KaTeX was missing shows source: drop every cache holding it and render the view again.
-        mathCache.clear(); mdCache.clear(); mdNew.length = 0; bodyCache.clear(); partSets.clear();
-        S.lastSig = ''; update(); showMathPreview();
-      }, () => {
-        // A failed load (offline phone, missing file) is tried again a minute later, up to 5 times, not on every render.
-        els.forEach(el => el.remove?.());
-        if (++katexFailures < 5) setTimeout(() => { katexLoad = null; loadKatex(); }, 60000);
-      });
-  }
-  const mathCache = new Map();
-  // TeX → KaTeX markup, or null while KaTeX isn't loaded. Bad TeX comes back as KaTeX's .katex-error span: the source, with
-  // the parse error as its title.
-  function tex2html(tex, display) {
-    const k = globalThis.katex;
-    if (!k) { loadKatex(); return null; }
-    return memo(mathCache, (display ? 'D' : 'I') + tex, () => {
-      try {
-        if (tex.length > MATH_MAX) throw new Error(`Formula longer than ${MATH_MAX} characters`);
-        return k.renderToString(tex, { ...KATEX_OPTS, displayMode: display });
-      } catch (e) { return `<span class="katex-error" title="${esc(String(e?.message || e))}">${esc(tex)}</span>`; }
-    }, 2000);
-  }
-  const isMathError = html => html.startsWith('<span class="katex-error"');
-  const mathInline = (tex, src) => { const h = tex2html(tex, false); return h == null ? `<span class="math-src">${esc(src)}</span>` : `<span class="math-inline">${h}</span>`; };
-  // Display math: scrolls sideways when wide; the title shows its TeX, the button copies it (see copyBlock). The button's
-  // label is CSS content, so a copied selection holds the formula's TeX and not "Copy LaTeX".
-  const mathBlock = (tex, tag = 'div') => {
-    const h = tex2html(tex, true);
-    return `<${tag} class="math-block${h == null ? ' pending' : ''}" data-tex="${esc(tex)}"><button type="button" class="copy" data-copy aria-label="Copy LaTeX source"></button><${tag} class="math-scroll" title="${esc(tex)}">${h ?? `<code class="math-src">${esc(tex)}</code>`}</${tag}></${tag}>`;
-  };
-  // ```latex and ```tex also hold whole documents and snippets that aren't formulas: those stay code blocks.
-  const isFormula = (code, lang) => !!code.trim() && (/^math$/i.test(lang) || (!/\\(documentclass|usepackage|begin\s*\{document\})/.test(code) && !isMathError(tex2html(code.trim(), true) ?? '')));
-  // $…$ and \(…\) inline, $$…$$ and \[…\] display, held like code spans so emphasis, links and escaping never reach inside.
-  // A single $ follows pandoc: no space after the opener, none before the closer and no digit after it, so "$5 and $10"
-  // stays text. \$ is a literal dollar. One pass collects the delimiters; each kind's closer is found by a pointer that only
-  // moves forward, so text full of unmatched $ is scanned once rather than again from every opener.
-  const PAIR = { '$': '$', '$$': '$$', '\\(': '\\)', '\\[': '\\]' };
-  const isSpace = c => c === undefined || /\s/.test(c);
-  const isCloser = p => !isSpace(p.s[p.at - 1]) && !/\d/.test(p.s[p.at + 1] || '');
-  function holdMath(s, hold) {
-    if (!s.includes('$') && !s.includes('\\')) return s;
-    const toks = [];
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (c === '\\') { if ('$()[]'.includes(s[i + 1] || '_')) toks.push({ s, at: i, kind: c + s[i + 1] }); i++; }
-      else if (c === '$') toks.push({ s, at: i, kind: s[i + 1] === '$' ? (i++, '$$') : '$' });
-    }
-    const ptr = {};
-    const find = (kind, from, ok) => { let k = Math.max(ptr[kind] ?? 0, from); while (k < toks.length && !(toks[k].kind === kind && (!ok || ok(toks[k])))) k++; ptr[kind] = k; return k < toks.length ? k : -1; };
-    let out = '', last = 0;
-    for (let t = 0; t < toks.length; t++) {
-      const { at, kind } = toks[t];
-      if (kind === '\\$') { out += s.slice(last, at) + hold('$'); last = at + 2; continue; }
-      const pair = PAIR[kind];
-      if (!pair || (kind === '$' && isSpace(s[at + 1]))) continue;
-      const k = find(pair, t + 1, kind === '$' ? isCloser : null);
-      if (k < 0) continue;
-      const end = toks[k].at, tex = s.slice(at + kind.length, end);
-      if (!tex.trim() || tex.includes('\u0000')) continue; // empty, or around a code span
-      out += s.slice(last, at) + hold(kind === '$' || kind === '\\(' ? mathInline(tex, s.slice(at, end + pair.length)) : mathBlock(tex.trim(), 'span'));
-      last = end + pair.length; t = k;
-    }
-    return out + s.slice(last);
-  }
-
-  function inline(src, breaks) {
-    src = String(src).replace(/\u0000/g, ''); // NUL delimits the placeholder slots below
-    const slots = [];
-    const hold = html => `\u0000${slots.push(html) - 1}\u0000`;
-    const unhold = s => s.replace(/\u0000(\d+)\u0000/g, (_, i) => slots[+i]);
-    let s = src.replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, __, code) => hold(`<code>${esc(code.replace(/^ (.*) $/, '$1'))}</code>`));
-    s = holdMath(s, hold);
-    // Link text keeps the code and math held in it; a URL stops at a held slot.
-    const link = (u, t) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${unhold(esc(t))}</a>`);
-    // Link text excludes '[' and bold bodies stop at the next delimiter, so no opener rescans the rest of the text (crafted input froze the tab).
-    s = s.replace(/<((?:https?:\/\/|mailto:)[^\s<>\u0000]+)>/g, (_, u) => link(u, u));
-    s = s.replace(/\[([^[\]\n]+)\]\(((?:https?:\/\/|mailto:)(?:[^\s()\u0000]|\([^\s()\u0000]*\))+)(?:\s+"[^"]*")?\)/g, (_, t, u) => link(u, t));
-    s = s.replace(/(^|[\s(])(https?:\/\/(?:[^\s<>()\u0000]|\([^\s<>()\u0000]*\))*(?:[^\s<>().,;:!?'"\u0000]|\([^\s<>()\u0000]*\)))/g, (_, pre, u) => pre + link(u, u));
-    s = esc(s);
-    s = s.replace(/\*\*(?=\S)((?:[^*]|\*(?!\*))*?\S)\*\*/g, '<strong>$1</strong>')
-      .replace(/__(?=\S)((?:[^_]|_(?!_))*?\S)__(?!\w)/g, '<strong>$1</strong>')
-      .replace(/(^|[^*\w])\*(?=\S)([^*\n]*?\S)\*(?!\*)/g, '$1<em>$2</em>')
-      .replace(/(^|[^_\w])_(?=\S)([^_\n]*?\S)_(?!\w)/g, '$1<em>$2</em>')
-      .replace(/~~(?=\S)((?:[^~]|~(?!~))*?\S)~~/g, '<del>$1</del>');
-    s = breaks ? s.replace(/\n/g, '<br>') : s.replace(/(?<! ) {2,}\n/g, '<br>').replace(/\n/g, ' '); // lookbehind: a long space run is scanned once, not from every space
-    return unhold(s);
-  }
-
-  const LIST = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-  const FENCE = /^\s{0,3}(```+|~~~+)\s*([^\s`]*)/;
-  const MATH_OPEN = /^\s*(\$\$|\\\[)(.*)$/;
-  const isTableSep = l => l.includes('|') && /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(l.trim());
-  const indentOf = l => l.match(/^\s*/)[0].replace(/\t/g, '    ').length;
-  // A | inside $…$, $$…$$ or \(…\) belongs to the formula, not the row. Each pattern stops at the next delimiter of its kind.
-  const MATH_SPAN = /\$\$[^$]+\$\$|\$[^$\s](?:[^$]*[^$\s])?\$(?!\d)|\\\((?:[^\\]|\\[^()])*\\\)/g;
-  const cells = l => l.trim().replace(/\u0001/g, '').replace(MATH_SPAN, m => m.replace(/\|/g, '\u0001')).replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|').replace(/\u0001/g, '|'));
-  // A display formula starting a line ($$ or \[) and its lines up to the closer; null when unclosed (still streaming: it
-  // shows as text until the closer arrives) or text follows the closer. unclosed: closers already known to be missing
-  // from the rest of the message, so a run of unclosed openers is not rescanned to the end from each.
-  function mathLines(lines, i, m, unclosed) {
-    const close = m[1] === '$$' ? '$$' : '\\]';
-    if (unclosed.has(close)) return null;
-    const body = [];
-    for (let j = i, rest = m[2]; ; rest = lines[++j]) {
-      if (j >= lines.length) { unclosed.add(close); return null; }
-      const at = rest.indexOf(close);
-      if (at < 0) { body.push(rest); continue; }
-      if (rest.slice(at + close.length).trim()) return null;
-      body.push(rest.slice(0, at));
-      const tex = body.join('\n').trim();
-      return tex ? { tex, next: j + 1 } : null;
-    }
-  }
-
-  // Rendering is pure in (text, breaks); cache it so every poll doesn't re-parse and re-highlight the whole thread. Only
-  // top-level calls: nested list items and quotes render inside their parent's entry, and caching them too pushed a long
-  // thread past the cap, where a full pass evicts every entry before it is reached again. 1200 covers the 600-message
-  // transcript plus advisor reviews.
-  const mdCache = new Map();
-  // A streaming message (the tail, the live thought) misses once per poll with a longer text: the entry of the text before
-  // it, a prefix, is dropped, or 1200 such partials (up to 80 KB each) would fill the cache. mdNew: the last keys rendered.
-  const mdNew = [];
-  const md = (src, breaks = false, depth = 0) => {
-    if (depth) return mdRaw(src, breaks, depth);
-    const k = (breaks ? '1' : '0') + String(src ?? '');
-    if (!mdCache.has(k)) { const i = mdNew.findIndex(p => k.startsWith(p)); if (i >= 0) mdCache.delete(mdNew.splice(i, 1)[0]); mdNew.push(k); if (mdNew.length > 4) mdNew.shift(); }
-    return memo(mdCache, k, () => mdRaw(src, breaks), 1200);
-  };
-  function mdRaw(src, breaks = false, depth = 0) {
-    // Nesting past 20 levels (crafted '- - - …' or '>>>…') renders as plain text instead of overflowing the stack.
-    if (depth > 20) return `<p>${inline(String(src ?? '').trim(), breaks)}</p>`;
-    const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
-    let out = '', i = 0;
-    const unclosed = new Set();
-    const isBlockStart = l => FENCE.test(l) || MATH_OPEN.test(l) || /^\s{0,3}#{1,6}\s/.test(l) || /^\s*>/.test(l) || LIST.test(l) || /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l);
-    while (i < lines.length) {
-      const line = lines[i];
-      if (!line.trim()) { i++; continue; }
-      let m;
-      if ((m = line.match(FENCE))) {
-        const fence = m[1], lang = m[2] || '';
-        const body = [];
-        i++;
-        const close = new RegExp(`^\\s{0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}\\s*$`);
-        while (i < lines.length && !close.test(lines[i])) body.push(lines[i++]);
-        const closed = i < lines.length; // a ```math still streaming shows as code until it closes
-        i++;
-        const code = body.join('\n');
-        if (closed && /^(math|latex|tex)$/i.test(lang) && isFormula(code, lang)) { out += mathBlock(code.trim()); continue; }
-        out += `<div class="codeblock"><div class="bar"><span>${esc(lang || 'text')}</span><button class="copy" data-copy>Copy</button></div><pre><code>${lang && !/^(text|txt|plain|plaintext|console|log|output)$/i.test(lang) ? highlight(code, lang) : esc(code)}</code></pre></div>`;
-        continue;
-      }
-      if ((m = line.match(MATH_OPEN)) && (m = mathLines(lines, i, m, unclosed))) { out += mathBlock(m.tex); i = m.next; continue; }
-      if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/))) { out += `<h${m[1].length}>${inline(m[2].trimEnd().replace(/(^|\s)#+$/, '').trim())}</h${m[1].length}>`; i++; continue; }
-      if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) { out += '<hr>'; i++; continue; }
-      if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
-        const start = i, head = cells(line);
-        const align = cells(lines[i + 1]).map(c => c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : '');
-        i += 2;
-        const rows = [];
-        while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
-        const td = (tag, c, j) => `<${tag}${align[j] ? ` style="text-align:${align[j]}"` : ''}>${inline(c)}</${tag}>`;
-        out += `<div class="table-block" data-md="${esc(lines.slice(start, i).join('\n'))}"><button type="button" class="copy" data-copy aria-label="Copy table as Markdown">Copy</button><div class="table-wrap"><table><thead><tr>${head.map((c, j) => td('th', c, j)).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map((_, j) => td('td', r[j] || '', j)).join('')}</tr>`).join('')}</tbody></table></div></div>`;
-        continue;
-      }
-      if (/^\s*>/.test(line)) {
-        const body = [];
-        while (i < lines.length && (lines[i].trim() ? /^\s*>/.test(lines[i]) || !isBlockStart(lines[i]) : /^\s*>/.test(lines[i + 1] || ''))) body.push(lines[i++].replace(/^\s*>\s?/, ''));
-        out += `<blockquote>${md(body.join('\n'), breaks, depth + 1)}</blockquote>`;
-        continue;
-      }
-      if (LIST.test(line)) {
-        const block = [];
-        const baseIndent = indentOf(line);
-        const ordered = /\d/.test(line.match(LIST)[2]);
-        const sameKind = l => { const m = l.match(LIST); return m && /\d/.test(m[2]) === ordered; };
-        while (i < lines.length) {
-          const l = lines[i];
-          if (!l.trim()) {
-            const next = lines[i + 1];
-            if (next && (indentOf(next) > baseIndent || (sameKind(next) && indentOf(next) === baseIndent))) { block.push(''); i++; continue; }
-            break;
-          }
-          if (indentOf(l) < baseIndent) break;
-          if (indentOf(l) === baseIndent && (LIST.test(l) ? !sameKind(l) : isBlockStart(l))) break;
-          block.push(l); i++;
-        }
-        out += mdList(block, baseIndent, breaks, depth);
-        continue;
-      }
-      const para = [];
-      while (i < lines.length && lines[i].trim() && !(para.length && isBlockStart(lines[i])) && !(lines[i].includes('|') && isTableSep(lines[i + 1] || ''))) para.push(lines[i++]);
-      if (!para.length) para.push(lines[i++]);
-      out += `<p>${inline(para.join('\n').trim(), breaks)}</p>`;
-    }
-    return out;
-  }
-  function mdList(block, baseIndent, breaks, depth) {
-    const items = [];
-    for (const l of block) {
-      const m = l.match(LIST);
-      if (m && indentOf(l) <= baseIndent + 1) items.push({ marker: m[2], lines: [m[3]], width: indentOf(l) + m[2].length + 1 });
-      else if (items.length) items[items.length - 1].lines.push(l.replace(new RegExp(`^\\s{0,${items[items.length - 1].width}}`), ''));
-    }
-    const ordered = /\d/.test(items[0]?.marker || '');
-    const start = ordered ? parseInt(items[0].marker, 10) : 1;
-    const lis = items.map(it => {
-      let text = it.lines.join('\n'), cls = '', box = '';
-      const t = text.match(/^\[( |x|X)\]\s+/);
-      if (t) { cls = ' class="task-item"'; box = `<input type="checkbox" disabled${t[1] === ' ' ? '' : ' checked'} aria-label="${t[1] === ' ' ? 'Not done' : 'Done'}"> `; text = text.slice(t[0].length); }
-      let html = md(text, breaks, depth + 1);
-      html = html.replace(/^<p>([\s\S]*?)<\/p>/, '$1');
-      return `<li${cls}>${box}${html}</li>`;
-    }).join('');
-    return ordered ? `<ol${start !== 1 ? ` start="${start}"` : ''}>${lis}</ol>` : `<ul>${lis}</ul>`;
-  }
+  const { highlight, mathInline, md } = createMarkdown({ onMathReady() {
+    bodyCache.clear(); partSets.clear(); S.lastSig = ''; update(); showMathPreview();
+  } });
 
   // ---------- state & api ----------
   const KEY = 'omp-web-token';
@@ -343,8 +74,19 @@
   const metaToken = document.querySelector('meta[name="omp-token"]')?.content || '';
   S.token = metaToken;
   if (!S.token) try { S.token = sessionStorage.getItem(KEY) || ''; } catch {}
+  // Consume an existing 1.x link once. New links carry no credential.
   const hashToken = new URLSearchParams(location.hash.slice(1)).get('token');
   if (hashToken) { S.token = hashToken; try { sessionStorage.setItem(KEY, hashToken); } catch {} history.replaceState(null, '', location.pathname); }
+
+  // Only the native main window installs this callback. If the stored credential
+  // has expired, allow one initial retry without reconnecting after Disconnect.
+  let desktopRequest = window.ompRequestDesktopConnection;
+  const requestDesktopConnection = () => {
+    if (!desktopRequest || S.token) return;
+    const request = desktopRequest;
+    desktopRequest = null;
+    setTimeout(() => { if (!S.token) request(); }, 0);
+  };
 
   // A reply's JSON body, calling `progress` as its chunks arrive. They are counted off a clone: Chromium reports a fetch
   // whose body a stream reader read to the end as canceled (ERR_ABORTED) about half the time, never one read by res.json().
@@ -359,7 +101,7 @@
   // `timeout` covers the reply's headers, then each stretch of its body that brings nothing: a slow link that keeps
   // delivering finishes a big first /state (1 MB takes 40 s at 200 kbit/s), a stalled one still fails. Where there is no
   // AbortController (the tests' stand-ins), it covers the whole request.
-  async function api(p, body, { timeout = 30000, token = S.token, etag, keepalive = false } = {}) {
+  async function api(p, body, { timeout = 30000, token = S.token, etag, keepalive = false, budgetConfirmed = false } = {}) {
     if (!token) throw Object.assign(new Error('Not connected.'), { auth: true });
     const json = body === undefined ? undefined : JSON.stringify(body);
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
@@ -371,12 +113,18 @@
       try {
         res = await fetch('/api' + p, {
           method: body === undefined ? 'GET' : 'POST',
-          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(etag?.tag ? { 'If-None-Match': etag.tag } : {}) },
+          headers: { ...clientHeaders, ...(budgetConfirmed ? { 'X-OMP-Budget': 'confirm' } : {}), Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...(etag?.tag ? { 'If-None-Match': etag.tag } : {}) },
           body: json,
           signal: ac ? ac.signal : AbortSignal.timeout(timeout),
           ...(keepalive && json && json.length < 60000 ? { keepalive: true } : {}),
         });
       } catch (e) { throw failed(e); }
+      const role = res.headers?.get?.('X-OMP-Role');
+      if (token === S.token && role && S.role !== role) {
+        S.role = role;
+        document.body?.classList?.toggle('reader', role === 'read');
+        if (role === 'read' && current().kind === 'home') renderHome();
+      }
       last = Date.now();
       // Drain the empty body: Chrome cancels a fetch whose body is never read (DevTools/Puppeteer log every 304 as ERR_ABORTED).
       if (res.status === 304) { await res.text().catch(() => {}); return null; }
@@ -385,20 +133,30 @@
       try { data = await readJson(res, () => { last = Date.now(); }); }
       catch (e) { if (res.ok && e?.name !== 'SyntaxError') throw failed(e); data = {}; }
     } finally { if (ac) clearTimeout(timer); }
+    if (res.status === 402 && data.code === 'BUDGET_LIMIT' && body && !budgetConfirmed && token === S.token) {
+      if (await askConfirmation(data.error, 'Send anyway')) return api(p, body, { timeout, token, etag, keepalive, budgetConfirmed: true });
+    }
     if (res.status === 401) {
       if (token !== S.token) throw Object.assign(new Error('That password or token was not accepted. Check it and try again.'), { auth: true });
       // No-token mode: the page's embedded token goes stale when the companion restarts; a reload carries the new one.
       if (metaToken && token === metaToken) { location.reload(); throw Object.assign(new Error('Reconnecting to the restarted companion…'), { auth: true }); }
-      setToken(''); throw Object.assign(new Error('The password or connection token is no longer valid. Enter it again, or open the link printed by the companion.'), { auth: true });
+      setToken(''); requestDesktopConnection(); throw Object.assign(new Error('The password or connection token is no longer valid. Enter it again or request a new device token.'), { auth: true });
     }
-    if (!res.ok) throw Object.assign(new Error(data.error || `The companion rejected the request (HTTP ${res.status}).`), { status: res.status });
+    if (!res.ok) throw Object.assign(new Error(data.error || `The companion rejected the request (HTTP ${res.status}).`), { status: res.status, code: data.code });
     if (etag) etag.tag = res.headers?.get?.('ETag') || '';
     return data;
   }
+  // The native window supplies its owner token only to this PC's dashboard after load.
+  window.ompDesktopConnect = token => {
+    if (token && !S.token) { setToken(token); refreshNative(); }
+  };
   function setToken(t) {
+    if (S.token !== t) { S.role = undefined; document.body?.classList?.remove('reader'); }
+
+    if (S.token !== t) stopStream();
     S.token = t;
     try { t ? sessionStorage.setItem(KEY, t) : sessionStorage.removeItem(KEY); } catch {}
-    if (!t) { S.store = null; S.native = []; S.nativeTag = null; S.online = null; S.stateTag = ''; S.tx = null; S.txPrev.clear(); S.sx = null; leaveScreen(); }
+    if (!t) { messageSearch.clear(); S.store = null; S.native = []; S.nativeTag = null; S.online = null; S.stateTag = ''; S.tx = null; S.txPrev.clear(); S.sx = null; leaveScreen(); }
     route();
   }
   function toast(msg, kind = '', action) {
@@ -526,14 +284,14 @@
       const at = activeAt(s), updatedAt = fresher ? n.updatedAt : s.updatedAt;
       const model = (fresher && n.model) || sessionModel(s), thinking = fresher && n.model ? n.thinking : s.thinking;
       const task = s._task || (s._bash ? 'Running a shell command' : s._live ? 'Live voice · ' + s._live.phase : '');
-      return { engine: s.engine === 'claude' ? 'claude' : s.engine === 'agy' ? 'agy' : s.engine === 'codex' ? 'codex' : 'omp', key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task, needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
+      return { engine: engineView(s).id, key: 's:' + s.id, id: s.id, title, folder: p?.name || folderName(s.cwd), cwd, color: p?.color || pathColor(cwd), hiddenWs: !!p?.hidden, unseen: ('s:' + s.id !== sel && (attn.unseen.get(s.id) || attn.cli.get(liveKeyOfSession(s)))) || '', status: s.status, working: working || live?.status === 'busy', live, task, needsReview: !!s.uiRequests?.length, updatedAt, at: fresher && n.updatedAt > at ? n.updatedAt : at, panel: true, model, thinking, workStartedAt: s.workStartedAt, workFinishedAt: s.workFinishedAt, overlap: (s._overlaps || []).map(o => o.title), isolated: !!s.isolated, isolation: s.isolated ? s.isolation || 'worktree' : '', copying: !!s.copying, wtPath: s.cwd, branch: s.branch, fork: forkTip(n), text: (title + ' ' + cwd + ' ' + (p?.name || '') + ' ' + (s.prompt || '') + ' ' + (n?.preview || '') + ' ' + model).toLowerCase() };
     });
     // A history row run in a panel session's worktree (~/.omp-web/worktrees/<id>) belongs to that session's project.
     const wtProject = new Map(); for (const s of S.store?.sessions || []) { const p = s.cwd && projectOf(s); if (p && !wtProject.has(norm(s.cwd))) wtProject.set(norm(s.cwd), p); }
     for (const n of S.native) {
       if (nativeOf.get(n.managedId) === n) continue;
       const p = projectAt(n.cwd) || wtProject.get(norm(n.cwd));
-      out.push({ engine: n.engine === 'claude' ? 'claude' : n.engine === 'agy' ? 'agy' : n.engine === 'codex' ? 'codex' : 'omp', messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, ...cliRow(n, sel), status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
+      out.push({ engine: engineView(n).id, messages: n.messages, key: 'f:' + n.file, file: n.file, title: n.title, folder: p?.name || folderName(n.cwd), cwd: p?.path || n.cwd, color: p?.color || pathColor(n.cwd), hiddenWs: !!p?.hidden, ...cliRow(n, sel), status: 'history', updatedAt: n.updatedAt, at: n.updatedAt, preview: n.preview, model: n.model || '', thinking: n.thinking, fork: forkTip(n), text: (n.title + ' ' + n.cwd + ' ' + (p?.name || '') + ' ' + n.preview + ' ' + (n.model || '')).toLowerCase() });
     }
     const arch = archivedKeys(), pins = pinnedKeys();
     for (const it of out) { it.archived = arch.has(it.key); it.pinned = pins.has(it.key); }
@@ -567,7 +325,14 @@
   const openItem = key => { location.hash = itemHash(key); };
   // Plain window.open (no noopener) so the new tab inherits sessionStorage, which holds the token.
   const openItemTab = key => window.open(location.pathname + location.search + itemHash(key), '_blank');
-  const closeCtx = () => $('#ctxMenu')?.remove();
+  const { modal, closeModal, toggleMenu, closeMenu, closeMenus, contextMenu, showContextMenu, closeCtx,
+    ask, askText, askConfirmation, cancelChoice, overlayOpen, layerKey } = createLayers({
+      $, S, esc, toast, closePicker, closeThinkMenu: () => closeThinkMenu(), closeUsage,
+    });
+  const messageSearch = createMessageSearch({
+    S, api, modal, closeModal, toast, engineName: id => engineView(id).name, openItem, setNav, update, jumpLatest,
+    markReading() { thread.markReading(); },
+  });
 
   function workTime(s) {
     const start = new Date(s.workStartedAt).getTime(), end = s.workFinishedAt ? new Date(s.workFinishedAt).getTime() : Date.now();
@@ -741,8 +506,8 @@
       it.isolated ? it.isolation === 'copy' ? `<span class="wt copy" title="${esc('Folder copy at ' + it.wtPath + (it.branch ? ', changes tracked on ' + it.branch : ''))}" aria-label="Folder copy">⧉ copy</span>` : `<span class="wt" title="${esc('Isolated git worktree' + (it.branch ? ' on branch ' + it.branch : ''))}">⎇ worktree</span>` : '',
       it.fork ? `<span class="fork" title="${esc(it.fork)}">fork</span>` : '',
       it.overlap?.length ? `<span class="overlap" title="${esc('Edits the same files as ' + it.overlap.join(', '))}">⚠ overlap</span>` : '',
-      it.engine === 'claude' ? '<span class="eng" title="Claude Code session">Claude Code</span>' : it.engine === 'agy' ? '<span class="eng" title="Antigravity CLI session">Antigravity CLI</span>' : it.engine === 'codex' ? '<span class="eng" title="Codex CLI session">Codex CLI</span>' : '',
-      it.model ? `<span class="mdl">${esc(it.engine === 'claude' ? claudeModelLabel(it.model) : it.engine === 'agy' ? agyModelLabel(it.model) : it.engine === 'codex' ? codexModelLabel(it.model) : modelLabel(it.model, it.thinking))}</span>` : '',
+      engineBadge(it),
+      it.model ? `<span class="mdl">${esc(engineView(it).modelLabel(it.model, it.thinking))}</span>` : '',
       it.status === 'history' && it.messages ? `<span class="cnt">${esc(plural(it.messages, '1 message', 'messages'))}</span>` : '',
     ].filter(Boolean).join(' · ');
     return [prefix + ':' + it.key, `<div class="item-row">
@@ -760,7 +525,7 @@
     let all = every.filter(it => !pendingHide.has(it.key) && terms.every(w => it.text.includes(w)) && (!scope.length || scope.some(s => it.folder.toLowerCase().includes(s) || norm(it.cwd).includes(norm(s)))) && (!S.focus || norm(it.cwd) === S.focus));
     if (S.filter === 'active') all = all.filter(it => it.needsReview || it.working || ['review', 'error'].includes(it.status));
     if (S.filter === 'panel') all = all.filter(it => it.panel);
-    if (S.engineFilter === 'omp' || S.engineFilter === 'claude' || S.engineFilter === 'agy' || S.engineFilter === 'codex') all = all.filter(it => it.engine === S.engineFilter);
+    if (Object.hasOwn(engineViews, S.engineFilter)) all = all.filter(it => engineView(it).id === S.engineFilter);
     // Hidden workspaces are shelved like archived sessions: under Archived, or while they work or wait for an answer.
     const shelved = it => it.archived || it.hiddenWs;
     return S.filter === 'archived' ? all.filter(shelved) : all.filter(it => !shelved(it) || it.needsReview || it.working);
@@ -840,6 +605,11 @@
   }
   let listStale = false;
   function renderConn() {
+    const progress = $('#migration'), m = S.store?.migration;
+    if (progress) {
+      progress.hidden = !m || (m.done >= m.total && !m.damaged);
+      if (!progress.hidden) progress.textContent = (m.done < m.total ? `Importing conversations · ${m.done}/${m.total}` : 'Import complete') + (m.damaged ? ` · ${m.damaged} damaged` : '');
+    }
     $('#conn').className = 'conn ' + (S.online ? 'on' : S.online === false ? 'off' : '');
     $('#conn').title = S.online ? 'Connected to the local companion' : 'Companion not reachable';
     $('#conn').setAttribute('aria-label', $('#conn').title);
@@ -902,7 +672,7 @@
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
-      keepPlace(prev);
+      thread.keepPlace(prev); messageSearch.leave(view);
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
       if (prev === 'screen:') leaveScreen();
       // Per-file caches only matter for recently viewed sessions; keep them bounded. The viewed preview moves to the newest end
@@ -913,7 +683,7 @@
       trim(S.previews, 20); trim(S.subs, 30); trim(S.bg, 30); trim(S.advTx, 60); trim(groupOpen, 2000); trim(rowOpen, 2000);
       build(c); void pullDraft(); checkAttention();
       // /state carries messages only for the viewed session: fetch the new one now instead of on the next poll.
-      if (S.store && stateSession() && !S.store.sessions.find(x => x.id === stateSession())?.messages) refresh();
+      if (S.store && (stream?.active || (stateSession() && !S.store.sessions.find(x => x.id === stateSession())?.messages))) refresh();
     }
     if (!S.models && !S.modelsLoading) { S.modelsLoading = true; ensureModels().then(() => { S.lastSig = ''; renderList(); update(); if (current().kind === 'home') renderHome(); }).catch(() => {}).finally(() => { S.modelsLoading = false; }); }
     update();
@@ -959,8 +729,7 @@
     input.value = drafts.get(S.view) || '';
     fitComposer(input);
     railObserver.disconnect(); railObserver.observe($('#scroller')); railObserver.observe($('#thread'));
-    stickObserver.disconnect(); stickObserver.observe($('#scroller'));
-    S.reading = false; scrollStuck = true; fitStack();
+    thread.observe($('#scroller')); fitStack();
     ghostObserver.disconnect(); ghostObserver.observe(input);
     if (c.kind === 'native') loadPreview(c.file);
     if (c.kind === 'sub') { $('.composer').hidden = true; const tools = $('#composerTools'); if (tools) tools.hidden = true; loadSub(c.file, true); return; }
@@ -969,94 +738,14 @@
     // Opening a chat on a phone is for reading; only a tap should summon the keyboard.
     if (!phone()) setTimeout(() => { if ($('#questions')?.hidden) input.focus(); }, 0);
   }
-  // Composer drafts per view, text and attached images and PDFs, saved to the companion (debounced) so they survive reloads
-  // and show up on other devices. draftSynced: view → { text, names, at } last agreed with the server, names being the
-  // attachments' names (images, then PDFs). A remote change replaces the composer only while it still shows that draft;
-  // an edit made here since then (text or attachments) is saved over the remote one instead.
-  // draftSaving: view → its save under way; draftRetry: views whose last save failed (offline, companion error).
-  const draftSynced = new Map(), draftTimers = new Map(), draftSaving = new Map(), draftRetry = new Set();
-  const draftKey = view => /^(session|native):./.test(view) ? view : '';
-  // A PDF still being read (attachPdf) is not part of the draft until it is ready.
-  const viewImages = view => S.attachments.filter(a => a.view === view && !a.loading);
-  const imageNames = list => [...list.filter(a => a.image), ...list.filter(a => a.pdf)].map(a => a.name).join('\n');
-  function saveDraft(view) {
-    if (!draftKey(view) || !S.token) return;
-    clearTimeout(draftTimers.get(view));
-    draftTimers.set(view, setTimeout(() => sendDraft(view), 700));
-  }
-  function sendDraft(view, opts) {
-    draftTimers.delete(view);
-    // One save per view at a time, so the companion stores them, and this page records them, in the order they were made.
-    const saving = draftSaving.get(view);
-    if (saving) return saving.then(() => sendDraft(view, opts));
-    const text = Map.prototype.get.call(drafts, view) || '', list = viewImages(view), names = imageNames(list), known = draftSynced.get(view);
-    const sameImages = (known?.names ?? '') === names;
-    if ((known?.text ?? '') === text && sameImages) return;
-    // Attachments go only when the set changed: a text edit leaves the companion's copies as they are.
-    const images = sameImages ? {} : { images: list.filter(a => a.image).map(({ image, preview, name, tokens }) => ({ image, preview, name, tokens })), pdfs: list.filter(a => a.pdf).map(({ pdf, name, tokens }) => ({ pdf, name, tokens })) };
-    const save = api('/draft', { key: view, text, ...images }, opts).then(r => {
-      draftRetry.delete(view);
-      const synced = [...(r.images || []), ...(r.pdfs || [])].join('\n');
-      draftSynced.set(view, { text, names: synced, at: r.at });
-      // The companion kept other images (another device changed them since the last pull): save this composer's over them.
-      if (synced !== names) saveDraft(view);
-    }, e => {
-      // Unreachable or failing companion: saved again after the next poll that gets through (retryDrafts).
-      // A refused draft (too large, session gone) would only be refused again.
-      if (!e.status || e.status >= 500) draftRetry.add(view);
-    }).finally(() => { if (draftSaving.get(view) === save) draftSaving.delete(view); });
-    draftSaving.set(view, save);
-    return save;
-  }
-  const retryDrafts = () => { for (const view of draftRetry) saveDraft(view); draftRetry.clear(); };
-  // Sends drafts still waiting out their debounce now, e.g. before the page reloads or is hidden (opts: api's keepalive).
-  const flushDrafts = opts => Promise.all([...draftTimers].map(([view, timer]) => { clearTimeout(timer); return sendDraft(view, opts); }));
-  // This page holds the view's current draft: edited here and not saved yet, or agreeing with the companion's latest one.
-  const draftKnown = view => {
-    if (!draftKey(view) || draftTimers.has(view) || draftSaving.has(view)) return true;
-    const at = S.store?.drafts?.[view] ?? null, known = draftSynced.get(view);
-    return known ? known.at === at : !at;
-  };
-  async function pullDraft() {
-    const view = S.view;
-    // A running enhance is about to replace the draft: the composer stays as it is until it ends.
-    if (!draftKey(view) || draftTimers.has(view) || draftSaving.has(view) || !S.store || S.enhance.has(view)) return;
-    const at = S.store.drafts?.[view] ?? null, known = draftSynced.get(view);
-    if (known ? known.at === at : !at) return;
-    let remote = { text: '', at: null, images: [] };
-    // Images this composer already holds come back by name only, without their data.
-    const have = viewImages(view).map(a => '&have=' + encodeURIComponent(a.name)).join('');
-    if (at) try { remote = await api('/draft?key=' + encodeURIComponent(view) + have); } catch { return; }
-    // A save made or answered meanwhile is newer than this answer: the next poll compares against it.
-    if (S.view !== view || draftTimers.has(view) || draftSaving.has(view) || draftSynced.get(view) !== known || S.enhance.has(view)) return;
-    const list = viewImages(view), local = Map.prototype.get.call(drafts, view) || '', localNames = imageNames(list);
-    const images = (remote.images || []).map(r => r.image ? { view, image: r.image, preview: r.preview, name: r.name, tokens: r.tokens } : list.find(a => a.image && a.name === r.name))
-      .concat((remote.pdfs || []).map(r => r.pdf ? { view, pdf: r.pdf, name: r.name, tokens: r.tokens, pages: r.pages ?? null, bytes: r.bytes, title: r.title || '' } : list.find(a => a.pdf && a.name === r.name)));
-    if (images.some(a => !a)) return; // an attachment sent by name is gone here: the next poll fetches the draft whole
-    const remoteNames = imageNames(images);
-    draftSynced.set(view, { text: remote.text, names: remoteNames, at: remote.at });
-    if (local !== (known?.text ?? '') || localNames !== (known?.names ?? '')) { if (local !== remote.text || localNames !== remoteNames) saveDraft(view); return; }
-    if (remote.text) Map.prototype.set.call(drafts, view, remote.text); else Map.prototype.delete.call(drafts, view);
-    const input = $('#input');
-    if (input && input.value !== remote.text) { input.value = remote.text; autosize(input); }
-    if (localNames !== remoteNames) S.attachments = S.attachments.filter(a => a.view !== view || a.loading).concat(images);
-    update(); renderAttachments();
-  }
-  class Drafts extends Map { set(k, v) { super.set(k, v); saveDraft(k); return this; } delete(k) { const had = super.delete(k); saveDraft(k); return had; } }
-  const drafts = new Drafts();
-  // Drafts not yet confirmed by the companion, kept in this tab's sessionStorage while the page is away (hidden, or a
-  // reload over a dropped link): a discarded tab brings them back on load and saves them then. Images stay out (size).
-  const DRAFT_BACKUP = 'omp-draft-backup';
-  function backupDrafts() {
-    const out = {};
-    for (const view of new Set([...draftTimers.keys(), ...draftSaving.keys(), ...draftRetry])) { const t = Map.prototype.get.call(drafts, view); if (t) out[view] = t; }
-    try { Object.keys(out).length ? sessionStorage.setItem(DRAFT_BACKUP, JSON.stringify(out)) : sessionStorage.removeItem(DRAFT_BACKUP); } catch {}
-  }
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(DRAFT_BACKUP) || '{}');
-    sessionStorage.removeItem(DRAFT_BACKUP);
-    if (kept && typeof kept === 'object') for (const [view, text] of Object.entries(kept)) if (draftKey(view) && typeof text === 'string' && text) drafts.set(view, text);
-  } catch {}
+  const { drafts, saveDraft, pullDraft, draftKnown, retryDrafts, backupDrafts, flushDrafts, forgetDraft, waitForDrafts } = createDrafts({
+    S, api,
+    changedDraft(text) {
+      const input = $('#input');
+      if (input && input.value !== text) { input.value = text; autosize(input); }
+      update(); renderAttachments();
+    },
+  });
   // The composer grows with its text up to 40% of the window. On touch screens the cap is a third of what is visible,
   // which shrinks while the on-screen keyboard is up, so a long paste never covers the conversation and the toolbar.
   const composerMax = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? (window.visualViewport?.height || window.innerHeight) / 3 : window.innerHeight * 0.4;
@@ -1210,52 +899,8 @@
     syncComposerMode();
   }
 
-  // ---------- phone reading mode: scrolled up, the stack steps aside ----------
-  // Reading older output (well above the bottom) hides the plugin strip and the queue tab and shows "↓ Latest" with the
-  // number of new thread parts since; back near the bottom (hysteresis, so the stack's own change can't flip it) undoes it.
-  // jumpUntil: "↓ Latest" brings the stack back first and then scrolls; its own smooth scroll must not count as reading.
-  let readBase = 0, jumpUntil = 0;
-  function setReading(on) {
-    const wrap = $('.composer-wrap'), btn = $('#jumpLatest');
-    if (!!S.reading === on || !wrap || !btn) return;
-    S.reading = on;
-    if (on) readBase = $('#thread')?.children.length || 0;
-    wrap.classList.toggle('reading', on); btn.hidden = !on;
-  }
-  function syncReading() {
-    const sc = $('#scroller'), btn = $('#jumpLatest');
-    if (!sc || !btn) return;
-    const d = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    if (d < 80) { jumpUntil = 0; setReading(false); }
-    else if (d > 240 && Date.now() > jumpUntil) setReading(true);
-    if (!S.reading) return;
-    const n = Math.max(0, ($('#thread')?.children.length || 0) - readBase), label = n ? `${n} new` : 'Latest';
-    const el = $('#jumpLatestLabel');
-    if (el && el.textContent !== label) { el.textContent = label; btn.setAttribute('aria-label', n ? `Jump to the latest output, ${n} new` : 'Jump to the latest output'); }
-  }
-  function jumpLatest() {
-    const sc = $('#scroller');
-    if (!sc) return;
-    jumpUntil = Date.now() + 1500; userUpAt = 0; setReading(false); threadWin.pinned = false; // the next render trims "Show earlier" again
-    // One scrollTo could stop short: a smooth scroll cut off by a poll re-rendering the thread, a flick's leftover momentum,
-    // or a height still settling (images, math). Jump straight there and re-apply each frame until it stays at the bottom.
-    let frames = 0, settled = 0;
-    const step = () => {
-      const d = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-      if (d > 2) { sc.scrollTop = sc.scrollHeight; settled = 0; } else settled++;
-      if (settled < 6 && ++frames < 90) requestAnimationFrame(step);
-      else { scrollStuck = true; syncReading(); }
-    };
-    step();
-  }
-  // The chat's box shrinks when the stack grows (composer opening, keyboard, a question arriving): one read at the bottom stays there.
-  let scrollStuck = true;
-  // The thumb wins: while a finger is on the chat, or just after a finger, a flick's momentum or a wheel moved it up, no
-  // render and no resize pulls it back to the bottom (userScrolling). Set by the touch, wheel and scroll listeners.
-  let thumbDown = false, userUpAt = 0, gestureAt = 0, lastTop = 0;
-  const userScrolling = () => thumbDown || Date.now() - userUpAt < 1200;
-  const stickObserver = new ResizeObserver(() => { const sc = $('#scroller'); if (sc && scrollStuck && !userScrolling()) sc.scrollTop = sc.scrollHeight; });
-
+  const thread = createThreadView({ S, api, toast, update, current, lean, lowData, messageSearch });
+  function jumpLatest() { thread.jumpLatest(); }
   const previewLoading = new Set();
   async function loadPreview(file) {
     if (S.previews.has(file) || previewLoading.has(file)) return;
@@ -1282,7 +927,17 @@
       renderTopbarSession(s);
       // Another session's poll may still be in S.store; only the thread waits for this one's messages, the chrome renders now.
       if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = loadingThread('Loading…'); }
-      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined), history: !isClaude(s) && !isAgy(s) && !isCodex(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : isAgy(s) ? { speaker: 'Antigravity CLI' } : isCodex(s) ? { speaker: 'Codex CLI' } : {}) }); }
+      else {
+        loadAdvisorTx(s.sessionFile || '');
+        const page = S.tx?.session === s.id ? S.tx : null;
+        if (page?.reading) renderThread(withAdvisor(page.reading, s.sessionFile), 'history', s.id, { page, ...engineSpeaker(s) });
+        else renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, {
+          page, compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry,
+          task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined),
+          history: features(s).transcriptEntries && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'),
+          ...engineSpeaker(s),
+        });
+      }
       renderExtras(s);
       renderBtw(s);
       showNotices(s);
@@ -1293,13 +948,13 @@
       const n = S.native.find(x => x.file === c.file);
       const pv = S.previews.get(c.file);
       const managed = n?.managedId && panelSessions().find(s => s.id === n.managedId);
-      if (managed) { location.replace('#/s/' + managed.id); return; }
+      if (managed && !messageSearch.page(c.file)) { location.replace('#/s/' + managed.id); return; }
       renderSide(null);
       renderChatPlan(null);
       renderTopbarNative(n, pv, c.file);
       if (!pv) { loadPreview(c.file); $('#thread').innerHTML = '<div class="working"><span class="spinner"></span> Reading session history…</div>'; }
       else if (pv.error) $('#thread').innerHTML = `<div class="msg system err"><div class="bubble">${esc(pv.error)}</div></div>`;
-      else { loadAdvisorTx(c.file); renderThread(withAdvisor(pv.messages, c.file), 'history', c.file, pv.engine === 'claude' ? { speaker: 'Claude Code' } : pv.engine === 'agy' ? { speaker: 'Antigravity CLI' } : pv.engine === 'codex' ? { speaker: 'Codex CLI' } : {}); }
+      else { loadAdvisorTx(c.file); renderThread(withAdvisor(pv.messages, c.file), 'history', c.file, engineSpeaker(pv)); }
       renderExtras(null);
       renderBtw(null);
       renderQuestions(null);
@@ -1325,72 +980,7 @@
     composerQueued = true; requestAnimationFrame(run);
   }
 
-  // ---------- ghost-text word completion (OMP predict_word, engine from spelling.autocomplete) ----------
-  // ghost: { id, view, text, suffix, fb }; fb is the draft/suggestion as first shown, which OMP's feedback expects.
-  // spaceAccept: { view, g, value } after a space took a suggestion on touch. The next keystroke decides: backspace takes
-  // it back (rejected), anything else, a send or a view switch keeps it (accepted). One feedback per suggestion either way.
-  let ghost = null, ghostTimer, ghostSeq = 0, spaceAccept = null;
-  const ghostLive = input => !!ghost && !!input && ghost.view === S.view && input.value === ghost.text && input.selectionStart === input.value.length && input.selectionEnd === input.value.length && !S.slash;
-  const ghostFeedback = (g, accepted) => api(`/sessions/${g.id}/command`, { type: 'predict_word_feedback', ...g.fb, accepted }).catch(() => {});
-  function keepSpaceAccept() { if (spaceAccept) ghostFeedback(spaceAccept.g, true); spaceAccept = null; }
-  function setDraft(input, value) {
-    input.value = value; input.selectionStart = input.selectionEnd = value.length;
-    drafts.set(S.view, value); autosize(input); updateComposer();
-  }
-  function renderGhost() {
-    const input = $('#input'), el = $('#ghost');
-    if (!el) return;
-    const on = ghostLive(input);
-    el.hidden = !on;
-    if (!on) return;
-    el.innerHTML = esc(ghost.text) + `<i>${esc(ghost.suffix)}</i>`;
-    el.style.width = input.clientWidth + 'px'; el.style.height = input.clientHeight + 'px'; el.scrollTop = input.scrollTop;
-  }
-  // The composer flex-shrinks the textarea (images, toolbar wrap, window resize); the ghost must keep its box.
-  const ghostObserver = new ResizeObserver(() => { if (ghost) renderGhost(); });
-  function predictWord(input) {
-    const atEnd = input.selectionStart === input.value.length && input.selectionEnd === input.value.length;
-    const undo = spaceAccept; spaceAccept = null;
-    if (undo && undo.view === S.view && atEnd && input.value === undo.value.slice(0, -1)) {
-      ghost = null; ghostSeq++; clearTimeout(ghostTimer);
-      ghostFeedback(undo.g, false); setDraft(input, undo.g.text); renderGhost();
-      return;
-    }
-    if (undo) ghostFeedback(undo.g, true);
-    const prev = ghost, typed = prev && prev.view === S.view && input.value.startsWith(prev.text) ? input.value.slice(prev.text.length) : null;
-    // Typing the suggestion's own letters just shortens it.
-    if (typed && prev.suffix.length > typed.length && prev.suffix.startsWith(typed)) { ghost = { ...prev, text: input.value, suffix: prev.suffix.slice(typed.length) }; renderGhost(); return; }
-    // Touch keyboards have no Tab: a space typed over a live suggestion accepts it and keeps the space.
-    if (typed === ' ' && atEnd && matchMedia('(hover: none)').matches) {
-      ghost = null; ghostSeq++; clearTimeout(ghostTimer);
-      setDraft(input, prev.text + prev.suffix + ' '); spaceAccept = { view: S.view, g: prev, value: input.value }; renderGhost();
-      return;
-    }
-    // Feedback only for what the user did with it: typed it out (accepted) or typed past it (rejected). Backspace, clears and view switches say nothing.
-    if (typed) ghostFeedback(prev, typed.startsWith(prev.suffix));
-    ghost = null; renderGhost(); clearTimeout(ghostTimer);
-    const c = current(), text = input.value, cursor = input.selectionStart, seq = ++ghostSeq, view = S.view;
-    if (c.kind !== 'session' || cursor !== text.length || input.selectionEnd !== cursor || /^[/!]/.test(text) || !/[\p{L}\p{M}']$/u.test(text)) return;
-    ghostTimer = setTimeout(async () => {
-      try {
-        const r = await api(`/sessions/${c.id}/command`, { type: 'predict_word', text, cursor }, { timeout: 160000 });
-        if (seq !== ghostSeq || !r?.suffix) return;
-        ghost = { id: c.id, view, text, suffix: r.suffix, fb: { text, cursor, suggestion: r.suffix } }; renderGhost();
-      } catch { }
-    }, 120);
-  }
-  function acceptGhost(input) {
-    if (!ghostLive(input)) return false;
-    const g = ghost; ghost = null; ghostSeq++;
-    input.value = g.text + g.suffix; drafts.set(S.view, input.value); autosize(input);
-    ghostFeedback(g, true); updateComposer(); renderGhost();
-    return true;
-  }
-  function dismissGhost(input) {
-    if (!ghostLive(input)) return false;
-    ghost = null; ghostSeq++; renderGhost();
-    return true;
-  }
+  const { ghost, keepSpaceAccept, renderGhost, ghostObserver, predictWord, acceptGhost, dismissGhost } = createPredict({ S, api, current, drafts, autosize, updateComposer });
 
   // ---------- enhance prompt: a read-only OMP run rewrites the draft with project context ----------
   // Enhanceable: text that is not a slash or shell command, or no text with images attached (as Send accepts).
@@ -1555,7 +1145,7 @@
   function isoHintHtml(l, cc) {
     const mode = isoMode(l), est = S.home.estimate?.path === l.path && !S.home.estimate.loading ? S.home.estimate : null;
     const warn = mode === 'copy' && est?.big ? ` <span class="iso-warn">The copy will take about ${fmtSize(est.bytes)} (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}).</span>` : '';
-    return esc(isolateHint(cc, true, mode)) + '.' + warn;
+    return esc(isolateHint(cc, true, mode)) + '.' + warn + (mode === 'worktree' ? wtTools.setupButton(l.path) : '');
   }
   // What a copy of the picked folder would take (GET /copy-estimate), asked once per folder while isolation is on.
   function loadEstimate(l) {
@@ -1573,7 +1163,7 @@
     let est = S.home.estimate?.path === l.path && !S.home.estimate.loading ? S.home.estimate : null;
     if (!est) est = await api('/copy-estimate?path=' + encodeURIComponent(l.path), undefined, { timeout: 20000 }).catch(() => null);
     if (!est?.big) return true;
-    return confirm(`Copy ${base(l.path)} for this session?\n\nThe copy will take about ${fmtSize(est.bytes)} on disk (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}), without node_modules and build output. Cancel to go back, for example to turn isolation off.`);
+    return await askConfirmation(`Copy ${base(l.path)} for this session?\n\nThe copy will take about ${fmtSize(est.bytes)} on disk (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}), without node_modules and build output. Cancel to go back, for example to turn isolation off.`);
   }
   // insertText keeps the swap on the browser's undo stack (Ctrl+Z); plain assignment is the fallback.
   function replaceDraft(input, text) {
@@ -1655,9 +1245,9 @@
   // Discard draft (the composer's status line): the only way a draft session goes besides sending it. The companion
   // removes the session with its draft, attachments, OMP process, session file and worktree or folder copy.
   const DISCARD_DRAFT_BTN = '<button class="btn sm ghost danger" data-act="discardDraft" title="Delete this draft session, its text and attachments">Discard draft</button>';
-  function discardDraft(view) {
+  async function discardDraft(view) {
     const s = S.store?.sessions.find(x => 'session:' + x.id === view);
-    if (!s?.draft || !confirm(`Discard the draft “${s.title}”? Its text and attachments are deleted, with its ${isCopyS(s) ? 'folder copy' : s.isolated ? 'worktree and branch' : 'session'}.`)) return;
+    if (!s?.draft || !await askConfirmation(`Discard the draft “${s.title}”? Its text and attachments are deleted, with its ${isCopyS(s) ? 'folder copy' : s.isolated ? 'worktree and branch' : 'session'}.`)) return;
     if (S.view === view) location.hash = '#/new';
     discardView(view);
   }
@@ -1670,9 +1260,7 @@
   function rescueDraft(view) {
     const { home } = S.ownDrafts.get(view);
     S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view);
-    clearTimeout(draftTimers.get(view)); draftTimers.delete(view);
-    const text = Map.prototype.get.call(drafts, view) || '';
-    Map.prototype.delete.call(drafts, view); // not saved: the companion keeps no draft for a removed session
+    const text = forgetDraft(view);
     S.home.prompt = [S.home.prompt, text].filter(t => t.trim()).join('\n\n');
     for (const a of S.attachments) if (a.view === view) a.view = home;
     toast('The draft session is gone. Your draft is back in New session.', 'err');
@@ -1722,9 +1310,8 @@
     const p = ws === false || !cwd ? null : projectAt(cwd), name = p?.name || (ws === false || !cwd ? '' : base(cwd));
     return `<div class="meta">${name ? `<span class="ws-chip" style="--pc:${esc(p?.color || pathColor(cwd))}" title="${esc('Workspace ' + name)}">${esc(name)}</span>` : ''}${extra}<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(cwd)}" title="Copy ${esc(cwd)}" aria-label="Copy path ${esc(cwd)}">${esc(midPath(cwd))}</button></div>`;
   }
-  // The session has had a prompt of the user's: one in its transcript, or one the companion's 600-message cap trimmed out
-  // of it (promptTrimmed) after a long autonomous run. Fresh sessions (nothing sent, a /btw only) have neither.
-  const hasPrompt = s => !!s.promptTrimmed || !!s.messages?.some(m => m.role === 'user');
+  // A prompt may sit on an earlier page, or have been trimmed by an older companion.
+  const hasPrompt = s => !!s.hasPrompt || !!s.promptTrimmed || !!s.messages?.some(m => m.role === 'user');
   // ---------- Claude Code ----------
   // The second engine (companion/claude-runner.mjs): a session with engine 'claude' runs the Claude Code CLI. S.claude is
   // GET /api/claude: { found, path, version, login, reason, prefs: { defaultEngine, model, permissionMode }, mcp }.
@@ -1736,8 +1323,70 @@
   // Sidebar engine filter (All / OMP / Claude Code / Antigravity CLI / Codex CLI), kept in this browser.
   S.engineFilter = (() => { try { return localStorage.getItem('omp-engine-filter') || 'all'; } catch { return 'all'; } })();
   const syncEngineFilter = () => document.querySelectorAll('[data-engine-filter]').forEach(b => { const on = b.dataset.engineFilter === S.engineFilter; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
-  const isClaude = s => s?.engine === 'claude';
-  const isAgy = s => s?.engine === 'agy';
+  // Engine-specific presentation and actions. The server advertises features in
+  // state. Defaults keep saved views usable before that first response arrives.
+  const engineViews = {
+    omp: {
+      id: 'omp', name: 'OMP', key: 'sessionFile', prefix: 'o:', ready: 'ompLiveReady',
+      capabilities: { goal: true, loop: true, voice: true, providerLogin: true, copyText: true, shell: true, transcriptEntries: true },
+      modelLabel, live: id => ompLiveOf(id), historyId: n => n.file,
+      takeover: t => t.file ? { file: t.file } : { sessionId: t.sessionId },
+      takeoverNote: 'OMP closes in the terminal and the session continues here, from the same session file.',
+      resume: s => `omp --resume "${s.sessionFile}"`,
+      continuation: 'Its transcript is imported into OMP’s history and the next message runs on OMP.',
+      clear: 'Start a fresh OMP session in this panel entry? The current conversation is kept in its own session file and stays in OMP history.',
+      search: 'Search settings and plugins… (e.g. approval, compaction, theme)',
+    },
+    claude: {
+      id: 'claude', name: 'Claude Code', key: 'claudeSessionId', prefix: '', ready: 'liveReady',
+      capabilities: { panelSubagents: true, permissionModes: true },
+      modelLabel: m => claudeModelLabel(m), chip: (m, t) => claudeModelChip(m, t), picker: o => openClaudeModel(o),
+      live: id => cliLiveOf(id), historyId: n => n.id,
+      takeover: t => t.file ? { file: t.file } : { claudeSessionId: t.id },
+      sessionFile: id => S.native.find(n => claudeRow(n) && n.id === id)?.file || '',
+      resume: s => 'claude --resume=' + s.claudeSessionId,
+      continuation: 'The next message starts a Claude Code session from a summary of this one.',
+      clear: 'Start a fresh Claude Code session in this panel entry (/clear)? The current conversation stays in Claude Code history.',
+      section: () => claudeSection(), config: () => S.claudeSettings?.file,
+      settings: () => Promise.all([claudeLoad, claudeSettingsLoad]), navigation: [['claude-settings', 'settings.json']],
+      search: 'Search Claude Code settings… (e.g. effort, permission, code mode)',
+    },
+    agy: {
+      id: 'agy', name: 'Antigravity CLI', key: 'agySessionId', prefix: 'a:', ready: 'agyLiveReady',
+      capabilities: { permissionModes: true },
+      modelLabel: m => agyModelLabel(m), chip: (m, t) => agyModelChip(m, t), picker: o => openAgyModel(o),
+      live: id => agyLiveOf(id), historyId: n => n.id || n.agySessionId, previewById: true,
+      takeover: t => ({ agySessionId: t.id }), resume: s => 'agy --resume=' + s.agySessionId,
+      continuation: 'The next message starts an Antigravity CLI session from a summary of this one.',
+      clear: 'Start a fresh Antigravity CLI session in this panel entry (/clear)? The current conversation stays in Antigravity CLI history.',
+      section: () => agySection(), settings: () => agyLoad,
+      search: 'Search Antigravity CLI settings… (e.g. model, effort, permission)',
+    },
+    codex: {
+      id: 'codex', name: 'Codex CLI', shortName: 'Codex', key: 'codexThreadId', prefix: 'x:', ready: 'codexLiveReady',
+      capabilities: { panelSubagents: true, permissionModes: true },
+      modelLabel: m => codexModelLabel(m), chip: (m, t) => codexModelChip(m, t), picker: o => openCodexModel(o),
+      live: id => codexLiveOf(id), historyId: n => codexIdOfRow(n), cachedLive: '_codexLive', modeTitle: 'mode',
+      takeover: t => ({ codexThreadId: t.id }), resume: s => 'codex resume ' + s.codexThreadId,
+      takeoverNote: 'Codex CLI closes in the terminal and the thread continues here, with its model, effort, mode and approvals managed from this panel.',
+      continuation: 'The next message starts a Codex CLI thread from a summary of this one.',
+      clear: 'Start a fresh Codex thread in this panel entry (/clear)? The current conversation stays in Codex CLI history.',
+      section: () => codexSection(), config: () => (S.codexCfg || S.codex?.config)?.file, settings: () => codexLoad,
+      search: 'Search Codex CLI settings… (e.g. effort, sandbox, mcp)',
+    },
+  };
+  function engineView(value) {
+    const id = typeof value === 'string' ? value : value?.engine;
+    return Object.hasOwn(engineViews, id) ? engineViews[id] : engineViews.omp;
+  }
+  function features(value) {
+    const view = engineView(value);
+    return S.store?.engines?.find(e => e.id === view.id)?.capabilities || view.capabilities;
+  }
+  const engineSpeaker = s => engineView(s).chip ? { speaker: engineView(s).name } : {};
+  const engineBadge = s => engineView(s).chip ? `<span class="eng" title="${engineView(s).name} session">${engineView(s).name}</span>` : '';
+  const isClaude = s => engineView(s) === engineViews.claude;
+  const isAgy = s => engineView(s) === engineViews.agy;
   const CLAUDE_MODES = [['default', 'Ask before edits'], ['acceptEdits', 'Accept edits'], ['plan', 'Plan (read-only)'], ['bypassPermissions', 'Bypass permissions']];
   const claudeModeLabel = m => (CLAUDE_MODES.find(x => x[0] === m) || [m, 'Ask before edits'])[1];
   const claudeMode = s => s._claudeMode || s.claudePermission || { 'always-ask': 'default', write: 'acceptEdits', yolo: 'bypassPermissions' }[s.launch?.approvalMode] || S.claude?.prefs?.permissionMode || 'default';
@@ -1761,7 +1410,7 @@
   const agyModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Antigravity model and effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(agyModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
   const agyBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Antigravity CLI" title="Antigravity CLI session">Antigravity CLI</span>';
   // Codex CLI: the panel's four modes become Codex's approval policy and sandbox (codex-runner.mjs codexModePolicy).
-  const isCodex = s => s?.engine === 'codex';
+  const isCodex = s => engineView(s) === engineViews.codex;
   const CODEX_MODES = [['default', 'Ask', 'Asks before running untrusted commands; edits stay in the workspace sandbox'], ['acceptEdits', 'Auto', 'Works in the workspace sandbox and asks only to go beyond it (Codex’s default)'], ['plan', 'Plan', 'Read-only: Codex plans before it changes anything'], ['bypassPermissions', 'Full access', 'No sandbox; the companion approves everything except git branch and worktree changes']];
   const codexModeLabel = m => (CODEX_MODES.find(x => x[0] === m) || [m, 'Auto'])[1];
   const codexMode = s => s._codexMode || s.codexPermission || { 'always-ask': 'default', write: 'acceptEdits', yolo: 'bypassPermissions' }[s.launch?.approvalMode] || S.codex?.prefs?.permissionMode || 'acceptEdits';
@@ -1781,7 +1430,7 @@
   const codexModelLabelFull = (m, t) => { const e = codexEffortShown(t); return codexModelLabel(m) + (e ? ' · ' + e : ''); };
   const codexModelChip = (m, t) => `<button class="model-chip" data-act="model" title="Choose the Codex model and reasoning effort" aria-haspopup="dialog"><span aria-hidden="true">◆</span> <span>${esc(codexModelLabelFull(m, t))}</span> <span aria-hidden="true">▾</span></button>`;
   const codexBadge = () => '<span class="engine-badge" role="img" aria-label="Engine: Codex CLI" title="Codex CLI session">Codex CLI</span>';
-  const codexRow = n => n?.engine === 'codex';
+  const codexRow = isCodex;
   // The tightest of Codex's rate-limit windows (5-hour, weekly) once one runs low: the header warns before a turn fails.
   const codexRatePill = s => {
     const ws = (s.codexRate?.accounts || []).flatMap(a => a.windows || []).filter(w => w.amount?.unit === 'percent');
@@ -2016,8 +1665,8 @@
   }
   // A turn's cost, tokens and time (claude-runner.mjs result frames), under a Claude Code reply.
   const turnMeta = t => t ? `<span class="turn-meta" title="This turn: cost, tokens and time">${[t.cost > 0 ? usd4(t.cost) : '', t.tokens > 0 ? fmtTokens(t.tokens) + ' tokens' : '', t.ms ? (t.ms < 60000 ? Math.round(t.ms / 1000) + 's' : Math.round(t.ms / 60000) + 'm') : ''].filter(Boolean).join(' · ')}</span>` : '';
-  const claudeRow = n => n?.engine === 'claude';
-  const agyRow = n => n?.engine === 'agy';
+  const claudeRow = isClaude;
+  const agyRow = isAgy;
   // ---------- Sessions open in a terminal: Claude Code (GET /api/claude-live; companion/claude-live.mjs) and OMP (GET
   // /api/omp-live; companion/omp-live.mjs) ----------
   // A session a process outside the panel has open: { engine: 'omp' (absent: Claude Code), status: 'busy' | 'idle', since,
@@ -2038,7 +1687,7 @@
   }
   const liveOfRow = n => !n ? null : claudeRow(n) ? cliLiveOf(n.id) : agyRow(n) ? agyLiveOf(n.id || n.agySessionId) : codexRow(n) ? codexLiveOf(codexIdOfRow(n)) : ompLiveOf(n.file);
   const liveKeyOfRow = n => !n ? '' : claudeRow(n) ? n.id : agyRow(n) ? 'a:' + (n.id || n.agySessionId) : codexRow(n) ? 'x:' + codexIdOfRow(n) : 'o:' + n.file;
-  const liveName = v => v?.engine === 'omp' ? 'OMP' : v?.engine === 'agy' ? 'Antigravity CLI' : v?.engine === 'codex' ? 'Codex CLI' : 'Claude Code';
+  const liveName = v => engineView(v?.engine || 'claude').name;
   const liveOfKey = k => k.startsWith('o:') ? ompLiveOf(k.slice(2)) : k.startsWith('a:') ? agyLiveOf(k.slice(2)) : k.startsWith('x:') ? codexLiveOf(k.slice(2)) : cliLiveOf(k);
   const sameLiveKey = (a, b) => a.startsWith('o:') ? norm(a) === norm(b) : a === b;
   // A terminal has a session open: the poll runs every 2 s while the page shows (loop), for its badge and transcript.
@@ -2047,26 +1696,15 @@
   // runs it too: conflict) covers the first seconds and the conflict.
   function cliLiveOfSession(s) {
     if (!s) return null;
-    if (isClaude(s)) {
-      if (!s.claudeSessionId) return null;
-      const v = S.liveReady ? cliLiveOf(s.claudeSessionId) : s._cliLive || null;
-      return v ? { ...v, conflict: !!s._cliLive?.conflict } : null;
-    }
-    if (isAgy(s)) {
-      if (!s.agySessionId) return null;
-      const v = S.agyLiveReady ? agyLiveOf(s.agySessionId) : s._cliLive || null;
-      return v ? { ...v, engine: 'agy', conflict: !!s._cliLive?.conflict } : null;
-    }
-    if (isCodex(s)) {
-      if (!s.codexThreadId) return null;
-      const v = S.codexLiveReady ? codexLiveOf(s.codexThreadId) : s._codexLive || null;
-      return v ? { ...v, engine: 'codex', conflict: !!s._codexLive?.conflict } : null;
-    }
-    if (!s.sessionFile) return null;
-    const v = S.ompLiveReady ? ompLiveOf(s.sessionFile) : s._cliLive || null;
-    return v ? { ...v, engine: 'omp', conflict: !!s._cliLive?.conflict } : null;
+    const view = engineView(s), id = s[view.key];
+    if (!id) return null;
+    const v = S[view.ready] ? view.live(id) : s[view.cachedLive || '_cliLive'];
+    return v ? { ...v, engine: view.id, conflict: !!s._cliLive?.conflict } : null;
   }
-  const liveKeyOfSession = s => !s ? '' : isClaude(s) ? s.claudeSessionId || '' : isAgy(s) ? (s.agySessionId ? 'a:' + s.agySessionId : '') : isCodex(s) ? (s.codexThreadId ? 'x:' + s.codexThreadId : '') : s.sessionFile ? 'o:' + s.sessionFile : '';
+  const liveKeyOfSession = s => {
+    const view = engineView(s);
+    return s?.[view.key] ? view.prefix + s[view.key] : '';
+  };
   // Minutes since, for the row badge: renders come every 2 s while one is live, so seconds would rebuild rows needlessly.
   const liveFor = iso => { const m = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 60000); return isNaN(m) ? '' : m < 1 ? '<1 min' : m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
   const liveAgo = iso => { const s = Math.floor(Math.max(0, Date.now() - Date.parse(iso)) / 1000); return isNaN(s) ? '' : s < 60 ? s + ' s ago' : agoText(iso); };
@@ -2095,41 +1733,27 @@
     const c = current();
     if (c.kind === 'native') {
       const n = S.native.find(x => x.file === c.file) || S.previews.get(c.file); if (!n) return null;
-      if (claudeRow(n) || n.engine === 'claude') return { engine: 'claude', file: c.file, id: n.id, key: n.id, live: cliLiveOf(n.id), title: n.title };
-      if (agyRow(n) || n.engine === 'agy') { const id = n.id || n.agySessionId; return { engine: 'agy', file: c.file, id, key: 'a:' + id, live: agyLiveOf(id), title: n.title }; }
-      if (codexRow(n) || n.engine === 'codex') { const id = codexIdOfRow(n); return { engine: 'codex', file: c.file, id, key: 'x:' + id, live: codexLiveOf(id), title: n.title }; }
-      return { engine: 'omp', file: c.file, key: 'o:' + c.file, live: ompLiveOf(c.file), title: n.title };
+      const view = engineView(n), id = view.historyId(n) || c.file;
+      return { engine: view.id, file: c.file, id, key: view.prefix + id, live: view.live(id), title: n.title };
     }
     const s = c.kind === 'session' && S.store?.sessions.find(x => x.id === c.id);
-    if (!s) return null;
-    if (isAgy(s)) {
-      if (!s.agySessionId) return null;
-      return { engine: 'agy', id: s.agySessionId, key: 'a:' + s.agySessionId, live: cliLiveOfSession(s), title: s.title };
-    }
-    if (isCodex(s)) {
-      if (!s.codexThreadId) return null;
-      return { engine: 'codex', id: s.codexThreadId, key: 'x:' + s.codexThreadId, live: cliLiveOfSession(s), title: s.title };
-    }
-    if (!isClaude(s)) return s.sessionFile ? { engine: 'omp', sessionId: s.id, key: 'o:' + s.sessionFile, live: cliLiveOfSession(s), title: s.title } : null;
-    if (!s.claudeSessionId) return null;
-    return { engine: 'claude', file: S.native.find(n => claudeRow(n) && n.id === s.claudeSessionId)?.file || '', id: s.claudeSessionId, key: s.claudeSessionId, live: cliLiveOfSession(s), title: s.title };
+    const view = engineView(s), id = s?.[view.key];
+    if (!id) return null;
+    return { engine: view.id, sessionId: s.id, file: view.sessionFile?.(id), id, key: view.prefix + id, live: cliLiveOfSession(s), title: s.title };
   }
-  const takeoverBody = t => t.engine === 'omp' ? (t.file ? { file: t.file } : { sessionId: t.sessionId }) : t.engine === 'agy' ? { agySessionId: t.id } : t.engine === 'codex' ? { codexThreadId: t.id } : t.file ? { file: t.file } : { claudeSessionId: t.id };
-  const takeoverApi = t => t.engine === 'omp' ? '/omp-sessions/takeover' : t.engine === 'agy' ? '/agy-sessions/takeover' : t.engine === 'codex' ? '/codex-sessions/takeover' : '/claude-sessions/takeover';
+  const takeoverBody = t => engineView(t).takeover(t);
+  const takeoverApi = t => '/' + engineView(t).id + '-sessions/takeover';
   function openTakeover() {
     const t = takeoverTarget(); if (!t) return;
     const v = t.live; if (!v) return doTakeover(t, 'now');
-    const name = liveName(v), omp = t.engine === 'omp', agy = t.engine === 'agy', codex = t.engine === 'codex', busy = v.status === 'busy';
+    const name = liveName(v), view = engineView(t), busy = v.status === 'busy';
     // Smart default: one button while the terminal is idle (or the match needs a confirmed PID), two while it works.
     const two = busy && v.takeover !== 'idle' && !v.uncertain && !v.noProcess;
-    const lead = v.noProcess ? `The ${name} process that wrote this session could not be found (the process list could not be read). The session opens here; nothing is closed, so quit ${omp ? 'omp' : agy ? 'agy' : codex ? 'codex' : 'claude'} in the terminal yourself if it still runs.`
+    const lead = v.noProcess ? `The ${name} process that wrote this session could not be found (the process list could not be read). The session opens here; nothing is closed, so quit ${view.id} in the terminal yourself if it still runs.`
       : busy ? `${name} is working on this session right now. Taking over now closes it in the terminal at once and cuts off the step it is on; taking over when done waits for its turn to end.`
-      : omp ? 'OMP closes in the terminal and the session continues here, from the same session file.'
-      : agy ? 'Antigravity CLI closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.'
-      : codex ? 'Codex CLI closes in the terminal and the thread continues here, with its model, effort, mode and approvals managed from this panel.'
-      : 'Claude Code closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.';
+      : view.takeoverNote || `${name} closes in the terminal and the session continues here, with its model, permission mode and approvals managed from this panel.`;
     const unsure = v.uncertain ? `<p class="cli-unsure"><b>Check the process first:</b> which terminal omp has this session is matched by start time, not certain. Closing PID ${v.pid}${v.cwd ? ' in ' + esc(v.cwd) : ''}.</p>` : '';
-    const win = omp && !v.noProcess ? '<p class="muted">On Windows the terminal process is closed outright, without a chance to save; elsewhere it is asked to quit first.</p>' : '';
+    const win = features(t).transcriptEntries && !v.noProcess ? '<p class="muted">On Windows the terminal process is closed outright, without a chance to save; elsewhere it is asked to quit first.</p>' : '';
     const proc = v.noProcess ? 'Terminal process not found' : `Terminal${v.name ? ': ' + esc(v.name) : ''} · PID ${v.pid}${v.startedAt ? ' · started ' + esc(clock(v.startedAt)) : ''}`;
     const label = v.noProcess ? 'Open here' : v.uncertain ? 'Close PID ' + v.pid + ' and take over' : 'Take over';
     const m = modal('Take over from the terminal', `<p>${lead}</p>${unsure}<p class="muted">${proc}${v.pendingTool ? ' · may be waiting for you: ' + esc(v.pendingTool) : ''}</p>${win}<div class="question-actions takeover-actions" data-takeover-keys>${two ? '<button class="btn primary" data-act="takeoverGo" data-when="idle" title="Enter">Take over when done</button><button class="btn" data-act="takeoverGo" data-when="now" title="Shift+Enter">Take over now</button>' : `<button class="btn primary" data-act="takeoverGo" data-when="now" title="Enter">${label}</button>`}<button class="btn" data-modal-close title="Esc">Cancel</button></div>`);
@@ -2154,10 +1778,10 @@
   // The terminal again: the panel stops its turn (if any) and the resume command goes to the clipboard (claude --resume,
   // or omp --resume with the session file).
   async function handBack(s) {
-    const busy = s.status === 'running' || s.status === 'queued', name = isClaude(s) ? 'Claude Code' : isAgy(s) ? 'Antigravity CLI' : isCodex(s) ? 'Codex CLI' : 'OMP';
-    if (busy && !confirm(`${name} is working here. Stop it and hand the session back to the terminal?`)) return;
+    const busy = s.status === 'running' || s.status === 'queued', name = engineView(s).name;
+    if (busy && !await askConfirmation(`${name} is working here. Stop it and hand the session back to the terminal?`)) return;
     if (busy && !await sessionAction({ type: 'abort' })) return;
-    copy(isClaude(s) ? `cd "${s.cwd}" && claude --resume=${s.claudeSessionId}` : isAgy(s) ? `cd "${s.cwd}" && agy --resume=${s.agySessionId}` : isCodex(s) ? `cd "${s.cwd}" && codex resume ${s.codexThreadId}` : `cd "${s.cwd}" && omp --resume "${s.sessionFile}"`, 'Command copied: paste it in a terminal');
+    copy(`cd "${s.cwd}" && ${engineView(s).resume(s)}`, 'Command copied: paste it in a terminal');
   }
   // The read-only bar that stands in for the composer while a terminal has the session. Focused, Enter takes over when
   // done (now while the terminal is idle), Shift+Enter now, Esc leaves it.
@@ -2252,13 +1876,14 @@
     if (c.kind !== 'native' || !S.previews.has(c.file) || previewLoading.has(c.file) || Date.now() - (S.previewAt || 0) < 1500) return false;
     const pv = S.previews.get(c.file);
     if (pv.error) return false;
-    const claude = pv.engine === 'claude', agy = pv.engine === 'agy', codex = pv.engine === 'codex';
-    const live = claude ? !!cliLiveOf(pv.id) : agy ? !!agyLiveOf(pv.id || pv.agySessionId) : codex ? !!codexLiveOf(pv.codexThreadId || pv.id) : !!ompLiveOf(c.file);
+    const view = engineView(pv), id = view.historyId(pv) || c.file;
+    const live = !!view.live(id);
     if (!live && !S.previewLive.has(c.file)) return false;
     if (live) S.previewLive.add(c.file); else S.previewLive.delete(c.file);
     S.previewAt = Date.now();
     const tag = S.previewTags.get(c.file) || { tag: pv.tag || '' }; S.previewTags.set(c.file, tag);
-    try { const next = await api((claude ? '/claude-sessions/preview?file=' : agy ? '/agy-sessions/preview?id=' : codex ? '/codex-sessions/preview?file=' : '/omp-sessions/preview?file=') + encodeURIComponent(agy ? (pv.id || pv.agySessionId || c.file) : c.file), undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
+    const path = '/' + view.id + '-sessions/preview?' + (view.previewById ? 'id=' + encodeURIComponent(id) : 'file=' + encodeURIComponent(c.file));
+    try { const next = await api(path, undefined, { etag: tag }); if (!next) return false; S.previews.set(c.file, next); S.lastSig = ''; return true; }
     catch { return false; }
   }
   function claudeSection() {
@@ -2501,12 +2126,9 @@
     if (current().kind === 'settings') renderSettings();
   }
   async function continueEngine(s, engine) {
-    const text = engine === 'omp' ? 'Continue this conversation in OMP? Its transcript is imported into OMP’s history and the next message runs on OMP.'
-      : engine === 'agy' ? 'Continue this conversation in Antigravity CLI? The next message starts an Antigravity CLI session from a summary of this one.'
-      : engine === 'codex' ? 'Continue this conversation in Codex CLI? The next message starts a Codex CLI thread from a summary of this one.'
-      : 'Continue this conversation in Claude Code? The next message starts a Claude Code session from a summary of this one.';
-    if (!confirm(text)) return;
-    try { await api(engine === 'omp' ? '/sessions/continue-omp' : engine === 'agy' ? '/sessions/continue-agy' : engine === 'codex' ? '/sessions/continue-codex' : '/sessions/continue-claude', { id: s.id }, { timeout: 150000 }); await refresh(); refreshNative(); toast(engine === 'omp' ? 'Continues in OMP' : engine === 'agy' ? 'Continues in Antigravity CLI' : engine === 'codex' ? 'Continues in Codex CLI' : 'Continues in Claude Code'); }
+    const view = engineView(engine);
+    if (!await askConfirmation(`Continue this conversation in ${view.name}? ${view.continuation}`)) return;
+    try { await api('/sessions/continue-' + view.id, { id: s.id }, { timeout: 150000 }); await refresh(); refreshNative(); toast('Continues in ' + view.name); }
     catch (e) { toast(e.message, 'err'); }
   }
   const menuGroup = (label, items) => `<details class="menu-group" data-key="mg:${label}"><summary>${label}</summary>${items}</details>`;
@@ -2572,6 +2194,8 @@
           <button data-act="lastReply">Copy last reply</button>
           <button data-act="btwOpen">Ask a side question (/btw)…</button>
           <button data-act="newHere">New session in this folder</button>
+          ${idle && !live && features(s).goal ? `<button data-act="startGoal">${s.goal?.objective ? 'Replace goal' : 'Start goal'}…</button>` : ''}
+          ${idle && !live && features(s).loop && !s._loop && !s._unhosted?.includes('loop') ? '<button data-act="startLoop">Start loop…</button>' : ''}
           ${phone() ? `${side ? '<button data-act="side">Background tasks and advisors</button>' : ''}<button data-act="usage" aria-haspopup="dialog">Provider usage</button>${s.planMode?.enabled ? `<button data-plan-review="${esc(s.id)}" ${S.planBusy.has(s.id) || !idle || s._task || s._bash ? 'disabled' : ''}>Reopen plan review</button>` : ''}` : ''}${phonePlanItem(s)}
           ${phone() ? `<div class="session-details">${meta}</div>` : '<div class="menu-sep"></div>'}
           <!--mode-->
@@ -2582,11 +2206,13 @@
           ${idle ? '<button data-act="branch">Branch from an earlier message…</button><button data-act="handoff">Hand off to a fresh session…</button><button data-act="newSession">Start a fresh OMP session (/new)…</button><button data-act="switchSession">Switch to another saved session…</button>' : ''}
           ${voiceAvailable(s) ? `<button data-act="voice" data-voice="${s._live ? 'stop' : 'start'}">${s._live ? 'End live voice call' : 'Start live voice on the companion computer'} (/live)</button>` : ''}`)}
           ${menuGroup('Folder and git', `
+          ${S.role === 'read' ? '' : '<button data-act="turnHistory">Undo or redo file changes…</button>'}
           <button data-act="commit">Commit changes in this folder…</button>
           <button data-act="gitHistory">Branch &amp; recent commits</button>
           ${isCopyS(s) ? '<button data-act="worktree">Finish copy (apply, delete)…</button>' : s.isolated && s.branch?.startsWith('omp-web/') ? '<button data-act="worktree">Finish worktree (merge, push, delete)…</button>' : ''}
           <button data-act="terminal" data-path="${esc(s.cwd)}">Open terminal in this folder</button>
           <button data-copy-text="${esc(s.cwd)}">Copy working directory</button>`)}
+          ${crossEngineUI.menu(s)}
           ${menuGroup('Continue elsewhere', `<!--resume-->
           ${cc || ag || cx ? '' : (live ? takeoverItems(live) : s.sessionFile ? '<button data-act="handBack">Hand back to the terminal…</button>' : '')
             + (idle && s.provider === 'anthropic' && hasPrompt(s) ? '<button data-act="continueClaude">Continue in Claude Code…</button>' : '')
@@ -2608,11 +2234,16 @@
           ${pref('interruptMode', s.modes?.interrupt === 'wait', 'Hold steers until the turn ends', 'wait', 'immediate')}
           ${s._slow?.supported ? pref('slowMode', s._slow.enabled, s._slow.scope === 'global' ? 'Slow mode: continue at low priority after the Claude session limit (all sessions)' : 'Slow mode: flex service tier') : ''}
           ${s._cacheWarming ? [['off', 'Cache warming off'], ['streaming', 'Cache warming while tools run'], ['idle', 'Cache warming, also while idle']].map(([m, label]) => `<button data-pref="cacheWarming" data-value="${esc(JSON.stringify(m))}" aria-pressed="${s._cacheWarming === m}"><span class="check" aria-hidden="true">${s._cacheWarming === m ? '✓' : ''}</span>${esc(label)}</button>`).join('') : ''}`)}
+          ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
+        </div></div>
+        <div class="menu app-menu"><button class="btn sm ghost" data-act="menu" aria-label="App and PC" title="App and PC" aria-expanded="false">⚙</button><div class="menu-pop">
+          ${tasksUI.button()}
+          ${pushSettings.button()}
           ${menuGroup('Display', `
           <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
           <button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button>
           <button class="phone-only" data-act="mathSize" aria-haspopup="dialog" aria-controls="mathSize">Formula size…</button>`)}
-          ${menuGroup('Accounts, updates and PC', `
+          <div class="menu-sep"></div>
           <button data-act="login">Log in to a provider…</button>
           <button data-act="accounts">Choose provider accounts…</button>
           ${S.store?.canAppUpdate ? '<button data-act="appUpdate">Check for updates and update</button>' : ''}
@@ -2620,8 +2251,7 @@
           ${S.store?.canRestart ? `<button data-act="autoRestart" aria-pressed="${!!S.store?.autoRestart?.on}"><span class="check" aria-hidden="true">${S.store?.autoRestart?.on ? '✓' : ''}</span>Restart companion when all work is done</button>` : ''}
           ${S.store?.sessionHost && !S.store.sessionHost.fixed ? `<button data-act="sessionHost" aria-pressed="${!!S.store.sessionHost.on}"><span class="check" aria-hidden="true">${S.store.sessionHost.on ? '✓' : ''}</span>Keep sessions running during a restart</button>` : ''}
           <button class="danger" data-act="shutdownPc">Shut down PC…</button>
-          <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>`)}
-          ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
+          <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>
         </div></div>
       </div>`;
     // An engine that lacks everything in a group shows no empty group.
@@ -2634,7 +2264,7 @@
     return p ? `<a class="fork" href="${esc(itemHash('f:' + p.file))}" title="${esc(p.file)}">${esc(label)}</a>` : `<span class="fork" title="${esc(n.parent)}">${esc(label)}</span>`;
   };
   function renderTopbarNative(n, pv, file) {
-    if (claudeRow(n) || pv?.engine === 'claude') {
+    if (claudeRow(n) || claudeRow(pv)) {
       const title = n?.title || pv?.title || 'Claude Code session', cwd = n?.cwd || pv?.cwd || '', id = n?.id || pv?.id || '', count = n?.messages ?? pv?.messages?.length;
       const resume = id ? `cd "${cwd}" && claude --resume=${id}` : '', live = cliLiveOf(id);
       const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
@@ -2654,7 +2284,7 @@
       setIfChanged($('#topbar'), html);
       return;
     }
-    if (agyRow(n) || pv?.engine === 'agy') {
+    if (agyRow(n) || agyRow(pv)) {
       const title = n?.title || pv?.title || 'Antigravity CLI session', cwd = n?.cwd || pv?.cwd || '', id = n?.id || n?.agySessionId || pv?.id || pv?.agySessionId || '', count = n?.messages ?? pv?.messages?.length;
       const resume = id ? `cd "${cwd}" && agy --resume=${id}` : '', live = agyLiveOf(id);
       const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
@@ -2673,7 +2303,7 @@
       setIfChanged($('#topbar'), html);
       return;
     }
-    if (codexRow(n) || pv?.engine === 'codex') {
+    if (codexRow(n) || codexRow(pv)) {
       const title = n?.title || pv?.title || 'Codex CLI session', cwd = n?.cwd || pv?.cwd || '', id = codexIdOfRow(n) || pv?.codexThreadId || pv?.id || '', count = n?.messages ?? pv?.messages?.length;
       const resume = id ? `cd "${cwd}" && codex resume ${id}` : '', live = codexLiveOf(id);
       const html = `<button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
@@ -2712,7 +2342,7 @@
     setIfChanged($('#topbar'), html);
   }
   // Polls fail silently; phone users never see the sidebar dot, so say it in the view's meta line.
-  const offlinePill = () => S.online === false ? '<span class="pill error">Offline — retrying</span>' : '';
+  const offlinePill = () => S.online === false ? '<span class="pill error">Offline — retrying</span>' : S.role === 'read' ? '<span class="pill">Read-only</span>' : '';
   // "Shut down PC when all work is done" or "Restart companion when all work is done" (never both) while armed: in the view's meta line (phones) and the sidebar; clicking cancels it.
   const workLeft = () => (S.store?.sessions || []).filter(isWorking).length;
   function autoShutdownPill() {
@@ -2777,7 +2407,7 @@
     if (sel && patchAroundSelect(el, sel, html)) { el._html = html; return; }
     const open = el.querySelector('.menu.open'), top = open?.querySelector('.menu-pop')?.scrollTop;
     swapHtml(el, html); el._html = html;
-    const menu = open && el.querySelector('.menu');
+    const menu = open && el.querySelector(open.classList.contains('app-menu') ? '.menu.app-menu' : '.menu');
     if (!menu) return;
     menu.classList.add('open'); menu.querySelector('[data-act="menu"]')?.setAttribute('aria-expanded', 'true');
     // Polls re-render the topbar while its ⋯ menu is open; swapHtml restored offsets while the new .menu-pop was still
@@ -3052,7 +2682,7 @@
   function toolImageUrl(id) {
     let p = toolImageUrls.get(id);
     if (p) { toolImageUrls.delete(id); toolImageUrls.set(id, p); return p; }
-    p = fetch('/api/tool-image?id=' + encodeURIComponent(id), { headers: { Authorization: 'Bearer ' + S.token } })
+    p = fetch('/api/tool-image?id=' + encodeURIComponent(id), { headers: { ...clientHeaders, Authorization: 'Bearer ' + S.token } })
       .then(async r => { if (!r.ok) return r.status === 404 ? 'gone' : null; const b = await r.blob(); toolImageBytes.set(id, b.size); trim(toolImageBytes, 200); return URL.createObjectURL(b); }, () => null);
     p.then(u => { if (!u && toolImageUrls.get(id) === p) toolImageUrls.delete(id); });
     toolImageUrls.set(id, p);
@@ -3228,96 +2858,14 @@
   // Every input of a settled group's markup besides its messages (see cachedPart); the live one is built on every render.
   const groupCtx = group => [S.expandAll ? 1 : 0, diffMode(), lean() ? 1 : 0, groupOpen.get(group[0].id), ...group.map(m => rowOpen.get(m.id))].join('|');
 
-  // ---------- thread window: a lean screen keeps a long thread's latest parts in the DOM ----------
-  // The latest THREAD_WINDOW parts (fewer on a data-saving or slow link) show, with "Show earlier" above them; the parts
-  // above are not even built. While the user reads above the bottom, the first part shown stays put and new output only
-  // appends; back at the bottom the window shrinks to the latest again, unless the user asked for earlier ones (pinned).
-  // Per thread owner: another session starts at its latest. Wide screens with a fine pointer show every part.
-  const THREAD_WINDOW = 50;
-  const threadWin = { owner: null, start: '', pinned: false, keys: [] };
-  function windowParts(parts, owner, atBottom) {
-    const w = threadWin;
-    if (w.owner !== owner) Object.assign(w, { owner, start: '', pinned: false }, savedWindow(owner));
-    w.keys = parts.map(p => p[0]);
-    if (!lean() || parts.length <= THREAD_WINDOW) { w.start = ''; return parts; }
-    let from = w.start ? w.keys.indexOf(w.start) : -1;
-    if (from < 0 || (atBottom && !w.pinned)) { from = Math.max(0, parts.length - (lowData() ? 30 : THREAD_WINDOW)); w.pinned = false; }
-    w.start = w.keys[from];
-    if (!from) return parts;
-    return [['earlier', `<div class="thread-earlier"><button type="button" class="btn sm ghost" data-act="threadEarlier" aria-label="Show ${from} earlier ${from === 1 ? 'item' : 'items'} of this conversation">↑ Show earlier <span class="muted">(${from})</span></button></div>`], ...parts.slice(from)];
-  }
-  // "Show earlier": the window grows upward by another THREAD_WINDOW, and what was on screen stays where it was: the first
-  // part shown before keeps its place on screen, again over the next frames as the added parts take their real heights.
-  function threadEarlier() {
-    const w = threadWin, sc = $('#scroller'), from = w.keys.indexOf(w.start);
-    if (from <= 0) return;
-    const anchor = $('#thread [data-act="threadEarlier"]')?.closest?.('.thread-earlier')?.nextElementSibling, y = anchor?.getBoundingClientRect?.().top;
-    const back = sc ? sc.scrollHeight - sc.scrollTop : 0;
-    w.start = w.keys[Math.max(0, from - THREAD_WINDOW)]; w.pinned = true; userUpAt = Date.now();
-    S.lastSig = ''; update();
-    const keep = () => { if (sc && anchor?.isConnected && y !== undefined) sc.scrollTop += anchor.getBoundingClientRect().top - y; };
-    if (sc) sc.scrollTop = sc.scrollHeight - back;
-    // Parts skipped by content-visibility take their real heights over several frames: hold the anchor for about half a
-    // second (30 frames), or until a finger or wheel takes over.
-    const t0 = Date.now();
-    let frames = 0;
-    const settle = () => { if (thumbDown || gestureAt > t0) return; keep(); if (++frames < 30) requestAnimationFrame(settle); };
-    settle();
-    if (!$('#thread [data-act="threadEarlier"]')) $('#thread')?.firstElementChild?.querySelector?.('button, summary, [tabindex]')?.focus?.({ preventScroll: true });
-  }
-  // Scroll position and window across a suspended or discarded tab (a phone switching apps, a Tailscale reconnect that
-  // reloads the page): kept in sessionStorage when the page is hidden, applied by the first render of the same thread.
-  const SCROLL_KEY = 'omp-scroll';
-  let savedScroll = null;
-  try { const v = JSON.parse(sessionStorage.getItem(SCROLL_KEY)); if (v && typeof v.owner === 'string' && Date.now() - v.at < 3600e3) savedScroll = v; } catch {}
-  const savedWindow = owner => savedScroll?.owner === owner && typeof savedScroll.start === 'string' ? { start: savedScroll.start, pinned: !!savedScroll.pinned } : {};
-  function saveScroll() {
-    const sc = $('#scroller');
-    if (!sc || threadWin.owner == null || !$('#thread')?.children.length) return;
-    try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ owner: threadWin.owner, start: threadWin.start, pinned: threadWin.pinned, top: sc.scrollTop, bottom: sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160, at: Date.now() })); } catch {}
-  }
-  // True when it put the thread back where it was read (not at the bottom); only the first thread rendered may use it.
-  function restoreScroll(owner, sc) {
-    const v = savedScroll;
-    savedScroll = null;
-    if (!v || v.owner !== owner) return false;
-    if (v.bottom || !(v.top >= 0)) return false;
-    sc.scrollTop = v.top; userUpAt = Date.now();
-    return true;
-  }
-  // Where each view was left while reading above its end (view → its first part on screen and that part's offset), so coming
-  // back from another session, the diff or a page opens it there. Left at the bottom, a conversation opens at its latest.
-  const readPlaces = new Map();
-  function keepPlace(view) {
-    const sc = $('#scroller'), th = $('#thread');
-    if (sc?.getBoundingClientRect && th?.children.length && threadWin.view === view) {
-      readPlaces.delete(view);
-      const top = sc.getBoundingClientRect().top, i = [...th.children].findIndex(n => n.getBoundingClientRect().bottom > top);
-      if (i >= 0 && sc.scrollHeight - sc.scrollTop - sc.clientHeight >= 160) {
-        readPlaces.set(view, { i, part: th._parts?.[i]?.[0], y: th.children[i].getBoundingClientRect().top - top, top: sc.scrollTop, start: threadWin.start, pinned: threadWin.pinned });
-        trim(readPlaces, 50);
-      }
-    }
-    threadWin.view = null;
-  }
-  // Parts off screen have estimated heights (content-visibility) and images load late, so the part is held at its offset for
-  // the first frames; a scroll by the user ends that.
-  function restorePlace(v) {
-    const sc = $('#scroller'), th = $('#thread'), at = v.part == null ? v.i : (th._parts || []).findIndex(p => p[0] === v.part), n = th.children[at];
-    const t0 = Date.now(); let frames = 0;
-    scrollStuck = false; userUpAt = t0;
-    if (!n) { sc.scrollTop = v.top; return; }
-    const step = () => {
-      if (!n.isConnected || thumbDown || gestureAt > t0) return;
-      const off = n.getBoundingClientRect().top - sc.getBoundingClientRect().top - v.y;
-      if (Math.abs(off) >= 1) sc.scrollTop += off;
-      if (++frames < 20) requestAnimationFrame(step);
-    };
-    step();
-  }
   function renderThread(messages, status, ownerId, opts = {}) {
     heldDiffMode = diffMode(); useParts(ownerId);
-    try { threadPass(messages, status, ownerId, opts); } finally { heldDiffMode = ''; }
+    try {
+      const found = messageSearch.page(ownerId);
+      if (!found) return threadPass(messages, status, ownerId, opts);
+      threadPass(found.messages, 'history', ownerId, { head: found.head, speaker: opts.speaker, search: true });
+      messageSearch.reveal();
+    } finally { heldDiffMode = ''; }
   }
   function threadPass(messages, status, ownerId, opts) {
     // Drop hidden advisor messages up front so they don't split activity groups, and the commands a button, menu or
@@ -3346,21 +2894,21 @@
       if (u && !u.steer && (u.entryId || u.ompAt)) { for (let i = lastUser + 1; i < messages.length; i++) if (messages[i].role === 'assistant') lastReply = i; }
       else lastUser = -1;
     }
-    const sig = [ownerId, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
+    const sig = [ownerId, !!opts.page?.reading, opts.page?.hasMore, opts.page?.historyIncomplete, messages[0]?.id, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
     // A spoken reply can still be streaming above a delegation, a typed command or its agent reply.
     const spoken = messages.findLast(m => m.role === 'live-assistant')?.text;
     if (sig === S.lastSig && spoken === S.lastSpoken) return;
     S.lastSpoken = spoken;
     const scroller = $('#scroller');
     // Near the bottom, the thread follows new output, unless the user's thumb or wheel is moving it (userScrolling).
-    const nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160 && !userScrolling()) || !$('#thread').children.length;
+    const nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160 && !thread.userScrolling()) || !$('#thread').children.length;
     // [key, html] parts for setKeyed: a poll rebuilds only the parts whose markup changed (the streaming tail, mostly).
     // A key repeats only for messages without unique IDs, which then key by position. html may be a builder, called only
     // for the parts the thread window shows (windowParts); one that builds nothing is left out then.
     const parts = [], seen = new Map();
     const add = (key, html, nest) => { if (!html) return; const n = seen.get(key) || 0; seen.set(key, n + 1); parts.push([n ? key + '#' + n : key, html, nest]); };
     if (opts.head) add('head', opts.head);
-    else if (status === 'history') add('hist', `<div class="history-note">📜 Saved OMP session. Type below to continue it here. It picks up exactly where it left off.</div>`);
+    else if (status === 'history' && !opts.page?.reading) add('hist', `<div class="history-note">📜 Saved OMP session. Type below to continue it here. It picks up exactly where it left off.</div>`);
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (m.adv) {
@@ -3372,7 +2920,7 @@
       }
       if (m.role === 'tool' || m.role === 'thinking') {
         const group = [];
-        while (i < messages.length && !messages[i].adv && (messages[i].role === 'tool' || messages[i].role === 'thinking')) group.push(messages[i++]);
+        while ((!opts.search || !group.length) && i < messages.length && !messages[i].adv && (messages[i].role === 'tool' || messages[i].role === 'thinking')) group.push(messages[i++]);
         i--;
         const live = status === 'running' && i === mainEnd;
         // The live group changes on every poll: it goes to setKeyed with its rows as parts, to be patched in place.
@@ -3390,7 +2938,7 @@
         continue;
       }
       // Codex config diagnostics an older companion wrote into the chat one card each: one folded line here.
-      if (m.role === 'system' && !m.level && LEGACY_CODEX_DIAG.test(m.text)) {
+      if (!opts.search && m.role === 'system' && !m.level && LEGACY_CODEX_DIAG.test(m.text)) {
         const group = [];
         while (i < messages.length && messages[i].role === 'system' && !messages[i].level && LEGACY_CODEX_DIAG.test(messages[i].text)) group.push(messages[i++]);
         i--;
@@ -3461,17 +3009,17 @@
     const draft = $('#thread [data-steerinput]'), focused = draft && document.activeElement === draft;
     if (draft && S.editSteer) S.editSteer.text = draft.value;
     // Back in a conversation left while reading above its end: its window opens where it was, not at the latest.
-    const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
-    if (threadWin.view !== S.view) { threadWin.view = S.view; if (place) Object.assign(threadWin, { owner: ownerId, start: place.start, pinned: place.pinned }); }
-    const shown = windowParts(parts, ownerId, nearBottom && !place).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
+    const place = thread.viewPlace(ownerId);
+    const shown = thread.windowParts(parts, ownerId, nearBottom && !place).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
+    thread.pageControls(shown, opts.page);
     setKeyed($('#thread'), shown);
     S.lastSig = sig; // only once rendered: a throwing render retries on the next poll instead of claiming it is done
     showThreadImages($('#thread'));
     const fresh = $('#thread [data-steerinput]');
     if (fresh && S.editSteer) { if (fresh !== draft) fresh.value = S.editSteer.text; if (focused || S.editSteer.focus) { fresh.focus(); if (S.editSteer.focus) fresh.setSelectionRange(fresh.value.length, fresh.value.length); S.editSteer.focus = false; } }
-    if (place) restorePlace(place);
-    else if (!restoreScroll(ownerId, scroller) && nearBottom) scroller.scrollTop = scroller.scrollHeight;
-    syncReading();
+    if (place) thread.restorePlace(place);
+    else if (!thread.restoreScroll(ownerId, scroller) && nearBottom) scroller.scrollTop = scroller.scrollHeight;
+    thread.syncReading();
   }
 
   // ---------- prompt rail: one tick per user prompt, placed like a scrollbar annotation ----------
@@ -3790,9 +3338,8 @@
             return fileDiff(f, { edit, review, reviewSig: review?.sig, meta: tree ? '' : list.length > 1 ? `<span class="muted fd-when">edit ${j + 1}/${list.length} · ${esc(clock(f.at))}</span>` : `<span class="muted fd-when">${esc(clock(f.at))}</span>` }); }).join('')) + '</section>'; }).join(''));
     S.lastSig = sig;
     $('#thread')?.querySelector?.('[data-noteform] textarea')?.focus();
-    const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
-    threadWin.view = S.view;
-    if (place) restorePlace(place);
+    const place = thread.viewPlace();
+    if (place) thread.restorePlace(place);
   }
   function setViewed(parent, path, sig, on) {
     const k = parent + '|' + (S.changesMode === 'tree' && parent.startsWith('s:') ? 'tree' : 'edits'), m = viewedAll[k] ||= {};
@@ -3857,7 +3404,7 @@
   const bgFile = () => {
     const c = current();
     // A Claude Code or Codex CLI session has no OMP session file: its subagents come from /background?session=<id> (key "claude:<id>").
-    if (c.kind === 'session') { const s = S.store?.sessions.find(x => x.id === c.id); return s?.engine === 'claude' || s?.engine === 'codex' ? 'claude:' + s.id : s?.sessionFile || ''; }
+    if (c.kind === 'session') { const s = S.store?.sessions.find(x => x.id === c.id); return features(s).panelSubagents ? 'claude:' + s.id : s?.sessionFile || ''; }
     return c.kind === 'native' ? c.file : '';
   };
   // ---------- advisor ----------
@@ -4086,7 +3633,7 @@
     const e = S.subs.get(file);
     const parent = S.subParent.get(file);
     const d = e?.data;
-    const claude = d?.engine === 'claude' || d?.engine === 'codex';
+    const claude = features(d).panelSubagents;
     const name = claude && d.title ? d.title : base(file).replace(/\.jsonl$/, '');
     const advisor = subAdvisor(file);
     const active = !advisor && d && (d.active ?? Date.now() - new Date(d.updatedAt).getTime() < 120000);
@@ -4396,9 +3943,14 @@
     const r = btn.getBoundingClientRect();
     // Right-align under the button, but never let the left edge leave the viewport (narrow screens).
     el.style.top = r.bottom + 6 + 'px'; el.style.right = Math.max(8, Math.min(innerWidth - r.right, innerWidth - el.offsetWidth - 8)) + 'px';
-    renderUsage(); usagePoll();
+    renderUsage(); usagePoll(); el.querySelector('button')?.focus({ preventScroll: true });
   }
-  function closeUsage() { const el = $('#usagePanel'); if (!el) return; clearTimeout(S.usage.timer); el.remove(); }
+  function closeUsage() {
+    const el = $('#usagePanel'); if (!el) return;
+    const back = el.contains(document.activeElement);
+    clearTimeout(S.usage.timer); el.remove();
+    if (back && el._btn?.isConnected) el._btn.focus({ preventScroll: true });
+  }
   async function usagePoll() {
     if (!$('#usagePanel')) return; // closeUsage already cleared the timer
     clearTimeout(S.usage.timer);
@@ -4726,7 +4278,13 @@
     // raw: null follows the message (a very long one starts as plain text, which renders at once); busy: the request
     // in flight ('save', 'send', 'remove', 'requeue'); md: the last formatted text, so polls don't parse it again.
     dialog._qv = { sid: c.id, id, last: q, mode: 'read', raw: null, base: '', busy: '', md: { key: null, html: '' } };
-    dialog._beforeClose = () => !qvDirty(dialog) || confirm(QV_DISCARD);
+    dialog._beforeClose = () => {
+      if (!qvDirty(dialog)) return true;
+      askConfirmation(QV_DISCARD, 'Discard').then(ok => {
+        if (ok && dialog.isConnected) { delete dialog._beforeClose; closeModal(); }
+      });
+      return false;
+    };
     if (edit) qvEdit(dialog);
     else { renderQueueView(dialog); qvFocus(dialog); }
   }
@@ -4787,13 +4345,13 @@
     renderQueueView(dialog);
     ta.focus({ preventScroll: true }); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
   }
-  function qvCancel(dialog) {
-    if (dialog._qv.busy || (qvDirty(dialog) && !confirm(QV_DISCARD))) return;
+  async function qvCancel(dialog) {
+    if (dialog._qv.busy || (qvDirty(dialog) && !await askConfirmation(QV_DISCARD))) return;
     dialog._qv.mode = 'read';
     renderQueueView(dialog); qvFocus(dialog);
   }
-  function qvReload(dialog) {
-    if (qvDirty(dialog) && !confirm('Replace your text with the version changed elsewhere?')) return;
+  async function qvReload(dialog) {
+    if (qvDirty(dialog) && !await askConfirmation('Replace your text with the version changed elsewhere?')) return;
     qvEdit(dialog);
   }
   function qvStep(dialog, d) {
@@ -4833,7 +4391,7 @@
   }
   async function qvRemove(dialog) {
     const qv = dialog._qv;
-    if (qv.busy || !confirm('Remove this queued message? It has not been sent to OMP.')) return;
+    if (qv.busy || !await askConfirmation('Remove this queued message? It has not been sent to OMP.')) return;
     const at = qvItems(qv).findIndex(q => q.id === qv.id);
     qv.busy = 'remove'; renderQueueView(dialog);
     const ok = await queuedAction('cancel_follow_up', qv.id, undefined, qv.sid);
@@ -4902,6 +4460,11 @@
   // Work the user can sign off: finished, stopped or failed, with a prompt behind it.
   const completable = s => ['review', 'paused', 'error'].includes(s.status) && hasPrompt(s);
   function renderComposer(s, native) {
+    if (S.role === 'read') {
+      const el = $('#input');
+      if (el) { el.disabled = true; el.placeholder = 'Read-only device'; }
+      return;
+    }
     const input = $('#input'), hint = $('#hint'), buttons = $('#buttons'), line = $('#statusLine');
     // Open in Claude Code in a terminal: read-only here, the bar offers Take over instead of the composer.
     const lv = s ? cliLiveOfSession(s) : liveOfRow(native);
@@ -4918,10 +4481,9 @@
     const nAdv = !s && native ? S.nativeAdv.get(current().file) ?? S.advCfg?.enabled : undefined;
     const nAdvChip = !s && native ? `<button class="model-chip adv-chip ${nAdv ? 'on' : ''}" data-act="nativeAdv" title="Advisor for this session once it starts"><span aria-hidden="true">⚑</span> <span>Advisor ${nAdv === undefined ? 'default' : nAdv ? 'on' : 'off'}</span></button>` : '';
     // Claude Code: its own model menu and no OMP chips (fast mode, advisor); auto-approve answers its permission asks.
-    setIfChanged($('#modelSlot'), s ? (isClaude(s) ? claudeModelChip(s.claudeModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isAgy(s) ? agyModelChip(s.agyModel || s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : isCodex(s) ? codexModelChip(s.codexModel ?? s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + voiceChip(s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
-      : claudeRow(native) ? claudeModelChip(choice?.model || native.model, choice?.thinking)
-      : agyRow(native) ? agyModelChip(choice?.model || native.model, choice?.thinking)
-      : codexRow(native) ? codexModelChip(choice?.model || native.model, choice?.thinking)
+    const engine = engineView(s || native);
+    setIfChanged($('#modelSlot'), s ? (engine.chip ? engine.chip(s[engine.id + 'Model'] ?? s.model, s.thinkingChoice) + permChip(s) + autoChip(s) : modelChip(sessionModel(s), s.thinking, defaultLabel(), s) + voiceChip(s) + fastChip(sessionModel(s), s.fast?.enabled) + advisorChip(s) + autoChip(s))
+      : engine.chip ? engine.chip(choice?.model || native.model, choice?.thinking)
       : (choice ? modelChip(choice.model, choice.thinking, 'Saved model') : modelChip(native?.model, native?.thinking, 'Saved model')) + nAdvChip);
     // A failed read is retried on the next render; settings saves and advisor model changes clear S.advCfg so the chips follow the new config.
     if ((s || native) && !S.advCfg && !S.advCfgLoading) { S.advCfgLoading = true; api('/advisor').then(cfg => { S.advCfg = cfg; update(); }, () => { }).finally(() => { S.advCfgLoading = false; }); }
@@ -4978,16 +4540,10 @@
       editorApplied.set(s.id, id); input.value = input.value.trim() ? input.value + '\n\n' + s._editorText.text : s._editorText.text; drafts.set(S.view, input.value); autosize(input);
       api(`/sessions/${encodeURIComponent(s.id)}/command`, { type: 'editor_text_applied', id }).catch(() => {});
     }
-    // The same composer drives Claude Code and Antigravity CLI sessions: its words name that engine, and !cmd (OMP's shell) is not offered.
-    if (isClaude(s) || claudeRow(native)) {
-      placeholder = placeholder.replace(/\bOMP\b/g, 'Claude Code'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab permission mode');
-      status = status.replace('From OMP history', 'From Claude Code history').replace('OMP reported an error.', 'Claude Code reported an error.');
-    } else if (isAgy(s) || agyRow(native)) {
-      placeholder = placeholder.replace(/\bOMP\b/g, 'Antigravity CLI'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab permission mode');
-      status = status.replace('From OMP history', 'From Antigravity CLI history').replace('OMP reported an error.', 'Antigravity CLI reported an error.');
-    } else if (isCodex(s) || codexRow(native)) {
-      placeholder = placeholder.replace(/\bOMP\b/g, 'Codex'); hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab mode');
-      status = status.replace('From OMP history', 'From Codex CLI history').replace('OMP reported an error.', 'Codex CLI reported an error.');
+    if (features(s || native).permissionModes) {
+      placeholder = placeholder.replace(/\bOMP\b/g, engine.shortName || engine.name);
+      hintText = hintText.replace(' · !cmd shell', ' · Shift+Tab ' + (engine.modeTitle || 'permission mode'));
+      status = status.replace('From OMP history', 'From ' + engine.name + ' history').replace('OMP reported an error.', engine.name + ' reported an error.');
     }
     if (input.placeholder !== placeholder) input.placeholder = placeholder;
     input.readOnly = !!enhancing;
@@ -5004,7 +4560,7 @@
 
   // ---------- extension UI: links, widgets, status, notifications ----------
   const plain = v => String(v).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
-  const voiceAvailable = s => !!s && !isClaude(s) && !isAgy(s) && !isCodex(s) && !s.copying && !s._unhosted?.includes('live') && !cliLiveOfSession(s);
+  const voiceAvailable = s => !!s && features(s).voice && !s.copying && !s._unhosted?.includes('live') && !cliLiveOfSession(s);
   const voiceSession = () => {
     const c = current();
     return c.kind === 'session' && S.store?.sessions.find(s => s.id === c.id && (s._live || voiceAvailable(s)));
@@ -5044,6 +4600,7 @@
   const alertSaid = new Set(); // session id + NUL + alert key already announced
   function renderExtras(s) {
     const el = $('#extras'), mobile = phone(), alerts = [], parts = [];
+    const info = wtTools.banner(s); if (info) parts.push(info);
     // /login's flow (s._login, the same for the typed command and the ⋯ menu, on every device): what OMP is doing, then its
     // link with Open and Copy (finish on another device: copy it there); ✕ cancels the login for everyone. Other sign-in
     // links (an extension's) only hide here. The desktop app opens links in the system browser (/__desktop/open).
@@ -5187,7 +4744,7 @@
     modal(`Codex config: ${s._codexDiag.count === 1 ? '1 warning' : s._codexDiag.count + ' warnings'}`, codexDiagHtml(s._codexDiag));
   }
   async function removeCodexMcpFromDiag(name) {
-    if (!confirm(`Remove the MCP server ${name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) return;
+    if (!await askConfirmation(`Remove the MCP server ${name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) return;
     try { S.codexMcp = await api('/codex/mcp', { action: 'remove', name }, { timeout: 100000 }); closeModal(); toast(`Removed MCP server ${name}. Codex sessions started from now on no longer load it.`); }
     catch (e) { toast(e.message, 'err'); }
   }
@@ -5231,7 +4788,7 @@
   }
   // ---------- subagents: stop / steer one from the Activity panel ----------
   async function stopSubagent(id, claude) {
-    if (!confirm(claude ? `Stop subagent ${id}? Only this subagent stops; the main turn keeps going and gets told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.` : `Stop subagent ${id}? What it did so far stays in its transcript.`)) return;
+    if (!await askConfirmation(claude ? `Stop subagent ${id}? Only this subagent stops; the main turn keeps going and gets told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.` : `Stop subagent ${id}? What it did so far stays in its transcript.`)) return;
     try { const r = await sessionApi({ type: 'subagent_cancel', id }); toast(!r.cancelled ? 'That subagent had already finished' : r.scope === 'turn' ? 'Claude Code could not stop just the subagent, so the whole turn was stopped' : 'Subagent stopped'); }
     catch (e) { toast(e.message, 'err'); }
     loadBg(bgFile(), true);
@@ -5358,10 +4915,10 @@
   }
   async function copyAct(btn, box, s, st) {
     const action = btn.dataset.wtact, sel = box._sel || { off: new Set(), write: new Set() };
-    if (action === 'delete' && !confirm(copyDeleteText(st))) return;
+    if (action === 'delete' && !await askConfirmation(copyDeleteText(st))) return;
     const ch = st.changed || [], picked = ch.filter(c => !sel.off.has(c.path));
     const go = picked.filter(c => !c.conflict || sel.write.has(c.path));
-    if (action === 'apply-delete' && !confirm(go.length ? `Apply ${go.length} ${go.length === 1 ? 'file' : 'files'} to ${st.root}, then delete the copy?${ch.length > go.length ? `\n\n${ch.length - go.length} other ${ch.length - go.length === 1 ? 'change in the copy is' : 'changes in the copy are'} not applied and will be lost.` : ''}` : copyDeleteText(st))) return;
+    if (action === 'apply-delete' && !await askConfirmation(go.length ? `Apply ${go.length} ${go.length === 1 ? 'file' : 'files'} to ${st.root}, then delete the copy?${ch.length > go.length ? `\n\n${ch.length - go.length} other ${ch.length - go.length === 1 ? 'change in the copy is' : 'changes in the copy are'} not applied and will be lost.` : ''}` : copyDeleteText(st))) return;
     const body = { type: 'worktree_finish', action };
     if (action === 'apply' || action === 'apply-delete') { if (picked.length < ch.length) body.paths = picked.map(c => c.path); body.overwrite = picked.filter(c => c.conflict && sel.write.has(c.path)).map(c => c.path); }
     box.querySelectorAll('button, input, select').forEach(b => { b.disabled = true; });
@@ -5395,6 +4952,7 @@
       wireCopyDialog(el); return;
     }
     modal('Finish worktree', wtBody(s, st));
+    wtTools.pullRequest(s, st);
     const box = $('#modal')?.querySelector('[data-wtsession]'); if (box) box._st = st;
   }
   // What deleting an isolated session's worktree loses, from its worktree_status: unmerged commits and uncommitted changes.
@@ -5402,7 +4960,7 @@
   const wtDeleteText = st => `Delete the worktree folder and branch ${st.branch}?${st.ahead ? `\n\n${st.ahead} ${st.ahead === 1 ? 'commit is' : 'commits are'} not in ${st.base || 'the project branch'} and will be lost unless pushed.` : ''}${st.dirty ? `\n\n${st.dirty} uncommitted ${st.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}${st.problem || st.ahead === undefined ? `\n\n${st.problem || 'Git could not read the worktree.'} Any commits not in the project branch and any uncommitted changes in it will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`;
   // Stops a folder copy still being made and removes its session (copy_cancel); the project folder is not touched.
   async function cancelCopy(id) {
-    if (!confirm('Stop copying the folder? The partial copy and this session are removed; the project folder is not touched.')) return;
+    if (!await askConfirmation('Stop copying the folder? The partial copy and this session are removed; the project folder is not touched.')) return;
     try { await api(`/sessions/${encodeURIComponent(id)}/command`, { type: 'copy_cancel' }, { timeout: 60000 }); } catch (e) { return toast(e.message, 'err'); }
     toast('Stopped the folder copy');
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
@@ -5414,7 +4972,7 @@
     const path = `/sessions/${encodeURIComponent(id)}/command`;
     const sess = S.store?.sessions.find(x => x.id === id), copy = isCopyS(sess);
     const st = await api(path, { type: 'worktree_status' }, { timeout: 120000 }).catch(() => ({ branch: sess?.branch || '', cwd: sess?.cwd, root: sess?.copyOf }));
-    if (!confirm(copy || st.mode === 'copy' ? copyDeleteText(st) : wtDeleteText(st))) return;
+    if (!await askConfirmation(copy || st.mode === 'copy' ? copyDeleteText(st) : wtDeleteText(st))) return;
     try { await api(path, { type: 'worktree_finish', action: 'delete' }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
     toast(copy || st.mode === 'copy' ? 'Deleted the folder copy' : `Deleted the worktree and ${st.branch}`);
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
@@ -5427,14 +4985,13 @@
     let plan;
     try { plan = await api('/sessions/delete', { id, preview: true }, { timeout: 120000 }); } catch (e) { return toast(e.message, 'err'); }
     const list = a => a.map(x => '  • ' + x).join('\n');
-    if (!confirm(`Delete the conversation “${plan.title}”?\n\nThis removes:\n${list(plan.removes)}${plan.warnings.length ? '\n\n' + plan.warnings.join('\n') : ''}${plan.keeps.length ? '\n\n' + plan.keeps.join('\n') : ''}\n\nThis can’t be undone.`)) return;
+    if (!await askConfirmation(`Delete the conversation “${plan.title}”?\n\nThis removes:\n${list(plan.removes)}${plan.warnings.length ? '\n\n' + plan.warnings.join('\n') : ''}${plan.keeps.length ? '\n\n' + plan.keeps.join('\n') : ''}\n\nThis can’t be undone.`)) return;
     let r;
     try { r = await api('/sessions/delete', { id }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
     // Its draft goes with it: nothing here may save it again, nor bring it back to New session (rescueDraft).
     const view = 'session:' + id;
     S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view);
-    clearTimeout(draftTimers.get(view)); draftTimers.delete(view); draftRetry.delete(view); draftSynced.delete(view);
-    Map.prototype.delete.call(drafts, view); S.attachments = S.attachments.filter(a => a.view !== view);
+    forgetDraft(view); S.attachments = S.attachments.filter(a => a.view !== view);
     toast(r.pending ? `Deleted “${plan.title}”. Windows still holds its folder; it is removed once Windows lets go of it.` : `Deleted “${plan.title}”`);
     // Its history row (the engine's transcript, now erased) leaves at once, and the history list is read again.
     S.native = (S.native || []).filter(n => n.managedId !== id); S.nativeAt = 0;
@@ -5445,38 +5002,24 @@
     const box = btn.closest('[data-wtsession]'), st = box._st, action = btn.dataset.wtact, s = S.store?.sessions.find(x => x.id === box.dataset.wtsession);
     if (!s || !st) return;
     if (box.dataset.copy) return copyAct(btn, box, s, st);
-    if (action === 'commit') { closeModal(); openTool('commit', 'run', { dryRun: true }, s.cwd); return; }
-    if (action === 'delete' && !confirm(wtDeleteText(st))) return;
+    if (action === 'commit' && !s.setup) { closeModal(); openTool('commit', 'run', { dryRun: true }, s.cwd); return; }
+    if (action === 'commit' && !await askConfirmation('Commit changes in the worktree, excluding copied private files?', 'Commit')) return;
+    if (action === 'delete' && !await askConfirmation(wtDeleteText(st))) return;
     box.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try {
       const r = await api(`/sessions/${encodeURIComponent(s.id)}/command`, { type: 'worktree_finish', action }, { timeout: 150000 });
       if (r.deleted) { closeModal(); toast(`Deleted the worktree and ${st.branch}`); await refresh(); location.hash = '#/new'; return; }
-      toast({ merge: `Merged ${st.branch} into ${st.base}`, squash: `Squash-merged ${st.branch} into ${st.base}`, rebase: `Rebased onto ${st.base}`, push: `Pushed ${st.branch}` }[action]);
+      toast({ commit: 'Committed worktree changes', merge: `Merged ${st.branch} into ${st.base}`, squash: `Squash-merged ${st.branch} into ${st.base}`, rebase: `Rebased onto ${st.base}`, push: `Pushed ${st.branch}` }[action]);
       const body = box.closest('.modal-body');
-      if (body) { body.innerHTML = wtBody(s, r); body.querySelector('[data-wtsession]')._st = r; body.querySelector('button:not([disabled])')?.focus(); }
+      if (body) { body.innerHTML = wtBody(s, r); body.querySelector('[data-wtsession]')._st = r; wtTools.pullRequest(s, r); body.querySelector('button:not([disabled])')?.focus(); }
       refresh();
     } catch (e) {
       toast(e.message, 'err');
       const body = box.closest('.modal-body');
-      if (body) { body.innerHTML = wtBody(s, st); body.querySelector('[data-wtsession]')._st = st; }
+      if (body) { body.innerHTML = wtBody(s, st); body.querySelector('[data-wtsession]')._st = st; wtTools.pullRequest(s, st); }
     }
   }
 
-  // ---------- dialogs ----------
-  function modal(title, body) {
-    // Opened from a ⋯ menu: the item is hidden once the menu closes, so return focus to the menu's trigger.
-    const returnFocus = document.activeElement?.closest?.('.menu')?.querySelector('[data-act="menu"]') || document.activeElement;
-    // A dialog that refuses to close (a plan review submitting, an unsaved edit the user keeps) stays.
-    if (!closeModal()) { if ($('#modal')?._planOwner) toast('Wait for the current dialog to finish.', 'err'); return null; }
-    const el = document.createElement('div');
-    el.id = 'modal'; el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', title);
-    el._returnFocus = returnFocus;
-    el.innerHTML = `<div class="modal-card"><div class="modal-head"><strong>${esc(title)}</strong><button class="btn sm ghost" data-modal-close aria-label="Close">✕</button></div><div class="modal-body">${body}</div></div>`;
-    document.body.appendChild(el);
-    (el.querySelector('.modal-body textarea, .modal-body button:not([disabled])') || el.querySelector('[data-modal-close]')).focus();
-    return el;
-  }
-  const closeModal = () => { const el = $('#modal'); if (el?._planOwner && S.planBusy.has(el._planOwner)) return false; if (el?._beforeClose && !el._beforeClose()) return false; const focus = el?._returnFocus; el?.remove(); if (focus?.isConnected && focus.offsetParent !== null) focus.focus(); else if (el) $('#input')?.focus(); return true; };
   // ?lean=1 (here and on the other session commands whose reply is the session): the reply leaves out the transcript and
   // /btw answers, which the poll that follows brings as changes; callers read only the session's other fields, if any.
   // Replies that are not the session (branch_messages, stats, tree, ...) are the same either way.
@@ -5613,7 +5156,7 @@
   }
   // OMP's RPC branch is the only rewind it offers: a new session file holding everything before the last prompt.
   async function editLast() {
-    if (($('#input')?.value.trim() || attached().length) && !confirm('Replace the draft in the composer with your last message?')) return;
+    if (($('#input')?.value.trim() || attached().length) && !await askConfirmation('Replace the draft in the composer with your last message?')) return;
     try {
       const r = await sessionApi({ type: 'edit_last' });
       await refresh(); S.lastSig = '';
@@ -5923,8 +5466,8 @@
     const join = t => [String(t || '').trimEnd(), line].filter(Boolean).join('\n');
     const input = S.view === view && ($('#homePrompt') || $('#input'));
     if (view.startsWith('home:')) S.home.prompt = join(S.home.prompt);
-    else drafts.set(view, join(Map.prototype.get.call(drafts, view)));
-    if (input) { input.value = view.startsWith('home:') ? S.home.prompt : Map.prototype.get.call(drafts, view); autosize(input); update(); }
+    else drafts.set(view, join(drafts.get(view)));
+    if (input) { input.value = view.startsWith('home:') ? S.home.prompt : drafts.get(view); autosize(input); update(); }
   }
   const attachVideo = file => uploadRaw(file, '/api/video', 'video.mp4', { video: true });
   const attachUpload = file => uploadRaw(file, '/api/upload', 'file', { file: true });
@@ -5941,6 +5484,7 @@
     const finish = () => { S.attachments = S.attachments.filter(a => a !== item); update(); renderAttachments(); };
     const xhr = new XMLHttpRequest();
     xhr.open('POST', endpoint + '?name=' + encodeURIComponent(label));
+    for (const [name, value] of Object.entries(clientHeaders)) xhr.setRequestHeader(name, value);
     xhr.setRequestHeader('Authorization', 'Bearer ' + S.token);
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
     xhr.upload.onprogress = e => { if (!S.attachments.includes(item)) { xhr.abort(); return; } item.sent = e.loaded; renderAttachments(); };
@@ -6041,7 +5585,7 @@
     // "/copy" (its code, cmd, link and local forms too) copies on this device, not on the companion's PC.
     if (!retry && c.kind === 'session' && !attachment.length && /^\/copy(\s|$)/i.test(text)) {
       const s = S.store?.sessions.find(x => x.id === c.id), what = text.slice(5).trim();
-      if (s && !isClaude(s) && !isAgy(s) && !isCodex(s)) {
+      if (s && features(s).copyText) {
         input.value = ''; drafts.delete(S.view); autosize(input);
         if (!what) { copyLastReply(); return; }
         if (!await copyCommand(what)) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } }
@@ -6051,11 +5595,11 @@
     // "/login" alone in an OMP session opens the provider picker; /login <provider> goes to the companion as typed.
     if (!retry && c.kind === 'session' && !attachment.length && /^\/login$/i.test(text)) {
       const s = S.store?.sessions.find(x => x.id === c.id);
-      if (s && !isClaude(s) && !isAgy(s) && !isCodex(s)) { input.value = ''; drafts.delete(S.view); autosize(input); openLogin(); return; }
+      if (s && features(s).providerLogin) { input.value = ''; drafts.delete(S.view); autosize(input); openLogin(); return; }
     }
     // "!command" runs in the session's shell (OMP's bash RPC); the output joins the conversation context. The CLI engines have no
     // such shell, so there it is an ordinary message.
-    if (c.kind === 'session' && !retry && !attachment.length && /^!\S/.test(text) && (s => !isClaude(s) && !isAgy(s) && !isCodex(s))(S.store?.sessions.find(x => x.id === c.id))) {
+    if (c.kind === 'session' && !retry && !attachment.length && /^!\S/.test(text) && (s => features(s).shell)(S.store?.sessions.find(x => x.id === c.id))) {
       input.value = ''; drafts.delete(S.view); autosize(input);
       if (!await sessionAction({ type: 'bash', command: text.slice(1) })) { drafts.set(sendView, text); if (S.view === sendView) { input.value = text; autosize(input); } }
       return;
@@ -6064,6 +5608,7 @@
     const docs = attachment.filter(a => a.pdf).map(({ name, pages, bytes, title }) => ({ name, pages, bytes, title }));
     const pending = { text, imagePreview: attachment.filter(a => a.image).map(a => a.preview), ...(docs.length || retryPdfs?.length ? { pdfs: docs.length ? docs : retryPdfs } : {}), queued: kind === 'follow_up', at: Date.now() };
     let pendingView = sendView;
+    if (c.kind === 'session' && S.tx?.session === c.id && S.tx.reading) jumpLatest();
     S.sending.set(pendingView, pending);
     if (!retry) { S.attachments = S.attachments.filter(a => a.view !== sendView); input.value = ''; drafts.delete(sendView); autosize(input); }
     S.lastSig = ''; update();
@@ -6197,10 +5742,8 @@
     const s = ctx === 'home' ? null : S.store?.sessions.find(x => x.id === current().id);
     const o = (ctx === 'home' ? S.home.launch : s?.launch) || {};
     // A Claude Code or Antigravity CLI session (or New session with one picked) has only the options its CLI takes.
-    const cc = ctx === 'home' ? homeEngine() === 'claude' : isClaude(s);
-    const ag = ctx === 'home' ? homeEngine() === 'agy' : isAgy(s);
-    const cx = ctx === 'home' ? homeEngine() === 'codex' : isCodex(s);
-    const cli = cc || ag || cx, engLabel = cc ? 'Claude Code' : ag ? 'Antigravity CLI' : cx ? 'Codex CLI' : 'OMP';
+    const adapter = engineView(ctx === 'home' ? homeEngine() : s);
+    const cli = !!features(adapter.id).permissionModes, engLabel = adapter.name, cx = isCodex(adapter.id);
     const models = (S.models?.models || []).map(m => `<option value="${esc(m.selector)}">${esc(m.name)}</option>`).join('');
     const model = (k, label) => `<label>${esc(label)}<input name="${k}" list="launchModels" value="${esc(o[k] || '')}" placeholder="provider/model" spellcheck="false" autocomplete="off"></label>`;
     modal('Launch options', `<form data-launch="${ctx === 'home' ? 'home' : 'session'}" class="launch-form">
@@ -6234,1332 +5777,11 @@
     catch (e) { toast(e.message, 'err'); form.querySelectorAll('button,input,select,textarea').forEach(x => { x.disabled = false; }); }
   }
 
-  // ---------- OMP command-line tools ----------
-  S.tools = { catalog: null, jobs: [], tool: 'commit', action: '', values: {}, cwd: '', error: '', q: '' };
-  function buildTools() {
-    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>OMP tools</h1><div class="meta"><span>Run OMP's command-line tools from here. Output appears below each form.</span></div></div></div>
-      <div class="settings"><nav class="set-nav" id="toolNav"><input type="search" id="toolQ" class="nav-search" placeholder="Filter tools" aria-label="Filter tools" autocomplete="off" spellcheck="false" value="${esc(S.tools.q)}" hidden><div id="toolNavList" class="nav-list"></div></nav><div class="set-main"><div id="toolForm"><div class="working"><span class="spinner"></span> Loading tools…</div>${SKEL_SET(4)}</div><div id="toolJobs"></div></div></div>`;
-    loadTools();
-  }
-  // revs=1: every job carries its revision. Polls then name the jobs held at theirs (have=<id>.<rev>,…): one unchanged comes
-  // back as { id, rev, unchanged } instead of its output (up to 200 KB) again, and catalog=0 leaves out the tools. A job
-  // without a rev (a run just started here, or an older companion's) is sent whole.
-  async function loadTools() {
-    try { const r = await api('/cli?revs=1'); S.tools.catalog = r.tools; S.tools.jobs = r.jobs; S.tools.error = ''; }
-    catch (e) { S.tools.error = e.message; }
-    if (current().kind === 'tools') renderTools();
-  }
-  async function refreshJobs() {
-    const running = () => S.tools.jobs.filter(j => j.status === 'running').map(j => j.id).join();
-    const was = running(), held = new Map(S.tools.jobs.map(j => [j.id, j]));
-    const have = S.tools.jobs.filter(j => Number.isInteger(j.rev)).map(j => j.id + '.' + j.rev).join(',');
-    try { S.tools.jobs = (await api('/cli?revs=1&catalog=0&have=' + have)).jobs.map(j => j.unchanged ? held.get(j.id) : j); } catch { return; }
-    if (current().kind !== 'tools') return;
-    renderToolJobs();
-    if (running() !== was) renderToolNav();
-  }
-  // Jump to a tool with fields already filled (from a session's menu).
-  function openTool(tool, action, values = {}, cwd = '') {
-    Object.assign(S.tools, { tool, action, values, cwd });
-    if (location.hash === '#/tools') { S.view = ''; route(); } else location.hash = '#/tools';
-  }
-  function toolFolders() {
-    const seen = new Set(), out = [];
-    for (const p of [S.tools.cwd, ...(S.store?.projects || []).map(p => p.path), ...S.native.map(n => n.cwd)]) if (p && !seen.has(norm(p))) { seen.add(norm(p)); out.push(p); }
-    return out.slice(0, 40);
-  }
-  function toolField(f, v) {
-    const id = 'tf-' + f.name, req = f.required ? ' required' : '', lbl = `${esc(f.label)}${f.flag ? ` <code class="muted">${esc(f.flag)}</code>` : ''}`;
-    if (f.type === 'bool') return `<label class="check span2"><input type="checkbox" name="${esc(f.name)}" ${v ?? f.default ? 'checked' : ''}> ${lbl}</label>`;
-    if (f.type === 'select') return `<label for="${id}">${lbl}<select id="${id}" name="${esc(f.name)}"${req}>${f.options.map(o => `<option value="${esc(o)}" ${(v ?? '') === o ? 'selected' : ''}>${esc(o.replace(/^--/, '') || '(default)')}</option>`).join('')}</select></label>`;
-    if (f.type === 'session') return `<label for="${id}" class="span2">${lbl}<select id="${id}" name="${esc(f.name)}"${req}><option value="">Choose a saved session…</option>${S.native.map(n => `<option value="${esc(n.file)}" ${v === n.file ? 'selected' : ''}>${esc(n.title)} · ${esc(base(n.cwd))} · ${esc(ago(n.updatedAt))}</option>`).join('')}</select></label>`;
-    if (f.type === 'textarea') return `<label for="${id}" class="span2">${lbl}<textarea id="${id}" name="${esc(f.name)}" rows="3" maxlength="${f.max || 500}"${req}>${esc(v || '')}</textarea></label>`;
-    const type = f.type === 'int' ? `type="number" step="1"${f.min !== undefined ? ` min="${f.min}"` : ''}${f.max !== undefined ? ` max="${f.max}"` : ''}` : 'type="text"';
-    return `<label for="${id}">${lbl}<input id="${id}" ${type} name="${esc(f.name)}" value="${esc(v ?? '')}" placeholder="${esc(f.placeholder || (f.type === 'model' ? 'provider/model' : f.type === 'dir' ? 'Absolute folder path' : ''))}"${f.type === 'model' ? ' list="toolModels"' : ''} spellcheck="false" autocomplete="off"${req}></label>`;
-  }
-  function renderTools() {
-    const T = S.tools, cat = T.catalog;
-    if (!cat) { $('#toolForm').innerHTML = T.error ? `<div class="msg system err"><div class="bubble">${esc(T.error)}</div></div>` : ''; return; }
-    if (T.tool === DISK) { renderToolNav(); $('#toolForm')._html = null; renderDisk(); renderToolJobs(); if (S.disk.data?.job) loadDisk(); return; }
-    if (!cat[T.tool]) T.tool = Object.keys(cat)[0];
-    const tool = cat[T.tool];
-    if (!tool.actions[T.action]) T.action = Object.keys(tool.actions)[0];
-    const a = tool.actions[T.action];
-    renderToolNav();
-    const folders = toolFolders();
-    $('#toolForm').innerHTML = `<section class="set-group tool-pane"><h2>${esc(tool.title)}</h2><p class="set-desc">${esc(tool.description)}</p>
-      ${Object.keys(tool.actions).length > 1 ? `<div class="tool-tabs" role="group" aria-label="Action">${Object.entries(tool.actions).map(([id, x]) => `<button type="button" class="${id === T.action ? 'on' : ''}" aria-pressed="${id === T.action}" data-toolaction="${esc(id)}">${esc(x.label)}</button>`).join('')}</div>` : ''}
-      <form class="tool-form" data-toolform><datalist id="toolModels">${(S.models?.models || []).map(m => `<option value="${esc(m.selector)}">${esc(m.name)}</option>`).join('')}</datalist>
-        ${a.cwd ? `<label class="span2" for="tf-cwd">Folder${a.cwd === 'required' ? '' : ' <span class="muted">(optional)</span>'}<input id="tf-cwd" name="__cwd" list="toolFolders" value="${esc(T.cwd)}" placeholder="Absolute folder path" spellcheck="false" autocomplete="off"${a.cwd === 'required' ? ' required' : ''}><datalist id="toolFolders">${folders.map(p => `<option value="${esc(p)}">`).join('')}</datalist></label>` : ''}
-        ${a.fields.map(f => toolField(f, T.values[f.name])).join('')}
-        <div class="tool-run span2"><code class="muted" title="Command">${esc(a.command)}</code><button class="btn primary" type="submit">Run</button></div>
-      </form></section>`;
-    renderToolJobs();
-  }
-  function renderToolJobs() {
-    const el = $('#toolJobs');
-    if (!el) return;
-    const jobs = S.tools.jobs.filter(j => j.tool === S.tools.tool);
-    const atEnd = new Map([...el.querySelectorAll('.tool-job[data-job]')].map(d => { const p = d.querySelector('.tool-out'); return [d.dataset.job, p.scrollHeight - p.scrollTop - p.clientHeight < 8]; }));
-    setIfChanged(el, jobs.length ? `<section class="set-group"><h2>Recent runs</h2>${jobs.map(j => `<div class="tool-job ${esc(j.status)}" data-job="${esc(j.id)}"><div class="tool-job-head"><span class="dot ${j.status === 'running' ? 'running' : j.status === 'error' ? 'error' : 'done'}"></span><code title="${esc(j.cwd)}">${esc(j.command)}</code><span class="muted">${j.status === 'running' ? 'running…' : j.status === 'error' ? `failed${j.exitCode != null ? ' · exit ' + j.exitCode : ''}` : 'done'} · ${esc(ago(j.finishedAt || j.startedAt))}</span>${j.status === 'running' ? `<button class="btn sm danger" data-jobstop="${esc(j.id)}">Stop</button>` : `<button class="btn sm ghost" data-copy-text="${esc(plain(j.output || ''))}">Copy</button>`}</div><pre class="tool-out">${esc(plain(j.output || (j.status === 'running' ? 'Waiting for output…' : '')))}</pre></div>`).join('')}</section>` : '');
-    // Follow running output only where the reader was already at the bottom (or the job is new).
-    el.querySelectorAll('.tool-job.running').forEach(d => { if (atEnd.get(d.dataset.job) !== false) { const p = d.querySelector('.tool-out'); p.scrollTop = p.scrollHeight; } });
-  }
-  function renderToolNav() {
-    const T = S.tools, running = id => T.jobs.filter(j => j.tool === id && j.status === 'running').length;
-    const list = $('#toolNavList') || $('#toolNav'), q = $('#toolQ');
-    if (!list) return;
-    const all = [...Object.entries(T.catalog).map(([id, t]) => [id, t.title, running(id)]), [DISK, 'Disk space', S.disk.data?.job ? 1 : 0]];
-    if (q) q.hidden = all.length < 8;
-    const words = T.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = words.length ? all.filter(([id, title]) => id === T.tool || words.every(w => (title + ' ' + id + ' ' + (T.catalog[id]?.description || '')).toLowerCase().includes(w))) : all;
-    list.innerHTML = shown.map(([id, title, run]) => `<a href="#" data-tool="${esc(id)}" class="${id === T.tool ? 'on' : ''}" ${id === T.tool ? 'aria-current="page"' : ''}>${esc(title)}<span>${run ? '<i title="Running" aria-hidden="true">●</i><span class="sr-only">Running</span>' : ''}</span></a>`).join('') || '<p class="nav-empty">No tool matches.</p>';
-  }
-  function toolValues(form) {
-    const a = S.tools.catalog[S.tools.tool].actions[S.tools.action], values = {};
-    for (const f of a.fields) {
-      const el = form.elements[f.name];
-      if (!el) continue;
-      if (f.type === 'bool') values[f.name] = el.checked;
-      else if (f.type === 'int') { if (el.value.trim() !== '') values[f.name] = Number(el.value); }
-      else if (el.value.trim() !== '') values[f.name] = el.value.trim();
-    }
-    return values;
-  }
-  async function runTool(form) {
-    const T = S.tools, a = T.catalog[T.tool].actions[T.action];
-    T.values = toolValues(form); T.cwd = form.elements.__cwd?.value.trim() || '';
-    if (a.confirm && (!a.confirmIf || T.values[a.confirmIf]) && !confirm(a.confirm)) return;
-    const btn = form.querySelector('[type=submit]'); btn.disabled = true;
-    try {
-      const job = await api('/cli', { tool: T.tool, action: T.action, values: T.values, ...(a.cwd && T.cwd ? { cwd: T.cwd } : {}) });
-      T.jobs = [job, ...T.jobs.filter(j => j.id !== job.id)];
-      renderTools();
-    } catch (e) { toast(e.message, 'err'); }
-    finally { btn.disabled = false; }
-  }
+  const { buildTools, refreshJobs, openTool, renderTools, renderToolNav, runTool, fmtSize, renderDisk, diskAct } = createTools({ S, api, toast, askConfirmation, current, SKEL_SET, main, route, setIfChanged, plain });
 
-  // ---------- Tools › Disk space: isolated sessions' worktrees and everything else OMP keeps on disk ----------
-  // The companion measures in the background (POST /storage/scan) and the pane polls GET /storage while a scan or cleanup
-  // runs. Bulk removal preselects only safe worktrees: archived, hidden or done, nothing uncommitted, every commit merged.
-  // The other data locations are shown only; OMP's own storage is cleaned with Tools › Storage cleanup (gc).
-  const DISK = '__disk';
-  // open: <details> the user opened or closed, by data-key. Kept here, not only in the DOM: a scan empties its lists until
-  // they are measured again, so a group can vanish for a few polls and must come back as the user left it.
-  S.disk = { data: null, error: '', sel: new Set(), scannedAt: null, loading: false, open: new Map() };
-  let diskPoll;
-  const fmtSize = n => n >= 1073741824 ? (n / 1073741824).toFixed(n >= 10737418240 ? 0 : 1) + ' GB' : n >= 1048576 ? Math.round(n / 1048576) + ' MB' : Math.round(n / 1024) + ' KB';
-  async function loadDisk() {
-    clearTimeout(diskPoll); S.disk.loading = true;
-    try { setDisk(await api('/storage')); } catch (e) { S.disk.error = e.message; }
-    S.disk.loading = false;
-    if (current().kind !== 'tools' || S.tools.tool !== DISK) return;
-    renderDisk(); renderToolNav();
-  }
-  function setDisk(d) {
-    const D = S.disk, was = D.data?.job;
-    D.data = d; D.error = '';
-    // A new scan resets the selection to its safe worktrees.
-    if (d.scannedAt !== D.scannedAt) { D.scannedAt = d.scannedAt; D.sel = new Set(d.worktrees.filter(r => r.safe).map(r => r.id)); }
-    for (const id of D.sel) if (!d.worktrees.some(r => r.id === id && r.safe)) D.sel.delete(id);
-    clearTimeout(diskPoll);
-    if (d.job) diskPoll = setTimeout(() => { if (current().kind === 'tools' && S.tools.tool === DISK) loadDisk(); }, 1000);
-    else if (was && was.kind !== 'scan') { const o = diskOutcome(was.kind, d.results); toast(o.text, o.failed.length ? 'err' : undefined); }
-  }
-  async function diskStart(path, body) {
-    try { setDisk(await api('/storage/' + path, body)); } catch (e) { toast(e.message, 'err'); }
-    renderDisk(); renderToolNav();
-  }
-  const diskState = r => r.error ? `<span class="err">${esc(r.error)}</span>` : [
-    r.mode === 'copy' ? 'folder copy' : '', r.busy ? '<b>working</b>' : esc(r.status), r.archived ? 'archived' : '', r.hidden ? 'hidden' : '',
-    r.problem ? `<span class="err">${esc(r.problem)}</span>` : '',
-    !r.exists ? 'folder missing' : r.dirty == null ? '' : r.mode === 'copy' ? r.dirty ? `<span class="err">${r.dirty} not applied to the folder${r.conflicts ? `, ${r.conflicts} conflicting` : ''}</span>` : 'nothing to apply' : r.dirty ? `<span class="err">${r.dirty} uncommitted</span>` : 'clean',
-    r.ahead == null ? '' : r.ahead ? `<span class="err">${r.ahead} ${r.ahead === 1 ? 'commit' : 'commits'} not in ${esc(r.base)}</span>` : r.base ? `merged into ${esc(r.base)}` : '<span class="err">project folder not on a branch</span>',
-  ].filter(Boolean).join(' · ');
-  const diskCount = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  // Why Remove all archived keeps a scanned worktree that is not safe: OMP works in it, it could not be read, or removing
-  // it would lose work (lost: one phrase per kind of work, from the companion). force: Remove anyway can take it.
-  const keepReason = r => r.busy ? 'OMP is working in it' : r.error ? r.error : r.lost?.length ? 'would lose ' + r.lost.join(' and ') : r.problem || 'not safe to remove';
-  // The last removal or cleanup, as one line: what went and what it freed (null freed: never measured), what was kept
-  // because removing it would lose work (skipped), and what failed. Shared by the toast and the results box.
-  function diskOutcome(kind, results) {
-    const ok = results.filter(r => r.ok), kept = results.filter(r => r.skipped), failed = results.filter(r => !r.ok && !r.skipped);
-    const measured = ok.filter(r => r.freed != null), unmeasured = ok.length - measured.length;
-    const noun = results.every(r => r.orphan) ? ['folder', 'folders'] : ['worktree', 'worktrees'];
-    const head = ok.length ? `${kind === 'clean' ? 'Cleaned' : 'Removed'} ${diskCount(ok.length, ...noun)}${measured.length ? ` · freed ${fmtSize(measured.reduce((n, r) => n + r.freed, 0))}` : ''}${unmeasured ? ` (${unmeasured} not measured)` : ''}` : `Nothing ${kind === 'clean' ? 'cleaned' : 'removed'}`;
-    const text = [head, kept.length ? `${kept.length} kept: removing ${kept.length === 1 ? 'it' : 'them'} would lose work` : '', failed.length ? `${failed.length} failed` : ''].filter(Boolean).join(' · ');
-    return { ok, kept, failed, text };
-  }
-  // One worktree or folder that was kept or could not go, with why and what to do next: open its session (to merge,
-  // apply or commit the work), or Remove anyway, whose confirm says exactly what is lost. The title is its own line, so a
-  // long or cut-off title never runs into the reason.
-  const diskItem = ({ key, title, orphan, why, bytes, force }, off) => `<li><span class="disk-item-title">${orphan ? `<code>${esc(title || key)}</code>` : `<a href="#/s/${encodeURIComponent(key)}">${esc(title || key)}</a>`}</span>
-    <span class="disk-item-why">${esc(why)}${bytes != null ? ` · ${fmtSize(bytes)}` : ''}</span>${orphan && !force ? '' : `<span class="disk-item-acts">${orphan ? '' : `<a class="btn sm ghost" href="#/s/${encodeURIComponent(key)}">Open session</a>`}${force ? `<button class="btn sm danger" data-disk="removeAnyway" data-key="${esc(key)}"${off}>Remove anyway…</button>` : ''}</span>`}</li>`;
-  function renderDisk() {
-    const el = $('#toolForm'), D = S.disk, d = D.data;
-    if (!el) return;
-    if (!d) { if (!D.loading && !D.error) loadDisk(); setIfChanged(el, D.error ? `<div class="msg system err"><div class="bubble">${esc(D.error)}</div></div>` : '<div class="working"><span class="spinner"></span> Loading…</div>'); return; }
-    const job = d.job, off = job ? ' disabled' : '', rows = [...d.worktrees].sort((a, b) => b.bytes - a.bytes), orphans = [...d.orphans].sort((a, b) => b.bytes - a.bytes), locations = d.locations || [];
-    const sum = (list, f) => list.reduce((n, r) => n + (f(r) || 0), 0), all = [...rows, ...orphans];
-    const sel = rows.filter(r => D.sel.has(r.id)), safe = rows.filter(r => r.safe);
-    // Remove all archived takes the safe archived worktrees plus archived ones the last scan has no row for (the companion
-    // checks those when removing); the rest are kept, and listed with why before anything is clicked.
-    const archived = rows.filter(r => r.archived), archGo = archived.filter(r => r.safe), archKeep = archived.filter(r => !r.safe), unscanned = d.unscanned || [];
-    const archN = archGo.length + unscanned.length, out = !job && d.results.length ? diskOutcome(d.resultsOf, d.results) : null, count = diskCount;
-    const keptRow = r => diskItem({ key: r.id, title: r.title, why: keepReason(r), bytes: r.bytes, force: !r.busy && !r.error && !!r.lost?.length }, off);
-    const keptResult = r => diskItem({ key: r.key, title: r.title, orphan: r.orphan, why: 'Would lose ' + r.lost.join(' and '), bytes: r.bytes, force: true }, off);
-    const failedResult = r => diskItem({ key: r.key, title: r.title, orphan: r.orphan, why: r.error }, off);
-    const keepWhy = [[archKeep.filter(r => !r.busy && !r.error && r.lost?.length).length, 'would lose work'], [archKeep.filter(r => r.busy).length, 'in use'], [archKeep.filter(r => !r.busy && r.error).length, 'unreadable']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ');
-    // A collapsible block: open as the user left it (S.disk.open, set by the toggle listener), else open by default.
-    const group = (key, open, sum, body) => `<details class="disk-group" data-key="disk:${esc(key)}" data-def="${open ? 1 : 0}"${(D.open.get('disk:' + key) ?? open) ? ' open' : ''}><summary>${sum}</summary>${body}</details>`;
-    const linkedTitle = r => r.linked ? ` title="${fmtSize(r.linked)} of it is hardlinked from elsewhere and is not freed"` : '';
-    const byProject = [...rows.reduce((m, r) => m.set(r.project || 'No project', [...(m.get(r.project || 'No project') || []), r]), new Map())].sort((a, b) => sum(b[1], r => r.bytes) - sum(a[1], r => r.bytes));
-    const worktreeRow = r => `<tr><td><input type="checkbox" data-disksel="${esc(r.id)}" aria-label="Select ${esc(r.title)}"${D.sel.has(r.id) ? ' checked' : ''}${r.safe && !job ? '' : ' disabled'}></td>
-          <td><a href="#/s/${encodeURIComponent(r.id)}">${esc(r.title || r.id)}</a><div class="muted">${r.mode === 'copy' ? `<span class="tag" title="${esc('Copy of ' + (r.copyOf || 'the project folder'))}">folder copy</span> ` : ''}<code>${esc(r.branch)}</code></div></td>
-          <td>${diskState(r)}</td><td class="num"${linkedTitle(r)}>${fmtSize(r.bytes)}</td><td class="num">${r.tracked == null ? '' : fmtSize(r.bytes - r.tracked)}</td>
-          <td class="num"><button class="btn sm ghost" data-disk="clean" data-id="${esc(r.id)}"${off || (r.busy || !r.exists || r.error || r.mode === 'copy' ? ' disabled' : '')} title="${r.mode === 'copy' ? 'A folder copy is made without build output; remove it instead' : 'Delete only files .gitignore matches; keep the worktree and branch'}">Clean build output</button> <button class="btn sm danger" data-disk="remove" data-id="${esc(r.id)}"${off || (r.busy || r.error ? ' disabled' : '')}>Remove</button></td></tr>`;
-    const locGroups = [['companion', 'Companion data'], ['omp', 'OMP']].map(([g, name]) => [g, name, locations.filter(l => l.group === g)]).filter(x => x[2].length);
-    // A clearable location (PDF attachments) gets its own Clear button.
-    const locRow = l => `<tr><td>${esc(l.label)}${l.cap ? `<div class="muted">capped at ${fmtSize(l.cap)}</div>` : ''}${l.clearable && !l.missing && l.bytes ? ` <button class="btn sm ghost" data-disk="clearAttachments"${off} title="Delete every stored PDF; messages keep their chips, but the files can no longer be opened">Clear</button>` : ''}</td><td><code>${esc(l.path)}</code></td><td class="num"${linkedTitle(l)}>${l.missing ? '<span class="muted">not present</span>' : fmtSize(l.bytes)}</td></tr>`;
-    const total = sum(locations, l => l.bytes);
-    setIfChanged(el, `<section class="set-group tool-pane"><h2>Disk space</h2>
-      <p class="set-desc">Each isolated session works in its own Git worktree: a full checkout of the project plus whatever was installed or built in it (node_modules, target/…). A session in a folder without Git works in a folder copy instead (made without node_modules and build output); its changes not yet applied to the folder are counted as unapplied. Archiving or finishing a session keeps that folder, so they pile up. Measure them here, then remove the ones you are done with, or delete only their ignored build output. Measuring also sizes everything else the companion and OMP keep on disk.</p>
-      <div class="disk-acts"><button class="btn sm primary" data-disk="scan"${off}>${d.scannedAt ? 'Measure again' : 'Measure worktrees'}</button>
-        <span class="muted">${job ? `<span class="spinner"></span> ${job.kind === 'scan' ? 'Measuring' : job.kind === 'clean' ? 'Cleaning' : 'Removing'} ${job.done} of ${job.total}…` : d.scannedAt ? `Measured ${esc(ago(d.scannedAt))}` : 'Not measured yet: walking big worktrees can take a few minutes.'}</span></div>
-      ${d.error ? `<div class="msg system err"><div class="bubble">${esc(d.error)}</div></div>` : ''}
-      ${out ? `<div class="disk-outcome${out.failed.length ? ' err' : out.ok.length ? '' : ' warn'}" role="status"><p><b>${esc(out.text)}.</b></p>
-        ${out.kept.length ? `<p class="muted">${out.kept.length === 1 ? 'This one has' : 'These have'} work that is not in the project yet. Open the session to merge, apply or commit what you want to keep, then remove it, or remove it anyway.</p><ul class="disk-items">${out.kept.map(keptResult).join('')}</ul>` : ''}
-        ${out.failed.length ? `<ul class="disk-items err">${out.failed.map(failedResult).join('')}</ul>` : ''}</div>` : ''}
-      ${all.length || locations.length ? group('overview', true, `Overview <span class="muted">${fmtSize(locations.length ? total : sum(all, r => r.bytes))}</span>`, `<div class="spend-cards">${locations.length ? `<div title="Every location under All OMP data${sum(locations, l => l.linked) ? `; ${fmtSize(sum(locations, l => l.linked))} of it is hardlinked from elsewhere` : ''}"><span>All OMP data</span><b>${fmtSize(total)}</b></div>` : ''}
-        <div><span>${count(all.length, 'worktree folder', 'worktree folders')}</span><b>${fmtSize(sum(all, r => r.bytes))}</b></div>
-        <div><span>Build output and untracked files</span><b>${fmtSize(sum(all, r => r.bytes - (r.tracked ?? 0)))}</b></div>
-        <div title="Hardlinked files are not counted: removing one copy frees nothing"><span>Safe to remove (${safe.length})</span><b>${fmtSize(sum(safe, r => r.bytes - (r.linked || 0)))}</b></div></div>`) : ''}
-      </section>
-      ${locations.length ? `<section class="set-group">${group('data', true, `<h2>All OMP data</h2> <span class="muted">${count(locations.length, 'location', 'locations')} · ${fmtSize(total)}</span>`, `<p class="set-desc">Shown only. Session worktrees are removed below; OMP's own session store and blobs are cleaned with <a href="#" data-tool="gc">Storage cleanup (gc)</a>. Deleting these folders by hand can break running sessions.</p>
-        ${locGroups.map(([g, name, list]) => group('data:' + g, true, `${esc(name)} <span class="muted">${fmtSize(sum(list, l => l.bytes))}</span>`, `<div class="md"><div class="table-wrap"><table><thead><tr><th>Location</th><th>Path</th><th class="num">Size</th></tr></thead><tbody>${[...list].sort((a, b) => b.bytes - a.bytes).map(locRow).join('')}</tbody></table></div></div>`)).join('')}`)}</section>` : ''}
-      ${rows.length ? `<section class="set-group">${group('worktrees', true, `<h2>Session worktrees and folder copies</h2> <span class="muted">${count(rows.length, 'folder', 'folders')} · ${fmtSize(sum(rows, r => r.bytes))}</span>`, `
-        <div class="disk-acts"><button class="btn sm danger" data-disk="removeSelected"${off || (sel.length ? '' : ' disabled')}>Remove selected (${sel.length}, ${fmtSize(sum(sel, r => r.bytes))})</button><button class="btn sm danger" data-disk="removeArchived"${off || (archN ? '' : ' disabled')}${archN ? '' : ` title="${archived.length ? 'Every archived worktree is kept; see the list below' : 'No archived session has a worktree'}"`}>Remove all archived (${archN}, ${fmtSize(sum(archGo, r => r.bytes))}${unscanned.length ? ' + unmeasured' : ''})</button><span class="muted">Only safe worktrees can be selected: archived, hidden or done, with nothing uncommitted and every commit already in the project's branch (a folder copy: every change applied to the folder). Others have their own Remove, which says what would be lost. Remove all archived removes only the safe archived ones and keeps the rest.${unscanned.length ? ` ${count(unscanned.length, 'archived session is', 'archived sessions are')} not measured yet; ${unscanned.length === 1 ? 'it is' : 'they are'} checked when removing and kept if removing would lose work.` : ''}</span></div>
-        ${archKeep.length && !out?.kept.length ? group('kept', archKeep.length <= 3, `${count(archKeep.length, 'archived worktree', 'archived worktrees')} kept by Remove all archived <span class="muted">${esc(keepWhy)}</span>`, `<ul class="disk-items">${archKeep.map(keptRow).join('')}</ul>`) : ''}
-        ${byProject.map(([name, list]) => group('project:' + name, list.some(r => r.safe || r.archived), `${esc(name)} <span class="muted">${count(list.length, 'worktree', 'worktrees')} · ${fmtSize(sum(list, r => r.bytes))}</span>`, `<div class="md"><div class="table-wrap"><table><thead><tr><th></th><th>Session</th><th>State</th><th class="num">Size</th><th class="num">Build output</th><th></th></tr></thead><tbody>
-        ${list.map(worktreeRow).join('')}
-        </tbody></table></div></div>`)).join('')}`)}</section>` : ''}
-      ${orphans.length ? `<section class="set-group">${group('orphans', true, `<h2>Orphaned folders</h2> <span class="muted">${count(orphans.length, 'folder', 'folders')} · ${fmtSize(sum(orphans, o => o.bytes))}</span>`, `<p class="set-desc">Worktree folders no session uses: left behind when Windows held a folder during removal, or by a session that is gone. Removing one also prunes Git's record of it; its branch stays.</p>
-        <div class="md"><div class="table-wrap"><table><thead><tr><th>Folder</th><th>State</th><th class="num">Size</th><th></th></tr></thead><tbody>
-        ${orphans.map(o => `<tr><td><code>${esc(o.dir)}</code></td><td>${o.kind === 'removed' ? `worktree of ${esc(o.title || o.sessionId)}, already removed` : 'no session'}${o.branch ? ` · <code>${esc(o.branch)}</code>` : ''}${o.dirty ? ` · <span class="err">${o.dirty} uncommitted</span>` : ''}${o.root ? '' : ' · not part of a repository'}</td><td class="num">${fmtSize(o.bytes)}</td>
-          <td class="num"><button class="btn sm danger" data-disk="removeOrphan" data-dir="${esc(o.dir)}"${off}>Remove</button></td></tr>`).join('')}
-        </tbody></table></div></div>`)}</section>` : ''}`);
-  }
-  function diskAct(btn) {
-    const d = S.disk.data, act = btn.dataset.disk, r = d?.worktrees.find(x => x.id === btn.dataset.id);
-    if (act === 'scan') return diskStart('scan', {});
-    if (act === 'clearAttachments') {
-      const l = d?.locations?.find(x => x.key === 'data:attachments');
-      if (!confirm(`Delete every stored PDF and video attachment${l?.bytes ? ` (${fmtSize(l.bytes)})` : ''}?\n\nMessages keep their PDF chips and video lines, but the files can no longer be opened, and OMP can no longer read them when a message is retried. Attachments waiting in a queued message are kept.`)) return;
-      return api('/storage/clear-attachments', {}).then(r => { setDisk(r); toast(`Cleared ${r.cleared.count} ${r.cleared.count === 1 ? 'attachment' : 'attachments'} · freed ${fmtSize(r.cleared.freed)}`); renderDisk(); renderToolNav(); }, e => toast(e.message, 'err'));
-    }
-    if (act === 'removeSelected') {
-      const sel = d.worktrees.filter(x => S.disk.sel.has(x.id));
-      if (!sel.length || !confirm(`Remove ${sel.length === 1 ? '1 worktree' : `${sel.length} worktrees`} (${fmtSize(sel.reduce((n, x) => n + x.bytes, 0))}) and ${sel.length === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${sel.length === 1 ? 'It has' : 'Each has'} nothing uncommitted and every commit is already in its project's branch. ${sel.length === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
-      return diskStart('remove', { sessions: sel.map(x => x.id) });
-    }
-    if (act === 'removeArchived') {
-      const arch = d.worktrees.filter(x => x.archived), go = arch.filter(x => x.safe), keep = arch.filter(x => !x.safe), un = d.unscanned || [], n = go.length + un.length;
-      const kept = keep.slice(0, 8).map(x => `• ${x.title || x.id}: ${keepReason(x)}`).concat(keep.length > 8 ? [`• and ${keep.length - 8} more`] : []);
-      if (!n || !confirm(`Remove ${diskCount(n, 'archived worktree', 'archived worktrees')}${go.length ? ` (${fmtSize(go.reduce((s, x) => s + x.bytes, 0))}${un.length ? ' + unmeasured' : ''})` : ''} and ${n === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${go.length ? `${go.length === 1 ? 'It has' : `${go.length === n ? 'Each has' : `${go.length} of them have`}`} nothing uncommitted and every commit already in its project's branch.` : ''}${un.length ? ` ${diskCount(un.length, 'archived session was', 'archived sessions were')} archived since the last measure: each is checked first and kept if removing it would lose work.` : ''}${keep.length ? `\n\nKept (${keep.length}):\n${kept.join('\n')}` : ''}\n\n${n === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
-      return diskStart('remove', { archived: true });
-    }
-    if (act === 'removeAnyway') {
-      // From a kept result (fresh from the removal) or a kept scan row: what removing it anyway loses, said exactly.
-      const key = btn.dataset.key, x = d.results.find(y => y.skipped && y.key === key), row = d.worktrees.find(y => y.id === key);
-      const lost = x?.lost || row?.lost || [], orphan = !!x?.orphan, copy = x ? !!x.copy : row?.mode === 'copy', branch = x?.branch || row?.branch, bytes = x?.bytes ?? row?.bytes;
-      if (!lost.length) return;
-      const size = bytes != null ? ` (${fmtSize(bytes)})` : '';
-      if (!confirm(orphan ? `Delete the folder ${key}${size} anyway?\n\nThis loses ${lost.join(' and ')}. Its branch stays.` : `Remove ${x?.title || row?.title || key} anyway?\n\nThis deletes ${copy ? `its folder copy${size}` : `its worktree folder${size} and branch ${branch}`} and loses ${lost.join(' and ')}.${copy ? ' The project folder is not touched.' : ' Commits survive only if they were pushed somewhere else.'}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
-      return diskStart('remove', orphan ? { orphans: [key], confirm: true } : { sessions: [key], confirm: true });
-    }
-    if (act === 'remove' && r) {
-      const loses = r.dirty || r.ahead || !r.base || r.problem;
-      if (!confirm(`Delete the worktree folder (${fmtSize(r.bytes)}) and branch ${r.branch}?${r.ahead ? `\n\n${r.ahead} ${r.ahead === 1 ? 'commit is' : 'commits are'} not in ${r.base} and will be lost unless pushed.` : ''}${r.problem ? `\n\n${r.problem} Any commits not in the project branch and any uncommitted changes in it will be lost.` : r.base ? '' : '\n\nThe project folder is not on a branch, so whether its commits were merged is unknown; they will be lost unless pushed.'}${r.dirty ? `\n\n${r.dirty} uncommitted ${r.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
-      return diskStart('remove', { sessions: [r.id], confirm: !!loses });
-    }
-    if (act === 'clean' && r) {
-      if (!confirm(`Delete every file .gitignore matches in this worktree (${fmtSize(r.bytes - (r.tracked ?? 0))} of build output and untracked files): dependencies and build output, but also ignored local files such as .env?\n\nTracked files, untracked work, the folder and branch ${r.branch} stay. Rebuilding there reinstalls what it needs.`)) return;
-      return diskStart('clean', { sessions: [r.id] });
-    }
-    if (act === 'removeOrphan') {
-      const o = d.orphans.find(x => x.dir === btn.dataset.dir);
-      if (!o || !confirm(`Delete the folder ${o.dir} (${fmtSize(o.bytes)})?${o.dirty ? `\n\n${o.dirty} uncommitted ${o.dirty === 1 ? 'change' : 'changes'} in it will be lost.` : ''}${o.branch ? `\n\nBranch ${o.branch} stays.` : ''}`)) return;
-      return diskStart('remove', { orphans: [o.dir], confirm: !!o.dirty });
-    }
-  }
+  const { spendModelRows, buildSpend, loadSpend } = createSpend({ S, api, current, SKEL_SET, main, usd4, keepFocus });
 
-  // ---------- spend ----------
-  S.spend = { rows: null, error: '', syncing: false, syncError: '', q: '' };
-  let spendModels = [];
-  // The model table alone follows the search box, so typing keeps its focus and the page doesn't move.
-  function spendModelRows() {
-    const words = S.spend.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = words.length ? spendModels.filter(([k]) => words.every(w => k.toLowerCase().includes(w))) : spendModels;
-    return shown.map(([k, v]) => `<tr><td class="model">${esc(k).replaceAll('/', '/<wbr>')}</td><td class="num">${usd4(v.today)}</td><td class="num">${usd4(v.month)}</td><td class="num">${usd4(v.all)}</td></tr>`).join('') || `<tr><td colspan="4" class="muted">${words.length ? 'No model matches your search.' : 'No usage recorded yet.'}</td></tr>`;
-  }
-  let spendPoll;
-  function buildSpend() {
-    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>Spend</h1><div class="meta"><span title="From OMP's usage stats and the Claude Code, Codex CLI and Antigravity CLI sessions run here">Dollar cost per model, all engines</span></div></div>
-      <div class="actions"><button class="btn sm ghost" data-act="spendReload" title="Sync OMP usage stats again" aria-label="Reload spend">↻ <span class="lbl">Reload</span></button></div></div>
-      <div class="settings"><div class="set-main" id="spend"></div></div>`;
-    renderSpend(); loadSpend();
-  }
-  // `sync` starts an `omp stats` ingest on the companion; while it runs, poll the DB without starting another one.
-  async function loadSpend(sync = true) {
-    clearTimeout(spendPoll);
-    try { const d = await api('/spend' + (sync ? '?sync=1' : '')); Object.assign(S.spend, { rows: d.rows, error: '', syncing: d.syncing, syncError: d.syncError || '' }); }
-    catch (e) { Object.assign(S.spend, { error: e.message, syncing: false }); }
-    if (current().kind !== 'spend') return;
-    renderSpend();
-    if (S.spend.syncing) spendPoll = setTimeout(() => { if (current().kind === 'spend') loadSpend(false); }, 3000);
-  }
-  function renderSpend() {
-    const el = $('#spend');
-    if (!el) return;
-    const { rows, error, syncing, syncError } = S.spend;
-    const note = error || syncError ? `<div class="msg system err" style="margin-top:16px"><div class="bubble">${esc(error || `OMP usage stats did not sync: ${syncError}`)}</div></div>` : syncing ? `<div class="working" style="margin-top:16px"><span class="spinner"></span> Syncing new sessions into OMP's usage stats…${rows ? ' Figures update when it finishes.' : ''}</div>` : '';
-    if (!rows) { el.innerHTML = note || `<div class="skel-cards" role="status" aria-label="Loading OMP usage stats">${'<div aria-hidden="true"><span class="skel k"></span><span class="skel v"></span></div>'.repeat(3)}</div>${SKEL_SET(5)}`; return; }
-    // ponytail: OMP rolls up per UTC hour, so a half-hour timezone shifts 30 min of spend across midnight.
-    const day = t => new Date(t).toLocaleDateString('sv'); // local YYYY-MM-DD
-    const today = day(Date.now()), month = today.slice(0, 7);
-    const zero = () => ({ today: 0, month: 0, all: 0 }), total = zero(), models = new Map(), days = new Map();
-    for (const r of rows) {
-      const d = day(r.at), m = models.get(r.model) || models.set(r.model, zero()).get(r.model);
-      for (const t of [m, total]) { t.all += r.cost; if (d.startsWith(month)) t.month += r.cost; if (d === today) t.today += r.cost; }
-      if (d.startsWith(month)) { const x = days.get(d) || days.set(d, new Map()).get(d); x.set(r.model, (x.get(r.model) || 0) + r.cost); }
-    }
-    const byCost = (a, b) => b[1] - a[1];
-    const sorted = [...models].filter(([, v]) => v.all > 0).sort((a, b) => b[1].month - a[1].month || b[1].all - a[1].all);
-    spendModels = sorted;
-    const monthName = new Date().toLocaleDateString('en', { month: 'long', year: 'numeric' });
-    // Claude Code turns (model claude-code/<model>, the companion's own ledger), summed as one engine.
-    const cl = zero(); for (const [k, v] of models) if (k.startsWith('claude-code/')) for (const p of ['today', 'month', 'all']) cl[p] += v[p];
-    // Codex CLI turns (codex/<model>): Codex's own per-thread cost estimate, summed as one engine.
-    const cxs = zero(); for (const [k, v] of models) if (k.startsWith('codex/')) for (const p of ['today', 'month', 'all']) cxs[p] += v[p];
-    // Antigravity CLI turns (agy/<model>): the cost Antigravity reports, when it reports one, summed as one engine.
-    const ags = zero(); for (const [k, v] of models) if (k.startsWith('agy/')) for (const p of ['today', 'month', 'all']) ags[p] += v[p];
-    keepFocus(el, () => { el.innerHTML = `${note}<div class="spend-cards">${[['Today', total.today], [monthName, total.month], ['All time', total.all]].map(([k, v]) => `<div><span>${esc(k)}</span><b>${usd4(v)}</b></div>`).join('')}</div>${cl.all > 0 ? `<p class="sub">Claude Code: ${usd4(cl.today)} today · ${usd4(cl.month)} this month · ${usd4(cl.all)} all time</p>` : ''}${cxs.all > 0 ? `<p class="sub" title="Codex’s own cost estimate of its turns; a ChatGPT plan bills by its 5-hour and weekly limits instead">Codex CLI: ${usd4(cxs.today)} today · ${usd4(cxs.month)} this month · ${usd4(cxs.all)} all time</p>` : ''}${ags.all > 0 ? `<p class="sub">Antigravity CLI: ${usd4(ags.today)} today · ${usd4(ags.month)} this month · ${usd4(ags.all)} all time</p>` : ''}
-      <section class="set-group"><h2>By model</h2>${sorted.length > 6 ? `<div class="spend-tools"><input type="search" id="spendQ" class="set-search" placeholder="Filter models" aria-label="Filter models" autocomplete="off" spellcheck="false" value="${esc(S.spend.q)}"></div>` : ''}<div class="md"><div class="table-wrap"><table><thead><tr><th>Model</th><th class="num">Today</th><th class="num">This month</th><th class="num">All time</th></tr></thead><tbody id="spendModels">
-        ${spendModelRows()}
-      </tbody></table></div></div></section>
-      <section class="set-group"><h2>${esc(monthName)} by day</h2><div class="md"><div class="table-wrap"><table><thead><tr><th>Day</th><th class="num">Total</th><th>Models</th></tr></thead><tbody>
-        ${[...days].sort((a, b) => b[0].localeCompare(a[0])).map(([d, x]) => `<tr><td>${esc(new Date(d + 'T12:00').toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' }))}</td><td class="num"><b>${usd4([...x.values()].reduce((a, b) => a + b, 0))}</b></td><td class="muted model">${[...x].sort(byCost).map(([m, c]) => `${esc(m)} ${usd4(c)}`).join(' · ')}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No spend this month.</td></tr>'}
-      </tbody></table></div></div></section>`; });
-  }
-
-  // ---------- screen ----------
-  // The screen of the PC running the companion, live, with mouse, keyboard and touch sent back to it. Windows only, and off until
-  // allowed on the PC itself (tray item or OMP_WEB_SCREEN=1). Frames arrive over a WebSocket as JPEG patches of the area that
-  // changed; each drawn frame is acked and the PC sends the next only then, so a slow link gets fewer frames instead of a backlog.
-  // The socket opens with a single-use ticket bought with the token: browsers can't send the Authorization header on a WebSocket.
-  // Input never fails silently: the PC reports the window keys go to (focus), and every press Windows dropped (dropped): a
-  // window running as administrator or a protected app (an antivirus prompt) refuses input from normal apps, and the lock,
-  // sign-in and administrator-prompt screens (desktop) refuse it from everyone. The banner over the picture says so and offers
-  // what Windows still allows (switching to or minimizing another window); control comes back by itself when it goes.
-  const SCREEN_QUALITY = { auto: 'Auto quality', sharp: 'Sharp', fast: 'Fast' };
-  const SCREEN_MODS = { ctrl: ['ControlLeft', 'Ctrl'], alt: ['AltLeft', 'Alt'], shift: ['ShiftLeft', 'Shift'], win: ['MetaLeft', 'Win'] };
-  // Keys a soft keyboard sends as keydown instead of text; everything else arrives through the hidden field's input events.
-  const SCREEN_NAMED = new Set(['Enter', 'Backspace', 'Tab', 'Escape', 'Delete', 'Insert', 'Home', 'End', 'PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ...Array.from({ length: 12 }, (_, i) => 'F' + (i + 1))]);
-  const SCREEN_TYPE = '\u00a0'; // the hidden field always holds this, so Backspace on an "empty" soft keyboard still has something to delete
-  // Every shortcut the Keys row can carry: id → [label, key code, modifiers, group]. The browser on a phone has none of these keys.
-  const SCREEN_CATALOG = {
-    copy: ['Copy', 'KeyC', ['ctrl'], 'Editing'], paste: ['Paste', 'KeyV', ['ctrl'], 'Editing'], cut: ['Cut', 'KeyX', ['ctrl'], 'Editing'],
-    undo: ['Undo', 'KeyZ', ['ctrl'], 'Editing'], redo: ['Redo', 'KeyY', ['ctrl'], 'Editing'], selectAll: ['Select all', 'KeyA', ['ctrl'], 'Editing'],
-    save: ['Save', 'KeyS', ['ctrl'], 'Editing'], find: ['Find', 'KeyF', ['ctrl'], 'Editing'], refresh: ['Refresh', 'F5', [], 'Editing'],
-    newTab: ['New tab', 'KeyT', ['ctrl'], 'Editing'], closeTab: ['Close tab', 'KeyW', ['ctrl'], 'Editing'], zoomIn: ['Zoom in', 'Equal', ['ctrl'], 'Editing'], zoomOut: ['Zoom out', 'Minus', ['ctrl'], 'Editing'],
-    switchApp: ['Switch app', 'Tab', ['alt'], 'Windows'], desktop: ['Desktop', 'KeyD', ['win'], 'Windows'], close: ['Close', 'F4', ['alt'], 'Windows'],
-    taskManager: ['Task Manager', 'Escape', ['ctrl', 'shift'], 'Windows'], start: ['Start', 'MetaLeft', [], 'Windows'], taskView: ['Task view', 'Tab', ['win'], 'Windows'],
-    run: ['Run', 'KeyR', ['win'], 'Windows'], explorer: ['Files', 'KeyE', ['win'], 'Windows'], settings: ['Settings', 'KeyI', ['win'], 'Windows'],
-    snapLeft: ['Snap left', 'ArrowLeft', ['win'], 'Windows'], snapRight: ['Snap right', 'ArrowRight', ['win'], 'Windows'], maximize: ['Maximize', 'ArrowUp', ['win'], 'Windows'],
-    minimize: ['Minimize', 'ArrowDown', ['win'], 'Windows'], snip: ['Screenshot', 'KeyS', ['win', 'shift'], 'Windows'], emoji: ['Emoji', 'Period', ['win'], 'Windows'],
-    clipHistory: ['Clipboard history', 'KeyV', ['win'], 'Windows'], notifications: ['Notifications', 'KeyN', ['win'], 'Windows'],
-    printScreen: ['PrtSc', 'PrintScreen', [], 'Keys'], insert: ['Ins', 'Insert', [], 'Keys'], space: ['Space', 'Space', [], 'Keys'], contextMenu: ['Menu key', 'ContextMenu', [], 'Keys'],
-    volDown: ['Volume −', 'AudioVolumeDown', [], 'Keys'], volUp: ['Volume +', 'AudioVolumeUp', [], 'Keys'], mute: ['Mute', 'AudioVolumeMute', [], 'Keys'], playPause: ['Play/Pause', 'MediaPlayPause', [], 'Keys'],
-  };
-  // The Keys row's shortcuts until the user picks their own (✎): the eleven it always had.
-  const SCREEN_KEYSET = ['copy', 'paste', 'cut', 'undo', 'selectAll', 'save', 'find', 'switchApp', 'desktop', 'close', 'taskManager'];
-  const SCREEN_PREFS = ['quality', 'monitor', 'viewOnly', 'trackpad', 'keys', 'keyset', 'follow', 'loupe', 'clipAuto', 'hintSeen'];
-  // Plain words for why the PC dropped input (helper reasons) and what each touch gesture does in each mode.
-  const SCREEN_WHY = {
-    elevated: 'It runs as administrator, and Windows doesn\'t let normal apps (like this remote control) send it taps or keys.',
-    protected: 'It\'s a protected app, such as security software, and Windows doesn\'t let other apps send it taps or keys.',
-  };
-  const SCREEN_WHAT = { key: 'key press', typing: 'typing', click: 'tap', 'right-click': 'right-click', 'middle-click': 'middle click', scroll: 'scroll' };
-  const SCREEN_GESTURES = {
-    direct: [['Tap', 'Click where you tap. Tap twice to double-click.'], ['Touch and hold', 'Right-click (the ring fills, then it clicks).'], ['Drag one finger', 'Drag and select (or scroll, with ↕ Scroll on).'],
-      ['Two-finger tap', 'Right-click.'], ['Two-finger drag', 'Scroll. While zoomed in, it moves the picture.'], ['Pinch', 'Zoom in and out.'], ['Three-finger tap', 'Show or hide the keyboard.']],
-    trackpad: [['Drag one finger', 'Move the pointer, faster the faster you move.'], ['Tap', 'Click where the pointer is. Tap twice to double-click.'], ['Tap, then touch and drag', 'Drag and select.'],
-      ['Touch and hold', 'Right-click.'], ['Two-finger tap', 'Right-click.'], ['Two-finger drag', 'Scroll.'], ['Pinch', 'Zoom in and out.'], ['Three-finger tap', 'Show or hide the keyboard.']],
-  };
-  // cursor: Trackpad mode's pointer, 0..1 across the picture. max: in-page full screen where the browser has no element full screen.
-  // minScale: how far pinching out may go; below 1 only on landscape phones, where scale 1 fills the width.
-  // desk/focus/pc: what the PC reports about its desktop, the window keys go to and its cursor (and caret). rtt/lastPong: the
-  // connection-quality indicator. panel: the sheet open over the picture (help, clip, windows, keys).
-  S.screen = { info: null, error: '', state: 'idle', note: '', monitors: [], current: -1, mods: new Set(), held: new Set(), scale: 1, minScale: 1, left: 0, top: 0, w: 0, h: 0, drawn: false, retries: 0, reconnecting: 0, fps: 0, kbps: 0, frames: 0, bytes: 0, unacked: 0, scroll: false, sentWidth: 0,
-    quality: 'auto', monitor: -1, viewOnly: false, trackpad: false, keys: false, keyset: [...SCREEN_KEYSET], follow: true, loupe: true, clipAuto: false, hintSeen: false, fn: false, more: false, max: false, cursor: { x: 0.5, y: 0.5 },
-    desk: 'normal', focus: null, hideBlock: 0, pc: null, findPending: false, rtt: 0, lastPong: 0, stale: false, panel: '', windows: null, clipIn: null, clipOut: '', clipBusy: false, touching: false };
-  try {
-    const p = JSON.parse(localStorage.getItem('omp-screen') || '{}');
-    if (Object.hasOwn(SCREEN_QUALITY, p.quality)) S.screen.quality = p.quality;
-    if (Number.isInteger(p.monitor)) S.screen.monitor = p.monitor;
-    for (const k of ['viewOnly', 'trackpad', 'keys', 'clipAuto', 'hintSeen']) S.screen[k] = p[k] === true;
-    for (const k of ['follow', 'loupe']) if (typeof p[k] === 'boolean') S.screen[k] = p[k];
-    if (Array.isArray(p.keyset)) S.screen.keyset = [...new Set(p.keyset.filter(id => typeof id === 'string' && Object.hasOwn(SCREEN_CATALOG, id)))];
-  } catch {}
-  const saveScreenPrefs = () => { try { localStorage.setItem('omp-screen', JSON.stringify(Object.fromEntries(SCREEN_PREFS.map(k => [k, S.screen[k]])))); } catch {} };
-  let screenWs = null, screenRetry, screenInfoPoll, screenStats, screenPing, screenPingId = 0, screenPings = new Map(), screenResize, screenWake = null, screenDraw = Promise.resolve(), screenMove = null, screenWheel = { dx: 0, dy: 0, queued: false }, screenTypePrev = SCREEN_TYPE, screenKbOpen = false, screenDropAt = 0;
-  const screenInput = () => S.screen.state === 'live' && !S.screen.viewOnly;
-  const screenTouchUi = () => matchMedia('(pointer: coarse)').matches;
-  const screenBuzz = p => { try { navigator.vibrate?.(p); } catch {} };
-  // Input is dropped in view-only mode; acks, config, refresh, pings and the reports the picture needs keep coming.
-  function screenSend(m) {
-    if (screenWs?.readyState !== 1 || (S.screen.viewOnly && !['ack', 'config', 'refresh', 'ping', 'caret', 'release'].includes(m.t))) return;
-    screenWs.send(JSON.stringify(m));
-  }
-  function buildScreen() {
-    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>Screen</h1><div class="meta" id="screenMeta"></div></div><div class="actions" id="screenActs"></div></div>
-      <div class="screen-view" id="screenView">
-        <div class="screen-bar" id="screenBar" hidden></div>
-        <div class="screen-stage" id="screenStage"><canvas id="screenCanvas" tabindex="0" hidden aria-label="The PC's screen. Click it to control the mouse; keys pressed here go to the PC."></canvas>
-          <div class="screen-cursor" id="screenCursor" hidden></div><div class="screen-ring" id="screenRing"></div>
-          <canvas class="screen-loupe" id="screenLoupe" hidden aria-hidden="true"></canvas>
-          <div class="screen-block" id="screenBlock" role="alert" hidden></div>
-          <div class="screen-note" id="screenNote" role="status" hidden></div><div class="screen-msg" id="screenMsg"></div></div>
-        <div class="screen-panel" id="screenPanel" role="dialog" aria-modal="false" hidden></div>
-        <textarea id="screenType" class="screen-type" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on the PC"></textarea>
-      </div>`;
-    wireScreen();
-    renderScreen();
-    loadScreenInfo();
-  }
-  // `connect`: connect as soon as it's allowed (opening the page is the intent); false only reports why it isn't.
-  async function loadScreenInfo(connect = true) {
-    clearTimeout(screenInfoPoll);
-    try { S.screen.info = await api('/screen'); S.screen.error = ''; }
-    catch (e) { S.screen.error = e.message === 'The companion is not reachable.' ? 'Can\'t reach the PC. It may be asleep, shut down or off the network. Check it\'s on and connected, then try again.' : e.message; }
-    if (current().kind !== 'screen') return;
-    const info = S.screen.info;
-    if (info?.enabled && connect && S.screen.state === 'idle') return screenConnect();
-    // Off: check again every few seconds, so turning it on at the PC connects the phone without a tap.
-    if (info?.supported && !info.enabled) screenInfoPoll = setTimeout(() => { if (current().kind === 'screen' && !document.hidden) loadScreenInfo(); }, 4000);
-    renderScreen();
-  }
-  async function screenConnect() {
-    const sc = S.screen;
-    screenDisconnect();
-    Object.assign(sc, { state: 'connecting', error: '', note: '', code: 0, w: 0, h: 0, drawn: false, scale: 1, unacked: 0, frames: 0, bytes: 0, fps: 0, kbps: 0, desk: 'normal', focus: null, pc: null, rtt: 0, stale: false, windows: null });
-    renderScreen();
-    let ticket;
-    try { ({ ticket } = await api('/screen/ticket', {})); }
-    catch (e) {
-      if (current().kind !== 'screen' || sc.state !== 'connecting') return;
-      Object.assign(sc, { state: 'error', reconnecting: 0, error: e.message === 'The companion is not reachable.' ? 'Can\'t reach the PC. It may be asleep, shut down or off the network.' : e.message });
-      return loadScreenInfo(false);
-    }
-    if (current().kind !== 'screen' || sc.state !== 'connecting') return;
-    const ws = screenWs = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/screen/ws?ticket=${encodeURIComponent(ticket)}`);
-    ws.binaryType = 'arraybuffer';
-    ws.onopen = () => {
-      if (screenWs !== ws) return;
-      sc.state = 'live'; sc.retries = 0; sc.reconnecting = 0; sc.lastPong = Date.now();
-      screenConfig();
-      screenSend({ t: 'caret', on: sc.follow });
-      if (sc.clipAuto && !sc.viewOnly) screenSend({ t: 'clipboard', op: 'watch', on: true });
-      screenStats = setInterval(screenTick, 1000);
-      screenPing = setInterval(screenPingTick, 2000);
-      screenPingTick();
-      screenKeepAwake();
-      renderScreen();
-      $('#screenCanvas')?.focus({ preventScroll: true });
-    };
-    ws.onmessage = e => { if (screenWs === ws) screenMessage(e); };
-    ws.onclose = e => {
-      if (screenWs !== ws) return;
-      screenWs = null; clearInterval(screenStats); clearInterval(screenPing); screenPings.clear(); sc.held.clear(); sc.mods.clear(); screenSleep();
-      const off = e.code === 4002, taken = e.code === 4001;
-      sc.code = e.code;
-      Object.assign(sc, { state: off ? 'idle' : 'error', reconnecting: 0, panel: '', error: off ? '' : e.reason || (sc.drawn ? 'The connection to the PC was lost.' : 'Could not connect to the PC\'s screen.') });
-      // Dropped links (Wi-Fi hop, the companion changing its network access) retry a few times; another device taking over,
-      // a capture failure (1011) or sharing being turned off don't.
-      if (!off && !taken && e.code !== 1011 && sc.retries < 5 && current().kind === 'screen' && !document.hidden) {
-        sc.retries++; sc.reconnecting = sc.retries;
-        screenRetry = setTimeout(() => { if (current().kind === 'screen' && sc.state === 'error') screenConnect(); }, 1500 * sc.retries);
-      } else if (!off && !taken && e.code !== 1011 && sc.retries >= 5) sc.error = 'Can\'t reach the PC anymore. It may have gone to sleep, been shut down or lost its network.';
-      if (off) return loadScreenInfo(false);
-      renderScreen();
-    };
-  }
-  function screenDisconnect() {
-    clearTimeout(screenRetry); clearInterval(screenStats); clearInterval(screenPing); screenPings.clear();
-    const ws = screenWs; screenWs = null;
-    // The companion releases held keys and buttons when the viewer goes; this says so first, in case the close is lost.
-    if (ws?.readyState === 1) ws.send('{"t":"release"}');
-    ws?.close(1000);
-    S.screen.held.clear(); S.screen.mods.clear(); S.screen.state = 'idle'; S.screen.reconnecting = 0; S.screen.panel = '';
-    screenSleep();
-  }
-  function leaveScreen() {
-    if (!S.screen) return;
-    screenDisconnect(); clearTimeout(screenInfoPoll); clearTimeout(screenResize);
-    if (document.fullscreenElement?.id === 'screenView') document.exitFullscreen?.().catch(() => {});
-    S.screen.max = false;
-  }
-  // The phone's screen stays on while the picture is live (Screen Wake Lock); the browser drops the lock when the tab hides.
-  async function screenKeepAwake() {
-    if (screenWake || document.hidden || S.screen.state !== 'live' || !navigator.wakeLock?.request) return;
-    try { screenWake = await navigator.wakeLock.request('screen'); screenWake.addEventListener?.('release', () => { screenWake = null; }); } catch { screenWake = null; }
-    if (S.screen.state !== 'live') screenSleep();
-  }
-  function screenSleep() { const w = screenWake; screenWake = null; w?.release?.().catch(() => {}); }
-  // Auto sizes the picture to this display's pixels (the PC never sends more than its own resolution).
-  function screenConfig() {
-    const sc = S.screen, stage = $('#screenStage');
-    const width = sc.quality === 'sharp' ? 7680 : sc.quality === 'fast' ? 960 : Math.max(640, Math.min(1920, Math.round((stage?.clientWidth || 1280) * (devicePixelRatio || 1))));
-    sc.sentWidth = width;
-    screenSend({ t: 'config', monitor: sc.monitor, width, quality: sc.quality === 'sharp' ? 80 : sc.quality === 'fast' ? 40 : 60 });
-  }
-  // Every 2 s: a ping the companion answers (round-trip time for the quality indicator) and the helper takes as a sign of
-  // life; without pings for 5 s it lets go of every held key and button by itself (phone locked, network gone).
-  function screenPingTick() {
-    const sc = S.screen, id = ++screenPingId, now = Date.now();
-    screenPings.set(id, now);
-    for (const [k, t] of screenPings) if (now - t > 20000) screenPings.delete(k);
-    screenSend({ t: 'ping', id });
-    const stale = sc.state === 'live' && now - sc.lastPong > 5000;
-    if (stale !== sc.stale) { sc.stale = stale; renderScreenBlock(); renderScreenMeta(); }
-  }
-  // Connection quality as people say it: bars and a word, from the round trip (and no answer at all for 5 s).
-  function screenQuality() {
-    const sc = S.screen;
-    if (sc.stale) return [0, 'Not responding'];
-    if (!sc.rtt) return [3, 'Checking'];
-    return sc.rtt < 90 ? [4, 'Excellent'] : sc.rtt < 200 ? [3, 'Good'] : sc.rtt < 450 ? [2, 'Fair'] : [1, 'Poor'];
-  }
-  function screenQualityHtml() {
-    const [n, word] = screenQuality(), rtt = S.screen.rtt && !S.screen.stale ? ` · ${S.screen.rtt} ms` : '';
-    return `<span class="screen-q q${n}" role="img" aria-label="Connection: ${word}${rtt}" title="Connection: ${word}${rtt}"><i></i><i></i><i></i><i></i><b>${word}</b></span>`;
-  }
-  const screenImage = blob => typeof createImageBitmap === 'function' ? createImageBitmap(blob) : new Promise((resolve, reject) => {
-    const img = new Image(), url = URL.createObjectURL(blob);
-    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad frame')); };
-    img.src = url;
-  });
-  // Binary frame: [1][u16 LE x, y, w, h, frameWidth, frameHeight][JPEG of that patch]. Text: the helper's reports (see
-  // screen-helper.mjs) and the companion's pong. Patches decode in order on one chain; a hidden tab stops acking, so the PC
-  // stops sending until it's visible again.
-  function screenMessage(e) {
-    const sc = S.screen;
-    if (typeof e.data === 'string') {
-      let m; try { m = JSON.parse(e.data); } catch { return; }
-      if (m.t === 'monitors' && Array.isArray(m.list)) {
-        const moved = sc.current !== m.current;
-        sc.monitors = m.list; sc.current = m.current;
-        if (moved) sc.cursor = { x: 0.5, y: 0.5 };
-        renderScreenBar();
-      }
-      else if (m.t === 'status') { sc.note = String(m.text || ''); renderScreen(); }
-      else if (m.t === 'pong') {
-        const at = screenPings.get(m.id);
-        screenPings.delete(m.id);
-        sc.lastPong = Date.now();
-        if (at) sc.rtt = Math.round(sc.rtt ? sc.rtt * 0.6 + (Date.now() - at) * 0.4 : Date.now() - at);
-        if (sc.stale) { sc.stale = false; renderScreenBlock(); }
-        renderScreenMeta();
-      }
-      else if (m.t === 'desktop') {
-        const was = sc.desk; sc.desk = ['normal', 'locked', 'secure', 'saver'].includes(m.state) ? m.state : 'normal';
-        if (was !== 'normal' && sc.desk === 'normal') { toast('The PC is back. You can control it again.'); screenBuzz(20); screenSend({ t: 'refresh' }); }
-        renderScreenBlock();
-      }
-      else if (m.t === 'focus') {
-        const was = sc.focus?.blocked;
-        sc.focus = m.id ? m : null;
-        if (was && !sc.focus?.blocked && sc.desk === 'normal') { toast('Control is back: the window in front accepts taps and keys again.'); screenBuzz(20); }
-        if (sc.focus?.id !== sc.hideBlock) sc.hideBlock = 0;
-        renderScreenBlock();
-      }
-      else if (m.t === 'dropped') screenDropped(m);
-      else if (m.t === 'cursor') screenPcCursor(m);
-      else if (m.t === 'clipboard') screenClipboard(m);
-      else if (m.t === 'windows' && Array.isArray(m.list)) { sc.windows = m.list; if (sc.panel === 'windows') renderScreenPanel(); }
-      else if (m.t === 'window') { toast(String(m.text || ''), m.ok ? '' : 'err'); if (sc.panel === 'windows') screenSend({ t: 'windows' }); }
-      return;
-    }
-    if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 14) return;
-    const d = new DataView(e.data);
-    if (d.getUint8(0) !== 1) return;
-    const [x, y, , , fw, fh] = [0, 1, 2, 3, 4, 5].map(i => d.getUint16(1 + i * 2, true));
-    const blob = new Blob([new Uint8Array(e.data, 13)], { type: 'image/jpeg' });
-    sc.frames++; sc.bytes += e.data.byteLength;
-    screenDraw = screenDraw.then(() => screenImage(blob)).then(img => {
-      const c = $('#screenCanvas');
-      if (!c) return;
-      if (c.width !== fw || c.height !== fh || sc.w !== fw) { c.width = fw; c.height = fh; sc.w = fw; sc.h = fh; layoutScreen(); }
-      c.getContext('2d').drawImage(img, x, y);
-      img.close?.();
-      if (!sc.drawn) {
-        sc.drawn = true;
-        // The gestures, once, the first time a touch screen gets a picture.
-        if (screenTouchUi() && !sc.hintSeen && !sc.viewOnly) sc.panel = 'help';
-        renderScreen();
-      }
-    }).catch(() => {}).then(() => { if (document.hidden) sc.unacked++; else screenSend({ t: 'ack' }); });
-  }
-  // A press the PC dropped: said at once, in words, with a buzz; one notice per couple of seconds while taps keep coming.
-  function screenDropped(m) {
-    const sc = S.screen, now = Date.now(), what = SCREEN_WHAT[m.what] || 'input', who = m.app || m.title || 'The window in front';
-    renderScreenBlock();
-    if (now - screenDropAt < 2500) return;
-    screenDropAt = now;
-    screenBuzz([30, 40, 30]);
-    const text = m.reason === 'locked' ? `Your ${what} didn't reach the PC: it's locked. Unlock it at the PC.`
-      : m.reason === 'secure' ? `Your ${what} didn't reach the PC: Windows is showing a protected screen (an administrator prompt or sign-in). Answer it at the PC.`
-      : m.reason === 'refused' ? `Windows refused your ${what}${m.detail ? ` (${m.detail.replace(/\.$/, '')})` : ''}. Try again in a moment.`
-      : `Your ${what} didn't reach ${who}: it doesn't accept remote control.`;
-    toast(text, 'err', m.reason === 'elevated' || m.reason === 'protected' ? { label: 'Switch window', run: () => openScreenPanel('windows') } : undefined);
-    if (!sc.focus?.blocked && (m.reason === 'elevated' || m.reason === 'protected') && m.id) { sc.focus = { id: m.id, app: m.app, title: m.title, blocked: true, reason: m.reason }; sc.hideBlock = 0; renderScreenBlock(); }
-  }
-  // The PC's cursor and caret, 0..1 across the shared monitor: the zoomed view follows them (the caret while typing), and
-  // Find cursor pans to it, switching to the monitor it's on.
-  function screenPcCursor(m) {
-    const sc = S.screen, prev = sc.pc;
-    sc.pc = m;
-    if (sc.findPending && m.on) { sc.findPending = false; findScreenCursor(); return; }
-    if (!sc.follow || sc.touching || sc.scale <= 1.01 || !screenOverflows()) return;
-    const caretMoved = m.cx !== undefined && (prev?.cx !== m.cx || prev?.cy !== m.cy), cursorMoved = m.on && (prev?.x !== m.x || prev?.y !== m.y);
-    if (caretMoved) panScreenTo(m.cx, m.cy, false);
-    else if (cursorMoved && !sc.trackpad) panScreenTo(m.x, m.y, false);
-  }
-  // Keeps a picture point (0..1) in view: centred when `center`, otherwise only once it nears the edge.
-  function panScreenTo(x, y, center) {
-    const sc = S.screen, stage = $('#screenStage'), c = $('#screenCanvas');
-    if (!stage || !c || !sc.w) return;
-    const W = stage.clientWidth, H = stage.clientHeight, px = sc.left + x * c.offsetWidth, py = sc.top + y * c.offsetHeight, mx = W * 0.18, my = H * 0.18;
-    if (center || px < mx || px > W - mx) sc.left += W / 2 - px;
-    if (center || py < my || py > H - my) sc.top += H / 2 - py;
-    layoutScreen();
-  }
-  function findScreenCursor() {
-    const sc = S.screen, pc = sc.pc;
-    if (!pc) { toast('Waiting for the PC to report its cursor…'); return; }
-    if (!pc.on && pc.m >= 0 && pc.m !== sc.current) {
-      sc.monitor = pc.m; sc.findPending = true; saveScreenPrefs(); screenConfig();
-      toast(`The cursor is on display ${pc.m + 1}; switching to it.`);
-      return;
-    }
-    if (!pc.on) { toast('The cursor isn\'t on any display right now.'); return; }
-    const stage = $('#screenStage'), c = $('#screenCanvas');
-    if (!stage || !c) return;
-    if (sc.scale < 1.99) zoomScreen(2 / sc.scale, sc.left + pc.x * c.offsetWidth, sc.top + pc.y * c.offsetHeight);
-    panScreenTo(pc.x, pc.y, true);
-    if (sc.trackpad) { sc.cursor = { x: pc.x, y: pc.y }; placeScreenCursor(); }
-    const r = c.getBoundingClientRect();
-    screenRing(r.left + pc.x * r.width, r.top + pc.y * r.height, 'find');
-    screenBuzz(12);
-  }
-  function screenTick() {
-    const sc = S.screen;
-    sc.fps = sc.frames; sc.kbps = Math.round(sc.bytes / 1024); sc.frames = sc.bytes = 0;
-    renderScreenMeta();
-  }
-  // Fit the picture in the stage, then apply pinch zoom (scale) and pan (left/top); panning stops at the picture's edges.
-  // Landscape phones fill the stage's width instead of leaving black bars beside the picture, as long as that cuts off at most
-  // about a quarter of it (a 16:9 or 16:10 PC screen fills it; 4:3 or a portrait display stops short): the cut strip is a pan
-  // away, and pinching out (down to minScale) shows the whole picture.
-  function layoutScreen() {
-    const sc = S.screen, stage = $('#screenStage'), c = $('#screenCanvas');
-    if (!stage || !c || !sc.w) return;
-    const W = stage.clientWidth, H = stage.clientHeight, whole = Math.min(W / sc.w, H / sc.h), fit = screenLandscape() ? Math.min(W / sc.w, whole * 1.3) : whole;
-    sc.minScale = Math.min(1, whole / fit);
-    if (sc.scale < sc.minScale) { sc.scale = sc.minScale; renderScreenBar(); }
-    const w = sc.w * fit * sc.scale, h = sc.h * fit * sc.scale, fresh = sc.scale === 1;
-    // At the fill size, a picture that has just outgrown the stage starts centred, so neither the taskbar nor the title bars are cut off whole.
-    const place = (v, size, view, was) => size <= view ? (view - size) / 2 : Math.min(0, Math.max(view - size, fresh && was <= view + 1 ? (view - size) / 2 : v));
-    sc.left = place(sc.left, w, W, c.offsetWidth); sc.top = place(sc.top, h, H, c.offsetHeight);
-    c.style.cssText = `width:${w}px;height:${h}px;left:${sc.left}px;top:${sc.top}px`;
-    placeScreenCursor();
-  }
-  const screenLandscape = () => matchMedia('(pointer: coarse) and (max-height: 500px)').matches;
-  // The picture is bigger than the stage: zoomed in, or filling a landscape phone's width.
-  function screenOverflows() {
-    const stage = $('#screenStage'), c = $('#screenCanvas');
-    return Boolean(stage && c && (c.offsetWidth > stage.clientWidth + 1 || c.offsetHeight > stage.clientHeight + 1));
-  }
-  // Trackpad mode draws its pointer on the picture right away; the PC's own cursor in the stream follows a frame later.
-  function placeScreenCursor() {
-    const sc = S.screen, el = $('#screenCursor'), c = $('#screenCanvas');
-    if (!el || !c) return;
-    el.hidden = !(sc.trackpad && screenInput() && sc.w && screenTouchUi());
-    if (!el.hidden) el.style.cssText = `left:${sc.left + sc.cursor.x * c.offsetWidth}px;top:${sc.top + sc.cursor.y * c.offsetHeight}px`;
-  }
-  // While the picture is bigger than the stage, the view scrolls along when the Trackpad pointer nears its edge, so the pointer never leaves sight.
-  function followScreenCursor() {
-    const sc = S.screen, stage = $('#screenStage'), c = $('#screenCanvas');
-    if (!screenOverflows()) return placeScreenCursor();
-    const m = 40, x = sc.left + sc.cursor.x * c.offsetWidth, y = sc.top + sc.cursor.y * c.offsetHeight;
-    sc.left += Math.max(0, m - x) - Math.max(0, x - (stage.clientWidth - m));
-    sc.top += Math.max(0, m - y) - Math.max(0, y - (stage.clientHeight - m));
-    layoutScreen();
-  }
-  // Feedback at a stage point given in client coordinates: "hold" fills while a long press counts down, "tap" flashes a click,
-  // "find" pulses where the PC's cursor is.
-  function screenRing(x, y, kind) {
-    const el = $('#screenRing'), r = $('#screenStage')?.getBoundingClientRect();
-    if (!el || !r) return;
-    el.className = 'screen-ring';
-    if (!kind) return;
-    void el.offsetWidth; // restart the animation
-    el.style.cssText = `left:${x - r.left}px;top:${y - r.top}px`;
-    el.className = 'screen-ring ' + kind;
-  }
-  // The magnifier: what's under the finger (or the Trackpad pointer), three times larger, above it, with a crosshair on the
-  // exact pixel that will be clicked. Drawn from the picture already on the phone, so it costs no extra frames.
-  function screenLoupe(x, y) {
-    const el = $('#screenLoupe'), c = $('#screenCanvas'), stage = $('#screenStage');
-    if (!el || !c || !stage) return;
-    if (x === undefined || !S.screen.loupe || !S.screen.w) { el.hidden = true; return; }
-    const r = c.getBoundingClientRect(), sr = stage.getBoundingClientRect(), size = 128, zoom = 3, dpr = devicePixelRatio || 1;
-    if (el.width !== size * dpr) { el.width = el.height = size * dpr; }
-    const k = c.width / r.width, src = size / zoom * k, sx = (x - r.left) * k - src / 2, sy = (y - r.top) * k - src / 2;
-    const g = el.getContext('2d');
-    g.fillStyle = '#000'; g.fillRect(0, 0, el.width, el.height);
-    g.imageSmoothingEnabled = false;
-    // Only the part inside the picture: Safari draws nothing for a source rectangle that reaches past the edge.
-    const x0 = Math.max(0, sx), y0 = Math.max(0, sy), x1 = Math.min(c.width, sx + src), y1 = Math.min(c.height, sy + src), s = el.width / src;
-    if (x1 > x0 && y1 > y0) g.drawImage(c, x0, y0, x1 - x0, y1 - y0, (x0 - sx) * s, (y0 - sy) * s, (x1 - x0) * s, (y1 - y0) * s);
-    // The crosshair: the exact pixel a click goes to.
-    const mid = el.width / 2, arm = 10 * dpr;
-    g.strokeStyle = '#000c'; g.lineWidth = 3 * dpr;
-    g.beginPath(); g.moveTo(mid - arm, mid); g.lineTo(mid + arm, mid); g.moveTo(mid, mid - arm); g.lineTo(mid, mid + arm); g.stroke();
-    g.strokeStyle = '#fff'; g.lineWidth = Math.max(1, dpr); g.stroke();
-    let lx = x - sr.left - size / 2, ly = y - sr.top - size - 48;
-    if (ly < 4) ly = y - sr.top + 48;
-    lx = Math.max(4, Math.min(sr.width - size - 4, lx));
-    el.style.cssText = `left:${lx}px;top:${Math.min(sr.height - size - 4, ly)}px`;
-    el.hidden = false;
-  }
-  // The Trackpad pointer in client coordinates, for feedback drawn where it clicks.
-  function screenCursorClient() {
-    const r = $('#screenCanvas').getBoundingClientRect(), p = S.screen.cursor;
-    return [r.left + p.x * r.width, r.top + p.y * r.height];
-  }
-  function zoomScreen(factor, px, py) {
-    // The toolbar shows Fit while zoomed in and Fill while zoomed out below the fill size; redraw it when that changes.
-    const sc = S.screen, side = z => z > 1.01 ? 1 : z < 0.99 ? -1 : 0, s = Math.min(8, Math.max(sc.minScale, sc.scale * factor)), k = s / sc.scale, was = side(sc.scale);
-    sc.left = px - (px - sc.left) * k; sc.top = py - (py - sc.top) * k; sc.scale = s;
-    layoutScreen();
-    if (was !== side(s)) renderScreenBar();
-  }
-  // Pointer position as 0..1 across the picture; the companion maps it onto the shared display.
-  function screenPos(e) {
-    const r = $('#screenCanvas').getBoundingClientRect();
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
-  }
-  // Sticky Ctrl/Alt/Shift/Win from the toolbar wrap the next key, click or typed character, then clear.
-  function screenWithMods(fn, extra = []) {
-    const codes = [...new Set([...extra, ...S.screen.mods])].map(m => SCREEN_MODS[m][0]);
-    for (const code of codes) screenSend({ t: 'key', code, down: true });
-    fn();
-    for (const code of codes.reverse()) screenSend({ t: 'key', code, down: false });
-    if (S.screen.mods.size) { S.screen.mods.clear(); renderScreenBar(); }
-  }
-  const screenTap = (code, extra) => screenWithMods(() => { screenSend({ t: 'key', code, down: true }); screenSend({ t: 'key', code, down: false }); }, extra);
-  const screenClick = (b, p) => screenWithMods(() => { screenSend({ t: 'button', b, down: true, ...p }); screenSend({ t: 'button', b, down: false, ...p }); });
-  const charCode = ch => /^[a-z]$/i.test(ch) ? 'Key' + ch.toUpperCase() : /^\d$/.test(ch) ? 'Digit' + ch : ch === ' ' ? 'Space' : '';
-  function flushScreenMove() { if (screenMove) { screenSend({ t: 'move', ...screenMove }); screenMove = null; } }
-  function queueScreenMove(p) { const queued = screenMove; screenMove = p; if (!queued) requestAnimationFrame(flushScreenMove); }
-  // Wheel units: 120 is one notch. Positive dy scrolls up, positive dx scrolls right (Windows' convention).
-  function queueScreenWheel(dx, dy) {
-    screenWheel.dx += dx; screenWheel.dy += dy;
-    if (screenWheel.queued) return;
-    screenWheel.queued = true;
-    requestAnimationFrame(() => {
-      const dx = Math.trunc(screenWheel.dx), dy = Math.trunc(screenWheel.dy);
-      screenWheel = { dx: screenWheel.dx - dx, dy: screenWheel.dy - dy, queued: false };
-      if (dx || dy) screenSend({ t: 'wheel', dx, dy });
-    });
-  }
-  function releaseScreenKeys() { if (S.screen.held.size) { S.screen.held.clear(); screenSend({ t: 'release' }); } }
-  // Leaving the page in any way (another tab or app, the phone locking) lets go of everything on the PC at once: held keys,
-  // a drag's button, latched modifiers. The helper also does this by itself once pings stop.
-  function screenLetGo() {
-    const sc = S.screen;
-    if (sc.state !== 'live') return;
-    sc.held.clear(); screenSend({ t: 'release' });
-    if (sc.mods.size) { sc.mods.clear(); renderScreenBar(); }
-  }
-  // Soft keyboards: diff the hidden field against what it held before, sending the deleted count as Backspace and the rest as
-  // text. Composing keyboards (Android) rewrite the current word in place, so the field resets only once composition ends.
-  function resetScreenType(t) { t.value = SCREEN_TYPE; screenTypePrev = SCREEN_TYPE; try { t.setSelectionRange(1, 1); } catch {} }
-  function screenTyped(t, composing) {
-    const v = t.value, prev = screenTypePrev;
-    let i = 0;
-    while (i < v.length && i < prev.length && v[i] === prev[i]) i++;
-    const back = prev.length - i, add = v.slice(i);
-    if (screenInput()) {
-      for (let k = 0; k < back; k++) screenTap('Backspace');
-      // With a sticky modifier, a single letter is a shortcut (Ctrl+C), not text.
-      const code = add && S.screen.mods.size && [...add].length === 1 ? charCode(add.toLowerCase()) : '';
-      if (code) screenTap(code);
-      else if (add) screenSend({ t: 'text', text: add });
-    }
-    if (composing) screenTypePrev = v; else resetScreenType(t);
-  }
-  function toggleScreenKeyboard() {
-    const type = $('#screenType');
-    if (!type || !screenInput()) return;
-    if (document.activeElement === type) type.blur(); else { type.focus({ preventScroll: true }); resetScreenType(type); }
-  }
-  function wireScreen() {
-    const stage = $('#screenStage'), c = $('#screenCanvas'), bar = $('#screenBar'), type = $('#screenType'), panel = $('#screenPanel'), block = $('#screenBlock');
-    const overlay = t => t.closest('#screenMsg, #screenBlock');
-    // Mouse and pen: exact pointer, buttons, wheel. Only on the picture itself; the letterbox around it does nothing.
-    stage.addEventListener('contextmenu', e => e.preventDefault());
-    stage.addEventListener('pointerdown', e => {
-      // Connect/Reconnect and the blocked banner over the picture are buttons, not the PC: WebKit drops the click of a cancelled touch pointerdown.
-      if (overlay(e.target)) return;
-      if (e.pointerType === 'touch') return touchDown(e);
-      if (e.target !== c) return;
-      c.focus({ preventScroll: true });
-      if (!screenInput() || e.button > 2) return;
-      e.preventDefault(); c.setPointerCapture(e.pointerId);
-      screenMove = null;
-      screenSend({ t: 'button', b: e.button, down: true, ...screenPos(e) });
-    });
-    stage.addEventListener('pointermove', e => {
-      if (e.pointerType === 'touch') return touchMove(e);
-      if (screenInput() && (e.target === c || c.hasPointerCapture(e.pointerId))) queueScreenMove(screenPos(e));
-    });
-    stage.addEventListener('pointerup', e => {
-      if (e.pointerType === 'touch') return touchUp(e, false);
-      if (!screenInput() || e.button > 2 || !c.hasPointerCapture(e.pointerId)) return;
-      screenMove = null;
-      screenSend({ t: 'button', b: e.button, down: false, ...screenPos(e) });
-    });
-    stage.addEventListener('pointercancel', e => { if (e.pointerType === 'touch') touchUp(e, true); else if (screenInput()) screenSend({ t: 'release' }); });
-    stage.addEventListener('wheel', e => {
-      if (overlay(e.target)) return;
-      e.preventDefault();
-      if (!screenInput()) return;
-      const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 360 : 1.2;
-      queueScreenWheel(e.deltaX * k, -e.deltaY * k);
-    }, { passive: false });
-    // Safari pinch-zooms and rubber-bands the whole page despite touch-action:none; cancelling touchmove and Safari's gesture
-    // events keeps those on the picture. touchstart stays uncancelled: WebKit would drop the click of buttons over the picture.
-    stage.addEventListener('touchmove', e => { if (!overlay(e.target)) e.preventDefault(); }, { passive: false });
-    for (const ev of ['gesturestart', 'gesturechange']) stage.addEventListener(ev, e => e.preventDefault());
-    // Physical keyboard: every key by its position (KeyboardEvent.code), so the PC's own layout decides the character.
-    // Stopping propagation keeps the dashboard's shortcuts out while the picture has focus.
-    c.addEventListener('keydown', e => {
-      if (!screenInput() || !e.code || e.isComposing) return;
-      e.preventDefault(); e.stopPropagation();
-      S.screen.held.add(e.code);
-      screenSend({ t: 'key', code: e.code, down: true });
-    });
-    c.addEventListener('keyup', e => {
-      if (!screenInput() || !e.code) return;
-      e.preventDefault(); e.stopPropagation();
-      S.screen.held.delete(e.code);
-      screenSend({ t: 'key', code: e.code, down: false });
-    });
-    c.addEventListener('blur', releaseScreenKeys);
-
-    // Touch, in two modes with the same gestures. Direct: the pointer goes where the finger lands; tap = click (a second tap
-    // close by lands on the same spot, so double taps double-click), long press = right click, drag = drag and select (or
-    // scroll with "↕ Scroll" on). Trackpad: one finger moves the pointer like a laptop's touchpad, faster the faster it
-    // moves, for targets smaller than a finger; tap = click where the pointer is, tap then touch-and-drag = drag, long press =
-    // right click, and a view bigger than the stage follows the pointer. Both: two-finger tap = right click, two-finger drag =
-    // scroll (pans instead while zoomed in Direct mode; at a landscape phone's fill size it pans to the picture's edge first,
-    // then scrolls), pinch = zoom, three-finger tap = keyboard; the magnifier shows what's under the finger while it points.
-    // View only: one finger pans. A gesture's kind is fixed once it starts moving.
-    const touches = new Map();
-    let g = null, lastTap = null, pendingClick = null, loupeTimer = 0;
-    const pair = () => {
-      const [a, b] = [...touches.values()], r = stage.getBoundingClientRect();
-      return { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) };
-    };
-    const pad = () => S.screen.trackpad;
-    const cursorPos = () => ({ ...S.screen.cursor });
-    const press = (b, down, p) => screenSend({ t: 'button', b, down, ...p });
-    const loupeAt = (x, y) => { if (screenInput()) screenLoupe(x, y); };
-    const loupeOff = () => { clearTimeout(loupeTimer); screenLoupe(); };
-    function rightClick(p, at) { screenBuzz(15); screenRing(...at, 'tap'); screenClick(2, p); }
-    function moveCursor(dx, dy, dt) {
-      const sc = S.screen, r = c.getBoundingClientRect(), gain = Math.min(2.5, 0.5 + Math.hypot(dx, dy) / Math.max(8, dt) * 1.5);
-      sc.cursor = { x: Math.min(1, Math.max(0, sc.cursor.x + dx * gain / r.width)), y: Math.min(1, Math.max(0, sc.cursor.y + dy * gain / r.height)) };
-      queueScreenMove(cursorPos());
-      followScreenCursor();
-      loupeAt(...screenCursorClient());
-    }
-    function touchDown(e) {
-      e.preventDefault();
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
-      S.screen.touching = true;
-      if (touches.size === 1) {
-        const input = screenInput(), second = Boolean(pad() && pendingClick);
-        if (second) { clearTimeout(pendingClick); pendingClick = null; }
-        g = { kind: 'tap', x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, lt: e.timeStamp, at: Date.now(), second, p: pad() ? null : screenPos(e) };
-        if (input && !second) {
-          const at = pad() ? screenCursorClient() : [e.clientX, e.clientY];
-          screenRing(...at, 'hold');
-          g.timer = setTimeout(() => { if (g?.kind !== 'tap') return; g.kind = 'done'; loupeOff(); rightClick(g.p || cursorPos(), at); }, 550);
-          // A finger resting on a target for a moment shows the magnifier, so the user sees what's under it before lifting.
-          if (!pad()) loupeTimer = setTimeout(() => { if (g?.kind === 'tap') loupeAt(g.lx, g.ly); }, 180);
-        }
-      } else if (touches.size === 2 && g) {
-        clearTimeout(g.timer); screenRing(); loupeOff();
-        if (g.kind === 'drag') { screenMove = null; press(0, false, pad() ? cursorPos() : {}); }
-        const p = pair();
-        g = { kind: 'two', start: p, last: p, mode: '', at: Date.now(), p: g.p };
-      } else if (touches.size === 3 && g) {
-        if (g.kind === 'two' && g.mode) return;
-        g = { kind: 'three', at: g.at, moved: false };
-      }
-    }
-    function touchMove(e) {
-      const t = touches.get(e.pointerId);
-      if (!t || !g) return;
-      t.x = e.clientX; t.y = e.clientY;
-      if (g.kind === 'three') { if (Math.hypot(t.x - t.sx, t.y - t.sy) > 12) g.moved = true; return; }
-      if (g.kind === 'two') {
-        if (touches.size < 2) return;
-        const p = pair(), l = g.last, sc = S.screen;
-        if (!g.mode) {
-          if (Math.abs(p.d - g.start.d) > 24) g.mode = 'zoom';
-          else if (Math.hypot(p.x - g.start.x, p.y - g.start.y) > 10) g.mode = pad() && screenInput() ? 'scroll' : sc.scale > 1.01 ? 'pan' : screenOverflows() ? 'chain' : 'scroll';
-          else return;
-        }
-        const dx = p.x - l.x, dy = p.y - l.y;
-        if (g.mode === 'zoom') { sc.left += dx; sc.top += dy; zoomScreen(p.d / l.d, p.x, p.y); }
-        else if (g.mode === 'pan') { sc.left += dx; sc.top += dy; layoutScreen(); }
-        else if (g.mode === 'chain') {
-          const x0 = sc.left, y0 = sc.top;
-          sc.left += dx; sc.top += dy; layoutScreen();
-          const rx = dx - (sc.left - x0), ry = dy - (sc.top - y0);
-          if (screenInput() && (rx || ry)) queueScreenWheel(-rx * 4, ry * 4);
-        }
-        else if (screenInput()) queueScreenWheel(-dx * 4, dy * 4); // content follows the fingers; ~30px is a notch
-        g.last = p;
-        return;
-      }
-      if (touches.size !== 1) return;
-      if (g.kind === 'tap') {
-        g.lx = e.clientX; g.ly = e.clientY;
-        if (!pad() && Date.now() - g.at > 180) loupeAt(g.lx, g.ly);
-        // Trackpad pointing starts sooner, so small nudges move the pointer.
-        if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < (pad() && screenInput() && !g.second ? 6 : 10)) return;
-        clearTimeout(g.timer); screenRing();
-        // View only: one finger pans the zoomed picture instead.
-        g.kind = !screenInput() ? 'pan' : pad() ? (g.second ? 'drag' : 'point') : S.screen.scroll ? 'scroll' : 'drag';
-        if (g.kind === 'drag') { press(0, true, g.p || cursorPos()); screenBuzz(8); }
-        if (g.kind === 'pan' || g.kind === 'scroll') loupeOff();
-        g.lx = g.x; g.ly = g.y;
-      }
-      const dx = e.clientX - g.lx, dy = e.clientY - g.ly;
-      if (g.kind === 'point' || (g.kind === 'drag' && pad())) moveCursor(dx, dy, e.timeStamp - g.lt);
-      else if (g.kind === 'drag') { queueScreenMove(screenPos(e)); loupeAt(e.clientX, e.clientY); }
-      else if (g.kind === 'scroll') queueScreenWheel(-dx * 4, dy * 4);
-      else if (g.kind === 'pan') { S.screen.left += dx; S.screen.top += dy; layoutScreen(); }
-      g.lx = e.clientX; g.ly = e.clientY; g.lt = e.timeStamp;
-    }
-    function touchUp(e, cancelled) {
-      touches.delete(e.pointerId);
-      if (!touches.size) S.screen.touching = false;
-      if (!g) return;
-      clearTimeout(g.timer); loupeOff();
-      if (g.kind !== 'done') screenRing();
-      const input = screenInput() && !cancelled, now = Date.now();
-      if (g.kind === 'three') {
-        if (touches.size) return;
-        if (input && !g.moved && now - g.at < 600) { screenBuzz(10); toggleScreenKeyboard(); }
-      } else if (g.kind === 'tap' && input && pad()) {
-        const at = screenCursorClient();
-        // A tap waits a moment: a second touch that drags turns it into a drag instead, a second tap into a double click.
-        if (g.second) { screenRing(...at, 'tap'); screenWithMods(() => { for (let i = 0; i < 2; i++) { press(0, true, cursorPos()); press(0, false, cursorPos()); } }); }
-        else pendingClick = setTimeout(() => { pendingClick = null; screenRing(...at, 'tap'); screenClick(0, cursorPos()); }, 250);
-      } else if (g.kind === 'tap' && input) {
-        // Fingers land a few pixels apart; the PC wants a double click's two clicks within a few of its pixels.
-        const p = lastTap && now - lastTap.at < 400 && Math.hypot(g.x - lastTap.x, g.y - lastTap.y) < 24 ? lastTap.p : g.p;
-        screenRing(g.x, g.y, 'tap');
-        screenClick(0, p);
-        lastTap = { at: now, x: g.x, y: g.y, p };
-      } else if (g.kind === 'drag') { screenMove = null; press(0, false, pad() ? cursorPos() : screenPos(e)); }
-      else if (cancelled && screenInput()) screenSend({ t: 'release' });
-      else if (g.kind === 'two' && !g.mode && input && now - g.at < 400) rightClick(pad() ? cursorPos() : g.p || screenPos(e), pad() ? screenCursorClient() : [e.clientX, e.clientY]);
-      // The fingers left after a two- or three-finger gesture do nothing until all are lifted.
-      g = touches.size ? (g.kind === 'three' ? g : { kind: 'done' }) : null;
-    }
-
-    // Toolbar buttons keep focus where it is, so the soft keyboard stays open while tapping Ctrl, arrows, Esc… Only mousedown
-    // (taps send one too): WebKit drops the click of a tap whose pointerdown was cancelled.
-    bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
-    bar.addEventListener('click', e => {
-      const b = e.target.closest('[data-skey]');
-      if (b) screenBarAction(b.dataset.skey);
-    });
-    bar.addEventListener('change', e => {
-      const s = e.target.closest('[data-sset]');
-      if (!s) return;
-      if (s.dataset.sset === 'monitor') { S.screen.monitor = Number(s.value); S.screen.cursor = { x: 0.5, y: 0.5 }; }
-      else if (Object.hasOwn(SCREEN_QUALITY, s.value)) S.screen.quality = s.value;
-      saveScreenPrefs(); screenConfig();
-    });
-    block.addEventListener('click', e => { const b = e.target.closest('[data-skey]'); if (b) screenBarAction(b.dataset.skey); });
-    panel.addEventListener('mousedown', e => { if (e.target.closest('button') && document.activeElement === type) e.preventDefault(); });
-    panel.addEventListener('click', e => { const b = e.target.closest('[data-skey]'); if (b) screenBarAction(b.dataset.skey); });
-    panel.addEventListener('input', e => { if (e.target.id === 'screenClipOut') { S.screen.clipOut = e.target.value; $('#screenClipSend')?.toggleAttribute('aria-disabled', !e.target.value); } });
-    panel.addEventListener('change', e => {
-      if (e.target.dataset.sset !== 'clipAuto') return;
-      const sc = S.screen;
-      sc.clipAuto = e.target.checked; saveScreenPrefs();
-      screenSend({ t: 'clipboard', op: 'watch', on: sc.clipAuto });
-      toast(sc.clipAuto ? 'Text the PC copies now comes here by itself.' : 'The PC\'s clipboard now comes here only when you ask.');
-    });
-    panel.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeScreenPanel(); } });
-
-    type.addEventListener('keydown', e => {
-      if (e.isComposing || e.keyCode === 229 || !screenInput()) return;
-      const combo = (e.ctrlKey || e.altKey || e.metaKey) && e.key.length === 1;
-      if (!SCREEN_NAMED.has(e.key) && !combo) return;
-      const code = e.code || (SCREEN_NAMED.has(e.key) ? e.key : charCode(e.key.toLowerCase()));
-      if (!code) return;
-      e.preventDefault(); e.stopPropagation();
-      screenTap(code, [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'win'].filter(Boolean));
-    });
-    type.addEventListener('input', e => screenTyped(type, e.isComposing));
-    type.addEventListener('compositionend', () => screenTyped(type, false));
-    for (const ev of ['focus', 'blur']) type.addEventListener(ev, () => renderScreenBar());
-
-    // Re-fit on rotation or window resize; Auto quality asks for a new size when the stage changed a lot.
-    new ResizeObserver(() => {
-      layoutScreen();
-      clearTimeout(screenResize);
-      screenResize = setTimeout(() => {
-        const sc = S.screen, stage = $('#screenStage');
-        if (sc.state !== 'live' || sc.quality !== 'auto' || !stage) return;
-        const want = Math.max(640, Math.min(1920, Math.round(stage.clientWidth * (devicePixelRatio || 1))));
-        if (Math.abs(want - sc.sentWidth) / sc.sentWidth > 0.25) screenConfig();
-      }, 500);
-    }).observe(stage);
-  }
-  // Toolbar, banner and panel buttons share one set of actions (data-skey).
-  function screenBarAction(k) {
-    const sc = S.screen, type = $('#screenType');
-    if (k === 'viewOnly') { screenLetGo(); sc.viewOnly = !sc.viewOnly; sc.mods.clear(); if (sc.viewOnly && ['clip', 'windows', 'keys'].includes(sc.panel)) sc.panel = ''; saveScreenPrefs(); renderScreenBar(); renderScreenMeta(); renderScreenPanel(); placeScreenCursor(); }
-    else if (k === 'fit') { sc.scale = 1; layoutScreen(); renderScreenBar(); }
-    // ⌨ again closes the keyboard: a phone keyboard has no reliable close key of its own.
-    else if (k === 'keyboard') toggleScreenKeyboard();
-    else if (k === 'scroll') { sc.scroll = !sc.scroll; renderScreenBar(); }
-    else if (k === 'trackpad') { sc.trackpad = !sc.trackpad; if (sc.trackpad && sc.pc?.on) sc.cursor = { x: sc.pc.x, y: sc.pc.y }; saveScreenPrefs(); renderScreenBar(); placeScreenCursor(); if (sc.panel === 'help') renderScreenPanel(); }
-    else if (k === 'keys') { sc.keys = !sc.keys; saveScreenPrefs(); renderScreenBar(); }
-    else if (k === 'fn') { sc.fn = !sc.fn; renderScreenBar(); }
-    else if (k === 'more') { sc.more = !sc.more; renderScreenBar(); }
-    else if (k === 'full') toggleScreenFull();
-    else if (k === 'find') findScreenCursor();
-    else if (k === 'follow') { sc.follow = !sc.follow; saveScreenPrefs(); screenSend({ t: 'caret', on: sc.follow }); renderScreenBar(); toast(sc.follow ? 'While zoomed in, the view follows the PC\'s cursor and text caret.' : 'The zoomed view stays where you put it.'); }
-    else if (k === 'loupe') { sc.loupe = !sc.loupe; saveScreenPrefs(); renderScreenBar(); }
-    else if (k.startsWith('panel:')) openScreenPanel(k.slice(6));
-    else if (k === 'close-panel') closeScreenPanel();
-    else if (k === 'help-done') { sc.hintSeen = true; saveScreenPrefs(); closeScreenPanel(); }
-    else if (k === 'hide-block') { sc.hideBlock = sc.focus?.id || 0; renderScreenBlock(); }
-    else if (k === 'reconnect') { sc.retries = 0; screenConnect(); }
-    else if (k === 'windows-refresh') { sc.windows = null; renderScreenPanel(); screenSend({ t: 'windows' }); }
-    else if (k.startsWith('win:')) { const [, op, id] = k.split(':'); screenSend({ t: 'window', op, id: Number(id) }); screenBuzz(10); }
-    else if (k === 'block-min' && sc.focus?.id) screenSend({ t: 'window', op: 'minimize', id: sc.focus.id });
-    else if (k === 'clip-get') { sc.clipBusy = true; renderScreenPanel(); screenSend({ t: 'clipboard', op: 'get' }); }
-    else if (k === 'clip-send' || k === 'clip-paste') screenClipSend(k === 'clip-paste');
-    else if (k === 'clip-phone') screenClipFromPhone();
-    else if (k === 'clip-copy') screenClipToPhone(sc.clipIn);
-    // Tapping a held modifier again presses it on its own (Win opens Start).
-    else if (k.startsWith('mod:')) { const m = k.slice(4); if (sc.mods.delete(m)) screenTap(SCREEN_MODS[m][0]); else { sc.mods.add(m); screenBuzz(10); } renderScreenBar(); }
-    else if (k.startsWith('key:')) screenTap(k.slice(4));
-    else if (k.startsWith('combo:')) { const s = SCREEN_CATALOG[k.slice(6)]; if (s) screenTap(s[1], s[2]); }
-    else if (k.startsWith('kset:')) screenKeysetEdit(k.slice(5));
-    if (type && document.activeElement !== type && k.startsWith('panel:')) $('#screenPanel')?.querySelector('button, textarea, input')?.focus({ preventScroll: true });
-  }
-  // The Keys row editor: kset:add:id, kset:del:id, kset:up:id, kset:down:id, kset:reset.
-  function screenKeysetEdit(cmd) {
-    const sc = S.screen, [op, id] = cmd.split(':'), list = sc.keyset, i = list.indexOf(id);
-    if (op === 'reset') sc.keyset = [...SCREEN_KEYSET];
-    else if (op === 'add' && Object.hasOwn(SCREEN_CATALOG, id) && i < 0) list.push(id);
-    else if (op === 'del' && i >= 0) list.splice(i, 1);
-    else if ((op === 'up' && i > 0) || (op === 'down' && i >= 0 && i < list.length - 1)) { const j = op === 'up' ? i - 1 : i + 1; [list[i], list[j]] = [list[j], list[i]]; }
-    saveScreenPrefs(); renderScreenPanel(); renderScreenBar();
-    // Keep focus on the moved item's control, so a screen reader or keyboard user can keep reordering.
-    if (op === 'up' || op === 'down') $(`#screenPanel [data-skey="kset:${op}:${id}"]`)?.focus({ preventScroll: true });
-  }
-  function openScreenPanel(name) {
-    const sc = S.screen;
-    if (sc.viewOnly && ['clip', 'windows', 'keys'].includes(name)) return;
-    sc.panel = sc.panel === name ? '' : name; sc.more = false;
-    if (sc.panel === 'windows') { sc.windows = null; screenSend({ t: 'windows' }); }
-    renderScreenBar(); renderScreenPanel();
-  }
-  function closeScreenPanel() { S.screen.panel = ''; renderScreenPanel(); renderScreenBar(); $('#screenCanvas')?.focus({ preventScroll: true }); }
-  // Clipboard both ways. To the PC: the text goes onto its clipboard (optionally pasted with Ctrl+V). From the PC: on request,
-  // or (Auto, off by default for privacy) whenever it changes; phones need a tap to put text on their own clipboard.
-  function screenClipboard(m) {
-    const sc = S.screen;
-    sc.clipBusy = false;
-    if (m.op === 'set') {
-      if (!m.ok) toast(m.error || 'Couldn\'t put the text on the PC\'s clipboard.', 'err');
-      else if (sc.clipPaste) { screenTap('KeyV', ['ctrl']); toast('Pasted on the PC.'); }
-      else toast('On the PC\'s clipboard. Paste it there with Ctrl+V.');
-      sc.clipPaste = false;
-    } else if (m.error) { if (m.op !== 'auto') toast(m.error, 'err'); }
-    else if (typeof m.text === 'string') {
-      sc.clipIn = m.text;
-      if (m.truncated) toast('The PC\'s clipboard holds more than 100,000 characters; only the start came over.', 'err');
-      if (m.op === 'auto' && sc.panel !== 'clip') toast('The PC copied text.', '', { label: 'Copy here', run: () => screenClipToPhone(sc.clipIn) });
-      else if (m.op === 'get') screenBuzz(10);
-    }
-    if (sc.panel === 'clip') renderScreenPanel();
-  }
-  function screenClipSend(paste) {
-    const sc = S.screen, text = $('#screenClipOut')?.value ?? sc.clipOut;
-    if (!text) { toast('Type or paste the text to send first.', 'err'); $('#screenClipOut')?.focus(); return; }
-    if (text.length > 16000) { toast('That\'s more than 16,000 characters. Send a shorter piece.', 'err'); return; }
-    sc.clipPaste = paste;
-    screenSend({ t: 'clipboard', op: 'set', text });
-  }
-  async function screenClipFromPhone() {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (!text) { toast('This phone\'s clipboard has no text.', 'err'); return; }
-      S.screen.clipOut = text; renderScreenPanel();
-    } catch { toast('This browser didn\'t allow reading the clipboard. Paste into the box instead (touch and hold it, then Paste).', 'err'); $('#screenClipOut')?.focus(); }
-  }
-  async function screenClipToPhone(text) {
-    if (typeof text !== 'string') return;
-    let ok = false;
-    try { if (navigator.clipboard?.writeText && window.isSecureContext) { await navigator.clipboard.writeText(text); ok = true; } } catch {}
-    if (!ok) {
-      // Plain http (a LAN address) has no async clipboard; a selected text field and the copy command still work in a tap.
-      const t = document.createElement('textarea');
-      t.value = text; t.setAttribute('readonly', ''); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-      document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
-      try { ok = document.execCommand('copy'); } catch {}
-      t.remove();
-    }
-    toast(ok ? 'Copied to this phone.' : 'This browser didn\'t allow copying. Select the text in the box and copy it.', ok ? '' : 'err');
-    if (ok) screenBuzz(10);
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (current().kind !== 'screen' || !S.token) return;
-    const sc = S.screen;
-    if (document.hidden) { screenLetGo(); return; }
-    for (; sc.unacked > 0; sc.unacked--) screenSend({ t: 'ack' });
-    screenKeepAwake();
-    // Not after another device took over (4001) or capture failed (1011): coming back to this tab must not grab it back.
-    if (sc.state === 'error' && sc.code !== 4001 && sc.code !== 1011) { sc.retries = 0; screenConnect(); }
-    else if (sc.info && !sc.info.enabled) loadScreenInfo();
-  });
-  window.addEventListener('pagehide', () => { if (current().kind === 'screen') screenLetGo(); });
-  window.addEventListener('blur', () => { if (current().kind === 'screen' && S.screen.held.size) releaseScreenKeys(); });
-  // On-screen keyboards cover the bottom of the page without resizing it (iOS, and Android Chrome by default). The view gives
-  // up the covered strip, so the toolbar and the whole picture stay above the keyboard; the hidden field sits at the top of
-  // the view, so focusing it gives the browser no reason to scroll the page.
-  function fitScreenView() {
-    const view = $('#screenView'), vv = window.visualViewport;
-    if (!view || !vv) return;
-    const cover = vv.scale > 1.01 ? 0 : Math.round(document.documentElement.clientHeight - vv.height - vv.offsetTop);
-    view.style.paddingBottom = cover > 1 ? cover + 'px' : '';
-    if (cover > 1 && (scrollX || scrollY)) scrollTo(0, 0);
-    // Closed with the keyboard's own key (Android back, iOS ⌄), the field keeps focus: drop it so ⌨ shows the keyboard as closed.
-    const open = cover > 80;
-    if (screenKbOpen && !open && document.activeElement?.id === 'screenType') document.activeElement.blur();
-    screenKbOpen = open;
-  }
-  window.visualViewport?.addEventListener('resize', fitScreenView);
-  window.visualViewport?.addEventListener('scroll', fitScreenView);
-  // Full screen: the browser's own where it has one for page elements; elsewhere (iPhone) the view covers the page instead.
-  function toggleScreenFull() {
-    const sc = S.screen, view = $('#screenView');
-    if (!view) return;
-    if (document.fullscreenEnabled) {
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-      else view.requestFullscreen?.().catch(() => {});
-      return;
-    }
-    sc.max = !sc.max;
-    view.classList.toggle('max', sc.max);
-    renderScreenBar();
-  }
-  document.addEventListener('fullscreenchange', () => renderScreenBar());
-  function renderScreenMeta() {
-    const sc = S.screen, el = $('#screenMeta');
-    if (!el) return;
-    const rate = sc.kbps >= 1024 ? (sc.kbps / 1024).toFixed(1) + ' MB/s' : sc.kbps + ' KB/s';
-    el.innerHTML = sc.state === 'live'
-      ? `<span class="pill running">${sc.viewOnly ? 'Viewing' : 'Live'}</span>${screenQualityHtml()}${sc.w ? `<span class="screen-res">${sc.w}×${sc.h}</span>` : ''}<span>${sc.fps} fps · ${rate}</span>`
-      : sc.state === 'error' && sc.reconnecting ? '<span class="pill">Reconnecting</span>'
-      : '<span>See and control the PC running the companion.</span>';
-    const land = $('#screenBar .screen-q');
-    if (land) land.outerHTML = screenQualityHtml();
-  }
-  // The banner over the picture, most important first: a Windows screen nothing can reach (locked, administrator prompt),
-  // the PC not answering, then a window in front that refuses remote input, with what can still be done about it.
-  function renderScreenBlock() {
-    const sc = S.screen, el = $('#screenBlock');
-    if (!el) return;
-    const live = sc.state === 'live', f = sc.focus;
-    let html = '';
-    const action = (k, label) => `<button class="btn sm" data-skey="${k}">${label}</button>`;
-    if (live && sc.desk === 'locked') html = '<b>This PC is locked</b><span>Windows keeps the lock screen away from remote apps, so the picture and your input pause here. Unlock it at the PC; control comes back by itself.</span>';
-    else if (live && sc.desk === 'secure') html = '<b>Windows is showing a protected screen</b><span>An administrator prompt (User Account Control), Ctrl+Alt+Del or the sign-in screen is open. Windows doesn\'t let remote apps see or answer it. Answer it at the PC; control comes back by itself.</span>';
-    else if (live && sc.desk === 'saver') html = '<b>The screen saver is on</b><span>It asks for sign-in when it ends, and Windows keeps it away from remote apps. Move the mouse or press a key at the PC.</span>';
-    else if (live && sc.stale) html = `<b>The PC isn't answering</b><span>It may have gone to sleep or lost its network. Waiting for it… Nothing you tap now reaches it.</span><div>${action('reconnect', 'Reconnect')}</div>`;
-    else if (live && !sc.viewOnly && f?.blocked && sc.hideBlock !== f.id) {
-      const who = f.app || f.title || 'The window in front';
-      html = `<b>${esc(who)} doesn't accept remote control</b>${f.title && f.app && f.title !== f.app ? `<span>“${esc(f.title)}”</span>` : ''}<span>${esc(SCREEN_WHY[f.reason] || SCREEN_WHY.elevated)} Keys and taps on it are dropped; you'll be told each time. Answer it at the PC, or move it out of the way: clicks on other windows still work.</span>
-        <div>${action('panel:windows', 'Switch window')}${action('block-min', 'Minimize it')}<button class="btn sm ghost" data-skey="hide-block" aria-label="Hide this notice">Hide</button></div>`;
-    }
-    el.hidden = !html;
-    el.innerHTML = html;
-    el.classList.toggle('warn', Boolean(html) && !(f?.blocked && sc.desk === 'normal' && !sc.stale));
-  }
-  function screenPanelHtml() {
-    const sc = S.screen, head = (title, extra = '') => `<div class="screen-panel-head"><h2 id="screenPanelTitle">${title}</h2>${extra}<button class="btn sm ghost" data-skey="close-panel" aria-label="Close">✕</button></div>`;
-    if (sc.panel === 'help') {
-      const mode = sc.trackpad ? 'trackpad' : 'direct';
-      return `${head(sc.trackpad ? 'Trackpad gestures' : 'Touch gestures')}
-        <dl class="screen-gestures">${SCREEN_GESTURES[mode].map(([g, d]) => `<dt>${g}</dt><dd>${d}</dd>`).join('')}</dl>
-        <p class="muted">${sc.trackpad ? 'Trackpad moves a pointer for small targets. Turn it off for Direct: tap right where you want to click.' : 'For small targets, use the magnifier that appears under your finger, zoom in, or turn on Trackpad.'} ◎ finds the PC's cursor. Holding a key or button never outlasts this page: leave it, lock the phone or lose the network, and the PC lets go.</p>
-        <div class="screen-panel-acts"><button class="btn sm" data-skey="trackpad">${sc.trackpad ? 'Use Direct touch' : 'Use Trackpad'}</button><button class="btn sm primary" data-skey="help-done">Got it</button></div>`;
-    }
-    if (sc.panel === 'clip') {
-      const canRead = Boolean(navigator.clipboard?.readText && window.isSecureContext);
-      return `${head('Clipboard')}
-        <label class="screen-field"><span>Text for the PC</span><textarea id="screenClipOut" rows="3" maxlength="16000" placeholder="Type or paste text here">${esc(sc.clipOut)}</textarea></label>
-        <div class="screen-panel-acts">${canRead ? '<button class="btn sm ghost" data-skey="clip-phone">Paste from phone</button>' : ''}<button class="btn sm" id="screenClipSend" data-skey="clip-send">Send to PC clipboard</button><button class="btn sm primary" data-skey="clip-paste">Send and paste</button></div>
-        <div class="screen-field"><span>The PC's clipboard</span>${sc.clipBusy ? '<div class="working"><span class="spinner"></span> Getting it…</div>' : sc.clipIn === null ? '<p class="muted">Nothing fetched yet.</p>' : `<textarea readonly rows="3" aria-label="The PC's clipboard text">${esc(sc.clipIn)}</textarea>`}</div>
-        <div class="screen-panel-acts"><button class="btn sm" data-skey="clip-get">Get PC clipboard</button>${typeof sc.clipIn === 'string' ? '<button class="btn sm primary" data-skey="clip-copy">Copy to this phone</button>' : ''}</div>
-        <label class="screen-check"><input type="checkbox" data-sset="clipAuto"${sc.clipAuto ? ' checked' : ''}> Bring text the PC copies here automatically</label>
-        <p class="muted">Off, text only moves when you tap. The PC shows a notice when its clipboard is read.</p>`;
-    }
-    if (sc.panel === 'windows') {
-      const list = sc.windows;
-      const rows = !list ? '<div class="working"><span class="spinner"></span> Listing the PC\'s windows…</div>' : !list.length ? '<p class="muted">No windows are open on the PC.</p>'
-        : `<ul class="screen-wins">${list.map(w => `<li><div><b>${esc(w.app || w.title)}</b><span class="muted">${esc(w.app ? w.title : '')}</span>
-            <span class="screen-tags">${w.active ? '<span class="pill running">In front</span>' : ''}${w.min ? '<span class="pill">Minimized</span>' : ''}${w.blocked ? '<span class="pill error">No remote control</span>' : ''}${w.monitor >= 0 && sc.monitors.length > 1 ? `<span class="pill">Display ${w.monitor + 1}</span>` : ''}</span></div>
-            <div class="screen-win-acts">${w.active ? '' : `<button class="btn sm" data-skey="win:focus:${w.id}" aria-label="Switch to ${esc(w.app || w.title)}">Switch</button>`}${w.min ? '' : `<button class="btn sm ghost" data-skey="win:minimize:${w.id}" aria-label="Minimize ${esc(w.app || w.title)}">Minimize</button>`}<button class="btn sm ghost" data-skey="win:close:${w.id}" aria-label="Close ${esc(w.app || w.title)}">Close</button></div></li>`).join('')}</ul>`;
-      return `${head('Windows on the PC', '<button class="btn sm ghost" data-skey="windows-refresh" aria-label="Refresh the list">↻</button>')}${rows}
-        <p class="muted">Windows marked “No remote control” run as administrator or are protected (like antivirus prompts): answer them at the PC, or switch to another window.</p>`;
-    }
-    if (sc.panel === 'keys') {
-      const chosen = sc.keyset, groups = {};
-      for (const [id, [label, , , group]] of Object.entries(SCREEN_CATALOG)) if (!chosen.includes(id)) (groups[group] ||= []).push([id, label]);
-      const combo = id => { const [, code, m] = SCREEN_CATALOG[id]; return [...m.map(x => SCREEN_MODS[x][1]), code.replace(/^(Key|Digit)/, '').replace('MetaLeft', 'Win')].join('+'); };
-      return `${head('Customize Keys')}
-        <p class="muted">These shortcuts sit in the Keys row, in this order. Esc, Tab, the arrows and F1–F12 (Fn) are always there.</p>
-        <ol class="screen-kset">${chosen.map((id, i) => `<li><span>${esc(SCREEN_CATALOG[id][0])} <small class="muted">${esc(combo(id))}</small></span>
-          <button class="btn sm ghost" data-skey="kset:up:${id}" aria-label="Move ${esc(SCREEN_CATALOG[id][0])} earlier"${i ? '' : ' hidden'}>↑</button><button class="btn sm ghost" data-skey="kset:down:${id}" aria-label="Move ${esc(SCREEN_CATALOG[id][0])} later"${i < chosen.length - 1 ? '' : ' hidden'}>↓</button><button class="btn sm ghost" data-skey="kset:del:${id}" aria-label="Remove ${esc(SCREEN_CATALOG[id][0])}">✕</button></li>`).join('') || '<li class="muted">No shortcuts chosen. Add some below.</li>'}</ol>
-        ${Object.entries(groups).map(([g, items]) => `<h3>${g}</h3><div class="screen-kadd">${items.map(([id, label]) => `<button class="btn sm ghost" data-skey="kset:add:${id}" title="${esc(combo(id))}">+ ${esc(label)}</button>`).join('')}</div>`).join('')}
-        <div class="screen-panel-acts"><button class="btn sm ghost" data-skey="kset:reset">Reset to default</button><button class="btn sm primary" data-skey="close-panel">Done</button></div>`;
-    }
-    return '';
-  }
-  function renderScreenPanel() {
-    const el = $('#screenPanel');
-    if (!el) return;
-    const html = S.screen.state === 'live' ? screenPanelHtml() : '';
-    // Keep the scroll position, and focus and selection in the text box being typed in, across re-renders.
-    const top = el.scrollTop, a = document.activeElement, id = el.contains(a) ? a.id : '', sel = id ? [a.selectionStart, a.selectionEnd] : null;
-    el.hidden = !html;
-    el.innerHTML = html;
-    el.setAttribute('aria-labelledby', 'screenPanelTitle');
-    el.scrollTop = top;
-    const b = id && document.getElementById(id);
-    if (b) { b.focus({ preventScroll: true }); try { b.setSelectionRange(...sel); } catch {} }
-  }
-  function renderScreenBar() {
-    const sc = S.screen, bar = $('#screenBar');
-    if (!bar || sc.state !== 'live') return;
-    const touch = screenTouchUi(), ctl = !sc.viewOnly;
-    const tog = (k, label, on, title) => `<button class="btn sm ${on ? 'on' : 'ghost'}" data-skey="${k}" aria-pressed="${on}" title="${esc(title)}" aria-label="${esc(title)}">${label}</button>`;
-    const act = (k, label, title) => `<button class="btn sm ghost" data-skey="${k}" title="${esc(title)}" aria-label="${esc(title)}">${label}</button>`;
-    const key = (code, label, title) => `<button class="btn sm ghost" data-skey="key:${code}" title="${esc(title || label)}" aria-label="${esc(title || label)}">${label}</button>`;
-    const mons = sc.monitors.length > 1 ? `<select data-sset="monitor" aria-label="Display">${sc.monitors.map((m, i) => `<option value="${i}"${i === sc.current ? ' selected' : ''}>Display ${i + 1}${m.primary ? ' (main)' : ''} · ${m.w}×${m.h}</option>`).join('')}</select>` : '';
-    const quality = `<select data-sset="quality" aria-label="Picture quality">${Object.entries(SCREEN_QUALITY).map(([k, v]) => `<option value="${k}"${k === sc.quality ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
-    const viewOnly = tog('viewOnly', 'View only', sc.viewOnly, 'Watch without sending mouse or keyboard input');
-    // Fill: on a landscape phone, pinched out below the size that fills the width.
-    const fit = sc.scale > 1.01 ? act('fit', 'Fit', 'Zoom back out to fit') : sc.scale < 0.99 ? act('fit', 'Fill', 'Fill the width again') : '';
-    const mods = Object.entries(SCREEN_MODS).map(([k, [, label]]) => tog('mod:' + k, label, sc.mods.has(k), `${label} for the next key, click or tap; tap again to press ${label} alone`)).join('');
-    const keys = key('Escape', 'Esc', 'Escape') + key('Tab', 'Tab') + key('ArrowLeft', '←', 'Left') + key('ArrowUp', '↑', 'Up') + key('ArrowDown', '↓', 'Down') + key('ArrowRight', '→', 'Right') + key('Enter', '⏎', 'Enter') + key('Backspace', '⌫', 'Backspace') + key('Delete', 'Del', 'Delete');
-    const nav5 = key('Home', 'Home') + key('End', 'End') + key('PageUp', 'PgUp', 'Page Up') + key('PageDown', 'PgDn', 'Page Down');
-    const fkeys = Array.from({ length: 12 }, (_, i) => key('F' + (i + 1), 'F' + (i + 1))).join('');
-    const combos = sc.keyset.map(id => { const [label, code, m] = SCREEN_CATALOG[id]; return `<button class="btn sm ghost" data-skey="combo:${id}" title="${esc([...m.map(x => SCREEN_MODS[x][1]), code.replace(/^(Key|Digit)/, '').replace('MetaLeft', 'Win')].join('+'))}">${esc(label)}</button>`; }).join('');
-    const edit = act('panel:keys', '✎', 'Customize the Keys row');
-    const find = act('find', '◎', 'Find the PC\'s cursor');
-    const tools = (ctl ? act('panel:clip', '📋', 'Clipboard: send text to the PC, get its clipboard') + act('panel:windows', '▣', 'Windows on the PC: switch, minimize or close') : '')
-      + tog('follow', '⌖', sc.follow, 'While zoomed in, follow the PC\'s cursor and text caret') + act('panel:help', '?', 'Gestures and help');
-    if (!touch) {
-      bar.innerHTML = `${mons}${quality}${viewOnly}${fit}${find}${tools}<span class="screen-sep"></span>${ctl ? `${mods}${keys}${tog('fn', 'Fn', sc.fn, 'F1–F12')}${sc.fn ? fkeys : ''}${act('panel:keys', 'Shortcuts', 'Customize and use shortcuts')}` : ''}`;
-      if (ctl && sc.keyset.length) bar.insertAdjacentHTML('beforeend', `<span class="screen-combos">${combos}</span>`);
-      return;
-    }
-    // Phones: one row of what's used all the time; settings (⋯) and the extra keys (Keys) open as rows below it on demand,
-    // so the picture keeps the height. The key rows scroll sideways; their fading edge shows there is more. Held sideways, the
-    // header goes and the main row becomes a column beside the picture, so it carries ☰, the connection bars and ⋯ carries
-    // Disconnect (screen-land).
-    const full = document.fullscreenElement?.id === 'screenView' || sc.max;
-    const typing = document.activeElement?.id === 'screenType';
-    const more = sc.more ? `<div class="screen-row">${mons}${quality}${viewOnly}${ctl && !sc.trackpad ? tog('scroll', '↕ Scroll', sc.scroll, 'One-finger drag scrolls instead of dragging') : ''}${ctl ? tog('loupe', '🔍 Magnifier', sc.loupe, 'Show a magnifier under your finger while pointing') : ''}${tools}<button class="btn sm screen-land" data-act="screenStop">Disconnect</button></div>` : '';
-    const extra = ctl && sc.keys ? `<div class="screen-row screen-keys">${mods}${keys}${nav5}</div>
-      <div class="screen-row screen-keys">${tog('fn', 'Fn', sc.fn, sc.fn ? 'Back to your shortcuts' : 'F1–F12')}${sc.fn ? fkeys : edit + combos}</div>` : '';
-    const nav = `<button class="btn sm ghost screen-land" data-act="nav" aria-label="Open navigation" aria-expanded="${$('#app').classList.contains('nav-open')}" aria-controls="sidebar">☰</button>`;
-    bar.innerHTML = `<div class="screen-row">${nav}${ctl ? tog('trackpad', 'Trackpad', sc.trackpad, 'Move the pointer like a laptop touchpad instead of touching where to click') + tog('keyboard', '⌨', typing, typing ? 'Close the keyboard' : 'Open the keyboard') + tog('keys', 'Keys', sc.keys, 'Ctrl, Alt, Win, arrows, Esc, F-keys and shortcuts') : ''}
-      ${sc.viewOnly && !sc.more ? viewOnly : ''}${find}${fit}<span class="screen-sep"></span><span class="screen-land">${screenQualityHtml()}</span>${tog('full', '⛶', full, full ? 'Leave full screen' : 'Full screen')}${tog('more', '⋯', sc.more, 'Display, quality, clipboard, windows and more')}</div>${more}${extra}`;
-  }
-  function screenMsgHtml() {
-    const sc = S.screen, info = sc.info, spin = t => `<div class="working"><span class="spinner"></span> ${esc(t)}</div>`;
-    if (sc.state === 'live') return sc.drawn ? '' : spin('Waiting for the first picture…');
-    if (sc.state === 'connecting') return spin(sc.reconnecting || sc.retries ? 'Reconnecting to the PC\'s screen…' : 'Connecting to the PC\'s screen…');
-    if (!info) return sc.error ? `<p>${esc(sc.error)}</p><button class="btn sm" data-act="screenCheck">Try again</button>` : spin('Loading…');
-    if (!info.supported) return '<p>Screen sharing needs the companion to run on Windows.</p>';
-    if (!info.enabled) return `<h2>Screen sharing is off</h2><p>${info.desktop
-      ? 'On the PC, open the OMP Control Room tray menu and turn on <b>Allow screen sharing and control</b>.'
-      : 'Start the companion on the PC with <code>OMP_WEB_SCREEN=1</code> set, for example <code>setx OMP_WEB_SCREEN 1</code>, then run <code>start.bat</code> again from a new console.'}</p>
-      <p class="muted">It can only be turned on at the PC. Then anyone with this dashboard's password or connection token can see its screen and use its mouse and keyboard.</p>
-      <button class="btn sm" data-act="screenCheck">Check again</button>`;
-    if (sc.state === 'error' && sc.reconnecting) return `${spin(`Connection lost. Reconnecting (try ${sc.reconnecting} of 5)…`)}<p class="muted">Nothing is held down on the PC meanwhile.</p><button class="btn sm" data-act="screenStart">Reconnect now</button>`;
-    if (sc.state === 'error') return `<p>${esc(sc.error)}</p><button class="btn sm primary" data-act="screenStart">Reconnect</button>`;
-    // Another device viewing now (GET /api/screen): connecting takes over from it.
-    const other = info.viewer ? `<p class="muted">${esc(info.viewer.address || 'Another device')} is viewing this PC now${info.viewer.input?.blocked ? `, and ${esc(info.viewer.input.blocked.app || 'a window')} in front doesn't accept remote control` : ''}. Connecting takes over from it.</p>` : '';
-    return `${other}<button class="btn primary" data-act="screenStart">Connect</button>`;
-  }
-  function renderScreen() {
-    if (!$('#screenMeta')) return;
-    const sc = S.screen, live = sc.state === 'live';
-    renderScreenMeta();
-    if (!live) sc.max = false;
-    $('#screenView').classList.toggle('max', sc.max);
-    $('#screenView').classList.toggle('live', live);
-    // Phones get ⛶ in the toolbar, which stays on screen in full screen; desktops keep it up here, next to Disconnect.
-    $('#screenActs').innerHTML = (live && document.fullscreenEnabled && !screenTouchUi() ? '<button class="btn sm ghost" data-act="screenFull" title="Full screen" aria-label="Full screen">⛶</button>' : '')
-      + (live || sc.state === 'connecting' || (sc.state === 'error' && sc.reconnecting) ? '<button class="btn sm" data-act="screenStop">Disconnect</button>' : '');
-    const bar = $('#screenBar');
-    bar.hidden = !live;
-    bar.classList.toggle('rows', screenTouchUi());
-    renderScreenBar();
-    const msg = screenMsgHtml(), m = $('#screenMsg');
-    m.hidden = !msg; m.innerHTML = msg;
-    const note = $('#screenNote');
-    note.hidden = !(live && sc.note); note.textContent = sc.note;
-    $('#screenStage').classList.toggle('off', !live);
-    $('#screenCanvas').hidden = !sc.w;
-    renderScreenBlock();
-    if ($('#screenPanel').hidden === Boolean(live && sc.panel)) renderScreenPanel();
-  }
+  const { buildScreen, loadScreenInfo, screenConnect, screenDisconnect, leaveScreen, renderScreen } = createScreen({ S, api, toast, current, main });
 
   // ---------- OMP settings ----------
   const GROUPS =[['model', 'Models'], ['interaction', 'Interaction & approvals'], ['context', 'Context & compaction'], ['tools', 'Tools'], ['tasks', 'Tasks & subagents'], ['appearance', 'Appearance'], ['shell', 'Shell'], ['files', 'Files'], ['memory', 'Memory'], ['providers', 'Providers'], ['other', 'Other'], ['internal', 'Advanced']];
@@ -7584,20 +5806,20 @@
   }
 
   // Settings shows one engine's page: the one the route names, else the sidebar's engine filter (Claude Code or OMP).
-  const settingsEngine = () => current().engine || (S.engineFilter === 'claude' ? 'claude' : S.engineFilter === 'agy' ? 'agy' : S.engineFilter === 'codex' ? 'codex' : 'omp');
+  const settingsEngine = () => engineView(current().engine || S.engineFilter).id;
   function buildSettings() {
     S.set.engine = settingsEngine();
-    const cl = S.set.engine === 'claude', ag = S.set.engine === 'agy', cx = S.set.engine === 'codex';
-    const pick = (e, label) => `<a class="btn sm ${S.set.engine === e ? 'primary' : 'ghost'}" href="#/settings/${e}" aria-current="${S.set.engine === e ? 'page' : 'false'}">${label}</a>`;
+    const view = engineView(S.set), cli = !!view.section;
+    const pick = (e, label) => `<a class="btn sm ${view.id === e ? 'primary' : 'ghost'}" href="#/settings/${e}" aria-current="${view.id === e ? 'page' : 'false'}">${label}</a>`;
     main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
-      <div class="title-block"><h1>${cl ? 'Claude Code settings' : ag ? 'Antigravity CLI settings' : cx ? 'Codex CLI settings' : 'OMP settings'}</h1><div class="meta" id="setMeta"></div></div>
-      <div class="actions">${cl || ag || cx ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div>
+      <div class="title-block"><h1>${view.name} settings</h1><div class="meta" id="setMeta"></div></div>
+      <div class="actions">${cli ? '' : '<button class="btn sm" data-act="ompUpdate">Update OMP</button>'}<button class="btn sm ghost" data-act="setReload" title="Read the settings again" aria-label="Reload settings">↻ <span class="lbl">Reload</span></button></div>
       <nav class="settings-engines" aria-label="Engine">${pick('omp', 'OMP')}${pick('claude', 'Claude Code')}${pick('agy', 'Antigravity CLI')}${pick('codex', 'Codex CLI')}</nav></div>
       <div class="settings"><nav class="set-nav" id="setNav"></nav>
-        ${cl || ag || cx ? '' : '<button class="btn sm set-update" data-act="ompUpdate">Update OMP</button>'}
-        <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cl ? 'Search Claude Code settings' : ag ? 'Search Antigravity CLI settings' : cx ? 'Search Codex CLI settings' : 'Search settings and plugins'}" placeholder="${cl ? 'Search Claude Code settings… (e.g. effort, permission, code mode)' : cx ? 'Search Codex CLI settings… (e.g. effort, sandbox, mcp)' : ag ? 'Search Antigravity CLI settings… (e.g. model, effort, permission)' : 'Search settings and plugins… (e.g. approval, compaction, theme)'}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
+        ${cli ? '' : '<button class="btn sm set-update" data-act="ompUpdate">Update OMP</button>'}
+        <div class="set-main" id="setMain"><div class="update-status" id="updateStatus" role="status" aria-live="polite" hidden></div><div class="set-tools"><input id="setSearch" aria-label="${cli ? 'Search ' + view.name + ' settings' : 'Search settings and plugins'}" placeholder="${view.search}" value="${esc(S.set.q)}" spellcheck="false" autocomplete="off">
           <label class="check"><input type="checkbox" id="setChanged" ${S.set.changed ? 'checked' : ''}> Changed only</label></div>
-          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${cl ? 'Claude Code' : ag ? 'Antigravity CLI' : cx ? 'Codex CLI' : 'OMP'} settings…</div>${SKEL_SET(8)}</div></div></div>`;
+          <div id="setList"><div class="working"><span class="spinner"></span> Reading ${view.name} settings…</div>${SKEL_SET(8)}</div></div></div>`;
     renderUpdateStatus();refreshUpdater();loadSettings();
   }
   function renderUpdateStatus() {
@@ -7630,9 +5852,8 @@
     agyLoad = null; loadAgy();
     codexLoad = null; loadCodex();
     // Claude Code / Antigravity CLI / Codex CLI pages need none of OMP's settings, plugins or models.
-    if (S.set.engine === 'codex') { renderSettings(); await codexLoad; return; }
-    if (S.set.engine === 'claude') { renderSettings(); await Promise.all([claudeLoad, claudeSettingsLoad]); return; }
-    if (S.set.engine === 'agy') { renderSettings(); await agyLoad; return; }
+    const page = engineView(S.set);
+    if (page.settings) { renderSettings(); await page.settings(); return; }
     // MCP servers load on their own: the first read imports OMP's SDK, which must not hold up the rest of the page.
     api('/mcp').then(m => { S.set.mcp = m; S.set.mcpError = ''; }, e => { S.set.mcpError = e.message; }).then(() => { if (current().kind === 'settings') renderSettings(); });
     const [d, p] = await Promise.all([api('/settings').catch(e => ({ _error: e.message })), api('/plugins').catch(e => ({ _error: e.message }))]);
@@ -7660,24 +5881,12 @@
   const settingGroups = d => GROUPS.map(g => g[0]).concat([...new Set(d.settings.map(x => x.group))].filter(g => !GROUPS.some(x => x[0] === g)));
   // claudeHtml: the Claude Code page's rendered HTML, so its menu dims the sections the search or Changed only left out.
   function renderSettingsChrome(claudeHtml = '') {
-    if (S.set.engine === 'claude') {
+    const page = engineView(S.set);
+    if (page.section) {
       const nav = (id, label) => `<a href="#sg-${id}" data-setgroup="${id}" class="${claudeHtml.includes(`id="sg-${id}"`) ? '' : 'dim'}">${label}</a>`;
-      const f = S.claudeSettings?.file;
+      const f = page.config?.();
       $('#setMeta').innerHTML = f ? `<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(f)}" title="Copy path" aria-label="Copy path ${esc(f)}">${esc(f)}</button>` : '';
-      $('#setNav').innerHTML = nav('claude', 'Claude Code') + nav('claude-settings', 'settings.json') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
-      return;
-    }
-    if (S.set.engine === 'agy') {
-      const nav = (id, label) => `<a href="#sg-${id}" data-setgroup="${id}" class="${claudeHtml.includes(`id="sg-${id}"`) ? '' : 'dim'}">${label}</a>`;
-      $('#setMeta').innerHTML = '';
-      $('#setNav').innerHTML = nav('agy', 'Antigravity CLI') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
-      return;
-    }
-    if (S.set.engine === 'codex') {
-      const nav = (id, label) => `<a href="#sg-${id}" data-setgroup="${id}" class="${claudeHtml.includes(`id="sg-${id}"`) ? '' : 'dim'}">${label}</a>`;
-      const f = (S.codexCfg || S.codex?.config)?.file;
-      $('#setMeta').innerHTML = f ? `<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(f)}" title="Copy path" aria-label="Copy path ${esc(f)}">${esc(f)}</button>` : '';
-      $('#setNav').innerHTML = nav('codex', 'Codex CLI') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
+      $('#setNav').innerHTML = nav(page.id, page.name) + (page.navigation || []).map(([id, title]) => nav(id, title)).join('') + nav('dashboard', 'Notifications &amp; editor') + nav('hotkeys', 'Hotkeys');
       return;
     }
     const d = S.set.data, plug = S.set.plugins?.plugins || [];
@@ -7707,20 +5916,9 @@
   }
   function renderSettingsBody() {
     const d = S.set.data;
-    if (S.set.engine === 'claude') {
-      const html = claudeSection() + dashboardSection() + hotkeysSection();
-      renderSettingsChrome(html);
-      keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
-      return;
-    }
-    if (S.set.engine === 'agy') {
-      const html = agySection() + dashboardSection() + hotkeysSection();
-      renderSettingsChrome(html);
-      keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
-      return;
-    }
-    if (S.set.engine === 'codex') {
-      const html = codexSection() + dashboardSection() + hotkeysSection();
+    const page = engineView(S.set);
+    if (page.section) {
+      const html = page.section() + dashboardSection() + hotkeysSection();
       renderSettingsChrome(html);
       keepFocus($('#setList'), () => { $('#setList').innerHTML = html || '<div class="history-note">No settings match.</div>'; });
       return;
@@ -7786,130 +5984,83 @@
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-density-name">${['compact', 'comfortable'].map(d => `<button type="button" data-density="${d}" class="${density() === d ? 'on' : ''}" aria-pressed="${density() === d}">${d === 'compact' ? 'Compact' : 'Comfortable'}</button>`).join('')}</span></div></div>` : '',
       rowShown('dashboard Spell check prompts composer red underlines squiggles typing this device', S.spellcheck) ? `<div class="set-row ${S.spellcheck ? 'mod' : ''}"><div class="set-info"><div class="set-name" id="dash-spell-name">Spell check in prompts${S.spellcheck ? '<span class="tag mod">changed</span>' : ''}</div><div class="set-desc">Browser spell-check underlines in the composer, the New session prompt and the steer, queued-message and handoff boxes. Off by default: prompts are full of paths and identifiers it marks as errors. Saved on this device.</div>${S.spellcheck ? '<div class="set-def">Default: <code>Off</code></div>' : ''}</div>
         <div class="set-ctl"><span class="seg sm" role="group" aria-labelledby="dash-spell-name">${[false, true].map(on => `<button type="button" data-spellcheck="${on}" class="${S.spellcheck === on ? 'on' : ''}" aria-pressed="${S.spellcheck === on}">${on ? 'On' : 'Off'}</button>`).join('')}</span></div></div>` : '',
-      rowShown('dashboard Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Pair iOS app</div><div class="set-desc">Show a QR code and <code>omp://connect</code> pairing link for the native OMP Companion iOS app over Tailscale.</div></div>
-        <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Show QR code</button></div></div>` : '',
+      S.role !== 'read' && rowShown('dashboard automation recurring webhook budget limits spending tasks', false) ? `<div class="set-row"><div class="set-info"><div class="set-name">Scheduled work</div></div><div class="set-ctl">${tasksUI.button()}</div></div>` : '',
+      S.role !== 'read' && rowShown('dashboard push install PWA notifications phone', false) ? `<div class="set-row"><div class="set-info"><div class="set-name">Browser notifications</div></div><div class="set-ctl">${pushSettings.button()}</div></div>` : '',
+      rowShown('dashboard devices access audit revoke Pair iOS app mobile phone iphone qr code tailscale omp://connect pairing link companion', false) ? `<div class="set-row"><div class="set-info"><div class="set-name" id="dash-pair-ios-name">Devices &amp; access</div><div class="set-desc">Pair the iOS app or a browser, choose permissions, revoke a device and review its activity.</div></div>
+        <div class="set-ctl"><button type="button" class="btn sm" data-act="pairIos" aria-describedby="dash-pair-ios-name">Manage devices</button></div></div>` : '',
     ].join('');
     return rows ? `<section class="set-group" id="sg-dashboard"><h2>Notifications &amp; editor <small>dashboard</small></h2>${rows}</section>` : '';
   }
-  function qrSvg(text) {
-    const bytes = new TextEncoder().encode(text);
-    const V = [null,[21,16,10,1,16,0,0],[25,28,16,1,28,0,0],[29,44,26,1,44,0,0],[33,64,18,2,32,0,0],[37,86,24,2,43,0,0],[41,108,16,4,27,0,0],[45,124,18,4,31,0,0],[49,154,22,2,38,2,39],[53,182,22,3,36,2,37],[57,216,26,4,43,1,44],[61,254,30,1,50,4,51],[65,290,22,6,36,2,37],[69,334,22,8,37,1,38],[73,365,24,4,40,5,41]];
-    let ver = 1;
-    while (ver < V.length && bytes.length > V[ver][1] - (ver < 10 ? 2 : 3)) ver++;
-    if (ver >= V.length) return '';
-    const [n, cap, ecLen, b1, d1, b2, d2] = V[ver], bits = [], push = (v, len) => { for (let i = len - 1; i >= 0; i--) bits.push((v >> i) & 1); };
-    push(4, 4); push(bytes.length, ver < 10 ? 8 : 16); for (const b of bytes) push(b, 8);
-    push(0, Math.min(4, cap * 8 - bits.length)); while (bits.length % 8) bits.push(0);
-    for (let p = 0; bits.length < cap * 8; p++) push(p & 1 ? 0x11 : 0xec, 8);
-    const cw = new Uint8Array(cap);
-    for (let i = 0; i < cap; i++) { let v = 0; for (let b = 0; b < 8; b++) v = (v << 1) | bits[i * 8 + b]; cw[i] = v; }
-    const gfMul = (x, y) => { let r = 0; for (let i = 0; i < 8; i++) { if (y & 1) r ^= x; x = (x << 1) ^ (x & 0x80 ? 0x11d : 0); y >>= 1; } return r; };
-    let gen = [1];
-    for (let i = 0; i < ecLen; i++) {
-      let e = 1; for (let k = 0; k < i; k++) e = gfMul(e, 2);
-      const next = new Array(gen.length + 1).fill(0);
-      for (let j = 0; j < gen.length; j++) { next[j] ^= gen[j]; next[j + 1] ^= gfMul(gen[j], e); }
-      gen = next;
-    }
-    const rs = data => { const rem = new Uint8Array(ecLen); for (const b of data) { const f = b ^ rem[0]; rem.copyWithin(0, 1); rem[ecLen - 1] = 0; if (f) for (let i = 0; i < ecLen; i++) rem[i] ^= gfMul(gen[i + 1], f); } return rem; };
-    const blocks = [], ecs = []; let off = 0;
-    for (let i = 0; i < b1 + b2; i++) { const len = i < b1 ? d1 : d2, sl = cw.subarray(off, off + len); off += len; blocks.push(sl); ecs.push(rs(sl)); }
-    const sbits = [];
-    for (let i = 0; i < Math.max(d1, d2); i++) for (const bl of blocks) if (i < bl.length) for (let b = 7; b >= 0; b--) sbits.push((bl[i] >> b) & 1);
-    for (let i = 0; i < ecLen; i++) for (const e of ecs) for (let b = 7; b >= 0; b--) sbits.push((e[i] >> b) & 1);
-    const m = Array.from({ length: n }, () => new Int8Array(n).fill(-1)), fn = Array.from({ length: n }, () => new Uint8Array(n));
-    const setFn = (r, c, v) => { if (r >= 0 && r < n && c >= 0 && c < n) { m[r][c] = v ? 1 : 0; fn[r][c] = 1; } };
-    const finder = (tr, tc) => { for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) setFn(tr + dr, tc + dc, dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4))); };
-    finder(0, 0); finder(0, n - 7); finder(n - 7, 0);
-    const AP = [[],[],[6,18],[6,22],[6,26],[6,30],[6,34],[6,22,38],[6,24,42],[6,26,46],[6,28,50],[6,30,54],[6,32,58],[6,34,62],[6,26,46,66]][ver];
-    for (const r of AP) for (const c of AP) if (m[r][c] === -1) for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) setFn(r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
-    for (let i = 8; i < n - 8; i++) { setFn(6, i, (i & 1) === 0); setFn(i, 6, (i & 1) === 0); }
-    setFn(n - 8, 8, 1);
-    for (let i = 0; i < 9; i++) { if (m[8][i] === -1) setFn(8, i, 0); if (m[i][8] === -1) setFn(i, 8, 0); }
-    for (let i = 0; i < 8; i++) { setFn(8, n - 1 - i, 0); if (i < 7) setFn(n - 1 - i, 8, 0); }
-    if (ver >= 7) {
-      let rem = ver; for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >> 11) * 0x1f25);
-      const vbits = (ver << 12) | rem;
-      for (let i = 0; i < 18; i++) { const v = (vbits >> i) & 1; setFn(Math.floor(i / 3), n - 11 + (i % 3), v); setFn(n - 11 + (i % 3), Math.floor(i / 3), v); }
-    }
-    let bi = 0;
-    for (let right = n - 1; right >= 1; right -= 2) { if (right === 6) right = 5; for (let vert = 0; vert < n; vert++) { const r = ((right + 1) & 2) === 0 ? n - 1 - vert : vert; for (const c of [right, right - 1]) if (!fn[r][c]) m[r][c] = bi < sbits.length ? sbits[bi++] : 0; } }
-    const maskBit = (k, r, c) => [(r+c)%2===0, r%2===0, c%3===0, (r+c)%3===0, (Math.floor(r/2)+Math.floor(c/3))%2===0, ((r*c)%2+(r*c)%3)===0, ((r*c)%2+(r*c)%3)%2===0, ((r+c)%2+(r*c)%3)%2===0][k];
-    const drawFormat = (grid, mask) => {
-      let rem = mask << 10; for (let i = 4; i >= 0; i--) if ((rem >> (i + 10)) & 1) rem ^= 0x537 << i;
-      const f = ((mask << 10) | rem) ^ 0x5412, bit = k => (f >> k) & 1;
-      for (let i = 0; i <= 5; i++) grid[8][i] = bit(14 - i);
-      grid[8][7] = bit(8); grid[8][8] = bit(7); grid[7][8] = bit(6);
-      for (let i = 0; i <= 5; i++) grid[5 - i][8] = bit(5 - i);
-      for (let i = 0; i < 7; i++) grid[n - 1 - i][8] = bit(14 - i);
-      for (let i = 0; i < 8; i++) grid[8][n - 8 + i] = bit(7 - i);
-    };
-    let best = null, bestScore = 1e9;
-    for (let k = 0; k < 8; k++) {
-      const g = m.map((row, r) => row.map((v, c) => fn[r][c] ? v : v ^ (maskBit(k, r, c) ? 1 : 0)));
-      drawFormat(g, k);
-      let pen = 0, dark = 0;
-      for (let r = 0; r < n; r++) {
-        let runR = 1, runC = 1;
-        for (let c = 0; c < n; c++) {
-          dark += g[r][c];
-          if (c > 0) { if (g[r][c] === g[r][c - 1]) runR++; else { if (runR >= 5) pen += runR - 2; runR = 1; } if (g[c][r] === g[c - 1][r]) runC++; else { if (runC >= 5) pen += runC - 2; runC = 1; } }
-          if (r < n - 1 && c < n - 1 && g[r][c] === g[r][c + 1] && g[r][c] === g[r + 1][c] && g[r][c] === g[r + 1][c + 1]) pen += 3;
-        }
-        if (runR >= 5) pen += runR - 2; if (runC >= 5) pen += runC - 2;
-      }
-      pen += Math.floor(Math.abs(dark * 100 / (n * n) - 50) / 5) * 10;
-      if (pen < bestScore) { bestScore = pen; best = g; }
-    }
-    const paths = [];
-    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (best[r][c]) paths.push(`M${c + 4},${r + 4}h1v1h-1z`);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n + 8} ${n + 8}" width="220" height="220" shape-rendering="crispEdges" style="background:#fff;padding:4px;border-radius:12px;display:block"><path fill="#111" d="${paths.join('')}"/></svg>`;
-  }
   async function openPairIos() {
-    modal('Pair iOS app', '<div class="working"><span class="spinner"></span> Checking Tailscale addresses…</div>');
-    const ts = await api('/tailscale').catch(() => null);
-    const dialog = $('#modal');
+    const dialog = modal('Devices & access', '<div class="working"><span class="spinner"></span> Checking devices…</div>');
     if (!dialog) return;
+    const body = dialog.querySelector('.modal-body');
+    let ts, access;
+    try { [ts,access] = await Promise.all([api('/tailscale').catch(() => null), api('/devices')]); }
+    catch (e) { body.textContent = e.message; return; }
+    if (!dialog.isConnected) return;
     const cur = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(location.origin) ? '' : location.origin;
     const candidates = [...new Set([...(ts?.tailnetUrls || []), ...(cur ? [cur] : []), ...(ts?.lanUrls || [])])];
-    const defUrl = candidates[0] || location.origin;
-    const defName = ts?.tailscale?.name ? ts.tailscale.name.split('.')[0] : (location.hostname && !/^(127\.0\.0\.1|localhost)$/i.test(location.hostname) ? location.hostname : 'OMP Companion');
-    dialog.querySelector('.modal-body').innerHTML = `<p class="muted">Scan this QR code in the <strong>OMP Companion</strong> iOS app while both devices are connected to Tailscale.</p>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <label style="display:grid;gap:4px;font-size:12px;color:var(--muted)"><span>Companion URL</span><input id="pairUrl" value="${esc(defUrl)}" placeholder="http://my-pc.tailnet.ts.net:4545" spellcheck="false" autocomplete="off"></label>
-        ${candidates.length > 1 ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${candidates.map(u => `<button type="button" class="btn sm ghost" data-pair-pick="${esc(u)}">${esc(u.replace(/^https?:\/\//, ''))}</button>`).join('')}</div>` : ''}
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px"><input id="pairIncludeToken" type="checkbox" ${S.token ? 'checked' : 'disabled'}><span>Include credential in QR code and link</span></label>
-        <div id="pairQrBox" style="display:flex;justify-content:center;padding:8px 0"></div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end">
-          <button type="button" class="btn sm ghost" id="pairCopyJson">Copy JSON</button>
-          <button type="button" class="btn sm" id="pairCopyLink">Copy pairing link</button>
-        </div>
-      </div>`;
-    const buildLink = () => {
-      const u = ($('#pairUrl')?.value || '').trim().replace(/\/+$/, '');
-      const inc = Boolean($('#pairIncludeToken')?.checked && S.token);
-      const q = new URLSearchParams({ url: u, name: defName });
-      if (inc) q.set('token', S.token);
-      return 'omp://connect?' + q.toString();
+    const defName = ts?.tailscale?.name?.split('.')[0] || 'OMP Companion';
+    body.innerHTML = `<div class="pair-fields">
+      <label>Companion URL<input id="pairUrl" list="pairUrls" value="${esc(candidates[0] || location.origin)}" autocomplete="off" spellcheck="false"></label>
+      <datalist id="pairUrls">${candidates.map(u => `<option value="${esc(u)}">`).join('')}</datalist>
+      <label>Device name<input id="pairName" maxlength="80" placeholder="My phone" autocomplete="off"></label>
+      <label>Access<select id="pairRole"><option value="read">Read-only · conversations</option><option value="full">Full access · can control this PC</option></select></label>
+      <button id="pairCreate" type="button" class="btn primary">Create device token</button>
+      <div id="pairResult" role="status"></div>
+      <div id="pairedDevices"></div></div>`;
+    const get = id => dialog.querySelector('#' + id);
+    const date = value => value ? new Date(value).toLocaleString() : 'Never connected';
+    const list = () => {
+      const names = new Map(access.devices.map(d => [d.id, d.name]));
+      get('pairedDevices').innerHTML = `<h3>Devices</h3>${access.devices.map(d => `<div class="paired-row">
+        <div><strong>${esc(d.name)}${d.id===access.current ? ' · current' : ''}</strong>
+        <small>${d.role==='full' ? 'Full access' : 'Read-only'} · ${esc(date(d.lastSeen))}</small></div>
+        ${d.revocable && d.id!==access.current ? `<button class="btn sm ghost" data-revoke="${esc(d.id)}">Revoke</button>` : ''}</div>`).join('')}
+        <details><summary>Recent activity</summary>${access.audit.map(a => `<div class="paired-row"><div>${esc(names.get(a.deviceId) || a.deviceId)} · ${esc(a.action)}
+          <small>${esc(date(a.at))} · HTTP ${a.status}${a.sessionId ? ' · ' + esc(a.sessionId) : ''}</small></div></div>`).join('')}</details>`;
     };
-    const buildJson = () => {
-      const u = ($('#pairUrl')?.value || '').trim().replace(/\/+$/, '');
-      const inc = Boolean($('#pairIncludeToken')?.checked && S.token);
-      return JSON.stringify({ url: u, name: defName, ...(inc ? { token: S.token } : {}) });
+    list();
+    get('pairName').focus();
+    get('pairCreate').onclick = async event => {
+      const button = event.currentTarget;
+      try {
+        const name = get('pairName').value.trim();
+        if (!name) { get('pairName').focus(); return toast('Enter a device name.', 'err'); }
+        const url = new URL(get('pairUrl').value.trim());
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('Use a plain HTTP or HTTPS address without credentials.');
+        button.disabled = true;
+        const { token, device } = await api('/devices', { name, role: get('pairRole').value });
+        access.devices.push(device);
+        list();
+        const payload = JSON.stringify({ url: url.href, name: defName, token });
+        const link = 'omp://connect?' + new URLSearchParams({ url: url.href, name: defName });
+        get('pairResult').innerHTML = `<p>Scan in OMP Companion on iOS or paste this token in a browser. It is shown only once.</p>
+          ${qrSvg(payload)}<input id="pairSecret" aria-label="Device token" readonly value="${esc(token)}">
+          <button class="btn sm" id="pairCopyToken">Copy token</button>
+          <button class="btn sm ghost" id="pairCopyLink">Copy address only</button>`;
+        const copy = async value => {
+          try { await navigator.clipboard.writeText(value); toast('Copied'); }
+          catch { get('pairSecret').select(); toast('Copy the selected token manually.'); }
+        };
+        get('pairCopyToken').onclick = () => copy(token);
+        get('pairCopyLink').onclick = () => copy(link);
+        get('pairSecret').focus();
+      } catch (e) { toast(e.message, 'err'); }
+      finally { button.disabled = false; }
     };
-    const paint = () => {
-      const box = $('#pairQrBox'); if (!box) return;
-      const link = buildLink();
-      box.innerHTML = qrSvg(link) || '<span class="muted">Pairing payload too long for QR code; use Copy pairing link instead.</span>';
-    };
-    paint();
-    dialog.addEventListener('input', paint);
-    dialog.addEventListener('change', paint);
-    dialog.addEventListener('click', ev => {
-      const pick = ev.target.closest('[data-pair-pick]');
-      if (pick && $('#pairUrl')) { $('#pairUrl').value = pick.dataset.pairPick; paint(); return; }
-      if (ev.target.id === 'pairCopyLink') { navigator.clipboard?.writeText(buildLink()).then(() => toast('Pairing link copied'), () => toast('Could not copy link', 'err')); return; }
-      if (ev.target.id === 'pairCopyJson') { navigator.clipboard?.writeText(buildJson()).then(() => toast('Pairing JSON copied'), () => toast('Could not copy JSON', 'err')); }
+    get('pairedDevices').addEventListener('click', async event => {
+      const button = event.target.closest('[data-revoke]');
+      if (!button) return;
+      if (!button.dataset.confirm) { button.dataset.confirm = 'yes'; button.textContent = 'Confirm revoke'; return; }
+      button.disabled = true;
+      try {
+        await api('/devices/revoke', { id: button.dataset.revoke });
+        get('pairResult').replaceChildren();
+        access = await api('/devices');
+        list(); toast('Device disconnected');
+      } catch (e) { button.disabled = false; toast(e.message, 'err'); }
     });
   }
   async function saveEditor(editor) {
@@ -8145,6 +6296,11 @@
   function renderHome() {
     const el = $('#home');
     if (!el) return;
+    if (S.role === 'read') {
+      el.innerHTML = '<h2>Read-only access</h2><p>Select a conversation in Sessions to read it.</p><div id="homeRecent"></div>';
+      renderHomeRecent();
+      return;
+    }
     const h = S.home, l = h.listing;
     const active = document.activeElement, heCur = $('#homeEnhance');
     if (l && active?.tagName === 'SELECT' && el.contains(active) && heCur?.contains(active)) {
@@ -8333,7 +6489,7 @@
     setKeyed($('#list'), []); // not innerHTML: setKeyed's record of the rendered rows must stay true for the next renderList
     main().innerHTML = `<div class="center"><form class="card" id="connectForm">
       <div class="connect-head"><div class="logo" aria-hidden="true">π</div><div><h2>Connect to your companion</h2><span>OMP Control Room</span></div></div>
-      <p>Enter the password set with <code>OMP_WEB_PASSWORD</code>, or the connection token printed by <code>node companion/server.mjs</code>. Opening the printed link also works.</p>
+      <p>Enter the password set with <code>OMP_WEB_PASSWORD</code>, a device token from Settings › Devices &amp; access, or the token printed by the companion.</p>
       <input id="tokenInput" type="password" placeholder="Password or connection token" aria-label="Password or connection token" autocomplete="current-password" autofocus>
       <button class="btn primary">Connect</button>
     </form></div>`;
@@ -8346,65 +6502,63 @@
   // when it changed and the store's other fields (top) when they changed; the rest are the summaries already held. A reply
   // without sx (an older companion) is the whole store. Null when the changes don't fit what is held: the caller polls
   // the whole list instead.
-  function mergeStore(st, view) {
-    const x = st.sx;
-    if (!x) { S.sx = null; return st; }
-    const held = S.sx?.epoch === x.epoch ? S.sx : null, byId = new Map(held?.sessions.map(s => [s.id, s]));
-    for (const s of x.changed || []) byId.set(s.id, s);
-    const top = x.top || held?.top, order = x.order || held?.order, sessions = top && order?.map(id => byId.get(id));
-    if (!sessions || sessions.some(s => !s)) { S.sx = null; return null; }
-    S.sx = { epoch: x.epoch, rev: x.rev, top, order, sessions };
-    // Only the viewed session holds its transcript (mergeTx) and /btw answers; a summary kept from an earlier view lets go of
-    // them (the last views' transcripts wait in S.txPrev, apart from the summaries).
-    for (const s of sessions) if (s.id !== view && ('messages' in s || '_btw' in s)) { delete s.messages; delete s._btw; }
-    const v = view && byId.get(view);
-    if (v) { if (st.btw) v._btw = st.btw; else delete v._btw; }
-    return { ...top, sessions, tx: st.tx };
-  }
-  // Once this page holds the viewed transcript, polls ask only for what changed (since=<epoch>.<rev>): the reply's tx lists
-  // the messages changed after that rev, and the message order when it changed (od=1: tx.orderEdit, an edit of the order
-  // held when the poll was sent, see editOrder; whole from an older companion); the rest are the objects already held.
-  // A reply with the full transcript (first poll, a restarted companion, or an older one that ignores since) replaces it:
-  // tx.messages from a companion that sends the store as changes (summaries are kept across polls), else the session's own.
-  // False when the delta doesn't fit what is held: the caller drops the reply and polls the full transcript instead.
-  // The transcripts of the sessions viewed just before (2, 1 in the phone layout) wait in S.txPrev: switching back to one
-  // asks for its changes the same way (refresh), instead of the whole transcript again (~0.5-0.9 MB gzipped at 600 messages).
-  function mergeTx(st, view, kept, sent) {
-    const t = st.tx, s = view ? st.sessions?.find(x => x.id === view) : null;
-    S.txPrev.delete(view);
-    if (S.tx && S.tx.session !== view) { S.txPrev.set(S.tx.session, S.tx); trim(S.txPrev, innerWidth <= 820 ? 1 : 2); S.tx = null; }
-    if (!t || !s || t.session !== view) { S.tx = null; return true; }
-    const whole = kept ? t.messages : s.messages;
-    if (whole) { s.messages = whole; S.tx = t.epoch ? { session: view, epoch: t.epoch, rev: t.rev, messages: whole } : null; return true; }
-    // The changes are of the transcript this poll was sent with (sent, whose rev it sent): merged into that one they give the
-    // companion's at t.rev exactly. Not into the one held now: a poll out at the same time may have landed meanwhile, one
-    // the companion answered later (held moved on: an edit applied there can fit and be wrong) or earlier (held moved back
-    // under a later rev: kept as the base, its order and newer messages would be labelled with this rev, and the next edit,
-    // of this rev's order, would fit them and show a message twice).
-    const base = sent?.epoch === t.epoch ? sent.messages : null;
-    const byId = base && new Map(base.map(m => [m.id, m]));
-    if (byId) for (const m of t.changed || []) byId.set(m.id, m);
-    const ids = base?.map(m => m.id), order = t.orderEdit ? editOrder(ids, t.orderEdit) : t.order || ids;
-    const messages = byId && order?.map(id => byId.get(id));
-    if (!messages || messages.some(m => !m)) { S.tx = null; return false; }
-    s.messages = messages; S.tx = { session: view, epoch: t.epoch, rev: t.rev, messages };
-    return true;
-  }
-  // tx.orderEdit { drop, at, del, add, n }: the held order's IDs with the first `drop` dropped, then the `del` at `at`
-  // replaced with `add`, n in all (companion/sync.mjs). Null when it does not fit them: out of bounds, or another length.
-  function editOrder(ids, e) {
-    const ok = x => Number.isInteger(x) && x >= 0;
-    if (!ids || !e || !Array.isArray(e.add) || ![e.drop, e.at, e.del, e.n].every(ok) || e.drop + e.at + e.del > ids.length) return null;
-    const out = [...ids.slice(e.drop, e.drop + e.at), ...e.add, ...ids.slice(e.drop + e.at + e.del)];
-    return out.length === e.n ? out : null;
-  }
-  // A reply that changes nothing: no summary, order or other store field, no transcript change and no /btw answers.
-  const quiet = st => !!st.sx && !st.sx.changed?.length && !st.sx.top && !st.sx.order && !st.btw && !(st.tx && (st.tx.messages || st.tx.changed?.length || st.tx.order || st.tx.orderEdit));
+  const { mergeStore, mergeTx, quiet } = createRevisions({ S, isStuck: thread.isStuck, pageLoads: thread.pageLoads });
+
   let stateSeq = 0, stateShown = 0, renderedAt = 0;
   // The automatic restart happened (a new instance answers): save the drafts, then reload like restartCompanion.
   function followAutoRestart(was, now) {
     if (!(was?.autoRestart?.on || was?.autoRestart?.firing) || !now.instance || now.instance === was.instance) return;
-    void flushDrafts().finally(() => Promise.allSettled([...draftSaving.values()])).finally(() => { try { sessionStorage.setItem(RESTARTED, '1'); } catch {} location.reload(); });
+    void flushDrafts().finally(waitForDrafts).finally(() => { try { sessionStorage.setItem(RESTARTED, '1'); } catch {} location.reload(); });
+  }
+  // Live state and HTTP fallback share a reducer. Never apply an HTTP reply
+  // over a WebSocket subscription that has already claimed its base revisions.
+  const heldTx = view => S.tx?.session === view ? S.tx : S.txPrev.get(view);
+  const revision = delta => delta ? delta.epoch + '.' + delta.rev : '';
+  function applyState(st, view, held, seq, tag) {
+    const merged = mergeStore(st, view);
+    if (!merged || !mergeTx(merged, view, !!st.sx, held)) return false;
+    followAutoRestart(S.store, merged);
+    S.store = merged; S.stateTag = tag; checkOwnDrafts(seq);
+    return true;
+  }
+  let stream = null, connecting = false, retryAt = 0, failures = 0;
+  function stopStream() {
+    stream?.close(); stream = null; S.protocol = null; retryAt = failures = 0;
+  }
+  function streamLost() {
+    stream = null;
+    retryAt = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(failures++, 5));
+  }
+  function acceptFrame(st, view) {
+    if (!st.sx || !applyState(st, view, heldTx(view), ++stateSeq, '')) {
+      S.tx = S.sx = null; S.txPrev.delete(view); S.stateTag = '';
+      throw new Error('The state stream needs a full snapshot.');
+    }
+    stateShown = stateSeq;
+    failures = 0;
+    S.online = true; S.fails = 0; retryDrafts();
+    if (document.hidden) { checkAttention(); renderedAt = 0; }
+    else if (!quiet(st) || !renderedAt) void renderFrame().catch(() => { renderedAt = 0; });
+  }
+  async function connectStream() {
+    if (stream || connecting || typeof WebSocket !== 'function' || !S.token || Date.now() < retryAt) return;
+    const token = S.token;
+    connecting = true;
+    try {
+      const schema = S.protocol || await api('/protocol', undefined, { timeout: 8000 });
+      if (token !== S.token) return;
+      S.protocol = schema;
+      if (String(schema.version) !== clientHeaders['X-OMP-Protocol'] || !schema.capabilities?.includes('stream')) return;
+      const [{ stateStream }, { ticket }] = await Promise.all([import('./state-stream.js'), api('/stream-ticket', {}, { timeout: 8000 })]);
+      if (token !== S.token || !ticket) return;
+      stream = stateStream({
+        ticket, accept: acceptFrame, disconnected: streamLost,
+        read: () => {
+          const session = stateSession();
+          return { session, store: revision(S.sx), since: revision(heldTx(session)), od: 1, limit: PAGE_SIZE };
+        },
+      });
+    } catch { streamLost(); } finally { connecting = false; }
   }
   // OMP's own session list (the sidebar's history) loads every 20 s, alongside /state instead of after it, and conditionally:
   // an unchanged list is a 304 that keeps S.native. The list is taken when its reply lands, with the ETag api() just kept:
@@ -8416,24 +6570,28 @@
   // on every poll, as before. A poll of a hidden page renders nothing at all. Other callers always render: they may have
   // changed the page.
   async function refresh(poll = false, nat = null) {
-    const seq = ++stateSeq, etag = { tag: S.stateTag }, view = stateSession(), held = S.tx?.session === view ? S.tx : S.txPrev.get(view), online = S.online;
+    const seq = ++stateSeq, etag = { tag: S.stateTag }, view = stateSession(), held = heldTx(view), online = S.online;
     let fresh = !poll;
     if (Date.now() - S.nativeAt > 20000) { S.nativeAt = Date.now(); const tag = S.nativeTag ||= { tag: '' }; nat = api('/omp-sessions', undefined, { etag: tag }).then(d => { if (!d || S.nativeTag !== tag) return false; S.native = d.sessions; S.nativeReady = true; return true; }, () => false); }
     const lp = pollLive();
-    try {
-      // od=1: a changed order comes as an edit of the one held (mergeTx), not all its IDs (~23 KB at 600 messages).
-      const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? held.epoch + '.' + held.rev + '&od=1' : '') : '') + '&store=' + (S.sx ? S.sx.epoch + '.' + S.sx.rev : ''), undefined, { etag });
-      // A reply that is no store at all (a proxy's empty page, say) fails the poll; its ETag must not make the next one a 304.
+    if (stream?.active) {
+      if (!await stream.refresh(poll)) {
+        if (S.token) return refresh(poll, nat);
+        return;
+      }
+    } else try {
+      const token = S.token;
+      const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? revision(held) + '&od=1' : '') + '&limit=' + PAGE_SIZE : '') + '&store=' + revision(S.sx), undefined, { etag });
+      if (token !== S.token || stream?.active) return;
       if (st && !st.sx && !st.sessions) { S.stateTag = ''; throw new Error('The companion sent an incomplete reply.'); }
       S.online = true; S.fails = 0; retryDrafts();
-      // A slower, older poll (say, for the session viewed before) must not overwrite a newer one; null = 304, unchanged.
       if (seq > stateShown) {
         stateShown = seq;
-        const merged = st && mergeStore(st, view);
-        if (merged && mergeTx(merged, view, !!st.sx, held)) { followAutoRestart(S.store, merged); S.store = merged; S.stateTag = etag.tag; if (!quiet(st)) fresh = true; checkOwnDrafts(seq); }
-        else if (st) { S.stateTag = ''; void refresh(false, nat); return; }
+        if (st && !applyState(st, view, held, seq, etag.tag)) { S.stateTag = ''; void refresh(false, nat); return; }
+        if (st && !quiet(st)) fresh = true;
       }
-    } catch (e) { S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
+      void connectStream();
+    } catch (e) { if (stream?.active) return; S.online = false; S.fails = (S.fails || 0) + 1; if (e.auth) return; }
     if (nat && await nat) fresh = true;
     if (lp && await lp) fresh = true;
     if (await refreshLivePreview()) fresh = true;
@@ -8524,6 +6682,7 @@
   };
   function checkAttention() {
     if (!S.store) return;
+    tasksUI.warn();
     const list = S.store.sessions.filter(s => !s.hidden), c = current();
     const looking = !document.hidden && (document.hasFocus?.() ?? true);
     const viewing = looking ? (c.kind === 'session' ? c.id : c.kind === 'changes' && c.parent.startsWith('s:') ? c.parent.slice(2) : '') : '';
@@ -8540,12 +6699,13 @@
     if (document.title !== title) document.title = title;
   }
   function notifyAttention(s, kind) {
+    if (pushSettings.enabled()) return;
     if (isDesktop || typeof Notification === 'undefined') return;
     if (Notification.permission === 'default' && !attn.asked && !document.hidden) { attn.asked = true; toast(`${s.title} ${ATTN_VERB[kind]}. Get a notification next time?`, '', { label: 'Allow notifications', run: askNotify }); return; }
     if (Notification.permission !== 'granted') return;
     const detail = kind === 'question' ? s.uiRequests?.at(-1)?.title : kind === 'error' ? s.error : '';
     // Mobile Chrome only allows notifications from a service worker and throws here; the title badge still counts it.
-    try { const n = new Notification(`${s.title} ${ATTN_VERB[kind]}`, { body: detail || (isClaude(s) ? 'Claude Code · OMP Control Room' : isAgy(s) ? 'Antigravity CLI · OMP Control Room' : isCodex(s) ? 'Codex CLI · OMP Control Room' : 'OMP Control Room'), tag: 'omp-' + s.id, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); location.hash = '#/s/' + s.id; n.close(); }; } catch {}
+    try { const n = new Notification(`${s.title} ${ATTN_VERB[kind]}`, { body: detail || ((engineView(s).chip ? engineView(s).name + ' · ' : '') + 'OMP Control Room'), tag: 'omp-' + s.id, icon: '/favicon.svg?v=2' }); n.onclick = () => { window.focus(); location.hash = '#/s/' + s.id; n.close(); }; } catch {}
   }
   // Must run from a click: browsers ignore permission requests made without a user gesture.
   function askNotify() {
@@ -8558,22 +6718,16 @@
   // Wi-Fi ↔ cellular, a Tailscale reconnect, or the page back from the back/forward cache: catch up at once. Gone offline:
   // the dot and the topbar say so now, instead of at the next failed poll; what is on screen stays as it is.
   addEventListener('online', () => { resync(); resumeEnhance(); });
-  addEventListener('offline', () => { if (S.token && S.online !== false) { S.online = false; renderList(); update(); } });
+  addEventListener('offline', () => { stopStream(); if (S.token && S.online !== false) { S.online = false; renderList(); update(); } });
   addEventListener('pageshow', e => { if (e.persisted) { resync(); resumeEnhance(); } });
   // A phone switching apps or a closing tab may never run the 700 ms draft debounce (frozen or gone): save pending drafts
   // now. Drafts the companion has not confirmed (offline, a save under way) are also kept in this tab (backupDrafts), and
   // where the thread was read (saveScroll), for a page the phone discards or reloads meanwhile.
-  const away = () => { backupDrafts(); saveScroll(); void flushDrafts({ keepalive: true }); };
+  const away = () => { backupDrafts(); thread.saveScroll(); void flushDrafts({ keepalive: true }); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
   window.addEventListener('pagehide', away);
 
   // ---------- events ----------
-  const closeMenu = m => {
-    if (!m) return; m.classList.remove('open'); m.querySelector('[data-act="menu"]')?.setAttribute('aria-expanded', 'false');
-    if (m.id === 'mathSize') document.querySelectorAll('[data-act="mathSize"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
-  };
-  const closeMenus = () => document.querySelectorAll('.menu.open').forEach(closeMenu);
-  const overlayOpen = () => !!(S.picker || $('#modal') || $('#lightbox'));
   const keyIs = (e, k) => keyChar(e) === k;
   // The phone drawer (≤820 px, and landscape phones) covers the page, so the page is inert while it is open.
   function setNav(open, moveFocus) {
@@ -8624,8 +6778,13 @@
     closePicker();
     ctx.apply(s.sel, s.thinking);
   }
-  document.addEventListener('click', e => {
+  document.addEventListener('click', async e => {
     const t = e.target;
+    if (crossEngineUI.actions(e)) return;
+    if (pushSettings.onClick(e)) return;
+    wtTools.onClick(e);
+    const searchPage = t.closest('[data-search-page]');
+    if (searchPage) return messageSearch.navigate(searchPage.dataset.searchPage);
     const planToggle = t.closest('[data-plan-toggle]'), planReview = t.closest('[data-plan-review]');
     if (planToggle) { closeMenu(planToggle.closest('.menu')); togglePlan(planToggle.dataset.planToggle); return; }
     const pluginOpen = t.closest('[data-plugin-open]');
@@ -8761,7 +6920,7 @@
     const qsend = t.closest('[data-qsend]');
     if (qsend) { qsend.disabled = true; queuedAction('send_follow_up', qsend.dataset.qsend); return; }
     const qremove = t.closest('[data-qremove]');
-    if (qremove) { if (confirm('Remove this queued message? It has not been sent to OMP.')) queuedAction('cancel_follow_up', qremove.dataset.qremove); return; }
+    if (qremove) { if (await askConfirmation('Remove this queued message? It has not been sent to OMP.')) queuedAction('cancel_follow_up', qremove.dataset.qremove); return; }
     const ld = t.closest('[data-desc], .set-desc.long');
     if (ld) { const key = ld.closest('[data-row]')?.dataset.row; if (key == null) return; S.set.descOpen.has(key) ? S.set.descOpen.delete(key) : S.set.descOpen.add(key); redrawRow(key); return; }
     const aa = t.closest('[data-advact]');
@@ -8781,7 +6940,7 @@
     const hr = t.closest('[data-hotkeyreset]');
     if (hr) { saveHotkey(hr.dataset.hotkeyreset, HOTKEYS.find(h => h[0] === hr.dataset.hotkeyreset)[3]); return; }
     const pa = t.closest('[data-pluginaction]');
-    if (pa) { if (pa.dataset.pluginaction === 'uninstall' && !confirm(`Uninstall ${pa.dataset.plugin}?`)) return; savePlugin(pa.dataset.pluginaction, pa.dataset.plugin); return; }
+    if (pa) { if (pa.dataset.pluginaction === 'uninstall' && !await askConfirmation(`Uninstall ${pa.dataset.plugin}?`)) return; savePlugin(pa.dataset.pluginaction, pa.dataset.plugin); return; }
     const mm = t.closest('[data-mmkey]');
     if (mm) { pickMapModel(mm.dataset.mmkey, mm.dataset.mmname); return; }
     const md = t.closest('[data-mmdel]');
@@ -8884,17 +7043,16 @@
     // Formula size sheet (sidebar Σ, or ⋯ › Formula size… on phones): the drawer closes so the thread's formulas show
     // behind it and grow with the slider.
     else if (act === 'mathSize') {
-      const m = $('#mathSize'), open = !m.classList.contains('open'); closeMenus();
-      if (open) {
-        m.classList.add('open'); document.querySelectorAll('[data-act="mathSize"]').forEach(b => b.setAttribute('aria-expanded', 'true'));
+      const m = $('#mathSize');
+      if (toggleMenu(m, a.closest('.menu')?.querySelector('[data-act="menu"]') || a)) {
+        document.querySelectorAll('[data-act="mathSize"]').forEach(b => b.setAttribute('aria-expanded', 'true'));
         if ($('#app').classList.contains('nav-open')) setNav(false);
         showMathPreview(); $('#mathScale')?.focus({ preventScroll: true });
       }
     }
     else if (act === 'mathSizeClose') { closeMenus(); }
     else if (act === 'menu') {
-      const m = a.closest('.menu'), open = !m.classList.contains('open'); closeMenus();
-      if (open) { m.classList.add('open'); a.setAttribute('aria-expanded', 'true'); }
+      const m = a.closest('.menu'), open = toggleMenu(m, a);
       // The phone composer's ⋯ sits in a scrolling stack that would clip it: it opens fixed, above its button.
       if (open && m.classList.contains('composer-more')) { const r = a.getBoundingClientRect(), w = $('.composer-wrap'); w?.style.setProperty('--more-bottom', Math.round(innerHeight - r.top + 6) + 'px'); w?.style.setProperty('--more-right', Math.round(innerWidth - r.right) + 'px'); }
     }
@@ -8914,12 +7072,13 @@
     else if (act === 'composerToggle') toggleComposer();
     else if (act === 'dismissKeyboard') $('#input')?.blur();
     else if (act === 'jumpLatest') jumpLatest();
-    else if (act === 'threadEarlier') threadEarlier();
+    else if (act === 'threadEarlier') thread.threadEarlier();
+    else if (act === 'loadEarlier' || act === 'loadNewer') thread.loadPage(act === 'loadEarlier');
     else if (act === 'compactPref') { closeMenu(a.closest('.menu')); S.compactComposer = !S.compactComposer; try { localStorage.setItem('omp-compact-composer', S.compactComposer ? '1' : '0'); } catch {} update(); }
     else if (act === 'disconnect') setToken('');
     else if (act === 'plugins') openPlugins('', a);
     else if (act === 'homeLaunch') openLaunch('home');
-    else if (act === 'clearTodos') { if (confirm('Clear the task plan for this session?')) editTodos(phases => { phases.length = 0; }); }
+    else if (act === 'clearTodos') { if (await askConfirmation('Clear the task plan for this session?')) editTodos(phases => { phases.length = 0; }); }
     else if (['compact', 'tree', 'lastReply', 'cycleModel', 'cycleThinking', 'launch', 'newSession', 'switchSession', 'share', 'commit'].includes(act)) {
       closeMenu(a.closest('.menu'));
       const s = S.store?.sessions.find(x => x.id === c.id);
@@ -8928,7 +7087,7 @@
       else if (act === 'lastReply') copyLastReply();
       else if (act === 'cycleModel' || act === 'cycleThinking') cycle(act === 'cycleModel' ? 'cycle_model' : 'cycle_thinking');
       else if (act === 'launch') { if (!S.models) ensureModels().then(() => openLaunch('session'), () => openLaunch('session')); else openLaunch('session'); }
-      else if (act === 'newSession') { if (confirm(isClaude(s) ? 'Start a fresh Claude Code session in this panel entry (/clear)? The current conversation stays in Claude Code history.' : isAgy(s) ? 'Start a fresh Antigravity CLI session in this panel entry (/clear)? The current conversation stays in Antigravity CLI history.' : isCodex(s) ? 'Start a fresh Codex thread in this panel entry (/clear)? The current conversation stays in Codex CLI history.' : 'Start a fresh OMP session in this panel entry? The current conversation is kept in its own session file and stays in OMP history.')) sessionAction({ type: 'new_session' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; refreshNative(); toast('Started a fresh session'); } }); }
+      else if (act === 'newSession') { if (await askConfirmation(engineView(s).clear)) sessionAction({ type: 'new_session' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; refreshNative(); toast('Started a fresh session'); } }); }
       else if (act === 'switchSession') openSwitch();
       else if (act === 'share' && s?.sessionFile) openTool('share', 'share', { session: s.sessionFile });
       else if (act === 'commit' && s) openTool('commit', 'run', { dryRun: true }, s.cwd);
@@ -8953,7 +7112,7 @@
     else if (act === 'agyMcp') checkAgyMcp();
     else if (act === 'codexRecheck') { toast('Looking for the Codex CLI…'); loadCodex(true).then(d => toast(d.found ? `Found Codex CLI${d.version ? ' ' + d.version : ''}${d.reason ? ' · ' + d.reason : ''}` : 'Codex CLI not found', d.found && !d.reason ? undefined : 'err')); }
     else if (act === 'codexMcp') checkCodexMcp();
-    else if (act === 'codexMcpRemove') { if (confirm(`Remove the MCP server ${a.dataset.name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) codexMcpChange({ action: 'remove', name: a.dataset.name }); }
+    else if (act === 'codexMcpRemove') { if (await askConfirmation(`Remove the MCP server ${a.dataset.name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) codexMcpChange({ action: 'remove', name: a.dataset.name }); }
     else if (act === 'codexCfgReset') saveCodexConfig(a.dataset.key, null);
     else if (act === 'claudeRawSave') { const t = $('#claudeRaw')?.value ?? ''; try { const v = JSON.parse(t); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('settings.json must be a JSON object.'); } catch (err) { toast(err.message.startsWith('settings.json') ? err.message : 'Not valid JSON: ' + err.message, 'err'); return; } saveClaudeSetting({ text: t }); }
     else if (act === 'claudeRawReset') { S.claudeRaw = undefined; renderSettings(); }
@@ -8968,6 +7127,7 @@
     else if (act === 'wtReload' && c.kind === 'changes') loadWorktree(c.parent.slice(2), true);
     else if (act === 'glReload' && c.kind === 'changes') loadGitLog(c.parent.slice(2), true);
     else if (act === 'gitHistory') { closeMenu(a.closest('.menu')); S.changesMode = 'commits'; saveLS('omp-changes', { mode: 'commits' }); location.hash = '#/changes/' + encodeURIComponent('s:' + c.id); }
+    else if (act === 'turnHistory') { closeMenu(a.closest('.menu')); turnHistory(current().id, { api, modal, askConfirmation, toast, refresh }); }
     else if (act === 'worktree') { closeMenu(a.closest('.menu')); openWorktree(); }
     else if (act === 'applyCopy') openWorktree();
     else if (act === 'copyCancel') cancelCopy(c.id);
@@ -8985,6 +7145,17 @@
     else if (act === 'loginCancel') sessionAction({ type: 'login_cancel' });
     else if (act === 'loginTo') sessionAction({ type: 'login', provider: a.dataset.provider });
     else if (act === 'voice') { closeMenus(); voiceAction(a.dataset.voice); }
+    else if (act === 'startGoal' || act === 'startLoop') {
+      closeMenu(a.closest('.menu'));
+      const loop = act === 'startLoop', s = S.store?.sessions.find(item => item.id === c.id);
+      if (!s || !features(s)[loop ? 'loop' : 'goal']) return;
+      const title = loop ? 'Start loop' : s.goal?.objective ? 'Replace goal' : 'Start goal';
+      const detail = loop ? 'Enter the prompt to repeat. Stop pauses the loop. Stop loop turns it off.' : 'Describe the objective. OMP will continue until it finishes, reaches a limit or needs your help.';
+      const result = await ask(title, detail, { value: loop ? '' : s.goal?.objective || '', action: title, multiline: true, repeats: loop });
+      if (!result || current().id !== c.id) return;
+      const message = loop ? `/loop ${result.count} ${result.answer}` : '/goal set ' + result;
+      await sessionAction({ type: 'prompt', message, control: true });
+    }
     else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off', control: true });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
     else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
@@ -8994,10 +7165,10 @@
     }
     else if (['rename', 'branch', 'editLast', 'regenerate', 'handoff', 'export', 'stats', 'login', 'accounts'].includes(act)) {
       closeMenu(a.closest('.menu'));
-      if (act === 'rename') { const s = S.store.sessions.find(x => x.id === c.id); const name = prompt('Session name', s?.title || ''); if (name?.trim() && name.trim() !== s?.title) sessionAction({ type: 'rename', name: name.trim() }); }
+      if (act === 'rename') { const s = S.store.sessions.find(x => x.id === c.id); const name = await askText('Session name', s?.title || ''); if (name?.trim() && name.trim() !== s?.title) sessionAction({ type: 'rename', name: name.trim() }); }
       else ({ branch: openBranch, editLast, regenerate, handoff: openHandoff, export: exportHtml, stats: showStats, login: openLogin, accounts: openAccounts })[act]();
     }
-    else if (act === 'hide') { if (confirm('Remove this session from the panel? The OMP session file is kept, so you can continue it later from history.')) sessionCommand('hide').then(ok => { if (ok) { refreshNative(); location.hash = '#/new'; } }); }
+    else if (act === 'hide') { if (await askConfirmation('Remove this session from the panel? The OMP session file is kept, so you can continue it later from history.')) sessionCommand('hide').then(ok => { if (ok) { refreshNative(); location.hash = '#/new'; } }); }
     else if (['side', 'openPlan', 'sideTab', 'closeSide'].includes(act)) {
       closeMenu(a.closest('.menu'));
       const shown = S.sideCounts?.total && S.sideTab === 'plan' ? 'plan' : 'activity';
@@ -9011,12 +7182,12 @@
     // Opens on the computer running the companion (cmd on Windows), also when the panel is used from a phone.
     else if (act === 'terminal') { closeMenu(a.closest('.menu')); api('/terminal', { path: a.dataset.path }).then(r => toast(`Opened a terminal in ${r.path}`), e => toast(e.message, 'err')); }
     // Turns off the computer running the companion, not the device showing the panel; sessions are paused and saved first.
-    else if (act === 'shutdownPc') { closeMenu(a.closest('.menu')); if (confirm('Shut down the computer running the companion?\n\nRunning sessions are paused and saved first; continue them after the PC is back on. Unsaved work in other programs on that computer may be lost.')) api('/shutdown', {}, { timeout: 60000 }).then(() => toast('Shutting down the PC…'), e => toast(e.message, 'err')); }
+    else if (act === 'shutdownPc') { closeMenu(a.closest('.menu')); if (await askConfirmation('Shut down the computer running the companion?\n\nRunning sessions are paused and saved first; continue them after the PC is back on. Unsaved work in other programs on that computer may be lost.')) api('/shutdown', {}, { timeout: 60000 }).then(() => toast('Shutting down the PC…'), e => toast(e.message, 'err')); }
     // Armed on the companion, so it holds when this tab closes; the shutdown itself is the Shut down PC flow above.
     else if (act === 'autoShutdown' || act === 'autoShutdownOff') {
       closeMenu(a.closest('.menu'));
       const on = act === 'autoShutdown' && !S.store?.autoShutdown?.on;
-      if (!on || confirm('Shut down the computer running the companion when all work is done?\n\nThe companion waits until no session is running or queued and no compaction, handoff or shell command is in progress, then pauses and saves sessions and shuts down. Queued messages of a stopped session stay queued for later. If nothing is working now, it shuts down right away. Unsaved work in other programs on that computer may be lost.'))
+      if (!on || await askConfirmation('Shut down the computer running the companion when all work is done?\n\nThe companion waits until no session is running or queued and no compaction, handoff or shell command is in progress, then pauses and saves sessions and shuts down. Queued messages of a stopped session stay queued for later. If nothing is working now, it shuts down right away. Unsaved work in other programs on that computer may be lost.'))
         api('/shutdown/auto', { on }).then(r => { if (S.store) { S.store.autoShutdown = r; if (on) S.store.autoRestart = { ...S.store.autoRestart, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic shutdown canceled.' : r.firing ? 'Nothing is working: shutting down the PC…' : 'The PC shuts down when all work is done.'); }, e => toast(e.message, 'err'));
     }
     else if (act === 'autoRestart' || act === 'autoRestartOff') {
@@ -9024,8 +7195,9 @@
       const on = act === 'autoRestart' && !S.store?.autoRestart?.on;
       api('/restart/auto', { on }).then(r => { if (S.store) { S.store.autoRestart = r; if (on) S.store.autoShutdown = { ...S.store.autoShutdown, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic restart canceled.' : r.firing ? 'Nothing is working: restarting the companion…' : 'The companion restarts when all work is done.'); }, e => toast(e.message, 'err'));
     }
+    else if (act === 'automations') { closeMenu(a.closest('.menu')); void tasksUI.open(); }
     else if (act === 'appUpdate') { closeMenu(a.closest('.menu')); void appUpdate(); }
-    else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); const h = S.store?.sessionHost; if (confirm(`Restart the companion?\n\n${h?.on && h.active ? 'Running sessions go on working while it restarts.' : 'Running sessions are paused and saved first; continue them once it is back.'} The PC keeps running.`)) restartCompanion(); }
+    else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); const h = S.store?.sessionHost; if (await askConfirmation(`Restart the companion?\n\n${h?.on && h.active ? 'Running sessions go on working while it restarts.' : 'Running sessions are paused and saved first; continue them once it is back.'} The PC keeps running.`)) restartCompanion(); }
     else if (act === 'sessionHost') {
       closeMenu(a.closest('.menu'));
       api('/session-host', { on: !S.store?.sessionHost?.on }).then(r => { if (S.store) S.store.sessionHost = r; S.stateTag = ''; update(); toast(!r.on ? 'Sessions pause when the companion restarts.' : r.active ? 'Sessions go on working while the companion restarts.' : 'On from the next restart: that one still pauses running sessions, later ones do not.'); }, e => toast(e.message, 'err'));
@@ -9048,7 +7220,8 @@
     else if (act === 'autoApprove') { const s = c.kind === 'session' && S.store.sessions.find(x => x.id === c.id); if (s) sessionAction({ type: 'auto_approve', enabled: !s.autoApprove }); }
     else if (act === 'model') {
       const cur = current(), cs = cur.kind === 'session' ? S.store?.sessions.find(x => x.id === cur.id) : null, cn = cur.kind === 'native' ? S.native.find(n => n.file === cur.file) : null;
-      if (isClaude(cs)) openClaudeModel({ s: cs }); else if (isAgy(cs)) openAgyModel({ s: cs }); else if (isCodex(cs)) openCodexModel({ s: cs }); else if (codexRow(cn)) openCodexModel({ file: cn.file, model: cn.model }); else if (claudeRow(cn)) openClaudeModel({ file: cn.file, model: cn.model }); else if (agyRow(cn)) openAgyModel({ file: cn.file, model: cn.model }); else if (cur.kind === 'home' && homeEngine() === 'claude') openClaudeModel({}); else if (cur.kind === 'home' && homeEngine() === 'agy') openAgyModel({}); else if (cur.kind === 'home' && homeEngine() === 'codex') openCodexModel({});
+      const picker = engineView(cs || cn || (cur.kind === 'home' && homeEngine())).picker;
+      if (picker) picker(cs ? { s: cs } : cn ? { file: cn.file, model: cn.model } : {});
       else { const ctx = pickerCtx(); if (ctx) openPicker(ctx); }
     }
     else if (act === 'retry') {
@@ -9100,40 +7273,28 @@
     const item = e.target.closest('.item[data-key]');
     if (!item) return;
     e.preventDefault();
-    const m = document.createElement('div');
-    m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu'; m._item = item;
+    const m = contextMenu(item, 'Conversation');
     const cd = item.closest('.item-row')?.querySelector('[data-convdelete]');
     m.innerHTML = `<button data-newtab="${esc(item.dataset.key)}">Open in new tab</button>` + (cd ? `<button class="danger" data-convdelete="${esc(cd.dataset.convdelete)}">Delete conversation…</button>` : '');
-    document.body.appendChild(m);
-    // The keyboard context-menu key reports no pointer position: anchor to the row instead.
-    const at = e.clientX || e.clientY ? { left: e.clientX, top: e.clientY } : item.getBoundingClientRect();
-    m.style.left = Math.min(at.left, innerWidth - m.offsetWidth - 4) + 'px';
-    m.style.top = Math.min(at.top, innerHeight - m.offsetHeight - 4) + 'px';
-    m.querySelector('button').focus({ preventScroll: true });
+    showContextMenu(m, e.clientX || e.clientY ? { left: e.clientX, top: e.clientY } : item.getBoundingClientRect());
   });
   addEventListener('blur', closeCtx);
   addEventListener('resize', closeCtx);
   document.addEventListener('scroll', closeCtx, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ctxMenu')) { const item = $('#ctxMenu')._item; closeCtx(); if (item?.isConnected) item.focus(); } });
   // Touch screens cannot hover a row to reveal its pin, archive and delete buttons: the row's ⋯ (a pin when pinned) lists
   // them. Delete worktree and branch (Delete folder copy) stays its own action: it keeps the transcript in history, while
   // Delete conversation also erases the conversation and its engine's transcript.
   function openRowMenu(btn) {
     const key = btn.dataset.rowmenu, row = btn.closest('.item-row'), pin = row?.querySelector('[data-pin]'), arch = row?.querySelector('[data-archive]'), del = row?.querySelector('[data-convdelete]');
     const wt = arch && del?.dataset.wt;
-    const m = document.createElement('div');
-    m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu row-menu'; m._item = btn; m._row = key; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', btn.getAttribute('aria-label'));
+    const m = contextMenu(btn, btn.getAttribute('aria-label'), 'row-menu'); m._row = key;
     m.innerHTML = (pin ? `<button role="menuitem" data-pin="${esc(key)}" data-unpin="${esc(pin.dataset.unpin)}">${esc(pin.title)}</button>` : '')
       + (arch ? `<button role="menuitem" data-archive="${esc(key)}" data-restore="${esc(arch.dataset.restore)}">${esc(arch.title)}</button>` : '')
       + `<button role="menuitem" data-newtab="${esc(key)}">Open in new tab</button>`
       + (wt ? `<button role="menuitem" class="danger" data-wtdelete="${esc(del.dataset.convdelete)}" title="Frees its disk space; the transcript stays in history">${wt === 'copy' ? 'Delete folder copy…' : 'Delete worktree and branch…'}</button>` : '')
       + (del ? `<button role="menuitem" class="danger" data-convdelete="${esc(del.dataset.convdelete)}">Delete conversation…</button>` : '')
       + (row?.querySelector('[data-copycancel]') ? `<button role="menuitem" class="danger" data-copycancel="${esc(row.querySelector('[data-copycancel]').dataset.copycancel)}">Cancel folder copy…</button>` : '');
-    document.body.appendChild(m);
-    const r = btn.getBoundingClientRect(), h = m.offsetHeight;
-    m.style.left = Math.max(4, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = (r.bottom + 4 + h <= innerHeight - 4 ? r.bottom + 4 : Math.max(4, r.top - 4 - h)) + 'px';
-    m.querySelector('button').focus({ preventScroll: true });
+    showContextMenu(m);
   }
   // ---------- workspaces: header menu, quick switcher, attention stepping ----------
   // The ⋯ on a project header: focus, start, rename, colour, branch, terminal, hide. A folder known only from OMP's
@@ -9141,8 +7302,7 @@
   function openWsMenu(btn) {
     const cwd = btn.dataset.wsmenu, p = projectAt(cwd), name = p?.name || base(cwd), color = p?.color || pathColor(cwd);
     const branch = p?.branch && p.branch !== 'workspace' ? p.branch : '', focused = S.focus === norm(cwd), a = `data-path="${esc(cwd)}"`;
-    const m = document.createElement('div');
-    m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu ws-menu'; m._item = btn; m._ws = cwd; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Workspace ' + name);
+    const m = contextMenu(btn, 'Workspace ' + name, 'ws-menu'); m._ws = cwd;
     m.innerHTML = `<div class="ws-menu-head" style="--pc:${esc(color)}"><span class="swatch" aria-hidden="true"></span><b>${esc(name)}</b><small title="${esc(cwd)}">${esc(midPath(cwd))}${branch ? ' · ⎇ ' + esc(branch) : ''}</small></div>
       <button role="menuitem" data-wsact="focus" ${a}>${focused ? 'Show all workspaces' : 'Show only this workspace'}</button>
       <button role="menuitem" data-wsact="new" ${a}>New session here</button>
@@ -9153,18 +7313,14 @@
       <button role="menuitem" data-wsact="copy" ${a}>Copy path</button>
       <div class="menu-sep"></div>
       <button role="menuitem" data-wsact="hide" ${a}>${p?.hidden ? 'Show workspace' : 'Hide workspace'}</button>`;
-    document.body.appendChild(m);
-    const r = btn.getBoundingClientRect();
-    m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 4) + 'px';
-    m.querySelector('[data-wsact]').focus({ preventScroll: true });
+    showContextMenu(m);
   }
   async function wsAction(act, cwd, color) {
     const p = projectAt(cwd), name = p?.name || base(cwd);
     const upd = async body => { try { await api('/projects/update', { ...(p ? { id: p.id } : { path: cwd }), ...body }); await refresh(); return true; } catch (e) { toast(e.message, 'err'); return false; } };
     if (act === 'focus') setFocus(S.focus === norm(cwd) ? '' : cwd);
     else if (act === 'new') newSession(cwd);
-    else if (act === 'rename') { const v = prompt('Workspace name', name)?.trim(); if (v && v !== name && await upd({ name: v })) toast('Workspace renamed'); }
+    else if (act === 'rename') { const v = await askText('Workspace name', name); if (v && v !== name && await upd({ name: v })) toast('Workspace renamed'); }
     else if (act === 'color') await upd({ color });
     else if (act === 'branch') { if (await upd({ refreshBranch: true })) { const b = projectAt(cwd)?.branch; toast(b && b !== 'workspace' ? `On branch ${b}` : 'Not a Git repository'); } }
     else if (act === 'terminal') api('/terminal', { path: cwd }).then(r => toast(`Opened a terminal in ${r.path}`), e => toast(e.message, 'err'));
@@ -9780,22 +7936,12 @@
   document.addEventListener('scroll', e => {
     if (e.target instanceof Element) touched.add(e.target);
     if (e.target.id === 'scroller') {
-      const sc = e.target;
-      // Moved up by a finger, its momentum or a wheel (not by a render trimming or growing the thread): the user's.
-      if (sc.scrollTop < lastTop - 1 && (thumbDown || Date.now() - gestureAt < 1000)) userUpAt = Date.now();
-      lastTop = sc.scrollTop;
-      scrollStuck = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48; markPromptRail(); syncReading();
+      thread.followScroll(e.target);
+      markPromptRail();
     }
     else if (e.target.classList?.contains('composer-wrap')) { const w = e.target; w._scrolled = w.scrollHeight - w.scrollTop - w.clientHeight > 4; }
     else if (e.target.id === 'input' && ghost) renderGhost();
   }, true);
-  // userScrolling's inputs: a finger on the chat, and when a finger, a flick or a wheel last moved it.
-  const onScroller = e => !!e.target?.closest?.('#scroller');
-  document.addEventListener('touchstart', e => { if (onScroller(e)) { thumbDown = true; gestureAt = Date.now(); } }, { passive: true, capture: true });
-  const lift = () => { if (thumbDown) { thumbDown = false; gestureAt = Date.now(); } };
-  document.addEventListener('touchend', lift, { passive: true, capture: true });
-  document.addEventListener('touchcancel', lift, { passive: true, capture: true });
-  document.addEventListener('wheel', e => { if (onScroller(e)) { gestureAt = Date.now(); if (e.deltaY < 0) userUpAt = gestureAt; } }, { passive: true, capture: true });
   // Moving the caret off the end hides the suggestion; returning brings it back.
   document.addEventListener('selectionchange', () => { if (ghost) renderGhost(); });
   document.addEventListener('input', e => {
@@ -10000,17 +8146,9 @@
   document.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229) return; // IME composition: Enter confirms a character, not the message
     if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'p')) { e.preventDefault(); if (!S.picker && !$('#modal') && current().kind === 'session') togglePlan(current().id); return; }
-    // Keep keyboard focus inside whichever dialog is on top.
-    const dialog = $('#lightbox') || (S.picker ? $('#picker .picker') : $('#modal'));
-    if (dialog && e.key === 'Tab') {
-      const nodes = [...dialog.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex="0"]')].filter(n => n.offsetParent !== null);
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!dialog.contains(document.activeElement)) { e.preventDefault(); first?.focus(); }
-      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-    }
+    if (layerKey(e)) return;
     // Shift+Tab in a Claude Code session's composer cycles its permission mode, as in Claude Code's terminal.
-    if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.id === 'input' && !S.slash && current().kind === 'session' && (() => { const s = S.store?.sessions.find(x => x.id === current().id); return isClaude(s) || isAgy(s) || isCodex(s); })()) { e.preventDefault(); cyclePermission(); return; }
+    if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.id === 'input' && !S.slash && current().kind === 'session' && (() => { const s = S.store?.sessions.find(x => x.id === current().id); return features(s).permissionModes; })()) { e.preventDefault(); cyclePermission(); return; }
     // Arrow keys move between the engine radios on New session.
     if (e.target.dataset?.enginePick && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); const opts = [...document.querySelectorAll('[data-engine-pick]:not(:disabled)')].map(b => b.dataset.enginePick); const i = opts.indexOf(e.target.dataset.enginePick); if (opts.length > 1 && i >= 0) { const next = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? opts[(i - 1 + opts.length) % opts.length] : opts[(i + 1) % opts.length]; pickEngine(next); } return; }
     // Ctrl+Shift+E enhances the composer draft (again cancels a running enhance).
@@ -10019,17 +8157,13 @@
     if ((e.ctrlKey || e.metaKey) && keyIs(e, 'p') && (S.picker || e.target.id === 'input' || e.target.id === 'homePrompt')) { e.preventDefault(); if (S.picker) { closePicker(); return; } cycleRole(e.shiftKey ? -1 : 1); return; }
     // Ctrl/⌘+K opens the quick switcher; again closes it.
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && keyIs(e, 'k')) { e.preventDefault(); if ($('#modal')?._switcher) closeModal(); else if (!overlayOpen()) openSwitcher(); return; }
-    if (e.key === 'Escape' && $('#modal') && !S.picker) { e.stopPropagation(); closeModal(); return; }
     if (e.target.id === 'swInput') {
       const sw = $('#modal')._switcher;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sw.hi = Math.max(0, Math.min(sw.rows.length - 1, sw.hi + (e.key === 'ArrowDown' ? 1 : -1))); renderSwitcher(); return; }
       if (e.key === 'Enter') { e.preventDefault(); pickSwitcher(sw.hi); return; }
     }
-    if (e.key === 'Escape' && ($('#thinkMenu') || $('#advMenu'))) { closeThinkMenu(); return; }
-    if (e.key === 'Escape' && $('#usagePanel')) { const b = $('#usagePanel')._btn; closeUsage(); if (b?.isConnected) b.focus(); return; }
     const t = e.target;
     if (S.picker) {
-      if (e.key === 'Escape') { e.preventDefault(); closePicker(); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); S.picker.kbd = true; pickerHi(Math.max(0, Math.min(S.picker.flat.length - 1, S.picker.hi + (e.key === 'ArrowDown' ? 1 : -1))))?.scrollIntoView({ block: 'nearest' }); return; }
       // Enter in the search box picks the highlighted row; focused buttons (rows, providers, levels, ★) activate natively.
       if (e.key === 'Enter' && t.id === 'pickerQ') { e.preventDefault(); pickModel(S.picker.hi); return; }
@@ -10083,8 +8217,6 @@
     if (t.id === 'search' && e.key === 'Enter') { const first = $('#list [data-key]'); if (first) openItem(first.dataset.key); return; }
     if (e.altKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'n')) { e.preventDefault(); if (!overlayOpen()) newSession(); return; }
     if (e.key === 'Escape') {
-      const menu = t.closest?.('.menu.open');
-      closeMenus(); menu?.querySelector('[data-act="menu"]')?.focus();
       if ($('#app').classList.contains('nav-open')) setNav(false, true);
       if (t.id === 'search') { t.value = ''; S.search = ''; renderList(); t.blur(); }
       else if (innerWidth <= 1100 && S.sideOpen && $('#tasks') && !$('#tasks').hidden) { S.sideOpen = false; $('#topbar')._html = ''; update(); }
@@ -10093,6 +8225,10 @@
     if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !overlayOpen()) { e.preventDefault(); $('#search').focus(); return; }
     if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !t.isContentEditable && !overlayOpen()) { e.preventDefault(); openHelp(); }
   });
+  const pushSettings = webPushSettings({ $, S, api, esc, modal, toast });
+  const tasksUI = createAutomationsUI({ S, api, modal, askConfirmation, toast, current, refresh });
+  const crossEngineUI = createCrossEngineUI({ $, esc, S, api, modal, closeModal, askConfirmation, ask, toast, current, refresh, openItem });
+  const wtTools = worktreeTools({ $, S, esc, toast, modal, closeModal, askConfirmation, api, refresh });
   $('#newBtn').addEventListener('click', () => newSession());
   // Touch swipe on a session row: right pins (or unpins), left archives (or restores); a long left swipe on a panel
   // session removes it from the panel. Each has Undo in its toast. Vertical moves stay the list's scroll (pan-y), and
@@ -10148,7 +8284,7 @@
   window.addEventListener('hashchange', () => {
     // Overlays act on the view they were opened from: close them all when the view changes (a submitting plan review refuses).
     const c = current();
-    if (c.kind + ':' + (c.id || c.file || c.parent || '') !== S.view) { closePicker(); closeThinkMenu(); closeUsage(); closeCtx(); closeLightbox(); closeMenus(); closeModal(); }
+    if (c.kind + ':' + (c.id || c.file || c.parent || '') !== S.view) { cancelChoice(); closePicker(); closeThinkMenu(); closeUsage(); closeCtx(); closeLightbox(); closeMenus(); closeModal(); }
     const t = new URLSearchParams(location.hash.slice(1)).get('token');
     if (t) { history.replaceState(null, '', location.pathname); setToken(t); refreshNative(); return; }
     route();
@@ -10186,6 +8322,7 @@
       toast(done?.version ? `OMP Control Room updated to ${done.version}.` : 'OMP Control Room restarted.');
     }
   } catch {}
+  requestDesktopConnection();
   route();
   loop();
 })();

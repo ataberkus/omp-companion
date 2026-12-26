@@ -12,7 +12,6 @@ import { fakeOmp } from './fake-omp.mjs';
 // come from a fresh listing.
 test('settings routes start only the omp CLI runs they need', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-settings-cli-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   // No WATCHDOG.yml or config.yml of this machine's OMP.
   process.env.PI_CODING_AGENT_DIR = join(dir, 'agent');
   // A .ts entry runs as `bun omp.ts …` (the companion's OMP-source path): a shebang script without an extension does not
@@ -31,7 +30,7 @@ else if (key === 'models --json') setTimeout(() => console.log(JSON.stringify({ 
 `);
   await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [], sessions: [], activity: [] }));
   const app = await createCompanion({ dataDir: dir, omp: fakeOmp(), ompCommand: cli });
-  t.after(() => app.close());
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   const base = `http://127.0.0.1:${app.server.address().port}/api`, H = { Authorization: 'Bearer ' + app.token, 'Content-Type': 'application/json' };

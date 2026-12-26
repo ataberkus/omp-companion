@@ -67,7 +67,7 @@ export function parseIgnore(text){
 }
 // True when rel (a path under the walked folder) is left out by the .gitignore rule sets in force (outer first; in each,
 // the last matching rule decides).
-function ignoredBy(sets,rel,isDir){
+export function ignoredBy(sets,rel,isDir){
  let out=false;
  for(const set of sets){
   const sub=set.base?rel.slice(set.base.length+1):rel;

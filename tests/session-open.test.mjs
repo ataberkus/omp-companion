@@ -16,7 +16,10 @@ const now = () => new Date().toISOString();
 async function boot(t, { omp, sessions = [] }) {
   const dir = await mkdtemp(join(tmpdir(), 'omp-open-'));
   const nativeDir = join(dir, 'native');
-  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'project', path: dir, name: 'Project', branch: 'main' }], sessions, activity: [] }));
+  const project = join(dir, 'project');
+  await mkdir(project);
+  for (const s of sessions) s.cwd = project;
+  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'project', path: project, name: 'Project', branch: 'main' }], sessions, activity: [] }));
   const app = await createCompanion({ dataDir: dir, ompSessionsDir: nativeDir, omp });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
@@ -29,11 +32,13 @@ async function boot(t, { omp, sessions = [] }) {
   return { dir, nativeDir, app, request };
 }
 
-const session = (over = {}) => ({ id: 'session', projectId: 'project', title: 'Chat', status: 'paused', cwd: process.cwd(), provider: 'opencode-go', model: 'muse-spark-1.3-contributor', native: false, messages: [], todos: [], createdAt: now(), updatedAt: now(), ...over });
+const session = (over = {}) => ({ id: 'session', projectId: 'project', title: 'Chat', status: 'paused', provider: 'opencode-go', model: 'muse-spark-1.3-contributor', native: false, messages: [], todos: [], createdAt: now(), updatedAt: now(), ...over });
 // OMP puts a prompt's user message in its conversation after admitting the prompt: the automatic title waits for it.
 function landed(c) { if (!/^\//.test(c.message)) setImmediate(() => { const message = { role: 'user', content: [{ type: 'text', text: c.message }] }; this.emit({ type: 'message_start', message }); this.emit({ type: 'message_end', message }); }); }
 const fake = () => fakeOmp({ state: () => ({ isSettled: true, todoPhases: [], model: { provider: 'opencode-go', id: 'muse-spark-1.3-contributor' } }), prompt(c) { landed.call(this, c); return {}; } });
 const tick = () => new Promise(r => setTimeout(r, 50));
+// Account discovery opens a separate --no-session probe one second after startup.
+const chats = omp => omp.sessions.filter(s => !s.args.includes('--no-session'));
 const renames = omp => omp.sent('prompt').map(([c]) => c.message).filter(m => m === '/rename');
 async function until(ready) { for (let n = 0; n < 200 && !ready(); n++) await tick(); }
 
@@ -47,18 +52,19 @@ test('a quick-start or resume with nothing typed starts no OMP, and its options 
   // Resume with a message: no. Resume with none: imported, and OMP stays closed.
   const [resumeStatus] = await request('/omp-sessions/resume', { file, message: '', advisor: true });
   assert.equal(resumeStatus, 201);
-  assert.equal(omp.sessions.length, 0, 'resuming a session with no message starts no OMP');
+  assert.equal(chats(omp).length, 0, 'resuming a session with no message starts no OMP');
 
   const [quickStatus, quick] = await request('/quick-start', { path: dir, prompt: '', advisor: true, fast: true });
   assert.equal(quickStatus, 201);
-  assert.equal(omp.sessions.length, 0, 'a quick-start with no prompt starts no OMP');
+  assert.equal(chats(omp).length, 0, 'a quick-start with no prompt starts no OMP');
+  assert.deepEqual(omp.sent('prompt'), [], 'neither opening nor account discovery sent a prompt');
   assert.equal(quick.advisor?.enabled, true, 'the advisor choice is kept for the first prompt');
   const session = quick;
 
   // The first real prompt starts OMP: the advisor and fast mode are applied before it, and the title is asked for after it.
   const [promptStatus] = await request(`/sessions/${session.id}/command`, { type: 'prompt', message: 'go' });
   assert.equal(promptStatus, 200);
-  assert.equal(omp.sessions.length, 1);
+  assert.equal(chats(omp).length, 1);
   await until(() => renames(omp).length);
   const prompts = omp.sent('prompt').map(([c]) => c.message);
   assert.equal(prompts[0], '/advisor on', 'the advisor choice precedes the first prompt');
@@ -75,8 +81,8 @@ test('an assistant message no user prompt caused never asks for a title', async 
   assert.equal(created.autoTitle, true, 'the untitled session will be titled from its first prompt');
   // Opening the session's OMP (the dashboard's slash-command preload) replays no work of the user's.
   await request('/commands?session=' + encodeURIComponent(created.id));
-  assert.equal(omp.sessions.length, 1);
-  const fakeSession = omp.last;
+  assert.equal(chats(omp).length, 1);
+  const fakeSession = chats(omp).at(-1);
   fakeSession.emit({ type: 'agent_start' });
   fakeSession.emit({ type: 'message_start', message: { role: 'assistant', content: [] } });
   fakeSession.emit({ type: 'session_settled' });
@@ -91,12 +97,18 @@ test('an assistant message no user prompt caused never asks for a title', async 
 test('an automatic prompt (a restart or a resend) never asks for a title', async t => {
   const omp = fake();
   const { request } = await boot(t, { omp, sessions: [session({ id: 'restart', autoTitle: true }), session({ id: 'user', autoTitle: true })] });
-  await request('/sessions/restart/command', { type: 'prompt', message: 'Continue where you left off; the companion was restarted.', resume: true });
+  const restart = 'Continue where you left off; the companion was restarted.';
+  const prompts = session => session.calls.filter(c => c.method === 'prompt').map(c => c.args[0].message).filter(m => m !== '/advisor status');
+  const forMessage = message => omp.sessions.find(s => prompts(s).includes(message));
+  assert.equal((await request('/sessions/restart/command', { type: 'prompt', message: restart, resume: true }))[0], 200);
   await tick();
-  assert.ok(!omp.last.calls.some(c => c.method === 'prompt' && c.args[0]?.message === '/rename'), 'a companion resume of its own turn is not a user prompt');
-  await request('/sessions/user/command', { type: 'prompt', message: 'real ask' });
-  await until(() => renames(omp).length);
-  assert.ok(omp.last.calls.some(c => c.method === 'prompt' && c.args[0]?.message === '/rename'), 'a prompt the user sent asks once');
+  assert.deepEqual(prompts(forMessage(restart)), [restart]);
+  assert.equal((await request('/sessions/user/command', { type: 'prompt', message: 'real ask' }))[0], 200);
+  // A background session can open between these calls. Check the actual recipient of each prompt.
+  await until(() => forMessage('real ask') && prompts(forMessage('real ask')).includes('/rename'));
+  assert.deepEqual(prompts(forMessage('real ask')), ['real ask', '/rename']);
+  assert.deepEqual(prompts(forMessage(restart)), [restart]);
+  assert.equal(renames(omp).length, 1);
 });
 
 test('a failed automatic title is a notice that names the work, not a reply in the chat', async t => {
@@ -112,8 +124,9 @@ test('a failed automatic title is a notice that names the work, not a reply in t
   const { dir, request } = await boot(t, { omp });
   const [status, created] = await request('/quick-start', { path: dir, prompt: 'do the thing' });
   assert.equal(status, 201);
-  const s = created;
-  for (let n = 0; n < 200 && !s._notices?.some(n => n.text.startsWith('Automatic title:')); n++) await new Promise(r => setTimeout(r, 10));
+  // /quick-start may reply before the SDK reports a failed title. Ask for current state.
+  let s = created;
+  for (let n = 0; n < 200 && !s._notices?.some(n => n.text.startsWith('Automatic title:')); n++) { await tick(); s = (await request('/state?session=' + created.id))[1].sessions.find(v => v.id === created.id); }
   const notice = s._notices?.find(n => n.text.startsWith('Automatic title:'));
   assert.ok(notice, 'the failure is reported');
   assert.match(notice.text, /^Automatic title: Refusal \(cyber\)/);
@@ -126,7 +139,7 @@ test('the session\'s model is on the command line; a native resume keeps the mod
   const omp = fake();
   const { dir, nativeDir, request } = await boot(t, { omp, sessions: [session()] });
   await request('/sessions/session/command', { type: 'prompt', message: 'go' });
-  const args = omp.last.args;
+  const args = chats(omp).at(-1).args;
   assert.ok(args.includes('--model'), 'a session with its own model starts on it, not on OMP\'s default');
   assert.equal(args[args.indexOf('--model') + 1], 'opencode-go/muse-spark-1.3-contributor');
 
@@ -134,7 +147,7 @@ test('the session\'s model is on the command line; a native resume keeps the mod
   await mkdir(join(nativeDir, 'project'), { recursive: true });
   await writeFile(file, [JSON.stringify({ type: 'session', cwd: dir, id: 'native', timestamp: now() }), JSON.stringify({ type: 'title', title: 'History' }), JSON.stringify({ type: 'model_change', timestamp: now(), model: 'opencode-go/muse-spark-1.3-contributor' })].join('\n') + '\n');
   const [, resumed] = await request('/omp-sessions/resume', { file, message: 'carry on' });
-  const resumedArgs = omp.last.args;
+  const resumedArgs = chats(omp).at(-1).args;
   assert.ok(resumedArgs.includes('--resume'), 'the resumed session continues its own file');
   assert.ok(!resumedArgs.includes('--model'), 'its file\'s model is not overridden');
 });

@@ -89,6 +89,7 @@ public final class AppStore {
 
     public let biometricLock = BiometricLock()
     public let notificationManager = NotificationManager()
+    private let sessionActivities = SessionActivities()
     /// The live voice call on this phone's microphone and speaker, if any.
     public let liveAudio = LiveAudioCall()
     /// Messages written while the PC was unreachable, sent by `flushOutbox` once it answers.
@@ -128,8 +129,10 @@ public final class AppStore {
     public private(set) var unseenSessionIDs: Set<String> = []
 
     // MARK: - Navigation & Sheet State
+    var searchTarget: MessageHit?
     public var selectedSessionID: String? {
         didSet {
+            if searchTarget?.sessionId != selectedSessionID { searchTarget = nil }
             // Remembered per host for the next launch. A host switch clears the selection; that must not forget it.
             if let selectedSessionID, let hostID = activeHost?.id {
                 defaults.set(selectedSessionID, forKey: Self.lastSessionDefaultsPrefix + hostID.uuidString)
@@ -182,7 +185,7 @@ public final class AppStore {
     }
     public var isQuickStartPresented: Bool = false
     public var quickStartInitialPath: String?
-    /// A session whose Changes view should open on its Copy section (Finish copy), set by the composer's Apply to folder.
+    /// A session whose Changes view should open on the Copy or Worktree section.
     public var openCopyFinishFor: String?
     public var isQuickSwitcherPresented: Bool = false
     public var isHostSwitcherPresented: Bool = false
@@ -206,6 +209,9 @@ public final class AppStore {
     private var scenePhase: ScenePhase = .active
     private var wasBackgrounded = false
     private var pollTask: Task<Void, Never>?
+    private var stateStream: StateStream?
+    private(set) var hostProtocol = HostProtocol()
+    var isStreaming: Bool { stateStream != nil }
     /// Waits for a restarted or updated companion on GET /api/instance (waitForNewInstance).
     private var instanceWaitTask: Task<Void, Never>?
     private var lastEtag: String?
@@ -236,6 +242,8 @@ public final class AppStore {
     private var consecutivePollFailures = 0
     /// `flushOutbox` is sending; another trigger meanwhile is a no-op.
     private var isFlushingOutbox = false
+    @ObservationIgnored private var outboxRetry: Task<Void, Never>?
+    private var outboxRetrySeconds = 1
     /// Reports network changes (NWPathMonitor); the last path seen, nil before the first report.
     private let pathMonitor = NWPathMonitor()
     private var lastNetworkPath: (satisfied: Bool, interfaces: [String])?
@@ -276,15 +284,9 @@ public final class AppStore {
         self.launchDetailOpen = defaults.bool(forKey: Self.lastDetailOpenDefaultsKey)
         loadSavedHosts()
 
-        notificationManager.onRouteToSession = { [weak self] hostID, sessionID in
-            guard let self else { return }
-            Task { @MainActor in
-                if self.activeHostID != hostID {
-                    await self.selectHost(hostID)
-                }
-                self.selectedSessionTab = .chat
-                await self.selectSession(sessionID)
-            }
+        notificationManager.onRoute = { [weak self] target in
+            self?.pendingNotification = target
+            self?.routeNotificationIfReady()
         }
 
         // Face ID lock: nothing is fetched while locked. Unlocking runs a bootstrap that waited on it, or resumes polling.
@@ -299,6 +301,7 @@ public final class AppStore {
                 Task { await self.bootstrap() }
             } else if self.activeHost != nil, self.scenePhase == .active {
                 self.startPolling()
+                self.routeNotificationIfReady()
             }
         }
         // Local notifications show no session title or detail while the Face ID lock is on.
@@ -342,13 +345,13 @@ public final class AppStore {
     }
 
     public var canPerformMutatingActions: Bool {
-        connectionStatus.isOnline
+        !hostProtocol.readOnly && connectionStatus.isOnline
     }
 
     /// The composer takes a message: sent at once while connected, otherwise held in `promptOutbox` until the PC answers.
     /// Not while the PC refuses this phone (wrong token or password) or answers with errors: nothing queued would go through.
     public var canComposePrompts: Bool {
-        guard activeHost != nil else { return false }
+        guard !hostProtocol.readOnly, activeHost != nil else { return false }
         switch connectionStatus {
         case .connected, .connecting:
             return true
@@ -361,10 +364,22 @@ public final class AppStore {
         }
     }
 
+    @ObservationIgnored public var confirmBudget: (@MainActor @Sendable (String) async -> Bool)?
     public var activeClient: CompanionClient? {
         guard let host = activeHost else { return nil }
         let token = (try? credentialStore.loadSecret(for: host.id)) ?? ""
-        return CompanionClient(host: host, token: token, session: urlSession)
+        var client = CompanionClient(host: host, token: token, session: urlSession)
+        client.replyGeneration = syncReducer.generation
+        client.confirmBudget = { [weak self] path, reason in
+            guard let self, self.activeHostID == host.id, self.scenePhase == .active, !self.isLockedOut,
+                  let ask = self.confirmBudget else { return false }
+            let id = path.split(separator: "/").dropFirst(2).first.map(String.init)
+            let title = self.snapshot.sessions.first { $0.id == id }?.title
+            let context = title ?? (path == "/api/quick-start" ? "New session" : path)
+            guard await ask("\(host.name) · \(context)\n\(reason)\n\nAllow this request to incur additional costs?") else { return false }
+            return self.activeHostID == host.id && self.scenePhase == .active && !self.isLockedOut
+        }
+        return client
     }
 
     public func client(for hostID: UUID) -> CompanionClient? {
@@ -468,9 +483,95 @@ public final class AppStore {
         biometricLock.isEnabled && biometricLock.isLocked
     }
 
+    private var bootstrapped = false
+    private var lastBudgetAlert: Bool?
+    private var pendingNotification: NotificationTarget?
+    private var routingNotification = false
+
+    private func routeNotificationIfReady() {
+        guard bootstrapped, !bootstrapInProgress, scenePhase == .active, !isLockedOut, !routingNotification,
+              let target = pendingNotification else { return }
+        pendingNotification = nil
+        guard hosts.contains(where: { $0.id == target.hostID }) else {
+            showToast("This notification belongs to a removed host.", isError: true)
+            return
+        }
+        routingNotification = true
+        restoredSessionHosts.insert(target.hostID)
+        Task {
+            defer {
+                routingNotification = false
+                routeNotificationIfReady()
+            }
+            searchTarget = nil
+            if activeHostID != target.hostID {
+                await selectHost(target.hostID)
+            } else if target.isTerminal {
+                await forceSync()
+            }
+            guard activeHostID == target.hostID, !isLockedOut else { return }
+            if let id = target.sessionID,
+               !target.isTerminal || snapshot.sessions.contains(where: { $0.id == id && $0.hidden != true }) {
+                await selectSession(id, tab: .chat)
+                if target.action != nil { await answerNotification(target, id: id) }
+                return
+            }
+            // Never request a preview for an arbitrary path. Resolve it against this host's current history.
+            guard let client = activeClient else { return }
+            do {
+                let result = try await client.fetchOmpSessions()
+                guard activeHostID == target.hostID, !isLockedOut else { return }
+                guard case .updated(let history, _) = result,
+                      let item = target.historyItem(in: history.sessions) else {
+                    open(.history)
+                    showToast("This transcript is no longer in history.", isError: true)
+                    return
+                }
+                selectedNativeSessionFile = item.file
+                open(.history)
+            } catch {
+                guard activeHostID == target.hostID, !isLockedOut else { return }
+                showToast(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    private func answerNotification(_ target: NotificationTarget, id: String) async {
+        guard scenePhase == .active, !isLockedOut, activeHostID == target.hostID,
+              let client = activeClient, selectedSessionID == id else { return }
+        do {
+            let fresh = try await client.fetchState(sessionId: id, since: nil, storeToken: nil)
+            guard scenePhase == .active, !isLockedOut, activeHostID == target.hostID, selectedSessionID == id else { return }
+            guard case .updated(let state, _) = fresh, state.hostProtocol?.readOnly == false,
+                  let session = (state.sx?.changed ?? state.sessions)?.first(where: { $0.id == id && $0.hidden != true }),
+                  let payload = target.command(for: session) else {
+                showToast("This request is no longer available. Review the session.", isError: true)
+                return
+            }
+            // Never replay an approval or inline answer through the outbox.
+            let updated: SessionSummary = try await client.sessionCommand(sessionId: id, payload: payload, lean: true)
+            guard activeHostID == target.hostID, !isLockedOut else { return }
+            integrateSession(updated, from: client)
+            showToast("Response sent.")
+        } catch {
+            guard activeHostID == target.hostID, !isLockedOut else { return }
+            showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func updateActivities() {
+        guard scenePhase == .active, !isLockedOut, let hostID = activeHostID else { return }
+        let supportsActivityPush = hostProtocol.version >= 2 && !hostProtocol.readOnly
+        sessionActivities.reconcile(host: hostID, sessions: snapshot.sessions, selected: selectedSession,
+                                    client: supportsActivityPush ? activeClient : nil)
+    }
+
     public func bootstrap() async {
         bootstrapInProgress = true
-        defer { bootstrapInProgress = false }
+        defer {
+            bootstrapInProgress = false
+            routeNotificationIfReady()
+        }
         if isLockedOut {
             _ = await biometricLock.unlock()
         }
@@ -486,6 +587,7 @@ public final class AppStore {
             Task { await refreshModelsAndActivity() }
             Task { await probeAllHosts() }
         }
+        bootstrapped = true
     }
 
     public func handleScenePhaseChange(_ phase: ScenePhase) async {
@@ -500,6 +602,7 @@ public final class AppStore {
                 _ = await biometricLock.unlock()
             }
             if activeHost != nil, !isLockedOut {
+                routeNotificationIfReady()
                 startPolling()
                 await forceSync()
                 // A session opened just before going away: its Sessions tab may have shown while in the background.
@@ -578,7 +681,7 @@ public final class AppStore {
                 // The client captured at the swipe: a host switch meanwhile still hides it on the host it was on.
                 let updated = try await client.hideSession(sessionId: id)
                 if self.activeHost?.id == hostID {
-                    self.integrateSession(updated)
+                    self.integrateSession(updated, from: client)
                     if self.selectedSessionID == id {
                         self.selectedSessionID = nil
                         self.isDetailActiveOnCompact = false
@@ -737,6 +840,7 @@ public final class AppStore {
     }
 
     public func deleteHost(_ id: UUID) async {
+        sessionActivities.remove(host: id)
         // Withdraw this phone's push registration while the host's token is still in the Keychain.
         if let token = pushToken, let client = client(for: id) {
             Task {
@@ -933,6 +1037,7 @@ public final class AppStore {
     /// host's data), the store, history, previews and catalogs. Bumping the generations drops replies still in flight.
     private func resetHostScopedState() {
         liveAudio.close()
+        hostProtocol = HostProtocol()
         syncReducer.reset()
         pollGeneration &+= 1
         nativeSessionsGeneration &+= 1
@@ -943,7 +1048,9 @@ public final class AppStore {
         hasReceivedLiveSnapshotForHost = false
         hasLoadedNativeSessions = false
         selectedSessionID = nil
+        lastBudgetAlert = nil
         selectedNativeSessionFile = nil
+        searchTarget = nil
         isDetailActiveOnCompact = false
         pendingCompactDetailPush = false
         selectedSessionTab = .chat
@@ -989,17 +1096,73 @@ public final class AppStore {
     }
 
     public func startPolling() {
-        pollTask?.cancel()
+        stopPolling()
         guard activeHost != nil, scenePhase == .active, !isLockedOut else { return }
         pollTask = Task { [weak self] in
+            var retryStreamAfter = Date.distantPast
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.pollOnce()
+                guard !Task.isCancelled else { return }
+                if self.connectionStatus.isOnline, self.hostProtocol.version == ProtocolSchema.version,
+                   self.hostProtocol.capabilities.contains("stream"),
+                   Date() >= retryStreamAfter, let client = self.activeClient {
+                    do {
+                        try await self.receiveStateStream(client)
+                    } catch {
+                        // A proxy may pass ordinary requests but not upgrades. Keep syncing and retry it later.
+                        retryStreamAfter = Date().addingTimeInterval(20)
+                        continue
+                    }
+                }
                 let selected = self.selectedSession
                 let anyWorking = !(selected?.uiRequests?.isEmpty ?? true) || self.snapshot.sessions.contains { $0.isWorking }
                 let voice = self.consecutivePollFailures == 0 && selected?._live != nil
                 try? await Task.sleep(nanoseconds: voice ? 200_000_000 : Self.pollDelay(failures: self.consecutivePollFailures, anyWorking: anyWorking))
             }
+        }
+    }
+
+    /// Subscribe with the cursors applied by this store. A refresh or session change closes the old
+    /// stream before polling so an in-flight frame cannot replace a newer result.
+    private func receiveStateStream(_ client: CompanionClient) async throws {
+        let generation = pollGeneration
+        let stream = try await client.stateStream()
+        defer { stream.close() }
+        guard generation == pollGeneration, !Task.isCancelled, activeHost?.id == client.host.id else { return }
+        stateStream = stream
+        defer { if stateStream?.socket === stream.socket { stateStream = nil } }
+        let sessionID = selectedSessionID
+        let opening = Task {
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled { stream.close() }
+        }
+        defer { opening.cancel() }
+        let heartbeat = Task {
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                    stream.socket.sendPing { error in
+                        if error != nil { stream.close() }
+                    }
+                } catch {
+                    stream.close()
+                    return
+                }
+            }
+        }
+        defer { heartbeat.cancel() }
+        do {
+            try await stream.subscribe(StreamSubscription(sessionID: sessionID, reducer: syncReducer))
+            while !Task.isCancelled, sessionID == selectedSessionID {
+                let frame = try await stream.next()
+                opening.cancel()
+                guard stateStream?.socket === stream.socket, activeHost?.id == client.host.id,
+                      sessionID == selectedSessionID, !isLockedOut, !Task.isCancelled else { return }
+                await applyState(frame)
+            }
+        } catch {
+            if stateStream?.socket === stream.socket, !Task.isCancelled { throw error }
         }
     }
 
@@ -1025,6 +1188,9 @@ public final class AppStore {
     }
 
     public func stopPolling() {
+        cancelOutboxRetry()
+        stateStream?.close()
+        stateStream = nil
         pollTask?.cancel()
         pollTask = nil
     }
@@ -1107,6 +1273,12 @@ public final class AppStore {
     /// foreground, `selectSession`): each takes a generation number, and a reply is applied only if no newer poll or
     /// local change started since and the host is unchanged, so a slow older reply never overwrites newer state.
     public func pollOnce() async {
+        stateStream?.close()
+        stateStream = nil
+        await applyState(nil)
+    }
+
+    private func applyState(_ frame: StatePollResponse?) async {
         guard let host = activeHost, let client = activeClient else {
             connectionStatus = .disconnected
             return
@@ -1126,13 +1298,18 @@ public final class AppStore {
             let sid = selectedSessionID
             // An ETag only stands for a reply this store applied: without one for this host, ask for the whole reply.
             let etag = hasReceivedLiveSnapshotForHost ? lastEtag : nil
-            let result = try await client.fetchState(
-                sessionId: sid,
-                since: syncReducer.sinceToken(for: sid),
-                storeToken: syncReducer.storeToken,
-                orderDelta: true,
-                etag: etag
-            )
+            let result: PollResult<StatePollResponse>
+            if let frame {
+                result = .updated(frame, etag: nil)
+            } else {
+                result = try await client.fetchState(
+                    sessionId: sid,
+                    since: syncReducer.sinceToken(for: sid),
+                    storeToken: syncReducer.storeToken,
+                    orderDelta: true,
+                    etag: etag
+                )
+            }
             guard isCurrent(), sid == selectedSessionID else { return }
             consecutivePollFailures = 0
 
@@ -1142,6 +1319,7 @@ public final class AppStore {
                 lastSyncAt = Date()
                 reachabilityByHost[host.id] = .reachable(latencyMs: host.lastLatencyMs ?? 15)
             case .updated(let poll, let etag):
+                if let info = poll.hostProtocol { hostProtocol = info }
                 lastEtag = etag
                 let (nextSnapshot, retryTx) = syncReducer.apply(
                     poll: poll,
@@ -1187,6 +1365,16 @@ public final class AppStore {
                     isAppActive: scenePhase == .active,
                     isInitialSnapshot: wasInitial
                 )
+                updateActivities()
+                if let budget = snapshot.budget, budget.warning || budget.blocked {
+                    if lastBudgetAlert != budget.blocked {
+                        let warning = budget.blocked ? "Spending limit reached. Automatic jobs are paused." : "At least 80% of a spending limit has been used."
+                        showToast(budget.unavailable == true ? "Spending data unavailable. Automatic jobs are paused." : warning, isError: true)
+                        lastBudgetAlert = budget.blocked
+                    }
+                } else {
+                    lastBudgetAlert = nil
+                }
                 updateUnseenSessions(sessions: snapshot.sessions, isInitialSnapshot: wasInitial)
 
                 detectDroppedSteers(in: selectedSession)
@@ -1500,10 +1688,26 @@ public final class AppStore {
 
     // MARK: - High-Level Session & Workspace Actions
 
-    public func integrateSession(_ session: SessionSummary) {
+    public func integrateSession(_ session: SessionSummary, from client: CompanionClient? = nil) {
+        if let client, client.host.id != activeHost?.id { return }
         var mutable = snapshot
-        syncReducer.integrateSessionReply(session, into: &mutable)
+        guard syncReducer.integrateSessionReply(session, into: &mutable, since: client?.replyGeneration) else {
+            // A later revision arrived before the HTTP response. Invalidate both cursors so an
+            // unchanged delta cannot mask the canonical row, even if the socket is otherwise idle.
+            pollGeneration &+= 1
+            stateStream?.close()
+            stateStream = nil
+            syncReducer.reset()
+            lastEtag = nil
+            let hostID = activeHost?.id
+            Task { [weak self] in
+                guard let self, self.activeHost?.id == hostID, self.scenePhase == .active, !self.isLockedOut else { return }
+                await self.forceSync()
+            }
+            return
+        }
         snapshot = mutable
+        updateActivities()
         lastEtag = nil
         // A poll sent before this reply could carry the session's older state: drop it.
         pollGeneration &+= 1
@@ -1570,28 +1774,48 @@ public final class AppStore {
         ))
     }
 
-    /// Starts `flushOutbox` when the last poll reached the active host and it has messages waiting (or its outbox is not
-    /// read yet).
+    private func cancelOutboxRetry() {
+        outboxRetry?.cancel()
+        outboxRetry = nil
+        outboxRetrySeconds = 1
+    }
+
+    /// A healthy stream sends nothing when the workspace is idle. Retry a definitely unsent item
+    /// independently of stream updates. A failed or uncertain item never enters this queue.
+    private func retryPendingOutbox(hostID: UUID) {
+        guard outboxRetry == nil, activeHost?.id == hostID, scenePhase == .active, !isLockedOut,
+              canPerformMutatingActions, promptOutbox.hasPending(hostID: hostID) else { return }
+        let delay = outboxRetrySeconds
+        outboxRetrySeconds = min(30, delay * 2)
+        outboxRetry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.outboxRetry = nil
+            guard self.activeHost?.id == hostID else { return }
+            self.scheduleOutboxFlush()
+        }
+    }
+
+    /// The active host answered and its outbox is either unread or has messages waiting.
     func scheduleOutboxFlush() {
-        guard !isFlushingOutbox, !isLockedOut, connectionStatus.isOnline, let hostID = activeHost?.id,
+        guard outboxRetry == nil, !isFlushingOutbox, scenePhase == .active, !isLockedOut,
+              canPerformMutatingActions, let hostID = activeHost?.id,
               !promptOutbox.isLoaded(hostID: hostID) || promptOutbox.hasPending(hostID: hostID) else { return }
         Task { await flushOutbox() }
     }
 
-    /// Sends the active host's `pending` messages one at a time, oldest first, so each session gets them in order. Only
-    /// right after a poll reached the PC, and never while Face ID locks the app. Stops at the first that cannot reach the
-    /// PC; one the PC refuses is marked failed and the rest go on.
+    /// Send pending messages oldest first, pausing on a connectivity failure. A refusal waits for the user.
     public func flushOutbox() async {
-        guard !isFlushingOutbox, !isLockedOut, connectionStatus.isOnline,
-              let hostID = activeHost?.id, let client = activeClient else { return }
+        guard !isFlushingOutbox, scenePhase == .active, !isLockedOut, canPerformMutatingActions,
+              let hostID = activeHost?.id else { return }
         isFlushingOutbox = true
         defer { isFlushingOutbox = false }
         guard await promptOutbox.load(hostID: hostID) else { return }
         var sent = 0, refused = 0
-        sending: while !isLockedOut, activeHost?.id == hostID,
-                       let next = promptOutbox.items(hostID: hostID).first(where: { $0.state == .pending }) {
+        sending: while scenePhase == .active, !isLockedOut, canPerformMutatingActions,
+                       activeHost?.id == hostID, let client = activeClient, let next = promptOutbox.items(hostID: hostID).first(where: { $0.state == .pending }) {
             switch await deliverOutboxItem(next.id, hostID: hostID, client: client) {
-            case .sent: sent += 1
+            case .sent: sent += 1; cancelOutboxRetry()
             case .refused: refused += 1
             case .unreachable, .skipped: break sending
             }
@@ -1645,6 +1869,11 @@ public final class AppStore {
             try? await promptOutbox.update(id, hostID: hostID, state: item.state, lastError: message)
             return .unreachable(message)
         }
+        // Disk persistence yields to the main actor. Recheck access before anything goes on the wire.
+        guard scenePhase == .active, !isLockedOut, canPerformMutatingActions, activeHost?.id == hostID else {
+            try? await promptOutbox.update(id, hostID: hostID, state: item.state, lastError: item.lastError)
+            return .skipped
+        }
         // As the composer decides: a working session queues it as a follow-up, an idle one takes it as a prompt. A
         // session this phone does not know goes as a follow-up, which the PC runs as a prompt when the session is idle.
         let working = snapshot.sessions.first(where: { $0.id == item.sessionID })?.isWorking ?? true
@@ -1659,7 +1888,7 @@ public final class AppStore {
                 pdfs: item.pdfs.map(\.wirePromptEntry)
             )
             await promptOutbox.remove(id, hostID: hostID)
-            if activeHost?.id == hostID { integrateSession(updated) }
+            if activeHost?.id == hostID { integrateSession(updated, from: client) }
             await clearDeliveredDraft(item, client: client)
             return .sent
         } catch {
@@ -1672,7 +1901,8 @@ public final class AppStore {
                 return .sent
             }
             if apiError.definitelyNotDelivered {
-                try? await promptOutbox.update(id, hostID: hostID, state: .pending, lastError: apiError.localizedDescription)
+                try? await promptOutbox.update(id, hostID: hostID, state: item.state, lastError: apiError.localizedDescription)
+                if item.state == .pending { retryPendingOutbox(hostID: hostID) }
                 return .unreachable(apiError.localizedDescription)
             }
             if apiError.kind.isConnectivityFailure || apiError.kind == .cancelled {
@@ -1768,7 +1998,7 @@ public final class AppStore {
         guard let session = selectedSession, let client = activeClient else { return }
         do {
             let updated = try await client.abortSession(sessionId: session.id, abortRetry: session._retry != nil)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             notificationManager.triggerHaptic(.lightTap)
         } catch {
             showToast(error.localizedDescription, isError: true)
@@ -1832,7 +2062,7 @@ public final class AppStore {
         guard let client = activeClient else { return }
         do {
             let updated = try await client.completeSession(sessionId: session.id)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             notificationManager.triggerHaptic(.success)
         } catch {
             showToast(error.localizedDescription, isError: true)
@@ -1843,7 +2073,7 @@ public final class AppStore {
         guard let client = activeClient else { return }
         do {
             let updated = try await client.hideSession(sessionId: session.id)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             if selectedSessionID == session.id {
                 selectedSessionID = nil
                 isDetailActiveOnCompact = false
@@ -1935,7 +2165,7 @@ public final class AppStore {
         guard let client = activeClient else { return }
         do {
             let updated = try await client.renameSession(sessionId: session.id, name: name)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
         } catch {
             showToast(error.localizedDescription, isError: true)
         }
@@ -2367,6 +2597,7 @@ public final class AppStore {
 
     /// A new companion process: forget the old one's delta cursors, ETag and backoff.
     private func companionInstanceChanged() {
+        hostProtocol = HostProtocol()
         syncReducer.reset()
         lastEtag = nil
         consecutivePollFailures = 0

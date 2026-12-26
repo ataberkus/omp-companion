@@ -18,6 +18,8 @@ public struct DashboardView: View {
     @AppStorage("omp.dashboard.scrollAnchor") private var savedScrollAnchor: String = ""
 
     @State var searchText: String = ""
+    @State private var showMessageSearch = false
+    @State private var messageSelection: MessageHit?
     @State var renamingSession: SessionSummary?
     @State var renameDraft: String = ""
     /// Delete Conversation waiting for its confirmation, with what the companion said it would remove and keep.
@@ -47,6 +49,18 @@ public struct DashboardView: View {
     public var body: some View {
         ScrollViewReader { proxy in
             List {
+                if let migration = store.snapshot.migration, migration.done < migration.total || migration.damaged > 0 {
+                    VStack(alignment: .leading, spacing: OMPSpace.xs) {
+                        ProgressView(value: Double(migration.done), total: Double(max(1, migration.total))) {
+                            Text("Importing conversations · \(migration.done) of \(migration.total)")
+                        }
+                        if migration.damaged > 0 {
+                            Text("Could not read \(migration.damaged) transcripts. The original files are still on the host.")
+                                .foregroundStyle(palette.amber)
+                        }
+                    }
+                    .font(OMPFont.meta)
+                }
                 if let banner = fullBanner {
                     Section {
                         banner
@@ -153,6 +167,12 @@ public struct DashboardView: View {
             }
 
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { showMessageSearch = true } label: {
+                    Image(systemName: "text.magnifyingglass")
+                }
+                .accessibilityLabel("Search messages")
+                .disabled(store.activeClient == nil)
+
                 Button {
                     store.isQuickSwitcherPresented = true
                 } label: {
@@ -170,6 +190,14 @@ public struct DashboardView: View {
                     .accessibilityLabel("New Session")
                 }
             }
+        }
+        .sheet(isPresented: $showMessageSearch, onDismiss: {
+            if let hit = messageSelection {
+                messageSelection = nil
+                Task { await store.openSearchResult(hit) }
+            }
+        }) {
+            MessageSearchView(store: store, selection: $messageSelection)
         }
         .sheet(item: $editingActiveHost) { host in
             HostSetupView(store: store, editingHost: host)

@@ -27,8 +27,11 @@ test('static assets are gzipped per encoding, with their own validators', async 
   assert.equal(page.status, 200);
   assert.equal(page.headers['content-encoding'], undefined, 'the page stays raw');
   assert.equal(page.headers.vary, undefined);
-  const js = /src="(\/app\.js\?v=[^"]+)"/.exec(page.body.toString())[1], raw = await readFile(new URL('../local-dist/app.js', import.meta.url));
+  const js = /src="(\/ui\/[\w-]+\/app\.js)"/.exec(page.body.toString())[1], raw = await readFile(new URL('../local-dist/app.js', import.meta.url));
 
+  const dep = js.replace('app.js', 'format.js');
+  assert.equal((await request(port, dep)).headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.equal((await request(port, '/ui/old-version/format.js')).status, 404);
   const z = await request(port, js, gzip);
   assert.equal(z.status, 200);
   assert.equal(z.headers['content-encoding'], 'gzip');
@@ -61,4 +64,30 @@ test('static assets are gzipped per encoding, with their own validators', async 
     assert.equal(r.status, 200);
     assert.equal(r.headers['content-encoding'], undefined, `${path} stays raw`);
   }
+});
+
+test('changing only a dependency rolls the complete dashboard graph', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-modules-'));
+  const apps = [];
+  t.after(async () => {
+    for (const app of apps) await app.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const open = async version => {
+    await writeFile(join(dir, 'feature.js'), 'export default ' + version);
+    const app = await createCompanion({ dataDir: join(dir, 'data' + version), staticDir: dir, omp: fakeOmp(), deferStart: true });
+    apps.push(app);
+    app.server.listen(0, '127.0.0.1');
+    await once(app.server, 'listening');
+    const port = app.server.address().port, html = (await request(port, '/')).body.toString();
+    const entry = /src="([^"]+)"/.exec(html)[1];
+    return { port, entry, dependency: new URL('feature.js', 'http://localhost' + entry).pathname };
+  };
+  await writeFile(join(dir, 'app.html'), '<script type="module" src="/app.js"></script>');
+  await writeFile(join(dir, 'app.js'), "import './feature.js'");
+  const one = await open(1), two = await open(2);
+  assert.notEqual(one.entry, two.entry);
+  assert.equal((await request(two.port, one.dependency)).status, 404);
+  assert.equal((await request(one.port, one.dependency)).body.toString(), 'export default 1');
+  assert.equal((await request(two.port, two.dependency)).body.toString(), 'export default 2');
 });

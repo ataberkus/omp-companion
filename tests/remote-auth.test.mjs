@@ -134,12 +134,45 @@ test('over Tailscale the page opens without a login; the same token is worth not
   assert.notEqual(given, 'pw-1234');
   assert.equal((await get(c.port, '/api/state', auth)).status, 200);
   assert.equal((await get(c.port, '/api/state')).status, 401, 'a request without the page\'s token is still refused');
-  assert.equal(await token(c.port, { 'X-Forwarded-For': '8.8.8.8' }), undefined, 'a proxy brings in anyone');
+  for (const [name,value] of [['X-Forwarded-For','8.8.8.8'],['X-Forwarded-Host','pc.tail1.ts.net'],['X-Forwarded-Proto','https']]) {
+    assert.equal(await token(c.port, { [name]:value }), undefined, 'a proxy brings in anyone');
+  }
+  assert.equal((await get(c.port, '/api/instance',{ ...auth,'X-Forwarded-Proto':'https' })).status,401);
   for (const [local, remote, what] of [['192.168.1.2', '192.168.1.3', 'the local network'], ['127.0.0.1', '127.0.0.1', 'this PC'], ['100.70.0.1', '100.70.0.2', 'a provider that uses the same address range']]) {
     Object.assign(c.at, { local, remote });
     assert.equal(await token(c.port), undefined, what);
     assert.equal((await get(c.port, '/api/state', auth)).status, 401, what);
   }
+  await c.app.close();
   const strict = await open({ tailnetLogin: true });
   try { assert.equal(await token(strict.port), undefined, 'OMP_WEB_TAILNET_LOGIN=1'); } finally { await strict.app.close(); }
+});
+
+test('bad proxy logins back off without delaying a good token on the same socket address', async t => {
+  const port = await start(t, { token: 'current-token' });
+  const proxy = { 'X-Forwarded-For': '100.88.1.2' };
+  const wrong = { ...proxy, Authorization: 'Bearer invalid' };
+  const begin = performance.now();
+  assert.equal((await get(port, '/api/instance', wrong)).status, 401);
+  assert.ok(performance.now() - begin >= 120);
+  const failed = get(port, '/api/instance', wrong);
+  const auth = { Authorization: 'Bearer current-token' };
+  const valid = Promise.all([get(port, '/api/instance', auth), get(port, '/api/instance', { ...proxy, ...auth })]);
+  assert.equal(await Promise.race([valid.then(() => 'valid'), failed.then(() => 'failed')]), 'valid');
+  assert.deepEqual((await valid).map(r => r.status), [200, 200]);
+  assert.equal((await failed).status, 401);
+});
+
+test('a 500 logs stack locations without returning paths or recording request data', async t => {
+  const logs = [];
+  t.mock.method(console, 'error', (...values) => logs.push(values.join(' ')));
+  const port = await start(t, {
+    password: 'test-password',
+    networkInterfaces() { throw new Error('/private/test-password\n    at private (/tmp/private-prompt.js:1:2)'); }
+  });
+  const result = await get(port, '/api/tailscale?query=sensitive-query', { Authorization: 'Bearer test-password' });
+  assert.equal(result.status, 500);
+  assert.equal(JSON.parse(result.body).error, 'Internal server error.');
+  assert.match(logs.join('\n'), /at remote-auth.test.mjs:\d+:\d+/);
+  assert.doesNotMatch(logs.join('\n'), /private|test-password|sensitive-query/);
 });

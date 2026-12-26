@@ -1,10 +1,10 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 import { cliCatalog } from '../companion/cli-tools.mjs';
 
-const source = await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8');
+const source = dashboardSource;
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 const at = (s = 0) => new Date(Date.UTC(2026, 0, 1) + s * 1000).toISOString();
 const session = (id, messages, extra = {}) => ({ id, title: 'Chat ' + id, cwd: '/project', status: 'paused', messages, updatedAt: at(), ...extra });

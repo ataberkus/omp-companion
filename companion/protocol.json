@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:omp:control-room:2",
+  "version": 2,
+  "capabilities": ["stream", "paging", "devices"],
+  "oneOf": [
+    {"$ref": "#/$defs/state"},
+    {"$ref": "#/$defs/page"},
+    {"$ref": "#/$defs/error"}
+  ],
+  "$defs": {
+    "session": {
+      "type":"object","required":["id"],
+      "properties":{
+        "id":{"type":"string"},"title":{"type":"string"},"cwd":{"type":"string"},
+        "status":{"type":"string"},"engine":{"type":"string"},"messages":{"$ref":"#/$defs/messages"}
+      }
+    },
+    "messages":{"type":"array","items":{"$ref":"#/$defs/message"}},
+    "ids":{"type":"array","items":{"type":"string"}},
+    "count":{"type":"integer","minimum":0},
+    "revision": {
+      "type": "object",
+      "required": ["epoch", "rev"],
+      "properties": {
+        "epoch": {"type": "string"},
+        "rev": {"type": "integer", "minimum": 0},
+        "changed": {"type": "array", "items":{"$ref":"#/$defs/session"}},
+        "order": {"type": "array", "items":{"type":"string"}}
+      }
+    },
+    "state": {
+      "type": "object",
+      "required": ["sx"],
+      "properties": {
+        "sx": {"$ref": "#/$defs/revision"},
+        "tx": {
+          "type": "object",
+          "required": ["session"],
+          "properties": {
+            "session": {"type":"string"},
+            "epoch": {"type":"string"},
+            "rev": {"$ref":"#/$defs/count"},
+            "messages":{"$ref":"#/$defs/messages"},
+            "changed":{"$ref":"#/$defs/messages"},
+            "order":{"$ref":"#/$defs/ids"},
+            "hasPrompt":{"type":"boolean"},
+            "hasMore":{"type":"boolean"},
+            "historyIncomplete":{"type":"boolean"},
+            "orderEdit":{
+              "type":"object","required":["drop","at","del","add","n"],
+              "properties":{
+                "drop":{"$ref":"#/$defs/count"},"at":{"$ref":"#/$defs/count"},"del":{"$ref":"#/$defs/count"},
+                "add":{"$ref":"#/$defs/ids"},"n":{"$ref":"#/$defs/count"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "page": {
+      "type":"object","required":["messages","hasMore"],
+      "properties":{
+        "messages":{"$ref":"#/$defs/messages"},"hasMore":{"type":"boolean"},
+        "hasNewer":{"type":"boolean"},"historyIncomplete":{"type":"boolean"}
+      }
+    },
+    "message": {
+      "type":"object","required":["id","role"],
+      "properties":{"id":{"type":"string"},"role":{"type":"string"},"text":{"type":"string"},"at":{"type":"string"}}
+    },
+    "error": {
+      "type":"object","required":["error","code"],
+      "properties":{"error":{"type":"string"},"code":{"type":"string","pattern":"^[A-Z_]+$"}}
+    }
+  },
+  "examples": [
+    {
+      "sx":{"epoch":"store","rev":3,"top":{"projects":[],"instance":"example"},"order":["s"],"changed":[{"id":"s","title":"Test","cwd":"/test","status":"paused"}]},
+      "tx":{"epoch":"tx","rev":2,"session":"s","messages":[{"id":"m","role":"user","text":"Hello","at":"2026-01-01T00:00:00Z"}],"hasMore":false,"historyIncomplete":false}
+    },
+    {
+      "sx":{"epoch":"store","rev":4,"changed":[]},
+      "tx":{"epoch":"tx","rev":3,"session":"s","changed":[{"id":"n","role":"assistant","text":"Welcome","at":"2026-01-01T00:00:01Z"}],"orderEdit":{"drop":0,"at":1,"del":0,"add":["n"],"n":2},"hasMore":false,"historyIncomplete":false}
+    },
+    {"messages":[{"id":"m","role":"user","text":"Hello","at":"2026-01-01T00:00:00Z"}],"hasMore":false,"hasNewer":true,"historyIncomplete":false},
+    {"error":"Session not found.","code":"NOT_FOUND"}
+  ]
+}
