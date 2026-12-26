@@ -25,7 +25,10 @@ async function changes(ctx, s) {
   files = s.messages.flatMap(m => m.tool?.files || []);
  }
  if (s.setup) await ctx.protectFiles(s);
- return files.filter(f => f.path && f.diff).map(f => ({
+ // A later edit to .gitignore can make a copied private file untracked.
+ const key = name => path.resolve(s.cwd, name).normalize('NFC').toLowerCase();
+ const exclude = new Set(s.setup ? ctx.copiedFiles(s).map(key) : []);
+ return files.filter(f => f.path && f.diff && !exclude.has(key(f.path))).map(f => ({
   path: path.isAbsolute(f.path) ? path.relative(s.cwd, f.path) : f.path,
   diff: String(f.diff),
  }));

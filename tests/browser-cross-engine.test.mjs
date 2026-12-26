@@ -74,6 +74,13 @@ test('cross-engine actions share only changes, require explicit charges and supp
    await button('Request changes').click();
    await page.getByText('Changes requested', {exact:true}).waitFor();
    assert.match(omp.sent('prompt').at(-1)[0].message, /Request changes.*\n\nClaude Code read-only review\n\nHandle the empty array/);
+   omp.last.emit({type:'prompt_result',status:'error',error:{message:'Usage limit reached'}});
+   await page.keyboard.press('Escape');
+   await open('Quota transfer · Approval needed');
+   await button('Approve charges and continue').waitFor();
+   assert.equal(s.quotaHandoff, undefined);
+   assert.equal(s.quotaPending.engine, 'codex');
+   assert.equal(omp.sent('prompt').length, width === 1360 ? 1 : 2);
    assert.deepEqual(errors, []);
   } catch (e) { e.message += JSON.stringify(errors) + (await page.locator('body').innerText()).slice(-900); throw e; }
   await page.close();

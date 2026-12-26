@@ -80,8 +80,11 @@ test('the same task runs in isolated sessions, and only the selected comparison 
 });
 
 test('send review findings once and only while the reviewed diff is current', async t => {
- const {svc,source,prompts,reviews} = await fixture(t);
- const files = [{path:'main',diff:'edit1'},{path:'.env',diff:'secret'}];
+ const {ctx,svc,source,prompts,reviews} = await fixture(t);
+ source.setup = { status:'ready' };
+ ctx.protectFiles = async () => [];
+ ctx.copiedFiles = () => ['private/key.txt'];
+ const files = [{path:'main',diff:'edit1'},{path:'.env',diff:'secret'},{path:join(source.cwd,'PRIVATE','Key.txt'),diff:'copied secret'}];
  source.messages.push({role:'tool',tool:{files}});
  const req = {session:'origin',engine:'claude'};
  await assert.rejects(svc.review({...req,engine:'omp'}), /different engine/);

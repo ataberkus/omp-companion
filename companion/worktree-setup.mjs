@@ -250,6 +250,7 @@ export function createWorktreeSetup(ctx, { git = gitRun, run = runCommand, gh } 
    json(await ctx.lock(s.id, () => pullRequest(ctx,s,body,{ git, gh })));
   }
  };
- const protectFiles = s => guardCopiedFiles(s, configFor(s)?.files || [], git);
- return { worktreeRoutes, prepareSetup, holdForSetup, closeSetups, stopSetup, dropSetup, protectFiles };
+ const copiedFiles = s => configFor(s)?.files || [];
+ const protectFiles = s => guardCopiedFiles(s, copiedFiles(s), git);
+ return { worktreeRoutes, prepareSetup, holdForSetup, closeSetups, stopSetup, dropSetup, protectFiles, copiedFiles };
 }
