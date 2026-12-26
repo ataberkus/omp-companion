@@ -14,14 +14,15 @@
 // Beyond the fork's contract, the TUI's own pieces: hasDraft() (the "Exit plan mode?" check of handlePlanModeCommand)
 // and the approve_plan action "save" (the review's Save: write the plan to a project file; the review stays open).
 
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 /** Loads OMP's plan-mode pieces from one SDK copy; `text(rel)` reads an SDK src/ file. Returns { RpcPlanMode }. */
 export async function loadPlanMode({ at, pkg, text }) {
  const [compaction, catalog, utils, resolver, roles, modelSettings, local, approved, transition, autosave, files, planSettings, journal, messages, builtinNames, pathUtils, approvedPrompt, compactPrompt] = await Promise.all([
-  pkg('@oh-my-pi/pi-agent-core/compaction'), pkg('@oh-my-pi/pi-catalog/models'), pkg('@oh-my-pi/pi-utils'),
-  at('config/model-resolver.ts'), at('config/model-roles.ts'), at('config/model-settings.ts'), at('internal-urls/local-protocol.ts'), at('plan-mode/approved-plan.ts'),
-  at('plan-mode/model-transition.ts'), at('plan-mode/plan-autosave.ts'), at('plan-mode/plan-files.ts'), at('plan-mode/settings.ts'),
-  at('plan-mode/journal.ts'), at('session/messages.ts'), at('tools/builtin-names.ts'), at('tools/path-utils.ts'),
-  text('prompts/system/plan-mode-approved.md'), text('prompts/system/plan-mode-compact-instructions.md'),
+  pkg(sdkPackage.compaction), pkg(sdkPackage.models), pkg(sdkPackage.utils),
+  at(sdkFile.modelResolver), at(sdkFile.modelRoles), at(sdkFile.modelSettings), at(sdkFile.localProtocol), at(sdkFile.approvedPlan),
+  at(sdkFile.modelTransition), at(sdkFile.planAutosave), at(sdkFile.planFiles), at(sdkFile.planSettings),
+  at(sdkFile.planJournal), at(sdkFile.messages), at(sdkFile.builtinNames), at(sdkFile.pathUtils),
+  text(sdkFile.planApprovedPrompt), text(sdkFile.planCompactPrompt),
  ]);
  const deps = {
   CompactionCancelledError: compaction.CompactionCancelledError, routedModelsAreEqual: catalog.routedModelsAreEqual,

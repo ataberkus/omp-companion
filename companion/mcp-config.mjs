@@ -6,6 +6,7 @@
 // `disabledServers` / `enabledServers` lists in ~/.omp/agent/mcp.json instead.
 // The only per-server setting OMP changes from its UI is on/off, so that is the only one written here.
 
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 const WRITABLE = new Set(['native', 'mcp-json']);
 const SECRET = /(token|secret|password|passwd|api[-_]?key|apikey|credentials?|auth(orization)?)$/i;
 const HIDDEN = '•••';
@@ -70,7 +71,7 @@ export function serverView(s, { denied, forced, disabledIds, projectConfig, gate
 /** Binds OMP's MCP modules from one loaded SDK (`at`/`pkg` resolve inside it; `settings` is the shared settings tree). */
 export async function loadMcpConfig({ at, pkg, settings }) {
  const [writer, discovery, utils, ext, mcpSettings] = await Promise.all([
-  at('mcp/config-writer.ts'), at('discovery/index.ts'), pkg('@oh-my-pi/pi-utils'), at('extensibility/settings.ts'), at('mcp/settings.ts'),
+  at(sdkFile.mcpWriter), at(sdkFile.discovery), pkg(sdkPackage.utils), at(sdkFile.extensibilitySettings), at(sdkFile.mcpSettings),
  ]);
  const disabledIds = () => ext.cfgDisabledExtensions.get(settings) ?? [];
  // `project` picks the project-level configs found from cwd, else every other level. The filter runs before OMP's

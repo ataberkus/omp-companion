@@ -1,0 +1,28 @@
+name: OMP SDK compatibility
+
+on:
+  schedule:
+    - cron: '27 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install the latest SDK without changing the release lockfile
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund @oh-my-pi/pi-coding-agent@latest
+      - name: Create, prompt, stop and resume against a local provider
+        run: node scripts/check-omp-sdk.mjs

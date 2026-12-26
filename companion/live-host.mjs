@@ -2,6 +2,7 @@
 // computer's, or those of the phone that started it (PhoneAudio, `liveAudio`). RpcLiveBridge owns the
 // call, throttles the meters and supplies visible assistant text to the controller. The controller alone sends
 // delegated requests to this AgentSession and returns the agent's progress and answers to the voice service.
+import { sdkFile } from './omp-compat.mjs';
 import { randomUUID } from 'node:crypto';
 import { builtinEntry } from './command-hosts.mjs';
 
@@ -9,8 +10,8 @@ export const host = {
  name: 'live',
  async load({ at, m }) {
   const [{ RpcLiveBridge }, { LiveSessionController }, settings, devices, routes, remote, power, tts] = await Promise.all([
-   at('modes/rpc/rpc-live.ts'), at('live/controller.ts'), at('live/settings.ts'), at('live/devices.ts'), at('live/routes.ts'),
-   at('live/remote-audio.ts'), at('session/power-assertion-backend.ts'), at('tts/vocalizer.ts'),
+   at(sdkFile.rpcLive), at(sdkFile.liveController), at(sdkFile.liveSettings), at(sdkFile.liveDevices), at(sdkFile.liveRoutes),
+   at(sdkFile.remoteAudio), at(sdkFile.powerAssertionBackend), at(sdkFile.vocalizer),
   ]);
   const entry = {
    ...builtinEntry(m.builtinRegistry, 'live'), input: { hint: '[start|stop|mute|unmute|mic|speaker]' },

@@ -2,6 +2,7 @@
 // session: /local (a session file in $EDITOR → the dashboard's editor), /delete and /session delete, /copy and /open
 // (clipboard and browser belong to whoever is at the dashboard), /queue, and /move, whose text-mode handler moves the
 // whole process and leaves the companion showing the old folder.
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import * as fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { builtinEntry } from './command-hosts.mjs';
@@ -14,9 +15,9 @@ const entriesOf = (m, names) => names.filter(n => m.builtinRegistry.BUILTIN_SLAS
 export const local = {
  name: 'local',
  async load({ at, optional, m }) {
-  const [entry] = entriesOf(m, ['local']), editor = await optional('modes/local-file-editor.ts');
+  const [entry] = entriesOf(m, ['local']), editor = await optional(sdkFile.localFileEditor);
   if (!entry || !editor) return null;
-  const urls = await at('internal-urls/index.ts');
+  const urls = await at(sdkFile.internalURLs);
   const sdk = { resolve: editor.resolveLocalEditorTarget, revalidate: editor.revalidateLocalEditorEntry, list: urls.listLocalFiles, options: urls.sessionLocalProtocolOptions };
   for (const [name, fn] of Object.entries(sdk)) if (typeof fn !== 'function') throw new Error(`OMP's ${name} for /local was not found`);
   return io => ({ names: ['local'], commands: () => [entry], run: (parsed, call) => editLocal(io, sdk, parsed.args.trim(), call.signal) });
@@ -89,7 +90,7 @@ const NONE = { last: 'OMP has not replied yet.', code: 'No code block to copy.',
 export const copy = {
  name: 'copy, /open',
  async load({ optional, m }) {
-  const targets = await optional('modes/view-model/overlays/copy-targets.ts'), entries = entriesOf(m, ['copy', 'open']);
+  const targets = await optional(sdkFile.copyTargets), entries = entriesOf(m, ['copy', 'open']);
   if (!targets || !entries.length) return null;
   for (const name of ['extractLastCodeBlock', 'extractLastCommand', 'extractLastLink']) if (typeof targets[name] !== 'function') throw new Error(`OMP's ${name} was not found`);
   return io => {
@@ -126,7 +127,7 @@ export const copy = {
 export const queue = {
  name: 'queue',
  async load({ optional, m }) {
-  const [entry] = entriesOf(m, ['queue']), input = await optional('modes/view-model/prompt/queue-input.ts');
+  const [entry] = entriesOf(m, ['queue']), input = await optional(sdkFile.queueInput);
   if (!entry || !input) return null;
   if (typeof input.splitQueuedMessages !== 'function') throw new Error('OMP’s splitQueuedMessages was not found');
   return () => ({
@@ -141,7 +142,7 @@ export const queue = {
 export const move = {
  name: 'move',
  async load({ pkg }) {
-  const dirs = await pkg('@oh-my-pi/pi-utils');
+  const dirs = await pkg(sdkPackage.utils);
   if (typeof dirs.setProjectDir !== 'function' || typeof dirs.getProjectDir !== 'function') throw new Error('OMP’s project folder helpers were not found');
   return io => ({
    // Listed by OMP itself: it has a text-mode handler, which runs here.

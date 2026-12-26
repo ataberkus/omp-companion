@@ -7,6 +7,7 @@
 //                                              widget `name` whenever what it shows changes, as the terminal repaints it
 // Hosts add the members their controller needs that have no dashboard meaning through `extra` (property descriptors are
 // kept, so getters stay live): tuiContext(io, kit, { get statusLine() { … } }).
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 const WIDTH = 100, MAX_LINES = 40, RENDER_MS = 200;
 const message = e => e instanceof Error ? e.message : String(e);
 const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -14,8 +15,8 @@ const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The pi-tui and SDK pieces the context needs, from the SDK copy being loaded (call from a host's load). */
 export async function loadTuiKit({ pkg, at }) {
  const [tui, paint, render, runtime, themes, views, hints, panels, sessions] = await Promise.all([
-  pkg('@oh-my-pi/pi-tui'), pkg('@oh-my-pi/pi-tui/term/paint'), pkg('@oh-my-pi/pi-tui/term/render'), pkg('@oh-my-pi/pi-tui/theme/runtime'),
-  at('ui/theme/service.ts'), at('ui/shell/views.ts'), at('ui/keys/hints.ts'), at('ui/styles/panels/common.ts'), at('session/session-manager.ts'),
+  pkg(sdkPackage.tui), pkg(sdkPackage.paint), pkg(sdkPackage.render), pkg(sdkPackage.themeRuntime),
+  at(sdkFile.themeService), at(sdkFile.shellViews), at(sdkFile.keyHints), at(sdkFile.commonStyles), at(sdkFile.sessionMod),
  ]);
  const kit = {
   createRoot: tui.createRoot, effect: tui.effect, untrack: tui.untrack, resolveChildren: tui.resolveChildren,

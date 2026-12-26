@@ -2,8 +2,9 @@
 // dashboard and the phone app already draw OMP's question card, so the form is parsed with OMP's own parser and shown as
 // one: a question per named control (and per <booldeck> card), its prefilled values, and the text around it. No HTML the
 // model wrote reaches a client. Without this member OMP asks a form's fields one dialog at a time.
+import { sdkFile } from './omp-compat.mjs';
 export async function loadFormDialog(at) {
- const [parse, data] = await Promise.all([at('tools/html-form/parse.ts'), at('tools/html-form/data.ts')]);
+ const [parse, data] = await Promise.all([at(sdkFile.formParse), at(sdkFile.formData)]);
  const sdk = {
   parseHtmlForm: parse.parseHtmlForm, spansText: parse.spansText, defaultFormData: data.defaultFormData, fieldQuestions: data.fieldQuestions,
   fieldContexts: data.fieldContexts, formContext: data.formContext, cardQuestion: data.cardQuestion, cardContext: data.cardContext,

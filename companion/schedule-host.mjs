@@ -3,6 +3,7 @@
 // so prompts scheduled here or in a terminal go out on time, and reports the pending ones ({ type: 'schedule_state' }):
 // the companion keeps them on the session, shows them on every client, and reopens the session when one is due while its
 // OMP is not running (schedule.mjs).
+import { sdkFile } from './omp-compat.mjs';
 import { builtinEntry } from './command-hosts.mjs';
 
 // OMP's own limit on asking the provider for its reset time (SCHEDULE_RESET_LOOKUP_MS).
@@ -13,7 +14,7 @@ const USAGE = 'Usage: /schedule <2h30m|14:05|reset> <prompt>, /schedule list, /s
 export const host = {
  name: 'schedule',
  async load({ optional, m }) {
-  const sdk = await optional('session/scheduled-prompts.ts');
+  const sdk = await optional(sdkFile.scheduledPrompts);
   if (!sdk) return null;
   for (const name of ['parseScheduleCommand', 'resolveScheduleWhen', 'formatScheduledList', 'formatScheduledConfirmation']) if (typeof sdk[name] !== 'function') throw new Error(`OMP's ${name} was not found`);
   const entry = builtinEntry(m.builtinRegistry, 'schedule');

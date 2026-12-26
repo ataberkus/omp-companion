@@ -6,6 +6,7 @@
 // --while/--until gate. While a loop runs, `/loop <prompt>` replaces its prompt and other prompts steer it once. Stop
 // pauses it (the TUI's Esc); a bare /loop, or /loop off, disables it; a session switch ends it (except the new session
 // loop.mode = reset starts itself).
+import { sdkFile } from './omp-compat.mjs';
 import { randomUUID } from 'node:crypto';
 import { builtinEntry } from './command-hosts.mjs';
 
@@ -16,7 +17,7 @@ const FRESH_NOTE = 'Loop iteration started a fresh OMP session (loop.mode = rese
 export const host = {
  name: 'loop',
  async load({ at, m }) {
-  const [limits, conditions] = await Promise.all([at('modes/loop-limit.ts'), at('modes/loop-condition.ts')]);
+  const [limits, conditions] = await Promise.all([at(sdkFile.loopLimit), at(sdkFile.loopCondition)]);
   const { cfgLoopMode, cfgLoopConditionTimeoutMs } = m.modeSettings;
   if (!cfgLoopMode || !cfgLoopConditionTimeoutMs) throw new Error('OMP defines no loop.mode / loop.conditionTimeoutMs settings');
   const base = builtinEntry(m.builtinRegistry, 'loop');

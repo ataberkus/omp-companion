@@ -4,6 +4,7 @@
 // acknowledgement as dialogs bound to the login's abort signal, progress as login_state frames and the outcome as a
 // login_end frame plus a transcript note. The login runs outside the command queue (io.track): it waits as long as the
 // user needs in the browser while prompts go on, and every client sees the same link, prompts and Stop.
+import { sdkFile, sdkPackage } from './omp-compat.mjs';
 import { randomUUID } from 'node:crypto';
 import { builtinEntry } from './command-hosts.mjs';
 
@@ -11,7 +12,7 @@ export const host = {
  name: 'login',
  async load({ at, optional, pkg, m }) {
   // Its sign-in window, for a provider that takes a browser session instead of a redirect (Perplexity's SSO).
-  const [oauth, logout, terminal, browser] = await Promise.all([pkg('@oh-my-pi/pi-ai/oauth'), at('slash-commands/helpers/logout.ts'), at('cli/oauth-terminal.ts'), Promise.resolve(optional('utils/browser-session.ts')).catch(() => null)]);
+  const [oauth, logout, terminal, browser] = await Promise.all([pkg(sdkPackage.oauth), at(sdkFile.logout), at(sdkFile.oauthTerminal), Promise.resolve(optional(sdkFile.browserSession)).catch(() => null)]);
   const sdk = {
    getOAuthProviders: oauth.getOAuthProviders, isLoginListed: oauth.isLoginListed, listLogoutAccounts: logout.listLogoutAccounts,
    formatLoginIdentity: terminal.formatLoginIdentity, loginFollowUps: terminal.loginFollowUps,
