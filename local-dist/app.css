@@ -6,8 +6,8 @@
    unicode-range means it is only fetched for text that has one; systems whose emoji font has them use theirs first. */
 @font-face{font-family:"OMP Emoji";font-style:normal;font-display:swap;src:url(fonts/twemoji-emoji13.woff2) format('woff2');unicode-range:U+200D,U+FE0F,U+1F3F4,U+1F3FB-1F3FF,U+1F6D6-1F6D7,U+1F6DD-1F6DF,U+1F6FB-1F6FC,U+1F7F0,U+1F90C,U+1F972,U+1F977-1F979,U+1F9A3-1F9A4,U+1F9AB-1F9AD,U+1F9CB-1F9CC,U+1FA74,U+1FA7B-1FA7C,U+1FA83-1FA86,U+1FA96-1FAAC,U+1FAB0-1FABA,U+1FAC0-1FAC5,U+1FAD0-1FAD9,U+1FAE0-1FAE7,U+1FAF0-1FAF6,U+E0062-E0063,U+E0065,U+E0067,U+E006C,U+E006E,U+E0073-E0074,U+E0077,U+E007F}
 /* Palette follows omp.sh: near-black surfaces, hairline white borders, magenta → violet → cyan brand gradient. */
-/* [data-palette] gives the theme picker's miniatures the real tokens of each theme. */
-:root,[data-palette="dark"]{
+/* A theme is a [data-theme] block: on <html> it colors the app, on a picker miniature only that drawing. */
+:root,[data-theme="dark"]{
   --bg:#09090b;--panel:#0c0c0f;--card:#111114;--raised:#16161a;--hover:#1c1c21;--active:#24242a;
   --border:oklch(1 0 0 / .08);--input:oklch(1 0 0 / .14);--field:oklch(1 0 0 / .36);--fg:oklch(.97 0 0);--fg-soft:oklch(.86 .005 280);--muted:oklch(.72 .006 280);--faint:oklch(.64 .008 280);
   --accent:oklch(.7 .24 340);--accent-fg:#0a0a0c;--accent-fg-line:#0a0a0c40;--accent-fg-muted:#0a0a0ca0;--accent-soft:oklch(.7 .24 340 / .13);--accent-line:oklch(.7 .24 340 / .4);--selection:oklch(.7 .24 340 / .35);
@@ -37,8 +37,9 @@
   --chrome-gap:5px;--message-gap:3px;--draft-pad:9px 12px 4px;--draft-min:44px;
   color-scheme:dark;
 }
-/* Light palette. data-theme="light" forces it; without data-theme it follows the OS. Keep the two blocks identical. */
-:root[data-theme="light"],[data-palette="light"]{
+/* Light palette, also the base of the other light themes. Without data-theme the app follows the OS (the media block
+   below). Keep the two blocks identical. */
+:is([data-theme="light"],[data-theme="latte"],[data-theme="dawn"],[data-theme="solarized"],[data-theme="gruvbox-light"]){
   --bg:#fafafa;--panel:#f4f4f6;--card:#fff;--raised:#fff;--hover:#ececf0;--active:#e4e4ea;
   --border:oklch(0 0 0 / .1);--input:oklch(0 0 0 / .18);--field:oklch(0 0 0 / .3);--fg:oklch(.2 0 0);--fg-soft:oklch(.3 .005 280);--muted:oklch(.45 .01 280);--faint:oklch(.52 .01 280);
   --accent:oklch(.55 .23 340);--accent-fg:#fff;--accent-fg-line:#fff6;--accent-fg-muted:#fffc;--accent-soft:oklch(.55 .23 340 / .1);--accent-line:oklch(.55 .23 340 / .4);--selection:oklch(.55 .23 340 / .22);
@@ -54,7 +55,7 @@
   --diff-ln-bg:#00000005;--diff-none:#00000008;
   color-scheme:light;
 }
-@media (prefers-color-scheme:light){:root:not([data-theme="dark"]):not([data-theme="lavender"]){
+@media (prefers-color-scheme:light){:root:not([data-theme]){
   --bg:#fafafa;--panel:#f4f4f6;--card:#fff;--raised:#fff;--hover:#ececf0;--active:#e4e4ea;
   --border:oklch(0 0 0 / .1);--input:oklch(0 0 0 / .18);--field:oklch(0 0 0 / .3);--fg:oklch(.2 0 0);--fg-soft:oklch(.3 .005 280);--muted:oklch(.45 .01 280);--faint:oklch(.52 .01 280);
   --accent:oklch(.55 .23 340);--accent-fg:#fff;--accent-fg-line:#fff6;--accent-fg-muted:#fffc;--accent-soft:oklch(.55 .23 340 / .1);--accent-line:oklch(.55 .23 340 / .4);--selection:oklch(.55 .23 340 / .22);
@@ -74,7 +75,7 @@
   --chrome-gap:8px;--message-gap:6px;--draft-pad:14px 16px 6px;--draft-min:52px}
 /* Lavender: omp's dark-lavender terminal theme (Dracula-like), a softer dark than the default near-black palette.
    Only the colors differ from the dark palette in :root; chrome shadows and overlays are inherited. */
-:root[data-theme="lavender"],[data-palette="lavender"]{
+[data-theme="lavender"]{
   --bg:#1e1f29;--panel:#191a21;--card:#252630;--raised:#282a36;--hover:#2f3141;--active:#383a4d;
   --border:oklch(.85 .04 290 / .1);--input:oklch(.85 .04 290 / .16);--field:oklch(.85 .04 290 / .34);
   --fg:#e6e6ef;--fg-soft:#c2c2d4;--muted:#a9b1d6;--faint:#8e9cce;
@@ -87,6 +88,64 @@
   --plus:#50fa7b;--minus:#ff6e6a;--diff-add-fg:#69ff94;--diff-del-fg:#ff92a0;
   --diff-add-bg:#50fa7b1a;--diff-add-ln:#50fa7b26;--diff-add-mark:#50fa7b55;--diff-del-bg:#ff6e6a1a;--diff-del-ln:#ff6e6a26;--diff-del-mark:#ff6e6a55;
   color-scheme:dark;
+}
+/* Themes after well-known editor palettes. Each sets its surfaces, text and hues; the block after them derives the rest.
+   Hues are nudged in lightness from the originals where text needs it (4.5:1 on --bg, --panel, --card and --raised). */
+[data-theme="latte"]{
+  --bg:#eff1f5;--panel:#e6e9ef;--card:#f8f9fb;--raised:#fff;--hover:#dde1e9;--active:#ccd0da;
+  --fg:#484b64;--fg-soft:#595c73;--muted:#606278;--faint:#65687b;
+  --accent:#7e29e3;--accent-fg:#fff;--violet:#4e5ed0;--cyan:#03709c;--green:#1f7902;--red:#ce0236;--amber:#965b00;
+}
+[data-theme="dawn"]{
+  --bg:#faf4ed;--panel:#f2e9e1;--card:#fffaf3;--raised:#fffaf3;--hover:#ebe1d8;--active:#dfd6cf;
+  --fg:#464261;--fg-soft:#575279;--muted:#65617e;--faint:#6c6778;
+  --accent:#286983;--accent-fg:#fff;--violet:#76608e;--cyan:#34727d;--green:#4f706b;--red:#a05169;--amber:#945d02;
+}
+[data-theme="solarized"]{
+  --bg:#fdf6e3;--panel:#eee8d5;--card:#fffbf0;--raised:#fffbf0;--hover:#e8e1cc;--active:#dcd5bf;
+  --fg:#073642;--fg-soft:#4b6067;--muted:#52676f;--faint:#5a6b6d;
+  --accent:#0368a6;--accent-fg:#fff;--violet:#5d60b2;--cyan:#03756e;--green:#606f03;--red:#cc1d20;--amber:#846300;
+}
+[data-theme="gruvbox-light"]{
+  --bg:#fbf1c7;--panel:#f2e5bc;--card:#fdf6d8;--raised:#fdf6d8;--hover:#ebdbb2;--active:#ddcca2;
+  --fg:#3c3836;--fg-soft:#504945;--muted:#665c54;--faint:#71655a;
+  --accent:#ac3700;--accent-fg:#fff;--violet:#8f3f71;--cyan:#39724f;--green:#6e6902;--red:#9d0006;--amber:#905b00;
+}
+[data-theme="mocha"]{
+  --bg:#1e1e2e;--panel:#181825;--card:#242437;--raised:#2a2a3d;--hover:#313244;--active:#3c3e52;
+  --fg:#cdd6f4;--fg-soft:#bac2de;--muted:#a6adc8;--faint:#9399b2;
+  --accent:#f5c2e7;--accent-fg:#181825;--violet:#cba6f7;--cyan:#89dceb;--green:#a6e3a1;--red:#f38ba8;--amber:#f9e2af;
+}
+[data-theme="tokyo-night"]{
+  --bg:#1a1b26;--panel:#16161e;--card:#1f2130;--raised:#24283b;--hover:#292e42;--active:#363c58;
+  --fg:#c0caf5;--fg-soft:#a9b1d6;--muted:#9aa5ce;--faint:#868db6;
+  --accent:#7aa2f7;--accent-fg:#16161e;--violet:#bb9af7;--cyan:#7dcfff;--green:#9ece6a;--red:#f7768e;--amber:#e0af68;
+}
+[data-theme="nord"]{
+  --bg:#2e3440;--panel:#292e39;--card:#343b49;--raised:#3b4252;--hover:#434c5e;--active:#4c566a;
+  --fg:#eceff4;--fg-soft:#d8dee9;--muted:#bcc5d3;--faint:#a4aec1;
+  --accent:#8ac3d3;--accent-fg:#292e39;--violet:#d4adcd;--cyan:#95c2c1;--green:#a7c290;--red:#ff9da4;--amber:#ebcb8b;
+}
+[data-theme="gruvbox"]{
+  --bg:#282828;--panel:#1d2021;--card:#2e2c2b;--raised:#32302f;--hover:#3c3836;--active:#504945;
+  --fg:#ebdbb2;--fg-soft:#d5c4a1;--muted:#bdae93;--faint:#a89984;
+  --accent:#fe8019;--accent-fg:#1d2021;--violet:#d6889d;--cyan:#8ec07c;--green:#b8bb26;--red:#ff715c;--amber:#fabd2f;
+}
+[data-theme="rose-pine"]{
+  --bg:#191724;--panel:#14121d;--card:#1f1d2e;--raised:#26233a;--hover:#2d2a42;--active:#403d52;
+  --fg:#e0def4;--fg-soft:#c9c6e0;--muted:#9490ae;--faint:#908caa;
+  --accent:#ebbcba;--accent-fg:#14121d;--violet:#c4a7e7;--cyan:#9ccfd8;--green:#95c7ae;--red:#eb6f92;--amber:#f6c177;
+}
+[data-theme]:not([data-theme="light"],[data-theme="dark"],[data-theme="lavender"]){
+  --border:color-mix(in srgb,var(--fg) 11%,transparent);--input:color-mix(in srgb,var(--fg) 18%,transparent);--field:color-mix(in srgb,var(--fg) 36%,transparent);
+  --accent-fg-line:color-mix(in srgb,var(--accent-fg) 30%,transparent);--accent-fg-muted:color-mix(in srgb,var(--accent-fg) 75%,transparent);
+  --accent-soft:color-mix(in srgb,var(--accent) 13%,transparent);--accent-line:color-mix(in srgb,var(--accent) 40%,transparent);--selection:color-mix(in srgb,var(--accent) 28%,transparent);
+  --brand:linear-gradient(135deg,var(--accent),var(--violet) 55%,var(--cyan));--red-soft:color-mix(in srgb,var(--red) 65%,var(--fg));
+  --scroll-thumb:color-mix(in srgb,var(--fg) 24%,var(--bg));--topbar-bg:color-mix(in srgb,var(--bg) 70%,transparent);
+  --codeblock-bg:var(--panel);--code-inline-bg:color-mix(in srgb,var(--fg) 8%,transparent);--tok-s:var(--green);--tok-k:var(--accent);
+  --plus:var(--green);--minus:var(--red);--diff-add-fg:color-mix(in srgb,var(--green) 80%,var(--fg));--diff-del-fg:color-mix(in srgb,var(--red) 80%,var(--fg));
+  --diff-add-bg:color-mix(in srgb,var(--green) 11%,transparent);--diff-add-ln:color-mix(in srgb,var(--green) 16%,transparent);--diff-add-mark:color-mix(in srgb,var(--green) 28%,transparent);
+  --diff-del-bg:color-mix(in srgb,var(--red) 11%,transparent);--diff-del-ln:color-mix(in srgb,var(--red) 16%,transparent);--diff-del-mark:color-mix(in srgb,var(--red) 28%,transparent);
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -1839,8 +1898,11 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 .foot-tools{flex-wrap:wrap}
 .theme-btn{display:inline-grid;place-items:center;width:24px;height:24px;margin-left:auto;border-radius:6px}
 .theme-btn:hover{background:var(--hover)}
-/* Theme picker: a card above the sidebar footer, a bottom sheet on phones. */
-.theme-pop{position:fixed;top:auto;right:auto;left:12px;bottom:82px;width:min(272px,calc(100vw - 24px));min-width:0}
+/* Theme picker: a card above the sidebar footer, a bottom sheet on phones. System on top, then light and dark columns. */
+.theme-pop{position:fixed;top:auto;right:auto;left:12px;bottom:82px;width:min(404px,calc(100vw - 24px));min-width:0}
+.theme-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:0 4px;margin-top:4px;border-top:1px solid var(--border)}
+.theme-head{padding:8px 8px 4px;color:var(--muted);font-size:12px}
+.menu-pop .theme-col .theme-opt{gap:10px;min-height:44px}
 .menu-pop .theme-opt{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 10px 6px 8px;color:var(--fg)}
 .menu-pop .theme-opt+.theme-opt{margin-top:2px}
 .menu-pop .theme-opt[aria-pressed="true"]{background:var(--active)}
@@ -1852,11 +1914,11 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 .theme-text{flex:1;min-width:0}
 .theme-name{display:block;font-weight:600}
 .theme-text small{display:block;color:var(--muted);font-size:12px}
-.theme-check{flex:none;color:var(--accent);visibility:hidden}
-.theme-opt[aria-pressed="true"] .theme-check{visibility:visible}
-/* Extension panels draw ANSI colours meant for a dark terminal: keep them dark in the light theme. */
-:root[data-theme="light"] .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}
-@media (prefers-color-scheme:light){:root:not([data-theme="dark"]):not([data-theme="lavender"]) .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}}
+.theme-check{flex:none;color:var(--accent)}
+.theme-opt:not([aria-pressed="true"]) .theme-check{display:none}
+/* Extension panels draw ANSI colours meant for a dark terminal: keep them dark in the light themes. */
+:is([data-theme="light"],[data-theme="latte"],[data-theme="dawn"],[data-theme="solarized"],[data-theme="gruvbox-light"]) .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}
+@media (prefers-color-scheme:light){:root:not([data-theme]) .custom-panel{background:#09090b;color:oklch(.97 0 0);border-color:transparent}}
 /* The desktop app's in-app browser bar (ompBrowser in app.js). The browser is a native webview the shell lays over the
    page below it, so the height must match BROWSER_BAR in src-tauri/src/main.rs. */
 .browser-bar{position:fixed;top:0;left:0;right:0;height:40px;box-sizing:border-box;z-index:2147483000;display:flex;align-items:center;gap:2px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--border)}
