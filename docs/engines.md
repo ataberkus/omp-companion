@@ -1,6 +1,40 @@
-# Other engines: Claude Code, Antigravity CLI and Codex CLI
+# Engines
 
-Besides OMP, a session can run on Claude Code, Antigravity CLI or Codex CLI. Summaries are in the [README](../README.md#other-engines).
+Choose **Engine** on **New session**. Each engine uses its own sign-in, model list and history. A panel session keeps its folder when you switch engines. Its earlier turns stay visible in the panel. Each engine manages its own model context.
+
+| Engine | Runtime | Session controls and capabilities |
+| --- | --- | --- |
+| OMP | OMP SDK in a session process | Goals, loops, advisor, OMP commands, shell, voice, provider choice and account pinning |
+| Claude Code | `claude` with stream JSON | Permission modes, tool rules, subagent activity and terminal handoff |
+| Antigravity CLI | `agy` over ACP | Permission modes, questions, history, terminal handoff and quota information |
+| Codex CLI | `codex app-server` | Approval policy and sandbox, subagent activity, model effort and terminal handoff |
+
+**Launch options** are available on a new session and from **More** while a session is idle. They cover approvals, time limits, extra folders and prompts. Engine-specific options follow the selected engine. For example, OMP role models and skill patterns are dropped when switching to a CLI. Claude Code and Antigravity accept tool rules. Codex uses its approval mode and sandbox instead of a per-tool allow list. Review permissions after switching, especially when a session can write outside its working folder.
+
+See [session processes and recovery](session-hosts.md) for memory, crash handling and updates.
+
+## Working across engines
+
+Open **More → Other engines** in a session. These actions require full access. In the [iOS app](ios.md), use **⋯ → Engines and tasks**. Make sure each chosen engine is installed and signed in on the companion computer. Each provider can bill separately.
+
+### Compare engines
+
+1. Choose **Compare engines**, select two to four engines and enter the same plain-text task for all of them.
+2. Choose **Start comparison**. Each engine starts a separate session with its own working folder and defaults. A Git worktree starts at the project commit. A folder copy uses a snapshot of the project when a worktree is unavailable. Uncommitted edits in another worktree do not carry over. Review any project setup commands first, as each worktree may run them.
+3. Compare changes, elapsed time and session cost side by side. **Open** takes you to a session to inspect its conversation, approve a tool or stop the run. **Refresh changes** updates the comparison. Antigravity CLI lacks reliable cost reporting. An unavailable figure does not imply free usage.
+4. Choose **Keep this result** once the selected run has stopped. This keeps its folder for inspection. To discard the other runs' folders and branches, stop them and confirm **Delete other folders**. Their unmerged edits will be lost. Use **Finish worktree** on the chosen session to bring its changes back to the project.
+
+### Read-only review
+
+Choose **Read-only review**, select a different engine and choose **Run review**. The reviewer receives the working diff since the session started, including new files visible to Git. In a plain folder without Git, the companion uses edits recorded on tool cards, so changes made outside those tools can be missing. Files named `.env` or starting with `.env.` are excluded. Inspect other changes for sensitive content before sharing them with a provider. Split very large or truncated diffs into smaller changes.
+
+The companion runs the reviewer in a temporary folder. OMP and Claude Code start with tools disabled. Codex runs in its read-only sandbox. The Antigravity ACP client denies tool requests. The provider sees the patch and review instructions, without the rest of the chat. The panel records the findings. **Request changes** sends them as a new prompt to the session's current engine under that session's normal permissions. This can edit files and incur charges. If the diff changed, run a fresh review first.
+
+### Quota transfer
+
+**Quota transfer** is off by default. Choose a different engine to transfer once when the current engine reports exhausted quota. A transient request failure alone does not trigger a transfer. The companion waits for engine retries to finish, keeps the folder, and records the switch in the conversation.
+
+By default it pauses before sending any message on the new engine. Review the destination account and choose **Approve charges and continue** to send recent context. This includes text from up to eight recent user and assistant messages, with at most 12,000 characters each. It can contain private information. To approve that use ahead of time, check **Allow possible usage charges in advance** and confirm. Spending limits still pause automatic transfers. To cancel an unsent transfer, select **Off** and save. This leaves the current engine selected.
 
 ## Claude Code sessions
 
