@@ -282,7 +282,7 @@ const commands = {
     await saveNetwork({ screen }).catch(e => console.error(`Could not save the screen sharing setting: ${e.message}`));
     return { screen };
   },
-  links: async () => ({ links: phoneLinks(os.networkInterfaces(), port, companion.password ? '' : companion.token, await tailscaleSelf()) }),
+  links: async () => ({ links: phoneLinks(os.networkInterfaces(), port, await tailscaleSelf()) }),
 };
 
 async function handle(line) {

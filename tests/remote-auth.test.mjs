@@ -140,6 +140,7 @@ test('over Tailscale the page opens without a login; the same token is worth not
     assert.equal(await token(c.port), undefined, what);
     assert.equal((await get(c.port, '/api/state', auth)).status, 401, what);
   }
+  await c.app.close();
   const strict = await open({ tailnetLogin: true });
   try { assert.equal(await token(strict.port), undefined, 'OMP_WEB_TAILNET_LOGIN=1'); } finally { await strict.app.close(); }
 });

@@ -50,7 +50,7 @@ export function historyRoutes(ctx){
     const type=Object.keys(IMAGE_EXT).find(k=>IMAGE_EXT[k]===m[2]);
     await imageWrites.get(id);let data;try{data=await fs.readFile(path.join(toolImageDir,id));}catch{data=await ompBlob(m[1],type).catch(()=>null);}
     if(!data)throw error('This image is no longer stored.',404);
-    res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"});res.end(data);return;},
+    res.writeHead(200,{'Content-Type':type,'Content-Length':data.length,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"});res.end(data);return;},
    // A PDF sent from the dashboard (attachments/<id>.pdf, see pdfs.mjs) by its content ID, shown inline by the browser's
    // own viewer, named for a save as ?name=. The router also lets this route through on the dashboard's cookie, set just
    // before it opens the file in a new tab, which carries no Authorization header. No CSP: Chromium's viewer refuses
@@ -59,7 +59,7 @@ export function historyRoutes(ctx){
     // Opened as a page, so a missing file answers in words rather than JSON.
     let data;try{data=await fs.readFile(path.join(attachmentDir(dataDir),id+'.pdf'));}catch{res.writeHead(404,{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});res.end('This PDF is no longer stored: it was cleared from Tools › Disk space.');return;}
     const name=pdfName(url.searchParams.get('name')||'').slice(0,300)||'attachment.pdf';
-    res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':data.length,'Content-Disposition':`inline; filename="${name.replace(/[^\x20-\x7e]|"/g,'_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, max-age=31536000, immutable','X-Content-Type-Options':'nosniff'});res.end(data);return;},
+    res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':data.length,'Content-Disposition':`inline; filename="${name.replace(/[^\x20-\x7e]|"/g,'_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});res.end(data);return;},
    // Also a session's current file outside OMP's sessions folder: a collab guest's replica of the host's transcript.
    // ?session=<id>: a Claude Code or Codex CLI session, which has no OMP session file: its subagents (subagentList, kept by
    // claude-runner.mjs / codex-runner.mjs) with their live reasoning, model, level and estimated cost, in the reply's usual shape.

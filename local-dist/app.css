@@ -2288,3 +2288,12 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
   .md table:has(#spendModels) :is(th,td){padding-inline:6px}
   .md table:has(#spendModels) .model{min-width:9em;overflow-wrap:break-word}
 }
+
+/* Device pairing and restricted session views */
+.pair-fields,.pair-fields label,.pair-fields #pairResult{display:grid;gap:10px;min-width:0}
+.pair-fields label{font-weight:550;gap:5px}
+.pair-fields :is(input,select){width:100%;min-width:0}
+.pair-fields svg{margin:auto;max-width:100%}
+.paired-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+.paired-row small{display:block;color:var(--muted);margin-top:4px}
+.reader :is(#newBtn,.composer,.foot-nav,[data-page="tools"],[data-page="spend"],[data-page="screen"],[data-page="settings"],[data-pin],[data-archive],[data-delete],[data-act="complete"],[data-act="menu"],[data-act="takeover"]){display:none!important}

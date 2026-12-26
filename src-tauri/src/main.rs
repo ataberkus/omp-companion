@@ -362,7 +362,7 @@ fn start_session_host(app: &AppHandle, msg: &Value) -> Result<(), String> {
 }
 
 fn main_url(shell: &Shell) -> Url {
-    format!("http://127.0.0.1:{}/#token={}", shell.port, shell.token).parse().unwrap()
+    format!("http://127.0.0.1:{}/", shell.port).parse().unwrap()
 }
 
 fn boot(app: AppHandle) {
@@ -919,6 +919,17 @@ fn create_main(app: &AppHandle, quiet: bool) {
                     let _ = window.set_focus();
                 }
                 return;
+            }
+            // Authenticate the main dashboard after navigation. Never send the credential
+            // to a browser webview, to a URL, or across a navigation to another origin.
+            if let Some(shell) = window.app_handle().try_state::<Shell>() {
+                if same_origin(payload.url(), shell.port) && payload.url().path() == "/" {
+                    let origin = json!(payload.url().origin().ascii_serialization());
+                    let token = json!(shell.token);
+                    let _ = window.eval(format!(
+                        "if(location.origin==={origin} && location.pathname==='/')window.ompDesktopConnect?.({token})"
+                    ));
+                }
             }
             // A reloaded dashboard redraws the bar of a browser that is still open.
             browser_state(window.app_handle());

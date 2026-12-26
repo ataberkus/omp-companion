@@ -61,14 +61,14 @@ export async function createPush(ctx){
  });
  // POST /api/push/register: {token, environment, hostRef, redact, name} adds or refreshes this phone; {token, remove:true} drops it.
  // hostRef is the phone's own id for this companion, echoed back as hostID so a tap opens the session on the right host.
- async function register(body){
+ async function register(body,deviceId){
   const token=typeof body.token==='string'?body.token.trim().toLowerCase():'';
   if(!/^[0-9a-f]{64,200}$/.test(token))throw error('token must be the hex APNs device token.');
   if(body.remove===true){if(devices.delete(token))await save();return {ok:true,configured:!!config};}
   if(!HOSTS[body.environment])throw error('environment must be development or production.');
   if(typeof body.hostRef!=='string'||!body.hostRef.trim()||body.hostRef.length>100)throw error('hostRef is required (maximum 100 characters).');
   if(body.name!=null&&(typeof body.name!=='string'||body.name.length>100))throw error('name must be text (maximum 100 characters).');
-  devices.delete(token);devices.set(token,{token,environment:body.environment,hostRef:body.hostRef.trim(),redact:body.redact===true,...(body.name?.trim()?{name:body.name.trim()}:{}),at:now()});
+  devices.delete(token);devices.set(token,{token,deviceId,environment:body.environment,hostRef:body.hostRef.trim(),redact:body.redact===true,...(body.name?.trim()?{name:body.name.trim()}:{}),at:now()});
   // The least recently registered phones go first (Map order: re-registering moves a phone to the end).
   for(const t of devices.keys()){if(devices.size<=MAX_DEVICES)break;devices.delete(t);}
   await save();return {ok:true,configured:!!config};
@@ -81,6 +81,7 @@ export async function createPush(ctx){
   void (async()=>{
    let changed=false;
    await Promise.all([...devices.values()].map(async d=>{
+    if(d.deviceId&&!ctx.access.active({id:d.deviceId}))return;
     const copy=COPY[kind];
     const alert=d.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}:{title:copy.title(title||'Session'),body:String(detail||'').slice(0,300)||(kind==='plan'?'Plan ready for review':kind==='done'||kind==='agy-done'||kind==='codex-done'?'Finished':'Waiting for your answer')};
     const payload={aps:{alert,sound:'default','thread-id':sessionId},sessionID:sessionId,hostID:d.hostRef,kind,...(extra&&typeof extra==='object'?extra:{})};
@@ -94,5 +95,10 @@ export async function createPush(ctx){
    if(changed)await save();
   })().catch(e=>console.error('[apns]',e.message));
  }
- return {push:{configured:!!config,register,notify}};
+ async function revoke(id){
+  let changed=false;
+  for(const [token,row] of devices)if((row.deviceId||'legacy')===id){devices.delete(token);changed=true;}
+  if(changed)await save();
+ }
+ return {push:{configured:!!config,register,notify,revoke}};
 }
