@@ -650,7 +650,7 @@ fn utc_now() -> String {
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
-fn check_for_update(app: &AppHandle) -> Result<Option<Update>, update::Failure> {
+fn check_for_update(app: &AppHandle) -> Result<Option<update::Checked>, update::Failure> {
     update::check(app)
 }
 
@@ -673,7 +673,7 @@ fn update_loop(app: AppHandle) {
 }
 
 // Remembers the release, starts its background download and puts it in the tray; src/update.rs announces it once ready.
-fn offer_update(app: &AppHandle, update: Update) {
+fn offer_update(app: &AppHandle, update: update::Checked) {
     update::offer(app, update);
 }
 
@@ -1052,7 +1052,14 @@ fn build_menu(app: &AppHandle, lan: bool, screen: bool, viewer: Option<&str>, li
     }
     items.push(&autostart_item);
     items.push(&separator);
+    let channel;
     if let Some(item) = &update_item {
+        let beta = update::beta(app);
+        let stable_item = CheckMenuItem::with_id(app, "channel_stable", "Stable", true, !beta, None::<&str>)?;
+        let beta_item = CheckMenuItem::with_id(app, "channel_beta", "Beta", true, beta, None::<&str>)?;
+        let enabled = !matches!(update, UpdateItem::Update(update::TrayItem::Downloading(_) | update::TrayItem::Installing));
+        channel = Submenu::with_items(app, "Update channel", enabled, &[&stable_item, &beta_item])?;
+        items.push(&channel);
         items.push(item);
     }
     items.push(&quit);
@@ -1196,6 +1203,8 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
         "screen" => toggle_screen(&app),
         "update" => install_update(&app),
         "check_update" => check_now(&app),
+        "channel_stable" => update::select_channel(&app, false),
+        "channel_beta" => update::select_channel(&app, true),
         "update_window" => update::focus(&app),
         _ => {
             let Some(i) = id.strip_prefix("link:").and_then(|i| i.parse::<usize>().ok()) else { return };
