@@ -30,6 +30,8 @@ public struct TranscriptView: View {
     /// How many of the newest messages are rendered; "Show earlier messages" raises it by `tailPageSize`.
     @State private var pages = TranscriptPages()
     @State private var loadingPage = false
+    @State private var anchorRequest: String?
+    @State private var restoreFailed = false
     @State private var tailLimit = TranscriptView.tailPageSize
     private static let tailPageSize = 40
     @State private var steerEditDraft: String = ""
@@ -46,8 +48,6 @@ public struct TranscriptView: View {
     private static let pinSlack: CGFloat = 32
     /// The saved reading place meaning "follow the latest output".
     private static let bottomAnchor = "bottom"
-    /// The furthest back (in messages from the end) a saved reading place is restored.
-    private static let maxRestoredEntries = 240
 
     /// Where a session's reading place is kept across launches: the top visible entry's ID, or `bottomAnchor`.
     static func scrollDefaultsKey(_ sessionID: String) -> String {
@@ -73,7 +73,7 @@ public struct TranscriptView: View {
     /// The session's transcript without the commands a button, menu or shortcut sent for the user (`control`): the web
     /// leaves them out too; their output stays.
     private var messages: [TranscriptMessage] {
-        let all = pages.earlier + (session.messages ?? [])
+        let all = pages.visible(tail: session.messages ?? [])
         return all.contains(where: { $0.control == true }) ? all.filter { $0.control != true } : all
     }
 
@@ -134,6 +134,13 @@ public struct TranscriptView: View {
                     // Eager VStack over the newest messages, not a LazyVStack over all of them: the lazy stack guessed the
                     // heights of unrendered rows, so the bottom anchor opened the chat over blank space until a later layout.
                     VStack(alignment: .leading, spacing: density.transcriptSpacing) {
+                        if anchorRequest != nil {
+                            ProgressView("Restoring reading position…")
+                        } else if restoreFailed {
+                            Button("Retry restoring reading position") {
+                                restoreScrollAnchor(proxy: proxy)
+                            }
+                        }
                         if session.historyIncomplete == true || pages.incomplete {
                             Label("Some earlier messages could not be recovered.", systemImage: "exclamationmark.triangle")
                                 .font(OMPFont.meta)
@@ -167,7 +174,14 @@ public struct TranscriptView: View {
                             }
                         }
 
-                        if session.isWorking {
+                        if pages.isDetached && pages.hasNewer {
+                            Button("Show newer messages") {
+                                Task { await fetchNewer() }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .disabled(loadingPage)
+                        }
+                        if session.isWorking && !pages.isDetached {
                             liveActivityFooter
                         }
 
@@ -200,6 +214,9 @@ public struct TranscriptView: View {
                     scrollTracker.lastOffset = nil
                     scrollTracker.rowFrames = [:]
                     scrollTracker.restoringID = nil
+                    anchorRequest = nil
+                    restoreFailed = false
+                    loadingPage = false
                     pages = TranscriptPages()
                     activityOpen = [:]
                     isPinnedToBottom = true
@@ -207,6 +224,9 @@ public struct TranscriptView: View {
                     lastObservedCount = messages.count
                     tailLimit = Self.tailPageSize
                     restoreScrollAnchor(proxy: proxy)
+                }
+                .task(id: anchorRequest) {
+                    if let saved = anchorRequest { await loadAnchor(saved, proxy: proxy) }
                 }
                 .onChange(of: session.messages) { old, new in
                     guard !isPinnedToBottom || !pages.earlier.isEmpty else { return }
@@ -235,14 +255,18 @@ public struct TranscriptView: View {
                 }
                 .onDisappear {
                     saveScrollAnchor(for: session.id)
+                    anchorRequest = nil
                     scrollTracker.restoringID = nil
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase != .active { saveScrollAnchor(for: session.id) }
                 }
 
-                if !isPinnedToBottom && !messages.isEmpty {
+                if (!isPinnedToBottom || restoreFailed || anchorRequest != nil) && !messages.isEmpty {
                     Button {
+                        anchorRequest = nil
+                        restoreFailed = false
+                        pages = TranscriptPages()
                         isPinnedToBottom = true
                         unreadCount = 0
                         tailLimit = Self.tailPageSize
@@ -322,7 +346,7 @@ public struct TranscriptView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(palette.accent)
-            .disabled(loadingPage)
+            .disabled(loadingPage || anchorRequest != nil)
         }
     }
 
@@ -352,13 +376,33 @@ public struct TranscriptView: View {
         }
     }
 
+    @MainActor private func fetchNewer() async {
+        guard !loadingPage, let client = store.activeClient, let after = pages.earlier.last?.id else { return }
+        loadingPage = true
+        defer { loadingPage = false }
+        do {
+            let next = try await client.transcriptWindow(sessionID: session.id, direction: "after", anchor: after)
+            guard store.activeHostID == client.host.id, let current = store.selectedSession,
+                  current.id == session.id, pages.isDetached, pages.earlier.last?.id == after else { return }
+            let tail = current.messages ?? []
+            let previous = pages.visible(tail: tail).count
+            pages.append(next, after: after, tail: tail)
+            let total = pages.visible(tail: tail).count
+            tailLimit += max(0, total - previous)
+            lastObservedCount = total
+        } catch {
+            guard store.activeHostID == client.host.id else { return }
+            store.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
     /// Pins at the end and unpins as soon as the reader scrolls up away from it. New output only grows the content below
     /// the visible part, so it never lowers the offset; a lower offset away from the end can only be the reader.
     private func trackScroll(offset: CGFloat, distanceFromBottom: CGFloat) {
         let previous = scrollTracker.lastOffset
         scrollTracker.lastOffset = offset
         // Reopening at a saved place: the scroll view opens at the end and is then moved there, which is not the reader.
-        guard scrollTracker.restoringID == nil else { return }
+        guard scrollTracker.restoringID == nil, !pages.isDetached, anchorRequest == nil else { return }
         if distanceFromBottom <= Self.pinSlack {
             if !isPinnedToBottom { isPinnedToBottom = true }
             if unreadCount != 0 { unreadCount = 0 }
@@ -371,7 +415,8 @@ public struct TranscriptView: View {
     /// leaving the transcript or the app only, never per scroll frame.
     private func saveScrollAnchor(for sessionID: String) {
         let key = Self.scrollDefaultsKey(sessionID)
-        guard session.messages != nil, scrollTracker.restoringID == nil else { return }
+        guard session.messages != nil, scrollTracker.restoringID == nil,
+              anchorRequest == nil, !restoreFailed else { return }
         if isPinnedToBottom {
             UserDefaults.standard.set(Self.bottomAnchor, forKey: key)
             return
@@ -398,16 +443,65 @@ public struct TranscriptView: View {
             return
         }
         guard saved != Self.bottomAnchor else { return }
+        restoreFailed = false
+        let id = Self.messageID(for: saved)
+        if !messages.contains(where: { $0.id == id }) {
+            // Short or cached tails cannot prove that the saved row was deleted.
+            if session.hasMore != nil || store.hostProtocol.capabilities.contains("paging") {
+                anchorRequest = saved
+            }
+            return
+        }
+        showAnchor(saved, in: messages, proxy: proxy)
+    }
+
+    private static func messageID(for saved: String) -> String {
+        let prefix = "activity-"
+        return saved.hasPrefix(prefix) ? String(saved.dropFirst(prefix.count)) : saved
+    }
+
+    @MainActor private func loadAnchor(_ saved: String, proxy: ScrollViewProxy) async {
+        guard let client = store.activeClient else {
+            anchorRequest = nil
+            restoreFailed = true
+            return
+        }
+        let id = Self.messageID(for: saved)
+        do {
+            let page = try await client.transcriptWindow(sessionID: session.id, direction: "around", anchor: id)
+            guard !Task.isCancelled, anchorRequest == saved, store.activeHostID == client.host.id,
+                  let current = store.selectedSession, current.id == session.id else { return }
+            anchorRequest = nil
+            let tail = current.messages ?? []
+            guard pages.restore(page, around: id, tail: tail) else {
+                restoreFailed = true
+                return
+            }
+            let visible = pages.visible(tail: tail).filter { $0.control != true }
+            lastObservedCount = visible.count
+            showAnchor(saved, in: visible, proxy: proxy)
+        } catch {
+            guard !Task.isCancelled, anchorRequest == saved, store.activeHostID == client.host.id,
+                  store.selectedSessionID == session.id else { return }
+            anchorRequest = nil
+            if (error as? CompanionAPIError)?.statusCode == 409, store.selectedSession?.historyIncomplete != true {
+                UserDefaults.standard.removeObject(forKey: Self.scrollDefaultsKey(session.id))
+            } else {
+                restoreFailed = true
+            }
+        }
+    }
+
+    private func showAnchor(_ saved: String, in messages: [TranscriptMessage], proxy: ScrollViewProxy) {
         let prefix = "activity-"
         let activity = saved.hasPrefix(prefix)
-        let messageID = activity ? String(saved.dropFirst(prefix.count)) : saved
+        let messageID = Self.messageID(for: saved)
         guard let index = messages.firstIndex(where: { $0.id == messageID }),
               TranscriptPart.isActivity(messages[index]) == activity else {
-            defaults.removeObject(forKey: key)
+            restoreFailed = true
             return
         }
         let needed = messages.count - index
-        guard needed <= Self.maxRestoredEntries else { return }
         tailLimit = max(tailLimit, needed)
         // The saved step can now be inside a longer group. Only its first visible step has a row ID.
         var start = index
@@ -930,7 +1024,7 @@ public struct TranscriptView: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.cancelSteer(sessionId: session.id, messageId: id)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.lightTap)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
@@ -941,7 +1035,7 @@ public struct TranscriptView: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.editSteer(sessionId: session.id, messageId: id, message: message)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.success)
         } catch {
             store.showToast(error.localizedDescription, isError: true)

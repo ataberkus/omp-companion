@@ -349,7 +349,7 @@ function event(s,f){
    // A terminal prompt_result follows the run's last agent_end, so OMP has stopped retrying by now. Its error is the
    // run's own; one message_end already reported stays as shown (an Antigravity CLI failure OMP ended under another reason).
    if(f.status==='error'){const shown=s.status==='error'&&s.error;s.status='error';s.error=shown||f.error?.message||'OMP reported an error.';if(!shown)failed(s);offerLogin(s,s.error,s.provider);scheduleResume(s);}
-   else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing)activity(s,`Stopped ${s.title}`,'paused');}}
+   else if(f.status==='aborted'){if(s._retry)retriesStopped(s,s._retry.attempt,'Retry cancelled');else if(!retryStopped(s)){s.status='paused';if(!ctx.pausing){activity(s,`Stopped ${s.title}`,'paused');ctx.push?.notify({sessionId:s.id,kind:'stopped',workStartedAt:s.workStartedAt});}}}
    else if(f.status==='completed'&&f.sessionSettled===true)settle(s);
    if(f.status==='error'||f.status==='aborted'){finishWork(s);void ctx.finishTurn(s);}
    dropSteers(s);

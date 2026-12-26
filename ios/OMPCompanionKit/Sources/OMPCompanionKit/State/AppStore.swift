@@ -242,6 +242,8 @@ public final class AppStore {
     private var consecutivePollFailures = 0
     /// `flushOutbox` is sending; another trigger meanwhile is a no-op.
     private var isFlushingOutbox = false
+    @ObservationIgnored private var outboxRetry: Task<Void, Never>?
+    private var outboxRetrySeconds = 1
     /// Reports network changes (NWPathMonitor); the last path seen, nil before the first report.
     private let pathMonitor = NWPathMonitor()
     private var lastNetworkPath: (satisfied: Bool, interfaces: [String])?
@@ -367,6 +369,7 @@ public final class AppStore {
         guard let host = activeHost else { return nil }
         let token = (try? credentialStore.loadSecret(for: host.id)) ?? ""
         var client = CompanionClient(host: host, token: token, session: urlSession)
+        client.replyGeneration = syncReducer.generation
         client.confirmBudget = { [weak self] path, reason in
             guard let self, self.activeHostID == host.id, self.scenePhase == .active, !self.isLockedOut,
                   let ask = self.confirmBudget else { return false }
@@ -548,7 +551,7 @@ public final class AppStore {
             // Never replay an approval or inline answer through the outbox.
             let updated: SessionSummary = try await client.sessionCommand(sessionId: id, payload: payload, lean: true)
             guard activeHostID == target.hostID, !isLockedOut else { return }
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             showToast("Response sent.")
         } catch {
             guard activeHostID == target.hostID, !isLockedOut else { return }
@@ -678,7 +681,7 @@ public final class AppStore {
                 // The client captured at the swipe: a host switch meanwhile still hides it on the host it was on.
                 let updated = try await client.hideSession(sessionId: id)
                 if self.activeHost?.id == hostID {
-                    self.integrateSession(updated)
+                    self.integrateSession(updated, from: client)
                     if self.selectedSessionID == id {
                         self.selectedSessionID = nil
                         self.isDetailActiveOnCompact = false
@@ -1185,6 +1188,7 @@ public final class AppStore {
     }
 
     public func stopPolling() {
+        cancelOutboxRetry()
         stateStream?.close()
         stateStream = nil
         pollTask?.cancel()
@@ -1684,9 +1688,24 @@ public final class AppStore {
 
     // MARK: - High-Level Session & Workspace Actions
 
-    public func integrateSession(_ session: SessionSummary) {
+    public func integrateSession(_ session: SessionSummary, from client: CompanionClient? = nil) {
+        if let client, client.host.id != activeHost?.id { return }
         var mutable = snapshot
-        syncReducer.integrateSessionReply(session, into: &mutable)
+        guard syncReducer.integrateSessionReply(session, into: &mutable, since: client?.replyGeneration) else {
+            // A later revision arrived before the HTTP response. Invalidate both cursors so an
+            // unchanged delta cannot mask the canonical row, even if the socket is otherwise idle.
+            pollGeneration &+= 1
+            stateStream?.close()
+            stateStream = nil
+            syncReducer.reset()
+            lastEtag = nil
+            let hostID = activeHost?.id
+            Task { [weak self] in
+                guard let self, self.activeHost?.id == hostID, self.scenePhase == .active, !self.isLockedOut else { return }
+                await self.forceSync()
+            }
+            return
+        }
         snapshot = mutable
         updateActivities()
         lastEtag = nil
@@ -1755,28 +1774,48 @@ public final class AppStore {
         ))
     }
 
-    /// Starts `flushOutbox` when the last poll reached the active host and it has messages waiting (or its outbox is not
-    /// read yet).
+    private func cancelOutboxRetry() {
+        outboxRetry?.cancel()
+        outboxRetry = nil
+        outboxRetrySeconds = 1
+    }
+
+    /// A healthy stream sends nothing when the workspace is idle. Retry a definitely unsent item
+    /// independently of stream updates. A failed or uncertain item never enters this queue.
+    private func retryPendingOutbox(hostID: UUID) {
+        guard outboxRetry == nil, activeHost?.id == hostID, scenePhase == .active, !isLockedOut,
+              canPerformMutatingActions, promptOutbox.hasPending(hostID: hostID) else { return }
+        let delay = outboxRetrySeconds
+        outboxRetrySeconds = min(30, delay * 2)
+        outboxRetry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.outboxRetry = nil
+            guard self.activeHost?.id == hostID else { return }
+            self.scheduleOutboxFlush()
+        }
+    }
+
+    /// The active host answered and its outbox is either unread or has messages waiting.
     func scheduleOutboxFlush() {
-        guard !isFlushingOutbox, !isLockedOut, canPerformMutatingActions, let hostID = activeHost?.id,
+        guard outboxRetry == nil, !isFlushingOutbox, scenePhase == .active, !isLockedOut,
+              canPerformMutatingActions, let hostID = activeHost?.id,
               !promptOutbox.isLoaded(hostID: hostID) || promptOutbox.hasPending(hostID: hostID) else { return }
         Task { await flushOutbox() }
     }
 
-    /// Sends the active host's `pending` messages one at a time, oldest first, so each session gets them in order. Only
-    /// right after a poll reached the PC, and never while Face ID locks the app. Stops at the first that cannot reach the
-    /// PC; one the PC refuses is marked failed and the rest go on.
+    /// Send pending messages oldest first, pausing on a connectivity failure. A refusal waits for the user.
     public func flushOutbox() async {
-        guard !isFlushingOutbox, !isLockedOut, canPerformMutatingActions,
-              let hostID = activeHost?.id, let client = activeClient else { return }
+        guard !isFlushingOutbox, scenePhase == .active, !isLockedOut, canPerformMutatingActions,
+              let hostID = activeHost?.id else { return }
         isFlushingOutbox = true
         defer { isFlushingOutbox = false }
         guard await promptOutbox.load(hostID: hostID) else { return }
         var sent = 0, refused = 0
-        sending: while !isLockedOut, !hostProtocol.readOnly, activeHost?.id == hostID,
-                       let next = promptOutbox.items(hostID: hostID).first(where: { $0.state == .pending }) {
+        sending: while scenePhase == .active, !isLockedOut, canPerformMutatingActions,
+                       activeHost?.id == hostID, let client = activeClient, let next = promptOutbox.items(hostID: hostID).first(where: { $0.state == .pending }) {
             switch await deliverOutboxItem(next.id, hostID: hostID, client: client) {
-            case .sent: sent += 1
+            case .sent: sent += 1; cancelOutboxRetry()
             case .refused: refused += 1
             case .unreachable, .skipped: break sending
             }
@@ -1830,6 +1869,11 @@ public final class AppStore {
             try? await promptOutbox.update(id, hostID: hostID, state: item.state, lastError: message)
             return .unreachable(message)
         }
+        // Disk persistence yields to the main actor. Recheck access before anything goes on the wire.
+        guard scenePhase == .active, !isLockedOut, canPerformMutatingActions, activeHost?.id == hostID else {
+            try? await promptOutbox.update(id, hostID: hostID, state: item.state, lastError: item.lastError)
+            return .skipped
+        }
         // As the composer decides: a working session queues it as a follow-up, an idle one takes it as a prompt. A
         // session this phone does not know goes as a follow-up, which the PC runs as a prompt when the session is idle.
         let working = snapshot.sessions.first(where: { $0.id == item.sessionID })?.isWorking ?? true
@@ -1844,7 +1888,7 @@ public final class AppStore {
                 pdfs: item.pdfs.map(\.wirePromptEntry)
             )
             await promptOutbox.remove(id, hostID: hostID)
-            if activeHost?.id == hostID { integrateSession(updated) }
+            if activeHost?.id == hostID { integrateSession(updated, from: client) }
             await clearDeliveredDraft(item, client: client)
             return .sent
         } catch {
@@ -1857,7 +1901,8 @@ public final class AppStore {
                 return .sent
             }
             if apiError.definitelyNotDelivered {
-                try? await promptOutbox.update(id, hostID: hostID, state: .pending, lastError: apiError.localizedDescription)
+                try? await promptOutbox.update(id, hostID: hostID, state: item.state, lastError: apiError.localizedDescription)
+                if item.state == .pending { retryPendingOutbox(hostID: hostID) }
                 return .unreachable(apiError.localizedDescription)
             }
             if apiError.kind.isConnectivityFailure || apiError.kind == .cancelled {
@@ -1953,7 +1998,7 @@ public final class AppStore {
         guard let session = selectedSession, let client = activeClient else { return }
         do {
             let updated = try await client.abortSession(sessionId: session.id, abortRetry: session._retry != nil)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             notificationManager.triggerHaptic(.lightTap)
         } catch {
             showToast(error.localizedDescription, isError: true)
@@ -2017,7 +2062,7 @@ public final class AppStore {
         guard let client = activeClient else { return }
         do {
             let updated = try await client.completeSession(sessionId: session.id)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             notificationManager.triggerHaptic(.success)
         } catch {
             showToast(error.localizedDescription, isError: true)
@@ -2028,7 +2073,7 @@ public final class AppStore {
         guard let client = activeClient else { return }
         do {
             let updated = try await client.hideSession(sessionId: session.id)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
             if selectedSessionID == session.id {
                 selectedSessionID = nil
                 isDetailActiveOnCompact = false
@@ -2120,7 +2165,7 @@ public final class AppStore {
         guard let client = activeClient else { return }
         do {
             let updated = try await client.renameSession(sessionId: session.id, name: name)
-            integrateSession(updated)
+            integrateSession(updated, from: client)
         } catch {
             showToast(error.localizedDescription, isError: true)
         }

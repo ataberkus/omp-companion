@@ -16,9 +16,16 @@ public final class SyncDeltaReducer: @unchecked Sendable {
     public private(set) var storeToken: String?
     public private(set) var transcriptCursors: [String: TranscriptSyncCursor] = [:]
 
+    // A direct HTTP reply carries no stream revision. Track only changes to its own row, so
+    // unrelated sessions can continue streaming without forcing a refresh for every command.
+    private(set) var generation: UInt64 = 0
+    private var lastChange: [String: UInt64] = [:]
+
     public init() {}
 
     public func reset() {
+        generation &+= 1
+        lastChange.removeAll()
         storeToken = nil
         transcriptCursors.removeAll()
     }
@@ -49,6 +56,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
         viewedSessionId: String?,
         currentSnapshot: StoreSnapshot
     ) -> (snapshot: StoreSnapshot, needsFullTranscriptRetry: Bool) {
+        generation &+= 1
         var next = currentSnapshot
         var retryTranscript = false
 
@@ -80,9 +88,12 @@ public final class SyncDeltaReducer: @unchecked Sendable {
 
             var byId = Self.keyedByID(next.sessions)
             for incoming in sx.changed ?? [] {
+                lastChange[incoming.id] = generation
                 var merged = incoming
                 if merged.messages == nil, let existing = byId[incoming.id] {
                     merged.messages = existing.messages
+                    merged.hasMore = existing.hasMore
+                    merged.historyIncomplete = existing.historyIncomplete
                 }
                 if merged._btw == nil, let existing = byId[incoming.id] {
                     merged._btw = existing._btw
@@ -91,6 +102,8 @@ public final class SyncDeltaReducer: @unchecked Sendable {
             }
 
             if let order = sx.order {
+                let ids = Set(order)
+                lastChange = lastChange.filter { ids.contains($0.key) }
                 var seen = Set<String>()
                 next.sessions = order.compactMap { id in seen.insert(id).inserted ? byId[id] : nil }
             } else {
@@ -133,7 +146,9 @@ public final class SyncDeltaReducer: @unchecked Sendable {
             next.budget = poll.budget
             if let autoRestart = poll.autoRestart { next.autoRestart = autoRestart }
 
+            lastChange.removeAll(keepingCapacity: true)
             next.sessions = fullSessions.map { incoming in
+                lastChange[incoming.id] = generation
                 var item = incoming
                 if item.messages == nil, let existing = oldById[incoming.id] {
                     item.messages = existing.messages
@@ -148,6 +163,9 @@ public final class SyncDeltaReducer: @unchecked Sendable {
         // 2. Merge viewed session transcript delta
         if let tx = poll.tx {
             let sid = tx.session
+            if tx.messages != nil || tx.order != nil || tx.orderEdit != nil || tx.changed?.isEmpty == false {
+                lastChange[sid] = generation
+            }
             if let idx = next.sessions.firstIndex(where: { $0.id == sid }) {
                 next.sessions[idx].hasMore = tx.hasMore
                 next.sessions[idx].historyIncomplete = tx.historyIncomplete
@@ -211,8 +229,14 @@ public final class SyncDeltaReducer: @unchecked Sendable {
         return (next, retryTranscript)
     }
 
-    /// Integrates a direct command reply (`SessionSummary`) for a session into snapshot + cursor.
-    public func integrateSessionReply(_ session: SessionSummary, into snapshot: inout StoreSnapshot) {
+    /// A concurrent frame may already contain a newer result. Reject an ambiguous reply and
+    /// let the store fetch canonical state. Never retry the original command to repair the view.
+    @discardableResult
+    public func integrateSessionReply(_ session: SessionSummary, into snapshot: inout StoreSnapshot,
+                                      since issued: UInt64? = nil) -> Bool {
+        if let issued, issued < (lastChange[session.id] ?? generation) { return false }
+        generation &+= 1
+        lastChange[session.id] = generation
         if let idx = snapshot.sessions.firstIndex(where: { $0.id == session.id }) {
             var merged = session
             if merged.messages == nil {
@@ -227,10 +251,8 @@ public final class SyncDeltaReducer: @unchecked Sendable {
         } else {
             snapshot.sessions.insert(session, at: 0)
         }
-        if let msgs = session.messages, var cursor = transcriptCursors[session.id] {
-            cursor.messages = msgs
-            cursor.order = msgs.map(\.id)
-            transcriptCursors[session.id] = cursor
-        }
+        // A full command reply can include rows outside the live tail. Keep the exact wire
+        // order as the base for the next orderEdit until an actual revision replaces it.
+        return true
     }
 }

@@ -10,4 +10,6 @@ struct SessionActivityAttributes: ActivityAttributes {
     let hostID: UUID
     let sessionID: String
     let started: Date
+    /// The original companion timestamp identifies this run across a stop followed by a restart.
+    let workStartedAt: String?
 }

@@ -58,6 +58,12 @@ extension CompanionClient {
         ])
     }
 
+    func transcriptWindow(sessionID: String, direction: String, anchor: String) async throws -> MessageWindow {
+        try await get("/api/sessions/\(sessionID)/messages", query: [
+            URLQueryItem(name: direction, value: anchor), URLQueryItem(name: "limit", value: "80")
+        ])
+    }
+
     func messageWindow(_ hit: MessageHit, direction: String, anchor: String) async throws -> MessageWindow {
         let path = hit.sessionId.map { "/api/sessions/\($0)/messages" } ?? "/api/search/history"
         return try await get(path, query: hit.pageQuery(direction: direction, anchor: anchor))

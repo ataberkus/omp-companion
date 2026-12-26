@@ -49,7 +49,8 @@ final class AppStorePollingTests: XCTestCase {
             credentialStore: InMemoryCredentialStore(initial: [host.id: "tok_abc"]),
             offlineCache: OfflineCache(directory: cacheDirectory),
             urlSession: session,
-            defaults: defaults
+            defaults: defaults,
+            outboxDirectory: cacheDirectory.appendingPathComponent("outbox", isDirectory: true)
         )
         XCTAssertEqual(store.activeHost?.id, host.id)
         return (store, host)
@@ -267,5 +268,100 @@ extension AppStorePollingTests {
         XCTAssertFalse(store.canPerformMutatingActions)
         await store.flushOutbox()
         XCTAssertFalse(StubURLProtocol.requests.contains { $0.httpMethod == "POST" })
+    }
+}
+
+extension AppStorePollingTests {
+    @MainActor
+    func testOutboxRetriesOnlyUndeliveredItemsWithoutAnyFurtherPoll() async throws {
+        let (store, host) = try makeStore(baseURL: "https://outbox.invalid")
+        defer { store.stopPolling() }
+        StubURLProtocol.handler = { request in
+            if request.url?.path.hasSuffix("/command") == true {
+                let attempts = StubURLProtocol.requests.filter { $0.url?.path.hasSuffix("/command") == true }.count
+                if attempts == 1 { throw URLError(.cannotConnectToHost) }
+                return StubURLProtocol.reply(request, body: #"{"id":"s1","status":"running"}"#)
+            }
+            return try Self.liveCompanion(request)
+        }
+        await store.loadOutbox()
+        await store.pollOnce()
+        let row = try XCTUnwrap(store.snapshot.sessions.first)
+        try await store.queuePrompt(session: row, text: "Do not resend", images: [], pdfs: [], state: .failed)
+        try await store.queuePrompt(session: row, text: "Still pending", images: [], pdfs: [])
+        await store.flushOutbox()
+        for _ in 0..<80 {
+            if store.promptOutbox.items(hostID: host.id).count == 1 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let remaining = store.promptOutbox.items(hostID: host.id)
+        XCTAssertEqual(remaining.map(\.text), ["Do not resend"])
+        XCTAssertEqual(remaining.first?.state, .failed)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.url?.path.hasSuffix("/command") == true }.count, 2)
+        XCTAssertEqual(Self.stateRequests(host: "outbox.invalid").count, 1)
+    }
+
+    @MainActor
+    func testUncertainTransportFailureIsNeverRetriedWhileIdle() async throws {
+        let (store, host) = try makeStore(baseURL: "https://outbox.invalid")
+        defer { store.stopPolling() }
+        StubURLProtocol.handler = { request in
+            if request.url?.path.hasSuffix("/command") == true { throw URLError(.networkConnectionLost) }
+            return try Self.liveCompanion(request)
+        }
+        await store.loadOutbox()
+        await store.pollOnce()
+        let row = try XCTUnwrap(store.snapshot.sessions.first)
+        try await store.queuePrompt(session: row, text: "Uncertain", images: [], pdfs: [])
+        await store.flushOutbox()
+        try await Task.sleep(for: .milliseconds(1500))
+        XCTAssertEqual(store.promptOutbox.items(hostID: host.id).first?.state, .failed)
+        XCTAssertEqual(StubURLProtocol.requests.filter { $0.url?.path.hasSuffix("/command") == true }.count, 1)
+    }
+}
+
+extension AppStorePollingTests {
+    @MainActor
+    func testAmbiguousReplyRequestsCanonicalStateWithoutResendingCommand() async throws {
+        let (store, _) = try makeStore(baseURL: "https://sync-order.invalid")
+        StubURLProtocol.handler = Self.liveCompanion
+        await store.pollOnce()
+        let client = try XCTUnwrap(store.activeClient)
+        StubURLProtocol.handler = { request in
+            guard request.url?.path == "/api/state" else {
+                return StubURLProtocol.reply(request, status: 404, body: notFoundBody)
+            }
+            return StubURLProtocol.reply(request, body: #"{"sx":{"epoch":"e1","rev":2,"order":["s1"],"changed":[{"id":"s1","status":"review"}]}}"#)
+        }
+        await store.pollOnce()
+        let late = SessionSummary(id: "s1", title: "Old", cwd: "", status: .running)
+        store.integrateSession(late, from: client)
+        XCTAssertEqual(store.snapshot.sessions.first?.status, .review)
+        for _ in 0..<80 {
+            if Self.stateRequests(host: "sync-order.invalid").count >= 3 { break }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let requests = Self.stateRequests(host: "sync-order.invalid")
+        XCTAssertEqual(requests.count, 3)
+        let canonical = try XCTUnwrap(requests.last)
+        XCTAssertEqual(Self.queryValue("store", in: canonical), "")
+        XCTAssertNil(canonical.value(forHTTPHeaderField: "If-None-Match"))
+        XCTAssertFalse(StubURLProtocol.requests.contains { $0.httpMethod == "POST" })
+    }
+
+    @MainActor
+    func testReopenTranscriptFetchesBoundedWindowAroundOpaqueMessageID() async throws {
+        let (store, _) = try makeStore(baseURL: "https://paging.invalid")
+        let client = try XCTUnwrap(store.activeClient)
+        StubURLProtocol.handler = { request in
+            StubURLProtocol.reply(request, body: #"{"messages":[{"id":"part&60"}],"hasMore":true,"hasNewer":true}"#)
+        }
+        let page = try await client.transcriptWindow(sessionID: "s", direction: "around", anchor: "part&60")
+        let request = try XCTUnwrap(StubURLProtocol.requests.first { $0.url?.host == "paging.invalid" })
+        XCTAssertEqual(request.url?.path, "/api/sessions/s/messages")
+        XCTAssertEqual(Self.queryValue("around", in: request), "part&60")
+        XCTAssertEqual(Self.queryValue("limit", in: request), "80")
+        XCTAssertEqual(page.messages.first?.id, "part&60")
+        XCTAssertEqual(page.hasNewer, true)
     }
 }

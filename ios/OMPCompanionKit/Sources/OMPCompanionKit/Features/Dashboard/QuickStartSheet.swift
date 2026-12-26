@@ -884,7 +884,7 @@ public struct QuickStartSheet: View {
                 engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : isCodex ? CodexCLI.engine : nil
             )
             lastEngine = engine
-            store.integrateSession(created)
+            store.integrateSession(created, from: client)
             if mode.isLive { await keepUnsentPrompt(in: created, client: client) }
             store.notificationManager.triggerHaptic(.success)
             // Closed while it started: the session opens, but no microphone.
@@ -929,7 +929,7 @@ public struct QuickStartSheet: View {
             if here {
                 try await store.liveAudio.start(sessionID: created.id, client: client)
             } else {
-                store.integrateSession(try await client.sendSessionPrompt(sessionId: created.id, type: "prompt", message: "/live start", control: true))
+                store.integrateSession(try await client.sendSessionPrompt(sessionId: created.id, type: "prompt", message: "/live start", control: true), from: client)
             }
         } catch {
             store.showToast(error.localizedDescription, isError: true)

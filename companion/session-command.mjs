@@ -316,6 +316,7 @@ async function switchEngine(s,engine){
    // Ends the saga unless the abort's own frames (auto_retry_end, the aborted message) already did.
    if(retry)retriesStopped(s,retry.attempt,'Retry cancelled');
    else{s.status='paused';s.error=undefined;delete s._connectionAttempt;}
+   if(!retry)ctx.push?.notify({sessionId:s.id,kind:'stopped',workStartedAt:s.workStartedAt});
    finishWork(s);dropSteers(s);cancelResume(s,'session stopped');
    delete s._promptId;delete s._promptMsg;delete s._interrupt;delete s._retry;delete s._compacting;delete s.uiRequests;delete s._planReview;delete s._rateLimit;delete s._connectionLost;
    await persist(s);return s;

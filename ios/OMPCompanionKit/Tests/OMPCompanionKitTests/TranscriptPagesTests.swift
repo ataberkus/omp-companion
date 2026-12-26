@@ -32,3 +32,56 @@ final class TranscriptPagesTests: XCTestCase {
         XCTAssertTrue(pages.earlier.isEmpty)
     }
 }
+
+extension TranscriptPagesTests {
+    func testLateCommandCannotReplaceAStreamedCompletionInEitherArrivalOrder() throws {
+        for streamFirst in [true, false] {
+            let reducer = SyncDeltaReducer()
+            let initial = try JSONDecoder().decode(StatePollResponse.self, from: Data(#"""
+            {"sx":{"epoch":"e","rev":1,"order":["s"],"changed":[{"id":"s","status":"paused"}]},
+             "tx":{"session":"s","epoch":"t","rev":1,"messages":[{"id":"a"}]}}
+            """#.utf8))
+            var snapshot = reducer.apply(poll: initial, viewedSessionId: "s", currentSnapshot: StoreSnapshot()).snapshot
+            let generation = reducer.generation
+            let reply = SessionSummary(id: "s", title: "Sending", cwd: "", status: .running)
+            let completion = try JSONDecoder().decode(StatePollResponse.self, from: Data(#"""
+            {"sx":{"epoch":"e","rev":2,"changed":[{"id":"s","status":"review"}]},
+             "tx":{"session":"s","epoch":"t","rev":2,"messages":[{"id":"a"},{"id":"b"}]}}
+            """#.utf8))
+            if streamFirst {
+                snapshot = reducer.apply(poll: completion, viewedSessionId: "s", currentSnapshot: snapshot).snapshot
+            }
+            let accepted = reducer.integrateSessionReply(reply, into: &snapshot, since: generation)
+            XCTAssertEqual(accepted, !streamFirst)
+            if !streamFirst {
+                XCTAssertEqual(snapshot.sessions.first?.status, .running)
+                snapshot = reducer.apply(poll: completion, viewedSessionId: "s", currentSnapshot: snapshot).snapshot
+            }
+            XCTAssertEqual(snapshot.sessions.first?.status, .review)
+            XCTAssertEqual(snapshot.sessions.first?.messages?.map(\.id), ["a", "b"])
+            XCTAssertEqual(reducer.storeToken, "e.2")
+            XCTAssertEqual(reducer.sinceToken(for: "s"), "t.2")
+        }
+    }
+
+    func testAnOldReadingPositionStaysSeparateFromTheMovingTailUntilItOverlaps() {
+        func messages(_ range: ClosedRange<Int>) -> [TranscriptMessage] {
+            range.map { TranscriptMessage(id: String($0), role: .assistant, text: String($0)) }
+        }
+        let old = messages(1...80)
+        let tail = messages(521...600)
+        let window = MessageWindow(messages: old, hasMore: false, hasNewer: true, historyIncomplete: nil)
+        var pages = TranscriptPages()
+        XCTAssertFalse(pages.restore(window, around: "absent", tail: tail))
+        XCTAssertTrue(pages.restore(window, around: "60", tail: tail))
+        XCTAssertTrue(pages.isDetached)
+        let moved = messages(522...601)
+        pages.advance(from: tail, to: moved)
+        XCTAssertEqual(pages.visible(tail: moved).map(\.id), old.map(\.id))
+        let more = MessageWindow(messages: messages(81...545), hasMore: true, hasNewer: true, historyIncomplete: nil)
+        pages.append(more, after: "80", tail: moved)
+        XCTAssertFalse(pages.isDetached)
+        XCTAssertEqual(pages.visible(tail: moved).map(\.id), messages(1...601).map(\.id))
+        XCTAssertEqual(pages.hasMore, false)
+    }
+}

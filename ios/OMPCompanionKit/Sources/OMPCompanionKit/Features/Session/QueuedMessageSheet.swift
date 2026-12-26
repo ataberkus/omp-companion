@@ -543,7 +543,7 @@ struct QueuedMessageSheet: View {
         defer { busy = nil }
         do {
             let updated = try await client.editFollowUp(sessionId: sessionID, itemId: currentID, message: draft)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             baseText = draft
             isEditing = false
             editorFocused = false
@@ -561,7 +561,7 @@ struct QueuedMessageSheet: View {
         defer { busy = nil }
         do {
             let updated = try await client.sendFollowUpNow(sessionId: sessionID, itemId: currentID)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.lightTap)
             dismiss()
         } catch {
@@ -576,7 +576,7 @@ struct QueuedMessageSheet: View {
         defer { busy = nil }
         do {
             let updated = try await client.cancelFollowUp(sessionId: sessionID, itemId: currentID)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.success)
             store.showToast(String(localized: "Removed from the queue", bundle: .main))
             let rest = updated.queuedMessages ?? []
@@ -610,7 +610,7 @@ struct QueuedMessageSheet: View {
         defer { busy = nil }
         do {
             let updated = try await client.sendSessionPrompt(sessionId: sessionID, type: "follow_up", message: message)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.success)
             store.showToast(live
                 ? String(localized: "Queued again. Sends when OMP finishes", bundle: .main)

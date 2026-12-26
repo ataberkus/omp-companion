@@ -983,7 +983,7 @@ private struct NativeSessionPreviewSheet: View {
                 // The host was switched while the takeover ran: its session belongs to the other host's list.
                 guard store.activeHost?.id == hostID else { return }
                 hasOpened = true
-                store.integrateSession(session)
+                store.integrateSession(session, from: client)
                 store.notificationManager.triggerHaptic(.success)
                 onLiveChanged()
                 onResumed(session)
@@ -1391,7 +1391,7 @@ private struct NativeSessionPreviewSheet: View {
             guard store.activeHost?.id == hostID else { return }
             hasOpened = true
             // In the list before the sheet goes: the session's detail opens with it, the prompt sent here included.
-            store.integrateSession(session)
+            store.integrateSession(session, from: client)
             store.notificationManager.triggerHaptic(.success)
             onResumed(session)
             dismiss()

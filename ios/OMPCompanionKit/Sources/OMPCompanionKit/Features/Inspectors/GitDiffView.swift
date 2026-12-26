@@ -1465,7 +1465,7 @@ public struct GitDiffView: View {
                 type: live ? "steer" : "prompt",
                 message: DiffReviewStore.reviewMessage(notes, cwd: session.cwd)
             )
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             let sent = Set(notes.map(\.id))
             let reviewStore = DiffReviewStore()
             let remaining = reviewStore.notes(scope: scope).filter { !sent.contains($0.id) }

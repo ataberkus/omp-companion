@@ -14,6 +14,7 @@ The app keeps credentials in the iOS Keychain, masks the app switcher and can re
 ## Use a session
 
 - **Search messages** in Sessions searches panel conversations and the engines’ histories. The progress indicator tracks indexing. A result opens the message with earlier and later pages. Use **Jump to latest** to return to the live transcript. The app resumes streaming from its last revision after a disconnect and polls when streaming is unavailable.
+- Reopening a conversation restores your reading position, including pages outside the latest 80 messages. Use **Show newer messages** to continue from an older page or **Jump to latest** to rejoin the live conversation. If the phone cannot load your saved position, it keeps that position for another attempt.
 - **Changes → Turns** lists the files captured for each turn, along with excluded paths and capture warnings. Undo or redo a single file or the whole available set. Newer edits require a separate confirmation. Review the conflict list before allowing an overwrite.
 - **New Session → Isolate in Git Worktree → Configure worktree setup** saves a setup command, ignored files and port pool for the selected project. Review suggestions from the repository before approving them. The first message waits for setup. Tap the setup status for output, retry or **Continue anyway**.
 - **Changes → Worktree** checks for a GitHub pull request. Install GitHub CLI on the computer and sign in with `gh auth login` first. Confirm before publishing a branch and opening a PR. Read checks and reviews here or send failed CI logs and comments to the session. Merge separately.
@@ -23,7 +24,7 @@ The app keeps credentials in the iOS Keychain, masks the app switcher and can re
 
 ## Offline queue
 
-The phone holds up to 25 pending messages and 45 MB of attachments per host, encrypted and excluded from backups. Once the computer answers, the app delivers them in order. If the computer may have received a message, the app keeps it above the composer for **Send now**, **Edit** or **Delete**. Check the transcript before resending. Only an explicit budget refusal before dispatch can offer a confirmed retry. Notification actions never enter the outbox.
+The phone holds up to 25 pending messages and 45 MB of attachments per host, encrypted and excluded from backups. Once the computer answers, the app delivers them in order. If the connection failed before a message could reach the computer, the active, unlocked app retries with increasing delays up to 30 seconds, even when there are no new messages in the session. If the computer may have received a message, the app keeps it above the composer for **Send now**, **Edit** or **Delete**. Check the transcript before resending. Only an explicit budget refusal before dispatch can offer a confirmed retry. Notification actions never enter the outbox.
 
 ## Notifications and Live Activities
 
@@ -33,7 +34,7 @@ For direct push, create an APNs key in Apple Developer under **Certificates, Ide
 
 - Allow notifications on the phone. Each saved host receives its own registration via `POST /api/push/register`. Disabling notifications or removing a host withdraws the phone’s alert registration. The companion keeps up to 20 phone tokens in `push-devices.json` and removes registrations rejected by Apple or revoked from Device access.
 - Expand a supported request on the lock screen to approve or type a reply. iOS requires device authentication. The app checks its own lock and reloads the current request before submitting it. Each action expires after ten minutes. Replacing or answering the request invalidates its action immediately. Secret fields, complex forms and alerts redacted by the app lock require opening the session.
-- Open a running session to start a Live Activity when enabled in iOS. It shows elapsed time and status without session titles or chat content. A separate per-activity APNs token lets the companion end the display while the app is suspended. Without APNs, reopen the app to refresh stale status.
+- Open a running session to start a Live Activity when enabled in iOS. It shows elapsed time and status without session titles or chat content. A separate per-activity APNs token lets the companion end the display while the app is suspended, including when you press **Stop** on the computer. Each token follows one run, so a delayed update for that run leaves the next run alone. Without APNs, reopen the app to refresh stale status.
 
 ## Build and verify
 

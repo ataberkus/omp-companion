@@ -555,7 +555,7 @@ public struct ModeControlsSheet: View {
                     guard let client = store.activeClient else { return false }
                     do {
                         let updated = try await client.updateLaunchOptions(sessionId: liveSession.id, launch: opts?.toDictionary())
-                        store.integrateSession(updated)
+                        store.integrateSession(updated, from: client)
                         return true
                     } catch {
                         errorMessage = error.localizedDescription
@@ -631,7 +631,7 @@ public struct ModeControlsSheet: View {
         defer { isBusy = false }
         do {
             let updated = try await op(client)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.notificationManager.triggerHaptic(.selection)
         } catch {
             errorMessage = error.localizedDescription
@@ -1012,7 +1012,7 @@ public struct BranchRewindSheet: View {
         guard let client = store.activeClient else { return }
         do {
             let res = try await client.branchSession(sessionId: session.id, entryId: entryId)
-            store.integrateSession(res.session)
+            store.integrateSession(res.session, from: client)
             if !res.text.isEmpty {
                 onPrefillComposer?(res.text)
                 if let client = store.activeClient {
@@ -1030,7 +1030,7 @@ public struct BranchRewindSheet: View {
         guard let client = store.activeClient else { return }
         do {
             let res = try await client.editLastMessage(sessionId: session.id)
-            store.integrateSession(res.session)
+            store.integrateSession(res.session, from: client)
             if !res.text.isEmpty {
                 onPrefillComposer?(res.text)
                 _ = try? await client.saveDraft(key: session.draftKey, text: res.text)
@@ -1046,7 +1046,7 @@ public struct BranchRewindSheet: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.regenerateLastMessage(sessionId: session.id)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.showToast(String(localized: "Regenerating last turn", bundle: .main))
             dismiss()
         } catch {
@@ -1454,7 +1454,7 @@ public struct UsagePopoverSheet: View {
                         Task {
                             if let client = store.activeClient,
                                let updated = try? await client.sendSessionPrompt(sessionId: session.id, type: "prompt", message: "/usage", control: true) {
-                                store.integrateSession(updated)
+                                store.integrateSession(updated, from: client)
                                 dismiss()
                             }
                         }
@@ -1631,7 +1631,7 @@ public struct LoginProvidersSheet: View {
                                     guard let client = store.activeClient else { return }
                                     do {
                                         let updated = try await client.startLogin(sessionId: session.id, provider: p.id)
-                                        store.integrateSession(updated)
+                                        store.integrateSession(updated, from: client)
                                         store.showToast(String(localized: "Starting \(p.name) login: the sign-in link appears above the chat", bundle: .main))
                                         dismiss()
                                     } catch {

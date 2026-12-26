@@ -28,7 +28,8 @@ final class SessionActivities {
         for activity in activities where activity.attributes.hostID == host {
             if ending.contains(activity.id) { continue }
             guard let row = sessions.first(where: { $0.id == activity.attributes.sessionID }),
-                  row.isWorking, row.uiRequests?.isEmpty != false, row.hidden != true else {
+                  row.isWorking, row.uiRequests?.isEmpty != false, row.hidden != true,
+                  activity.attributes.workStartedAt == row.workStartedAt else {
                 let status = sessions.first(where: { $0.id == activity.attributes.sessionID })?.status
                 end(activity, status: status == .error ? "Failed" : status == .review ? "Finished" : "Stopped")
                 continue
@@ -43,11 +44,11 @@ final class SessionActivities {
         guard !followed, let selected, selected.isWorking, selected.hidden != true,
               selected.uiRequests?.isEmpty != false, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         // A swipe to dismiss stays dismissed for the rest of this run.
-        let run = selected.workStartedAt ?? ""
+        guard let run = selected.workStartedAt, selected.workFinishedAt == nil else { return }
         guard followedRuns[host]?[selected.id] != run else { return }
         followedRuns[host, default: [:]][selected.id] = run
         let start = SidebarLayoutHelper.parseISODate(selected.workStartedAt) ?? Date()
-        let attrs = SessionActivityAttributes(hostID: host, sessionID: selected.id, started: min(start, Date()))
+        let attrs = SessionActivityAttributes(hostID: host, sessionID: selected.id, started: min(start, Date()), workStartedAt: run)
         if let client, let activity = try? Live.request(attributes: attrs, content: content(), pushType: .token) {
             listen(activity, client: client)
             return
@@ -92,7 +93,8 @@ final class SessionActivities {
                 do {
                     try await client.registerPush(token: hex, environment: environment,
                                                  hostRef: activity.attributes.hostID.uuidString, redact: true, name: nil,
-                                                 activitySessionId: activity.attributes.sessionID)
+                                                 activitySessionId: activity.attributes.sessionID,
+                                                 activityStartedAt: activity.attributes.workStartedAt)
                     registered = token
                 } catch {
                     logger.notice("Activity registration failed: \(error.localizedDescription, privacy: .public)")

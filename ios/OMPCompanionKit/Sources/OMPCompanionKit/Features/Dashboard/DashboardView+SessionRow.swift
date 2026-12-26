@@ -445,7 +445,7 @@ extension DashboardView {
         Task {
             guard let client = store.activeClient else { return }
             if let updated = try? await client.abortSession(sessionId: session.id, abortRetry: session._retry != nil) {
-                store.integrateSession(updated)
+                store.integrateSession(updated, from: client)
             }
         }
     }

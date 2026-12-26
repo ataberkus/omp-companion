@@ -63,3 +63,65 @@ test('an in-app answer retires its notification before the engine acknowledges r
   assert.throws(() => consumeNotification(request, {type:'plan_approve',notificationNonce:fresh.nonce}), /expired/);
   consumeNotification(request, {id:'q',type:'answer',confirmed:true,notificationNonce:fresh.nonce});
 });
+
+test('Stop ends an existing Live Activity once, including an abort event that arrives during the command', async t => {
+  const { createSessionCommand } = await import('../companion/session-command.mjs');
+  const fixture = await activityFixture(t);
+  const { push, session, events, register } = fixture;
+  const first = await register('a');
+  await push.register({token:'f'.repeat(64),environment:'development',hostRef:'phone'});
+  const { command } = createSessionCommand({
+    push, runners: new Map(), persist: async () => {}, dropSteers() {}, cancelResume() {}
+  });
+  await command(session, { type:'abort' });
+  assert.equal(session.status, 'paused');
+  assert.deepEqual(events, [[first,'Stopped']]);
+  // The engine can acknowledge the abort as well. The first APNs call is still outstanding.
+  push.notify({ sessionId:'s', kind:'stopped', workStartedAt:session.workStartedAt });
+  assert.equal(events.length, 1);
+  fixture.finish();
+});
+
+test('a late activity token belongs to its own run even when the next run has already started', async t => {
+  const { push, session, events, register, finish } = await activityFixture(t);
+  const previous = session.workStartedAt;
+  session.status = 'paused';
+  const late = await register('a');
+  session.status = 'running';
+  session.workStartedAt = '2026-01-01T11:00:00.000Z';
+  const previousToken = await register('b', previous);
+  const current = await register('c');
+  assert.deepEqual(events, [[late,'Stopped'],[previousToken,'Stopped']]);
+  push.notify({ sessionId:'s', kind:'stopped', workStartedAt:previous });
+  assert.equal(events.length, 2);
+  push.notify({ sessionId:'s', kind:'review', workStartedAt:session.workStartedAt });
+  assert.deepEqual(events.at(-1), [current,'Finished']);
+  finish();
+});
+
+async function activityFixture(t) {
+  const { createPush } = await import('../companion/push.mjs');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dataDir = await mkdtemp(join(tmpdir(), 'omp-activity-'));
+  const session = { id:'s', status:'running', workStartedAt:'2026-01-01T10:00:00.000Z' };
+  const events = [];
+  const { promise, resolve } = Promise.withResolvers();
+  const { push } = await createPush({dataDir,store:{sessions:[session]}}, async (_env, token, payload) => {
+    events.push([token, payload.aps['content-state']?.status]);
+    await promise;
+    return {status:200};
+  });
+  t.after(async () => {
+    resolve();
+    await push.drain();
+    await rm(dataDir,{recursive:true,force:true});
+  });
+  async function register(digit, activityStartedAt = session.workStartedAt) {
+    const token=digit.repeat(64);
+    await push.register({ token, environment:'development', hostRef:'phone', activitySessionId:'s', activityStartedAt });
+    return token;
+  }
+  return {push,session,events,register,finish:resolve};
+}

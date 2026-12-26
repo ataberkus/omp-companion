@@ -19,9 +19,10 @@ COPY.error={redacted:'A session failed',title:t=>'Error in '+t};
 const activityStatus={question:'Waiting for input',review:'Finished',error:'Failed',plan:'Plan ready',stopped:'Stopped'};
 const fallback={review:'Turn finished and ready for review',error:'Session failed',plan:'Plan ready for review',question:'Waiting for your answer'};
 
-export function pushPayload(device,{sessionId,title,kind,detail,extra,action},time=Date.now()) {
+export function pushPayload(device,{sessionId,title,kind,detail,extra,action,workStartedAt},time=Date.now()) {
  if(device.activitySessionId) {
   if(device.activitySessionId!==sessionId||!activityStatus[kind])return null;
+  if(device.activityStartedAt&&workStartedAt&&device.activityStartedAt!==workStartedAt)return null;
   const timestamp=Math.floor(time/1000);
   return {aps:{timestamp,event:'end','content-state':{status:activityStatus[kind]},'dismissal-date':timestamp+60}};
  }
@@ -47,9 +48,10 @@ function loadConfig(env=process.env){
 }
 // The device token is gone for good: delete it rather than retry.
 export const deadToken=r=>r.status===410||(r.status===400&&(r.reason==='BadDeviceToken'||r.reason==='DeviceTokenNotForTopic'));
-export async function createPush(ctx){
+export async function createPush(ctx,transport){
  const {dataDir}=ctx,file=path.join(dataDir,'push-devices.json');
- const config=loadConfig();
+ const config=transport?null:loadConfig(),configured=!!(transport||config);
+ const pending=new Set(),ending=new Set();
  const devices=new Map();
  try{for(const d of JSON.parse(await fs.readFile(file,'utf8')).devices||[])if(/^[0-9a-f]{64,200}$/.test(d?.token)&&HOSTS[d.environment]&&typeof d.hostRef==='string')devices.set(d.token,d);}catch{}
  // Writes queue behind each other, so the file always holds the newest registry.
@@ -72,7 +74,7 @@ export async function createPush(ctx){
   s.on('error',e=>{console.error('[apns]',env,e.message);drop();});s.on('close',drop);s.on('goaway',drop);
   s.setTimeout(5*60_000,()=>s.close());s.unref();sessions.set(env,s);return s;
  };
- const send=(env,token,payload,collapseId)=>new Promise((resolve,reject)=>{
+ const send=transport||((env,token,payload,collapseId)=>new Promise((resolve,reject)=>{
   const activity=payload.aps.event==='end';
   const req=session(env).request({':method':'POST',':path':`/3/device/${token}`,authorization:`bearer ${providerToken()}`,'apns-topic':activity?config.topic+'.push-type.liveactivity':config.topic,'apns-push-type':activity?'liveactivity':'alert','apns-priority':'10','apns-expiration':String(Math.floor(Date.now()/1000)+86_400),'apns-collapse-id':collapseId.slice(0,64),'content-type':'application/json'});
   let status=0,text='';req.setEncoding('utf8');
@@ -83,60 +85,71 @@ export async function createPush(ctx){
   req.on('error',reject);
   req.setTimeout(5000,()=>{req.close(constants.NGHTTP2_CANCEL);reject(new Error('APNs timeout'));});
   req.end(JSON.stringify(payload));
- });
+ }));
  // POST /api/push/register: {token, environment, hostRef, redact, name} adds or refreshes this phone; {token, remove:true} drops it.
  // hostRef is the phone's own id for this companion, echoed back as hostID so a tap opens the session on the right host.
  async function register(body,deviceId){
   const token=typeof body.token==='string'?body.token.trim().toLowerCase():'';
   if(!/^[0-9a-f]{64,200}$/.test(token))throw error('token must be the hex APNs device token.');
-  if(body.remove===true){if(devices.delete(token))await save();return {ok:true,configured:!!config};}
+  if(body.remove===true){if(devices.delete(token))await save();return {ok:true,configured};}
   if(!Object.hasOwn(HOSTS,body.environment))throw error('environment must be development or production.');
   if(typeof body.hostRef!=='string'||!body.hostRef.trim()||body.hostRef.length>100)throw error('hostRef is required (maximum 100 characters).');
   if(body.name!=null&&(typeof body.name!=='string'||body.name.length>100))throw error('name must be text (maximum 100 characters).');
   // Activity tokens are separate from ordinary APNs tokens and must never receive alert pushes.
   const activitySessionId=body.activitySessionId;
-  let running;
+  let running,activityStartedAt;
   if(activitySessionId!==undefined) {
    if(typeof activitySessionId!=='string'||!activitySessionId)throw error('A session ID is required.');
    running=ctx.store.sessions.find(s=>s.id===activitySessionId&&!s.hidden&&!s.deleted);
    if(!running)throw error('Session not found.',404);
-   if(!config)return {ok:true,configured:false};
+   if(!configured)return {ok:true,configured:false};
+   activityStartedAt=body.activityStartedAt??running.workStartedAt;
+   if(activityStartedAt!=null&&(typeof activityStartedAt!=='string'||activityStartedAt.length>64))throw error('Invalid activity start time.');
   }
-  devices.delete(token);devices.set(token,{token,deviceId,activitySessionId,environment:body.environment,hostRef:body.hostRef.trim(),redact:body.redact===true,...(body.name?.trim()?{name:body.name.trim()}:{}),at:now()});
+  devices.delete(token);devices.set(token,{token,deviceId,activitySessionId,activityStartedAt,environment:body.environment,hostRef:body.hostRef.trim(),redact:body.redact===true,...(body.name?.trim()?{name:body.name.trim()}:{}),at:now()});
   // The least recently registered phones go first (Map order: re-registering moves a phone to the end).
   const peers=[...devices.values()].filter(d=>!!d.activitySessionId===!!activitySessionId);
   while(peers.length>MAX_DEVICES)devices.delete(peers.shift().token);
   // The APNs token can arrive after the turn's final event.
-  if(running&&(!['running','queued'].includes(running.status)||running.uiRequests?.length)) {
-   const kind=running.status==='error'?'error':running.uiRequests?.length?'question':running.status==='review'?'review':'stopped';
-   notify({sessionId:running.id,kind},token);
+  const previousRun=activityStartedAt&&activityStartedAt!==running?.workStartedAt;
+  if(running&&(previousRun||!['running','queued'].includes(running.status)||running.uiRequests?.length)) {
+   const kind=previousRun?'stopped':running.status==='error'?'error':running.uiRequests?.length?'question':running.status==='review'?'review':'stopped';
+   notify({sessionId:running.id,kind,workStartedAt:activityStartedAt},token);
   }
-  await save();return {ok:true,configured:!!config};
+  await save();return {ok:true,configured};
  }
  // Only the app delegate's foreground, authenticated actions submit to the session.
  function notify(event,onlyToken){
-  if(!config||!devices.size)return;
-  void (async()=>{
+  if(!configured||!devices.size)return;
+  const job=(async()=>{
    let changed=false;
    await Promise.all([...devices.values()].map(async d=>{
     if(onlyToken&&onlyToken!==d.token)return;
     if(d.deviceId&&!ctx.access.active({id:d.deviceId}))return;
     const payload=pushPayload(d,event);
     if(!payload)return;
+    // A command and its engine callback may both end the same activity before Apple replies.
+    if(d.activitySessionId){
+     if(ending.has(d.token))return;
+     ending.add(d.token);
+    }
     try{
      const r=await send(d.environment,d.token,payload,`omp-${event.sessionId}-${event.kind}`);
      if(deadToken(r)||(d.activitySessionId&&r.status===200)){
       if(devices.get(d.token)===d){devices.delete(d.token);changed=true;}
      }else if(r.status!==200)console.error('[apns]',r.status,r.reason||'');
     }catch(e){console.error('[apns]',e.message);}
+    finally{if(d.activitySessionId)ending.delete(d.token);}
    }));
    if(changed)await save();
   })().catch(e=>console.error('[apns]',e.message));
+  pending.add(job);
+  void job.finally(()=>pending.delete(job));
  }
  async function revoke(id){
   let changed=false;
   for(const [token,row] of devices)if((row.deviceId||'legacy')===id){devices.delete(token);changed=true;}
   if(changed)await save();
  }
- return {push:{configured:!!config,register,notify,revoke}};
+ return {push:{configured,register,notify,revoke,drain:()=>Promise.all([...pending,saving])}};
 }

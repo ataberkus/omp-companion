@@ -893,7 +893,7 @@ public struct SessionDetailView: View {
     private func startLogin(_ provider: String) async {
         guard let client = store.activeClient else { return }
         do {
-            store.integrateSession(try await client.startLogin(sessionId: liveSession.id, provider: provider))
+            store.integrateSession(try await client.startLogin(sessionId: liveSession.id, provider: provider), from: client)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }
@@ -902,7 +902,7 @@ public struct SessionDetailView: View {
     private func cancelLogin() async {
         guard let client = store.activeClient else { return }
         do {
-            store.integrateSession(try await client.cancelLogin(sessionId: liveSession.id))
+            store.integrateSession(try await client.cancelLogin(sessionId: liveSession.id), from: client)
         } catch {
             store.showToast(error.localizedDescription, isError: true)
         }
@@ -992,7 +992,7 @@ public struct SessionDetailView: View {
         }
         do {
             let updated = try await client.sendSessionPrompt(sessionId: liveSession.id, type: type, message: message)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.showToast(String(localized: "Resent dropped steer", bundle: .main))
             store.notificationManager.triggerHaptic(.success)
         } catch {
@@ -1004,7 +1004,7 @@ public struct SessionDetailView: View {
         guard let client = store.activeClient else { return }
         do {
             let res = try await client.branchSession(sessionId: liveSession.id, entryId: entryId)
-            store.integrateSession(res.session)
+            store.integrateSession(res.session, from: client)
             if !res.text.isEmpty { composerText = res.text }
             store.showToast(String(localized: "Branched from turn", bundle: .main))
         } catch {
@@ -1016,7 +1016,7 @@ public struct SessionDetailView: View {
         guard let client = store.activeClient else { return }
         do {
             let res = try await client.editLastMessage(sessionId: liveSession.id)
-            store.integrateSession(res.session)
+            store.integrateSession(res.session, from: client)
             if !res.text.isEmpty { composerText = res.text }
             store.showToast(String(localized: "Rewound prompt into composer", bundle: .main))
         } catch {
@@ -1028,7 +1028,7 @@ public struct SessionDetailView: View {
         guard let client = store.activeClient else { return }
         do {
             let updated = try await client.regenerateLastMessage(sessionId: liveSession.id)
-            store.integrateSession(updated)
+            store.integrateSession(updated, from: client)
             store.showToast(String(localized: "Regenerating last turn", bundle: .main))
         } catch {
             store.showToast(error.localizedDescription, isError: true)

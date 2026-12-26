@@ -13,6 +13,8 @@ public struct CompanionClient: Sendable {
     private let token: String
     public let session: URLSession
     private let decoder: JSONDecoder
+    /// The store revision observed when this client was obtained for an operation.
+    var replyGeneration: UInt64?
     var confirmBudget: (@MainActor @Sendable (String, String) async -> Bool)?
 
     public init(host: HostProfile, token: String, session: URLSession? = nil) {
@@ -1365,10 +1367,13 @@ public struct CompanionClient: Sendable {
     /// the app is not running (when it has an APNs key: `configured`). `hostRef` comes back in each push as `hostID`, so
     /// a tap opens the session on the right host; `redact` keeps session titles off the lock screen.
     @discardableResult
-    public func registerPush(token: String, environment: String, hostRef: String, redact: Bool, name: String?, activitySessionId: String? = nil) async throws -> PushRegisterResponse {
+    public func registerPush(token: String, environment: String, hostRef: String, redact: Bool, name: String?, activitySessionId: String? = nil, activityStartedAt: String? = nil) async throws -> PushRegisterResponse {
         var body: [String: Any] = ["token": token, "environment": environment, "hostRef": hostRef, "redact": redact]
         if let name, !name.isEmpty { body["name"] = name }
-        if let activitySessionId { body["activitySessionId"] = activitySessionId }
+        if let activitySessionId {
+            body["activitySessionId"] = activitySessionId
+            if let activityStartedAt { body["activityStartedAt"] = activityStartedAt }
+        }
         return try await post("/api/push/register", jsonObject: body, timeout: 15)
     }
 

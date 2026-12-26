@@ -313,7 +313,7 @@ public struct QuickSwitcherView: View {
                                 guard let client = store.activeClient else { return }
                                 do {
                                     let updated = try await client.sendSessionPrompt(sessionId: sid, type: "prompt", message: "/\(cmd.name)", control: true)
-                                    store.integrateSession(updated)
+                                    store.integrateSession(updated, from: client)
                                     store.showToast(String(localized: "Ran /\(cmd.name)", bundle: .main))
                                 } catch {
                                     store.showToast(error.localizedDescription, isError: true)

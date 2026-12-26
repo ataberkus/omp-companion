@@ -16,7 +16,7 @@ export function createMessages(ctx){
   const event={sessionId:s.id,title:s.title,kind:pushKind,detail:text};
   const action=notificationAction(s,pushKind);
   ctx.webPush?.notify(event);
-  ctx.push?.notify({...event,action,...(action?.category==='OMP_CONFIRM'&&s.uiRequests.at(-1)?.message
+  ctx.push?.notify({...event,workStartedAt:s.workStartedAt,action,...(action?.category==='OMP_CONFIRM'&&s.uiRequests.at(-1)?.message
     ? {detail:[text,s.uiRequests.at(-1).message].join('\n')} : {})});
  };
 // Steers the engine (OMP, Claude Code, Antigravity CLI, Codex CLI) hasn't read stay at the end of the transcript: the turn's activity
