@@ -32,6 +32,7 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - run: npx playwright install chromium
       - name: Isolate test data
         shell: pwsh
         run: |

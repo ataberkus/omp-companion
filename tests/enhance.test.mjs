@@ -1,9 +1,9 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
-const source = await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8');
+const source = dashboardSource;
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(setImmediate); };
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const seq = list => () => list.length > 1 ? list.shift() : list[0];

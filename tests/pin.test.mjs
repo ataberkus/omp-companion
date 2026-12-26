@@ -1,3 +1,4 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { savedWorkspace } from './saved-workspace.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -59,7 +60,7 @@ async function dashboard(store, storage = {}) {
     addEventListener: (type, fn, capture) => { if (!capture) listeners.set(type, fn); },
   };
   const reply = data => ({ ok: true, status: 200, json: async () => structuredClone(data) });
-  runInNewContext(await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8'), {
+  runInNewContext(dashboardSource, {
     document, window: { addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/unopened', pathname: '/' }, URLSearchParams, AbortSignal,
     localStorage: { getItem: k => storage[k] ?? null, setItem: (k, v) => { storage[k] = v; } }, sessionStorage: { getItem: () => 'test-token' },

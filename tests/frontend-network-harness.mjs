@@ -1,3 +1,4 @@
+import { dashboardSource } from './dashboard-source.mjs';
 // The dashboard's app.js in a vm with a small DOM and a scripted companion (the boot() of perf-frontend-network.test.mjs),
 // for tests/perf-frontend-network-native.test.mjs. Not a test file itself.
 import { test } from 'node:test';
@@ -7,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 
 
-export const APP = process.env.APP || fileURLToPath(new URL('../local-dist/app.js', import.meta.url)); const source = await readFile(APP, 'utf8');
+export const APP = process.env.APP || fileURLToPath(new URL('../local-dist/app.js', import.meta.url)); const source = process.env.APP ? await readFile(APP, 'utf8') : dashboardSource;
 export const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 export const at = (s = 0) => new Date(Date.UTC(2026, 0, 1) + s * 1000).toISOString();
 export const session = (id, messages, extra = {}) => ({ id, title: 'Chat ' + id, cwd: '/project', status: 'paused', messages, updatedAt: at(), ...extra });

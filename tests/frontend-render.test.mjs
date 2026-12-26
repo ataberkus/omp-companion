@@ -1,3 +1,4 @@
+import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -8,7 +9,7 @@ import { createContext, runInContext } from 'node:vm';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
-const source = await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8');
+const source = dashboardSource;
 const katexSource = await readFile(new URL('../local-dist/vendor/katex/katex.min.js', import.meta.url), 'utf8');
 const flush = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
 const at = (s = 0) => new Date(Date.UTC(2026, 0, 1) + s * 1000).toISOString();
