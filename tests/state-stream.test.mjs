@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stateStream } from '../local-dist/state-stream.js';
-import { protocol } from '../companion/protocol.mjs';
+import { protocolExamples } from '../companion/protocol.mjs';
 import { boot, flush } from './frontend-network-harness.mjs';
 
 test('the web reducer understands the shared protocol example', async () => {
-  const app = boot({ hash: '#/s/s', respond: url => url.startsWith('/api/state') ? { body: protocol.examples.state } : undefined });
+  const app = boot({ hash: '#/s/s', respond: url => url.startsWith('/api/state') ? { body: protocolExamples.state } : undefined });
   await flush();
-  assert.ok(app.thread().includes(protocol.examples.state.tx.messages[0].text));
+  assert.ok(app.thread().includes(protocolExamples.state.tx.messages[0].text));
 });
 
 test('the stream resumes from held revisions and discards queued pushes across view switches', async () => {
@@ -21,7 +21,7 @@ test('the stream resumes from held revisions and discards queued pushes across v
     }
     sent = [];
     send(text) { this.sent.push(JSON.parse(text)); }
-    push(request) { this.onmessage({ data: JSON.stringify({ ...protocol.examples.state, request }) }); }
+    push(request) { this.onmessage({ data: JSON.stringify({ ...protocolExamples.state, request }) }); }
     close() { this.closed = true; }
   }
   const connect = () => stateStream({

@@ -27,7 +27,7 @@ The browser fixtures also accept `OMP_TEST_CHROMIUM` pointing to an installed Ch
 
 `companion/protocol.json` is the versioned schema for state, revision cursors and error envelopes. The server advertises the core protocol and capabilities in response headers and serves the schema at authenticated `GET /api/protocol`. Browser and iOS requests include `X-OMP-Protocol` and `X-OMP-Capabilities`. Older iOS versions may omit both.
 
-After changing the protocol, update the supported browser capabilities and run `node scripts/ios-protocol.mjs`. Commit the generated Swift constants alongside the schema. The Node tests validate the shared examples, live replies and browser merge behaviour. Swift tests decode the same examples.
+After changing the protocol, run `node scripts/ios-protocol.mjs`. Commit both the generated Swift constants and `local-dist/protocol.js` alongside the schema. No build step is needed to serve the browser. The schema's examples array holds the full state, a delta against that state, a page and an error in that order. Node validates the document as served, checks live replies and exercises the browser merge. Swift tests decode and merge the same examples.
 
 A client requests a single-use ticket from `POST /api/stream-ticket`, opens `/api/stream` and sends the ticket through the WebSocket subprotocol. Each view supplies its session and last store and transcript cursors. The server uses the same delta implementation as HTTP. A cursor that no longer fits gets a fresh snapshot. Clients fall back to `/api/state` if the stream cannot open. Message pages use `GET /api/sessions/{id}/messages`. Historical pages have their own cursors and do not replace live revisions.
 

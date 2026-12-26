@@ -7,13 +7,16 @@ import { join } from 'node:path';
 import Ajv from 'ajv/dist/2020.js';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
-import { protocol } from '../companion/protocol.mjs';
+import { protocol, protocolExamples as examples } from '../companion/protocol.mjs';
 
-const {examples,...schema}=protocol;
-const validate=new Ajv({strict:false}).compile(schema);
+const validate=new Ajv({strict:false}).compile(protocol);
 const valid=value=>assert.ok(validate(value),JSON.stringify(validate.errors));
 test('shared protocol examples and invalid revisions',()=>{
- valid(examples.state);valid(examples.error);
+ for(const example of protocol.examples)valid(example);
+ assert.ok(!validate({...examples.page,hasMore:'no'}));
+ const broken=structuredClone(examples.delta);
+ broken.tx.orderEdit.drop=-1;
+ assert.ok(!validate(broken));
  assert.ok(!validate({sx:{epoch:'bad',rev:'2'}}));
  assert.ok(!validate({error:'Something went wrong.'}));
 });
@@ -30,10 +33,14 @@ test('state stream resumes a delta, falls back on epoch mismatch and closes when
   assert.equal(r.headers.get('X-OMP-Protocol'),'2');
   return r.json();
  }
- assert.deepEqual(await call('protocol'),protocol);
+ const served=await call('protocol');
+ assert.deepEqual(served,protocol);
+ assert.equal(new Ajv({strict:false}).validateSchema(served),true);
  valid(await call('not-found'));
  const s={...examples.state.sx.changed[0],messages:examples.state.tx.messages.slice()};
  app.store.sessions.push(s);
+ const page=await call('sessions/s/messages?around=m&limit=1');
+ valid(page);assert.equal(page.messages[0].id,'m');
  const {token,device}=await call('devices',{name:'Phone',role:'read'});
  const next=async ws=>JSON.parse((await once(ws,'message'))[0].data);
  async function connect(store='',since=''){
@@ -74,4 +81,8 @@ test('the shipped browser merges the same example that Swift decodes', async () 
  assert.ok(mergeTx(st,view,true));
  assert.equal(S.sx.rev,examples.state.sx.rev);
  assert.deepEqual(st.sessions.find(s=>s.id===view).messages,examples.state.tx.messages);
+ const change=mergeStore(structuredClone(examples.delta),view);
+ assert.ok(mergeTx(change,view,true,S.tx));
+ assert.deepEqual(change.sessions[0].messages.map(m=>m.id),['m','n']);
+ assert.equal(change.sessions[0].messages[0].id,examples.page.messages[0].id);
 });

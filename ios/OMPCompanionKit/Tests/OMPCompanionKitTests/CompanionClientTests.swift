@@ -225,6 +225,13 @@ extension CompanionClientTests {
         let subscription = StreamSubscription(sessionID: "s", reducer: reducer)
         XCTAssertEqual(subscription.store, "store.3")
         XCTAssertEqual(subscription.since, "tx.2")
+        let delta = try JSONDecoder().decode(StatePollResponse.self, from: Data(ProtocolSchema.deltaExample.utf8))
+        let next = reducer.apply(poll: delta, viewedSessionId: "s", currentSnapshot: snapshot)
+        XCTAssertFalse(next.needsFullTranscriptRetry)
+        XCTAssertEqual(next.snapshot.sessions.first?.messages?.map(\.id), ["m", "n"])
+        let page = try JSONDecoder().decode(TranscriptPage.self, from: Data(ProtocolSchema.pageExample.utf8))
+        XCTAssertEqual(page.messages.first?.id, snapshot.sessions.first?.messages?.first?.id)
+        XCTAssertFalse(page.hasMore)
         reducer.reset()
         XCTAssertEqual(StreamSubscription(sessionID: "s", reducer: reducer).since, "")
         do {
