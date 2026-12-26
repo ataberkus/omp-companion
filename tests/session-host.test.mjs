@@ -116,10 +116,11 @@ test('after a crash the old host is stopped, and quitting stops the current one'
  await c.app.flush();
  // A second companion on the same folder must leave a host that is in use alone.
  const first = c.app;
- await c.open();
+ await assert.rejects(c.open(), /already open/);
  assert.ok(processAlive(c.pids[0]), 'in use: left running');
  await first.close();
  await until(() => !processAlive(c.pids[0]), 'quitting stops it');
+ await c.open();
  await c.app.close();
  await until(() => !processAlive(c.pids[1]), 'quitting stops this one too');
  assert.deepEqual((await readdir(path.join(c.dir, 'host'))).filter(n => n.endsWith('.json')), []);

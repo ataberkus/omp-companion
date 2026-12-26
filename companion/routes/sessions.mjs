@@ -39,7 +39,7 @@ export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:raw
  const p=await ensureProject(await resolveDir(head.cwd));const title=(head.title||cleanTitle(head.preview)||'Resumed session').slice(0,120);
  // The file as imported: a later change (a terminal OMP) is read again when the session is viewed or started.
  const seen=await fs.stat(file).then(st=>({size:st.size,mtime:st.mtimeMs}),()=>undefined);
- const imported={};let messages=await importMessages(file,400,stashImages,imported).catch(()=>[]);const contextTokens=await lastContext(file).catch(()=>undefined);
+ const imported={};let messages=await importMessages(file,Infinity,stashImages,imported).catch(()=>[]);const contextTokens=await lastContext(file).catch(()=>undefined);
  if(takeover)messages=messages.map(m=>m.role==='tool'&&m.tool?.status==='running'?{...m,tool:{...m.tool,status:'error'}}:m);
  messages.push({id:randomUUID(),role:'system',text:note||'Resumed from OMP session history. Avoid prompting it here while the same session is open in a terminal.',at:now()});
  const {selector,thinking:choice}=modelChoice({model,thinking});const launch=await launchOptions(rawLaunch);const s=await createSession(p,{title,native:true,sessionFile:file,messages,selector,thinking:choice,launch});s.contextTokens=contextTokens;if(imported.promptTrimmed)s.promptTrimmed=true;if(seen)s.fileSeen=seen;
@@ -99,6 +99,11 @@ function useAgy(s,model,thinking){
    // The activity log alone, for clients that show it without the whole store (polls leave it out, and /api/state
    // without ?session also carries every transcript).
    'GET /api/activity':async({json})=>{json({activity:store.activity||[]});return;},
+   'GET /api/sessions/:id/messages':async({url,json})=>{
+    const id=decodeURIComponent(url.pathname.split('/')[3]),s=store.sessions.find(s=>s.id===id&&!s.deleted);
+    if(!s)throw error('Session not found.',404);
+    json(ctx.page(s,url.searchParams.get('before'),Math.max(1,Math.min(200,Number(url.searchParams.get('limit'))||80))));
+   },
    'GET /api/state':async({req,res,url,send,json,tagged})=>{
     markOverlaps();refreshBranches();
     // Draft texts can be large: polls carry only their timestamps, and the dashboard fetches a changed draft by key.
@@ -116,15 +121,20 @@ function useAgy(s,model,thinking){
     // Its subagents' cost for the header's total, also with no OMP process running (one in a terminal can add subagents).
     if(s&&!runners.get(s.id)?.alive)ctx.refreshSubagentCost?.(s);
     // Image reads saved before their cards showed images get them now (images.mjs backfillImages).
-    if(s&&ctx.backfillImages?.(s))scheduleSave(s);}
+    if(s&&(!url.searchParams.has('limit')||!unread(s))&&ctx.backfillImages?.(s))scheduleSave(s);}
     const id=url.searchParams.get('session'),since=url.searchParams.get('since'),od=url.searchParams.get('od')==='1',viewed=store.sessions.find(s=>s.id===id);
-    const top={...store,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),autoRestart:autoRestartView(),sessionHost:ctx.sessionHostView(),activity:undefined};
+    const top={...store,migration:ctx.migration.total?ctx.migration:undefined,deletedSessions:undefined,drafts,instance,canRestart,canAppUpdate,appVersion,autoShutdown:autoShutdownView(),autoRestart:autoRestartView(),sessionHost:ctx.sessionHostView(),activity:undefined};
     // store=<epoch>.<rev>, or empty while it holds none: the session list and the rest of the store as changes (storeDelta),
     // the viewed transcript as changes after since=<epoch>.<rev> (transcriptDelta; with od=1, a changed order as an edit of
     // the one held) or whole in tx.messages, its /btw answers in btw.
     const sx=url.searchParams.has('store')?storeDelta({...top,sessions:undefined},url.searchParams.get('store')):null;
     let body;
-    if(sx!==null){const tx=viewed&&transcriptDelta(viewed,since??'',od),t=viewed&&(tx?.delta?tx.tx:{...(tx?.tx||{session:viewed.id}),messages:viewed.messages});
+    if(sx!==null){
+     const limit=Math.min(200,Math.max(0,Number(url.searchParams.get('limit'))||0));
+     const window=limit&&viewed?ctx.page(viewed,null,limit):null;
+     const tx=viewed&&transcriptDelta(window?{id:viewed.id,messages:window.messages}:viewed,since??'',od,limit);
+     const t=viewed&&(tx?.delta?tx.tx:{...(tx?.tx||{session:viewed.id}),messages:window?.messages||viewed.messages});
+     if(t&&window)Object.assign(t,{hasMore:window.hasMore,historyIncomplete:window.historyIncomplete,hasPrompt:ctx.pageHasPrompt(viewed)});
      body=`{"sx":${sx}${t?`,"tx":${JSON.stringify(t)}`:''}${viewed?._btw?`,"btw":${JSON.stringify(viewed._btw)}`:''}}`;}
     // Without store (a page loaded from an older companion): the whole list. With since, the viewed transcript as deltas.
     else{const tx=since!==null&&viewed?transcriptDelta(viewed,since,od):null;

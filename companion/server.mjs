@@ -168,7 +168,8 @@ use(createSpend(ctx));
  const unserve=srv=>{servers.delete(srv);return closeServer(srv);};
  // The screen viewer goes first. Resolves with the IDs of the visible sessions it paused (pauseSessions): the desktop app's
  // update quit hands them to the new version to resume. onProgress: see pauseSessions.
-const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);await ctx.hosts?.shutdown();await ctx.flushSpend();return paused;};
+let closing;
+const close=onProgress=>closing??=(async()=>{ctx.closing=true;await ctx.migrate();ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');for(const c of cliProcs.values())c.kill();clearTimeout(ctx.saveTimer);const enhanceStops=stopAllEnhance();const probeStops=[...commandProbes].map(r=>r.kill());const sessionStops=pauseSessions(onProgress);await Promise.all([...servers].map(closeServer));const paused=await sessionStops;await Promise.all(probeStops);await enhanceStops;await ctx.branchRun;await ctx.storageRun;await ctx.flushHeads(true);await ctx.hosts?.shutdown();await ctx.flushSpend();await saveNow();return paused;})().finally(ctx.closeStore);
  // Folder copies the companion was making when it stopped: unfinished, so removed (workspaces.mjs recoverCopies).
  stage('cleanup');
  await ctx.recoverCopies().catch(e=>console.error('Folder copy cleanup failed:',e.message));
@@ -180,6 +181,7 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  let started;
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
+  void ctx.migrate().catch(e=>console.error("Migration stopped:",e.code||"unavailable"));
   ctx.omp.warm?.();
   // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's
   // drafts (drafts.mjs), and only a send or an explicit discard ends one. One a crash cut off mid first send (its
@@ -204,7 +206,7 @@ const close=async onProgress=>{ctx.closing=true;ctx.claudeLive.stop();ctx.agyLiv
  if(!options.deferStart)await start();
 // closeScreen: the desktop host rebinds a listener (LAN toggle, tailnet), and a device that lost access must not keep watching; the viewer reconnects if still allowed.
 // flush: runs any batched save now and resolves once everything changed so far is on disk.
-return {server,serve,closeServer,unserve,store,token,password:Boolean(password),start,close,flush:saveNow,setScreen,restartWhenIdle,closeScreen:()=>dropViewer(1001,'The companion changed its network access.')};
+return {migrate:ctx.migrate,server,serve,closeServer,unserve,store,token,password:Boolean(password),start,close,flush:saveNow,setScreen,restartWhenIdle,closeScreen:()=>dropViewer(1001,'The companion changed its network access.')};
 }
 // The token saved in dataDir, or a new one written there. A file that does not hold one (empty, edited) is replaced.
 // handed: the token a restart or app update carried over. It is the one every open window and paired phone uses, so it

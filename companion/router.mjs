@@ -51,6 +51,7 @@ export function createRouter(ctx){
     if((cookie||req.headers.authorization)&&!await slowFailure(res))throw error('Too many failed sign-in attempts. Try again later.',429);
     throw error(password?'Wrong password.':'Invalid connection token.',401);
    }
+   if(req.method==='GET'&&/^\/api\/sessions\/[^/]+\/messages$/.test(url.pathname)){await routes['GET /api/sessions/:id/messages']({req,res,url,json});return;}
    if(req.method==='GET'&&routes['GET '+url.pathname]){await routes['GET '+url.pathname]({req,res,url,send,json,tagged});return;}
    if(req.method!=='POST')throw error('Route not found.',404);
    // A video or other raw upload goes up as its raw bytes (?name= its file name), streamed to disk: no JSON, no 48 MB cap (videos.mjs).

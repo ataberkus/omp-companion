@@ -84,13 +84,13 @@ export function createRunner(ctx){
  const NEUTRAL=new Set(['subagent_event','subagent_progress','subagent_lifecycle','turn_start','turn_end','agent_pause']),NEUTRAL_UI=new Set(['setStatus','setWidget','custom','cancel']);
  // A streamed thought or reply grows its own message, the last one bar unread steers: looked up from the end, since deltas
  // are most of OMP's event stream and a 600-message transcript scanned from the front cost three scans per delta. Exact:
- // the id is a fresh randomUUID, so it appears once. The copy keeps the 600 cap and backfillEntries' identity check.
+ // the id is a fresh randomUUID, so it appears once. The copy keeps backfillEntries' identity check.
  function streamDelta(s,role,key,delta){
   const id=s[key]??=randomUUID(),list=s.messages;let m;
   for(let i=list.length-1;i>=0;i--)if(list[i].id===id){m=list[i];break;}
   const value=(m?.text||'')+delta;
   if(!m||!value){append(s,role,value,id);return;}
-  m.text=value.slice(-100000);s.messages=list.slice(-600);
+  m.text=value.slice(-100000);s.messages=list.slice();
  }
   // Frames only Claude Code sessions send (claude-runner.mjs): its session id, model and permission mode, context, quota
  // windows, a turn's cost and tokens, and tools the user always allowed.
@@ -634,7 +634,7 @@ async function backfillEntries(s,read){
 function adoptEntries(s,before,r){
  const entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
  for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
- const info={},rebuilt=entryMessages(entries.filter(e=>path.has(e?.id)),400,stashImages,info);
+ const info={},rebuilt=entryMessages(entries.filter(e=>path.has(e?.id)),Infinity,stashImages,info);
  // A message sent (or any transcript change) while reading wins; the rebuild is dropped and tried again later.
  if(!rebuilt.some(m=>m.entryId))return false;
  if(s.messages!==before||['running','queued'].includes(s.status))return null;
@@ -649,7 +649,7 @@ function adoptEntries(s,before,r){
 async function showPath(s,runner){
  const r=await runner.entries(),entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
  for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
- const info={};s.messages=entryMessages(entries.filter(e=>path.has(e?.id)),400,stashImages,info);
+ const info={};s.messages=entryMessages(entries.filter(e=>path.has(e?.id)),Infinity,stashImages,info);
  if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
  s._backfilled=true;delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;
  await refresh(s,runner);
@@ -711,7 +711,7 @@ async function syncFromFile(s){
   // OMP writes a new session's file lazily (after its first reply): none yet is an empty transcript. The new
   // transcript replaces the old one, so whether a prompt was trimmed comes from this import alone.
   const info={};
-  s.messages=await importMessages(file,400,stashImages,info).catch(e=>{if(e.code==='ENOENT')return [];throw error(`Could not read OMP's new session file: ${e.message}`);});
+  s.messages=await importMessages(file,Infinity,stashImages,info).catch(e=>{if(e.code==='ENOENT')return [];throw error(`Could not read OMP's new session file: ${e.message}`);});
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};

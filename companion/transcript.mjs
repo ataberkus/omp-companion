@@ -34,13 +34,12 @@ export function liveMessage(m,id,at){
 }
 // A collab guest's prompt as OMP stores it on the host (a `collab-prompt` custom message): a user message with its author.
 export const collabPrompt=(m,id,at)=>{if(m?.customType!=='collab-prompt')return null;const own=splitPdfRefs(contentText(m.content).trim()),text=own.text.trim(),hasImage=Array.isArray(m.content)&&m.content.some(c=>c?.type==='image');return text||hasImage||own.pdfs.length?{id,role:'user',text:attachedText(text.slice(-100000),hasImage,own.pdfs),hasImage,...(own.pdfs.length?{pdfs:own.pdfs}:{}),at,from:String(m.details?.from||'Guest').slice(0,80)}:null;};
-// Transcripts keep only their newest messages; a long autonomous run can push the user's prompt out of that window.
+// Only explicit preview requests trim the transcript. Live sessions retain the full message order.
 // capMessages returns a new array of the newest `limit` (callers such as backfillEntries detect a transcript change by
 // identity) and records a dropped message of the user's on `into` (promptTrimmed: a session, or an import's info
 // object), so hasPrompt still knows the session was prompted. Persisted on the session: it outlives restarts.
-export const MESSAGE_LIMIT=600;
 const isPrompt=m=>m?.role==='user';
-export function capMessages(into,list,limit=MESSAGE_LIMIT){
+export function capMessages(into,list,limit=Infinity){
  if(list.length>limit&&list.slice(0,-limit).some(isPrompt))into.promptTrimmed=true;
  return list.slice(-limit);
 }
@@ -180,7 +179,7 @@ export async function lastContext(file){
 export async function importMessages(file,limit=400,stash,info){
  const parse=(buf,cut)=>{const frames=[];if(cut)buf=buf.subarray(buf.indexOf(10)+1);for(const line of buf.toString('utf8').split('\n')){try{frames.push(JSON.parse(line));}catch{}}return frames;};
  const fh=await fs.open(file,'r');try{
-  const {size}=await fh.stat(),start=Math.max(0,size-12*1024*1024),at=limit>0&&!info?Math.max(start,size-limit*8192):start;
+  const {size}=await fh.stat(),start=limit===Infinity?0:Math.max(0,size-12*1024*1024),at=limit>0&&!info?Math.max(start,size-limit*8192):start;
   const tail=Buffer.alloc(size-at);await fh.read(tail,0,tail.length,at);
   if(at===start)return entryMessages(parse(tail,at>0),limit,stash,info);
   // The shorter tail starts after its first newline; the rest of the 12 MB ends there.

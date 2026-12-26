@@ -112,8 +112,9 @@ test('a failed automatic title is a notice that names the work, not a reply in t
   const { dir, request } = await boot(t, { omp });
   const [status, created] = await request('/quick-start', { path: dir, prompt: 'do the thing' });
   assert.equal(status, 201);
-  const s = created;
-  for (let n = 0; n < 200 && !s._notices?.some(n => n.text.startsWith('Automatic title:')); n++) await new Promise(r => setTimeout(r, 10));
+  // /quick-start may reply before the SDK reports a failed title. Ask for current state.
+  let s = created;
+  for (let n = 0; n < 200 && !s._notices?.some(n => n.text.startsWith('Automatic title:')); n++) { await tick(); s = (await request('/state?session=' + created.id))[1].sessions.find(v => v.id === created.id); }
   const notice = s._notices?.find(n => n.text.startsWith('Automatic title:'));
   assert.ok(notice, 'the failure is reported');
   assert.match(notice.text, /^Automatic title: Refusal \(cyber\)/);
