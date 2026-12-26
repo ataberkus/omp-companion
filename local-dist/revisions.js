@@ -1,4 +1,5 @@
 import { trim } from './format.js';
+import { mergeWindow, liveMessages } from './transcript-pages.js';
 
 export function createRevisions({ S, isStuck, pageLoads }) {
   function mergeStore(st, view) {
@@ -44,27 +45,20 @@ export function createRevisions({ S, isStuck, pageLoads }) {
     if (!messages || messages.some(m => !m)) { S.tx = null; return false; }
     return holdTranscript(s, t, messages, sent);
   }
-  // Keep the wire order separate from earlier pages: orderEdit always describes the live window alone.
+  const pageChanges = new WeakSet();
   function holdTranscript(s, t, messages, sent) {
     const prev = S.tx?.session === s.id ? S.tx : sent;
-    let older = [], hasMore = !!t.hasMore;
-    if (hasMore && prev && prev.epoch === t.epoch && (prev.older.length || !isStuck() || pageLoads.has(s.id))) {
-      const all = [...prev.older, ...prev.messages], at = all.findIndex(m => m.id === messages[0]?.id);
-      if (at >= 0) {
-        // An append moves the first message out of the window. Keep it for the reader.
-        const live = new Set(messages.map(m => m.id));
-        older = all.slice(0, at).filter(m => !live.has(m.id));
-        hasMore = prev.hasMore;
-      }
-    }
+    const next = mergeWindow(prev, t, messages, isStuck() && !pageLoads.has(s.id));
+    if (prev && (prev.hasMore !== next.hasMore || prev.historyIncomplete !== next.historyIncomplete ||
+        !!prev.reading !== !!next.reading || prev.older.length !== next.older.length)) pageChanges.add(t);
     if (t.hasPrompt != null) s.hasPrompt = t.hasPrompt;
-    s.messages = older.length ? [...older, ...messages] : messages;
-    S.tx = t.epoch ? { session: s.id, epoch: t.epoch, rev: t.rev, messages, older, hasMore, historyIncomplete: !!t.historyIncomplete } : null;
+    s.messages = liveMessages(next);
+    S.tx = t.epoch ? next : null;
     return true;
   }
   // tx.orderEdit { drop, at, del, add, n }: the held order's IDs with the first `drop` dropped, then the `del` at `at`
   // replaced with `add`, n in all (companion/sync.mjs). Null when it does not fit them: out of bounds, or another length.
-  const quiet = st => !!st.sx && !st.sx.changed?.length && !st.sx.top && !st.sx.order && !st.btw && !(st.tx && (st.tx.messages || st.tx.changed?.length || st.tx.order || st.tx.orderEdit));
+  const quiet = st => !!st.sx && !pageChanges.has(st.tx) && !st.sx.changed?.length && !st.sx.top && !st.sx.order && !st.btw && !(st.tx && (st.tx.messages || st.tx.changed?.length || st.tx.order || st.tx.orderEdit));
   return { mergeStore, mergeTx, quiet };
 }
 

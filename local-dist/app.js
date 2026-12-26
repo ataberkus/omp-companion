@@ -1,3 +1,6 @@
+import { createThreadView } from './thread-view.js';
+import { PAGE_SIZE } from './transcript-pages.js';
+import { createDrafts } from './drafts.js';
 import { createMessageSearch } from './message-search.js';
 import { webPushSettings } from './web-push.js';
 import { createAutomationsUI } from './automations.js';
@@ -328,7 +331,7 @@ import { createPredict } from './predict.js';
     });
   const messageSearch = createMessageSearch({
     S, api, modal, closeModal, toast, engineName: id => engineView(id).name, openItem, setNav, update, jumpLatest,
-    markReading() { scrollStuck = false; userUpAt = Date.now(); },
+    markReading() { thread.markReading(); },
   });
 
   function workTime(s) {
@@ -669,7 +672,7 @@ import { createPredict } from './predict.js';
     const view = c.kind + ':' + (c.id || c.file || c.parent || c.engine || '');
     if (view !== S.view) {
       const prev = S.view;
-      keepPlace(prev); messageSearch.leave(view);
+      thread.keepPlace(prev); messageSearch.leave(view);
       S.view = view; S.lastSig = ''; S.sideCounts = null; S.slash = null; keepSpaceAccept();
       if (prev === 'screen:') leaveScreen();
       // Per-file caches only matter for recently viewed sessions; keep them bounded. The viewed preview moves to the newest end
@@ -726,8 +729,7 @@ import { createPredict } from './predict.js';
     input.value = drafts.get(S.view) || '';
     fitComposer(input);
     railObserver.disconnect(); railObserver.observe($('#scroller')); railObserver.observe($('#thread'));
-    stickObserver.disconnect(); stickObserver.observe($('#scroller'));
-    S.reading = false; scrollStuck = true; fitStack();
+    thread.observe($('#scroller')); fitStack();
     ghostObserver.disconnect(); ghostObserver.observe(input);
     if (c.kind === 'native') loadPreview(c.file);
     if (c.kind === 'sub') { $('.composer').hidden = true; const tools = $('#composerTools'); if (tools) tools.hidden = true; loadSub(c.file, true); return; }
@@ -736,94 +738,14 @@ import { createPredict } from './predict.js';
     // Opening a chat on a phone is for reading; only a tap should summon the keyboard.
     if (!phone()) setTimeout(() => { if ($('#questions')?.hidden) input.focus(); }, 0);
   }
-  // Composer drafts per view, text and attached images and PDFs, saved to the companion (debounced) so they survive reloads
-  // and show up on other devices. draftSynced: view → { text, names, at } last agreed with the server, names being the
-  // attachments' names (images, then PDFs). A remote change replaces the composer only while it still shows that draft;
-  // an edit made here since then (text or attachments) is saved over the remote one instead.
-  // draftSaving: view → its save under way; draftRetry: views whose last save failed (offline, companion error).
-  const draftSynced = new Map(), draftTimers = new Map(), draftSaving = new Map(), draftRetry = new Set();
-  const draftKey = view => /^(session|native):./.test(view) ? view : '';
-  // A PDF still being read (attachPdf) is not part of the draft until it is ready.
-  const viewImages = view => S.attachments.filter(a => a.view === view && !a.loading);
-  const imageNames = list => [...list.filter(a => a.image), ...list.filter(a => a.pdf)].map(a => a.name).join('\n');
-  function saveDraft(view) {
-    if (!draftKey(view) || !S.token) return;
-    clearTimeout(draftTimers.get(view));
-    draftTimers.set(view, setTimeout(() => sendDraft(view), 700));
-  }
-  function sendDraft(view, opts) {
-    draftTimers.delete(view);
-    // One save per view at a time, so the companion stores them, and this page records them, in the order they were made.
-    const saving = draftSaving.get(view);
-    if (saving) return saving.then(() => sendDraft(view, opts));
-    const text = Map.prototype.get.call(drafts, view) || '', list = viewImages(view), names = imageNames(list), known = draftSynced.get(view);
-    const sameImages = (known?.names ?? '') === names;
-    if ((known?.text ?? '') === text && sameImages) return;
-    // Attachments go only when the set changed: a text edit leaves the companion's copies as they are.
-    const images = sameImages ? {} : { images: list.filter(a => a.image).map(({ image, preview, name, tokens }) => ({ image, preview, name, tokens })), pdfs: list.filter(a => a.pdf).map(({ pdf, name, tokens }) => ({ pdf, name, tokens })) };
-    const save = api('/draft', { key: view, text, ...images }, opts).then(r => {
-      draftRetry.delete(view);
-      const synced = [...(r.images || []), ...(r.pdfs || [])].join('\n');
-      draftSynced.set(view, { text, names: synced, at: r.at });
-      // The companion kept other images (another device changed them since the last pull): save this composer's over them.
-      if (synced !== names) saveDraft(view);
-    }, e => {
-      // Unreachable or failing companion: saved again after the next poll that gets through (retryDrafts).
-      // A refused draft (too large, session gone) would only be refused again.
-      if (!e.status || e.status >= 500) draftRetry.add(view);
-    }).finally(() => { if (draftSaving.get(view) === save) draftSaving.delete(view); });
-    draftSaving.set(view, save);
-    return save;
-  }
-  const retryDrafts = () => { for (const view of draftRetry) saveDraft(view); draftRetry.clear(); };
-  // Sends drafts still waiting out their debounce now, e.g. before the page reloads or is hidden (opts: api's keepalive).
-  const flushDrafts = opts => Promise.all([...draftTimers].map(([view, timer]) => { clearTimeout(timer); return sendDraft(view, opts); }));
-  // This page holds the view's current draft: edited here and not saved yet, or agreeing with the companion's latest one.
-  const draftKnown = view => {
-    if (!draftKey(view) || draftTimers.has(view) || draftSaving.has(view)) return true;
-    const at = S.store?.drafts?.[view] ?? null, known = draftSynced.get(view);
-    return known ? known.at === at : !at;
-  };
-  async function pullDraft() {
-    const view = S.view;
-    // A running enhance is about to replace the draft: the composer stays as it is until it ends.
-    if (!draftKey(view) || draftTimers.has(view) || draftSaving.has(view) || !S.store || S.enhance.has(view)) return;
-    const at = S.store.drafts?.[view] ?? null, known = draftSynced.get(view);
-    if (known ? known.at === at : !at) return;
-    let remote = { text: '', at: null, images: [] };
-    // Images this composer already holds come back by name only, without their data.
-    const have = viewImages(view).map(a => '&have=' + encodeURIComponent(a.name)).join('');
-    if (at) try { remote = await api('/draft?key=' + encodeURIComponent(view) + have); } catch { return; }
-    // A save made or answered meanwhile is newer than this answer: the next poll compares against it.
-    if (S.view !== view || draftTimers.has(view) || draftSaving.has(view) || draftSynced.get(view) !== known || S.enhance.has(view)) return;
-    const list = viewImages(view), local = Map.prototype.get.call(drafts, view) || '', localNames = imageNames(list);
-    const images = (remote.images || []).map(r => r.image ? { view, image: r.image, preview: r.preview, name: r.name, tokens: r.tokens } : list.find(a => a.image && a.name === r.name))
-      .concat((remote.pdfs || []).map(r => r.pdf ? { view, pdf: r.pdf, name: r.name, tokens: r.tokens, pages: r.pages ?? null, bytes: r.bytes, title: r.title || '' } : list.find(a => a.pdf && a.name === r.name)));
-    if (images.some(a => !a)) return; // an attachment sent by name is gone here: the next poll fetches the draft whole
-    const remoteNames = imageNames(images);
-    draftSynced.set(view, { text: remote.text, names: remoteNames, at: remote.at });
-    if (local !== (known?.text ?? '') || localNames !== (known?.names ?? '')) { if (local !== remote.text || localNames !== remoteNames) saveDraft(view); return; }
-    if (remote.text) Map.prototype.set.call(drafts, view, remote.text); else Map.prototype.delete.call(drafts, view);
-    const input = $('#input');
-    if (input && input.value !== remote.text) { input.value = remote.text; autosize(input); }
-    if (localNames !== remoteNames) S.attachments = S.attachments.filter(a => a.view !== view || a.loading).concat(images);
-    update(); renderAttachments();
-  }
-  class Drafts extends Map { set(k, v) { super.set(k, v); saveDraft(k); return this; } delete(k) { const had = super.delete(k); saveDraft(k); return had; } }
-  const drafts = new Drafts();
-  // Drafts not yet confirmed by the companion, kept in this tab's sessionStorage while the page is away (hidden, or a
-  // reload over a dropped link): a discarded tab brings them back on load and saves them then. Images stay out (size).
-  const DRAFT_BACKUP = 'omp-draft-backup';
-  function backupDrafts() {
-    const out = {};
-    for (const view of new Set([...draftTimers.keys(), ...draftSaving.keys(), ...draftRetry])) { const t = Map.prototype.get.call(drafts, view); if (t) out[view] = t; }
-    try { Object.keys(out).length ? sessionStorage.setItem(DRAFT_BACKUP, JSON.stringify(out)) : sessionStorage.removeItem(DRAFT_BACKUP); } catch {}
-  }
-  try {
-    const kept = JSON.parse(sessionStorage.getItem(DRAFT_BACKUP) || '{}');
-    sessionStorage.removeItem(DRAFT_BACKUP);
-    if (kept && typeof kept === 'object') for (const [view, text] of Object.entries(kept)) if (draftKey(view) && typeof text === 'string' && text) drafts.set(view, text);
-  } catch {}
+  const { drafts, saveDraft, pullDraft, draftKnown, retryDrafts, backupDrafts, flushDrafts, forgetDraft, waitForDrafts } = createDrafts({
+    S, api,
+    changedDraft(text) {
+      const input = $('#input');
+      if (input && input.value !== text) { input.value = text; autosize(input); }
+      update(); renderAttachments();
+    },
+  });
   // The composer grows with its text up to 40% of the window. On touch screens the cap is a third of what is visible,
   // which shrinks while the on-screen keyboard is up, so a long paste never covers the conversation and the toolbar.
   const composerMax = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? (window.visualViewport?.height || window.innerHeight) / 3 : window.innerHeight * 0.4;
@@ -977,53 +899,8 @@ import { createPredict } from './predict.js';
     syncComposerMode();
   }
 
-  // ---------- phone reading mode: scrolled up, the stack steps aside ----------
-  // Reading older output (well above the bottom) hides the plugin strip and the queue tab and shows "↓ Latest" with the
-  // number of new thread parts since; back near the bottom (hysteresis, so the stack's own change can't flip it) undoes it.
-  // jumpUntil: "↓ Latest" brings the stack back first and then scrolls; its own smooth scroll must not count as reading.
-  let readBase = 0, jumpUntil = 0;
-  function setReading(on) {
-    const wrap = $('.composer-wrap'), btn = $('#jumpLatest');
-    if (!!S.reading === on || !wrap || !btn) return;
-    S.reading = on;
-    if (on) readBase = $('#thread')?.children.length || 0;
-    wrap.classList.toggle('reading', on); btn.hidden = !on;
-  }
-  function syncReading() {
-    const sc = $('#scroller'), btn = $('#jumpLatest');
-    if (!sc || !btn) return;
-    const d = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    if (d < 80) { jumpUntil = 0; setReading(false); }
-    else if (d > 240 && Date.now() > jumpUntil) setReading(true);
-    if (!S.reading) return;
-    const n = Math.max(0, ($('#thread')?.children.length || 0) - readBase), label = n ? `${n} new` : 'Latest';
-    const el = $('#jumpLatestLabel');
-    if (el && el.textContent !== label) { el.textContent = label; btn.setAttribute('aria-label', n ? `Jump to the latest output, ${n} new` : 'Jump to the latest output'); }
-  }
-  function jumpLatest() {
-    if (messageSearch.page(threadWin.owner)) { messageSearch.clear(); update(); }
-    const sc = $('#scroller');
-    if (!sc) return;
-    jumpUntil = Date.now() + 1500; userUpAt = 0; setReading(false); threadWin.pinned = false; // the next render trims "Show earlier" again
-    // One scrollTo could stop short: a smooth scroll cut off by a poll re-rendering the thread, a flick's leftover momentum,
-    // or a height still settling (images, math). Jump straight there and re-apply each frame until it stays at the bottom.
-    let frames = 0, settled = 0;
-    const step = () => {
-      const d = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-      if (d > 2) { sc.scrollTop = sc.scrollHeight; settled = 0; } else settled++;
-      if (settled < 6 && ++frames < 90) requestAnimationFrame(step);
-      else { scrollStuck = true; syncReading(); }
-    };
-    step();
-  }
-  // The chat's box shrinks when the stack grows (composer opening, keyboard, a question arriving): one read at the bottom stays there.
-  let scrollStuck = true;
-  // The thumb wins: while a finger is on the chat, or just after a finger, a flick's momentum or a wheel moved it up, no
-  // render and no resize pulls it back to the bottom (userScrolling). Set by the touch, wheel and scroll listeners.
-  let thumbDown = false, userUpAt = 0, gestureAt = 0, lastTop = 0;
-  const userScrolling = () => thumbDown || Date.now() - userUpAt < 1200;
-  const stickObserver = new ResizeObserver(() => { const sc = $('#scroller'); if (sc && scrollStuck && !userScrolling()) sc.scrollTop = sc.scrollHeight; });
-
+  const thread = createThreadView({ S, api, toast, update, current, lean, lowData, messageSearch });
+  function jumpLatest() { thread.jumpLatest(); }
   const previewLoading = new Set();
   async function loadPreview(file) {
     if (S.previews.has(file) || previewLoading.has(file)) return;
@@ -1050,7 +927,17 @@ import { createPredict } from './predict.js';
       renderTopbarSession(s);
       // Another session's poll may still be in S.store; only the thread waits for this one's messages, the chrome renders now.
       if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = loadingThread('Loading…'); }
-      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { page: S.tx?.session === s.id ? S.tx : null, compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined), history: features(s).transcriptEntries && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...engineSpeaker(s) }); }
+      else {
+        loadAdvisorTx(s.sessionFile || '');
+        const page = S.tx?.session === s.id ? S.tx : null;
+        if (page?.reading) renderThread(withAdvisor(page.reading, s.sessionFile), 'history', s.id, { page, ...engineSpeaker(s) });
+        else renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, {
+          page, compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry,
+          task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined),
+          history: features(s).transcriptEntries && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'),
+          ...engineSpeaker(s),
+        });
+      }
       renderExtras(s);
       renderBtw(s);
       showNotices(s);
@@ -1373,9 +1260,7 @@ import { createPredict } from './predict.js';
   function rescueDraft(view) {
     const { home } = S.ownDrafts.get(view);
     S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view);
-    clearTimeout(draftTimers.get(view)); draftTimers.delete(view);
-    const text = Map.prototype.get.call(drafts, view) || '';
-    Map.prototype.delete.call(drafts, view); // not saved: the companion keeps no draft for a removed session
+    const text = forgetDraft(view);
     S.home.prompt = [S.home.prompt, text].filter(t => t.trim()).join('\n\n');
     for (const a of S.attachments) if (a.view === view) a.view = home;
     toast('The draft session is gone. Your draft is back in New session.', 'err');
@@ -2973,126 +2858,6 @@ import { createPredict } from './predict.js';
   // Every input of a settled group's markup besides its messages (see cachedPart); the live one is built on every render.
   const groupCtx = group => [S.expandAll ? 1 : 0, diffMode(), lean() ? 1 : 0, groupOpen.get(group[0].id), ...group.map(m => rowOpen.get(m.id))].join('|');
 
-  // ---------- thread window: a lean screen keeps a long thread's latest parts in the DOM ----------
-  // The latest THREAD_WINDOW parts (fewer on a data-saving or slow link) show, with "Show earlier" above them; the parts
-  // above are not even built. While the user reads above the bottom, the first part shown stays put and new output only
-  // appends; back at the bottom the window shrinks to the latest again, unless the user asked for earlier ones (pinned).
-  // Per thread owner: another session starts at its latest. Wide screens with a fine pointer show every part.
-  const THREAD_WINDOW = 50;
-  const threadWin = { owner: null, start: '', pinned: false, keys: [] };
-  function windowParts(parts, owner, atBottom) {
-    const w = threadWin;
-    if (w.owner !== owner) Object.assign(w, { owner, start: '', pinned: false }, savedWindow(owner));
-    w.keys = parts.map(p => p[0]);
-    if (w.reveal) { w.reveal = false; w.start = parts[0]?.[0] || ''; return parts; }
-    if (!lean() || parts.length <= THREAD_WINDOW) { w.start = ''; return parts; }
-    let from = w.start ? w.keys.indexOf(w.start) : -1;
-    if (from < 0 || (atBottom && !w.pinned)) { from = Math.max(0, parts.length - (lowData() ? 30 : THREAD_WINDOW)); w.pinned = false; }
-    w.start = w.keys[from];
-    if (!from) return parts;
-    return [['earlier', `<div class="thread-earlier"><button type="button" class="btn sm ghost" data-act="threadEarlier" aria-label="Show ${from} earlier ${from === 1 ? 'item' : 'items'} of this conversation">↑ Show earlier <span class="muted">(${from})</span></button></div>`], ...parts.slice(from)];
-  }
-  // Older pages are separate from the live window used to merge transcript deltas.
-  const PAGE_SIZE = 80;
-  const pageLoads = new Set();
-  async function loadEarlier() {
-    const id = stateSession(), tx = S.tx;
-    if (!id || tx?.session !== id || !tx.hasMore || pageLoads.has(id)) return;
-    const before = (tx.older[0] || tx.messages[0])?.id;
-    if (!before) return;
-    pageLoads.add(id);
-    const button = $('#thread [data-act="loadEarlier"]');
-    if (button) { button.disabled = true; button.textContent = 'Loading…'; }
-    try {
-      const page = await api(`/sessions/${encodeURIComponent(id)}/messages?before=${encodeURIComponent(before)}&limit=${PAGE_SIZE}`);
-      // Another poll may have extended the tail while this page was in flight.
-      const live = S.tx, s = S.store?.sessions.find(x => x.id === id);
-      if (!s || current().kind !== 'session' || stateSession() !== id || live?.session !== id || live.epoch !== tx.epoch || s.messages?.[0]?.id !== before) return;
-      const held = new Set(s.messages.map(m => m.id));
-      const older = page.messages.filter(m => !held.has(m.id));
-      if (!older.length && page.hasMore) throw new Error('The earlier messages changed. Try again.');
-      live.older = [...older, ...live.older];
-      live.hasMore = !!page.hasMore;
-      live.historyIncomplete = !!page.historyIncomplete;
-      s.messages = [...live.older, ...live.messages];
-      revealEarlier('loadEarlier', () => { threadWin.reveal = true; });
-    } catch (e) { if (!e.auth) toast(e.message, 'err'); }
-    finally {
-      pageLoads.delete(id);
-      if (button?.isConnected) { button.disabled = false; button.textContent = '↑ Load earlier messages'; }
-    }
-  }
-  function threadEarlier() {
-    const w = threadWin, from = w.keys.indexOf(w.start);
-    if (from <= 0) return;
-    revealEarlier('threadEarlier', () => { w.start = w.keys[Math.max(0, from - THREAD_WINDOW)]; });
-  }
-  // Keep the first visible part in place while the added parts take their real heights.
-  function revealEarlier(action, reveal) {
-    const sc = $('#scroller'), anchor = $(`#thread [data-act="${action}"]`)?.closest?.('.thread-earlier')?.nextElementSibling;
-    const y = anchor?.getBoundingClientRect?.().top, back = sc ? sc.scrollHeight - sc.scrollTop : 0;
-    reveal(); threadWin.pinned = true; scrollStuck = false; userUpAt = Date.now();
-    S.lastSig = ''; update();
-    const keep = () => { if (sc && anchor?.isConnected && y !== undefined) sc.scrollTop += anchor.getBoundingClientRect().top - y; };
-    if (sc) sc.scrollTop = sc.scrollHeight - back;
-    // Parts skipped by content-visibility take their real heights over several frames: hold the anchor for about half a
-    // second (30 frames), or until a finger or wheel takes over.
-    const t0 = Date.now();
-    let frames = 0;
-    const settle = () => { if (thumbDown || gestureAt > t0) return; keep(); if (++frames < 30) requestAnimationFrame(settle); };
-    settle();
-    if (!$('#thread .thread-earlier')) $('#thread')?.firstElementChild?.querySelector?.('button, summary, [tabindex]')?.focus?.({ preventScroll: true });
-  }
-  // Scroll position and window across a suspended or discarded tab (a phone switching apps, a Tailscale reconnect that
-  // reloads the page): kept in sessionStorage when the page is hidden, applied by the first render of the same thread.
-  const SCROLL_KEY = 'omp-scroll';
-  let savedScroll = null;
-  try { const v = JSON.parse(sessionStorage.getItem(SCROLL_KEY)); if (v && typeof v.owner === 'string' && Date.now() - v.at < 3600e3) savedScroll = v; } catch {}
-  const savedWindow = owner => savedScroll?.owner === owner && typeof savedScroll.start === 'string' ? { start: savedScroll.start, pinned: !!savedScroll.pinned } : {};
-  function saveScroll() {
-    const sc = $('#scroller');
-    if (!sc || threadWin.owner == null || !$('#thread')?.children.length) return;
-    try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ owner: threadWin.owner, start: threadWin.start, pinned: threadWin.pinned, top: sc.scrollTop, bottom: sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160, at: Date.now() })); } catch {}
-  }
-  // True when it put the thread back where it was read (not at the bottom); only the first thread rendered may use it.
-  function restoreScroll(owner, sc) {
-    const v = savedScroll;
-    savedScroll = null;
-    if (!v || v.owner !== owner) return false;
-    if (v.bottom || !(v.top >= 0)) return false;
-    sc.scrollTop = v.top; userUpAt = Date.now();
-    return true;
-  }
-  // Where each view was left while reading above its end (view → its first part on screen and that part's offset), so coming
-  // back from another session, the diff or a page opens it there. Left at the bottom, a conversation opens at its latest.
-  const readPlaces = new Map();
-  function keepPlace(view) {
-    const sc = $('#scroller'), th = $('#thread');
-    if (sc?.getBoundingClientRect && th?.children.length && threadWin.view === view) {
-      readPlaces.delete(view);
-      const top = sc.getBoundingClientRect().top, i = [...th.children].findIndex(n => n.getBoundingClientRect().bottom > top);
-      if (i >= 0 && sc.scrollHeight - sc.scrollTop - sc.clientHeight >= 160) {
-        readPlaces.set(view, { i, part: th._parts?.[i]?.[0], y: th.children[i].getBoundingClientRect().top - top, top: sc.scrollTop, start: threadWin.start, pinned: threadWin.pinned });
-        trim(readPlaces, 50);
-      }
-    }
-    threadWin.view = null;
-  }
-  // Parts off screen have estimated heights (content-visibility) and images load late, so the part is held at its offset for
-  // the first frames; a scroll by the user ends that.
-  function restorePlace(v) {
-    const sc = $('#scroller'), th = $('#thread'), at = v.part == null ? v.i : (th._parts || []).findIndex(p => p[0] === v.part), n = th.children[at];
-    const t0 = Date.now(); let frames = 0;
-    scrollStuck = false; userUpAt = t0;
-    if (!n) { sc.scrollTop = v.top; return; }
-    const step = () => {
-      if (!n.isConnected || thumbDown || gestureAt > t0) return;
-      const off = n.getBoundingClientRect().top - sc.getBoundingClientRect().top - v.y;
-      if (Math.abs(off) >= 1) sc.scrollTop += off;
-      if (++frames < 20) requestAnimationFrame(step);
-    };
-    step();
-  }
   function renderThread(messages, status, ownerId, opts = {}) {
     heldDiffMode = diffMode(); useParts(ownerId);
     try {
@@ -3129,21 +2894,21 @@ import { createPredict } from './predict.js';
       if (u && !u.steer && (u.entryId || u.ompAt)) { for (let i = lastUser + 1; i < messages.length; i++) if (messages[i].role === 'assistant') lastReply = i; }
       else lastUser = -1;
     }
-    const sig = [ownerId, opts.page?.hasMore, opts.page?.historyIncomplete, messages[0]?.id, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
+    const sig = [ownerId, !!opts.page?.reading, opts.page?.hasMore, opts.page?.historyIncomplete, messages[0]?.id, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
     // A spoken reply can still be streaming above a delegation, a typed command or its agent reply.
     const spoken = messages.findLast(m => m.role === 'live-assistant')?.text;
     if (sig === S.lastSig && spoken === S.lastSpoken) return;
     S.lastSpoken = spoken;
     const scroller = $('#scroller');
     // Near the bottom, the thread follows new output, unless the user's thumb or wheel is moving it (userScrolling).
-    const nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160 && !userScrolling()) || !$('#thread').children.length;
+    const nearBottom = (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160 && !thread.userScrolling()) || !$('#thread').children.length;
     // [key, html] parts for setKeyed: a poll rebuilds only the parts whose markup changed (the streaming tail, mostly).
     // A key repeats only for messages without unique IDs, which then key by position. html may be a builder, called only
     // for the parts the thread window shows (windowParts); one that builds nothing is left out then.
     const parts = [], seen = new Map();
     const add = (key, html, nest) => { if (!html) return; const n = seen.get(key) || 0; seen.set(key, n + 1); parts.push([n ? key + '#' + n : key, html, nest]); };
     if (opts.head) add('head', opts.head);
-    else if (status === 'history') add('hist', `<div class="history-note">📜 Saved OMP session. Type below to continue it here. It picks up exactly where it left off.</div>`);
+    else if (status === 'history' && !opts.page?.reading) add('hist', `<div class="history-note">📜 Saved OMP session. Type below to continue it here. It picks up exactly where it left off.</div>`);
     for (let i = 0; i < messages.length; i++) {
       const m = messages[i];
       if (m.adv) {
@@ -3244,22 +3009,17 @@ import { createPredict } from './predict.js';
     const draft = $('#thread [data-steerinput]'), focused = draft && document.activeElement === draft;
     if (draft && S.editSteer) S.editSteer.text = draft.value;
     // Back in a conversation left while reading above its end: its window opens where it was, not at the latest.
-    const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
-    if (threadWin.view !== S.view) { threadWin.view = S.view; if (place) Object.assign(threadWin, { owner: ownerId, start: place.start, pinned: place.pinned }); }
-    const shown = windowParts(parts, ownerId, nearBottom && !place).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
-    // Expand the existing lean window first. Only the first visible page needs a network request.
-    if (opts.page && shown[0]?.[0] !== 'earlier') {
-      if (opts.page.hasMore) shown.unshift(['page', '<div class="thread-earlier"><button type="button" class="btn sm ghost" data-act="loadEarlier">↑ Load earlier messages</button></div>']);
-      if (opts.page.historyIncomplete) shown.unshift(['incomplete', '<div class="history-note" role="status">Some earlier messages could not be recovered.</div>']);
-    }
+    const place = thread.viewPlace(ownerId);
+    const shown = thread.windowParts(parts, ownerId, nearBottom && !place).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
+    thread.pageControls(shown, opts.page);
     setKeyed($('#thread'), shown);
     S.lastSig = sig; // only once rendered: a throwing render retries on the next poll instead of claiming it is done
     showThreadImages($('#thread'));
     const fresh = $('#thread [data-steerinput]');
     if (fresh && S.editSteer) { if (fresh !== draft) fresh.value = S.editSteer.text; if (focused || S.editSteer.focus) { fresh.focus(); if (S.editSteer.focus) fresh.setSelectionRange(fresh.value.length, fresh.value.length); S.editSteer.focus = false; } }
-    if (place) restorePlace(place);
-    else if (!restoreScroll(ownerId, scroller) && nearBottom) scroller.scrollTop = scroller.scrollHeight;
-    syncReading();
+    if (place) thread.restorePlace(place);
+    else if (!thread.restoreScroll(ownerId, scroller) && nearBottom) scroller.scrollTop = scroller.scrollHeight;
+    thread.syncReading();
   }
 
   // ---------- prompt rail: one tick per user prompt, placed like a scrollbar annotation ----------
@@ -3578,9 +3338,8 @@ import { createPredict } from './predict.js';
             return fileDiff(f, { edit, review, reviewSig: review?.sig, meta: tree ? '' : list.length > 1 ? `<span class="muted fd-when">edit ${j + 1}/${list.length} · ${esc(clock(f.at))}</span>` : `<span class="muted fd-when">${esc(clock(f.at))}</span>` }); }).join('')) + '</section>'; }).join(''));
     S.lastSig = sig;
     $('#thread')?.querySelector?.('[data-noteform] textarea')?.focus();
-    const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
-    threadWin.view = S.view;
-    if (place) restorePlace(place);
+    const place = thread.viewPlace();
+    if (place) thread.restorePlace(place);
   }
   function setViewed(parent, path, sig, on) {
     const k = parent + '|' + (S.changesMode === 'tree' && parent.startsWith('s:') ? 'tree' : 'edits'), m = viewedAll[k] ||= {};
@@ -5232,8 +4991,7 @@ import { createPredict } from './predict.js';
     // Its draft goes with it: nothing here may save it again, nor bring it back to New session (rescueDraft).
     const view = 'session:' + id;
     S.ownDrafts.delete(view); S.enhance.delete(view); S.enhanceFail.delete(view); S.enhanceUndo.delete(view);
-    clearTimeout(draftTimers.get(view)); draftTimers.delete(view); draftRetry.delete(view); draftSynced.delete(view);
-    Map.prototype.delete.call(drafts, view); S.attachments = S.attachments.filter(a => a.view !== view);
+    forgetDraft(view); S.attachments = S.attachments.filter(a => a.view !== view);
     toast(r.pending ? `Deleted “${plan.title}”. Windows still holds its folder; it is removed once Windows lets go of it.` : `Deleted “${plan.title}”`);
     // Its history row (the engine's transcript, now erased) leaves at once, and the history list is read again.
     S.native = (S.native || []).filter(n => n.managedId !== id); S.nativeAt = 0;
@@ -5708,8 +5466,8 @@ import { createPredict } from './predict.js';
     const join = t => [String(t || '').trimEnd(), line].filter(Boolean).join('\n');
     const input = S.view === view && ($('#homePrompt') || $('#input'));
     if (view.startsWith('home:')) S.home.prompt = join(S.home.prompt);
-    else drafts.set(view, join(Map.prototype.get.call(drafts, view)));
-    if (input) { input.value = view.startsWith('home:') ? S.home.prompt : Map.prototype.get.call(drafts, view); autosize(input); update(); }
+    else drafts.set(view, join(drafts.get(view)));
+    if (input) { input.value = view.startsWith('home:') ? S.home.prompt : drafts.get(view); autosize(input); update(); }
   }
   const attachVideo = file => uploadRaw(file, '/api/video', 'video.mp4', { video: true });
   const attachUpload = file => uploadRaw(file, '/api/upload', 'file', { file: true });
@@ -5850,6 +5608,7 @@ import { createPredict } from './predict.js';
     const docs = attachment.filter(a => a.pdf).map(({ name, pages, bytes, title }) => ({ name, pages, bytes, title }));
     const pending = { text, imagePreview: attachment.filter(a => a.image).map(a => a.preview), ...(docs.length || retryPdfs?.length ? { pdfs: docs.length ? docs : retryPdfs } : {}), queued: kind === 'follow_up', at: Date.now() };
     let pendingView = sendView;
+    if (c.kind === 'session' && S.tx?.session === c.id && S.tx.reading) jumpLatest();
     S.sending.set(pendingView, pending);
     if (!retry) { S.attachments = S.attachments.filter(a => a.view !== sendView); input.value = ''; drafts.delete(sendView); autosize(input); }
     S.lastSig = ''; update();
@@ -6743,13 +6502,13 @@ import { createPredict } from './predict.js';
   // when it changed and the store's other fields (top) when they changed; the rest are the summaries already held. A reply
   // without sx (an older companion) is the whole store. Null when the changes don't fit what is held: the caller polls
   // the whole list instead.
-  const { mergeStore, mergeTx, quiet } = createRevisions({ S, isStuck: () => scrollStuck, pageLoads });
+  const { mergeStore, mergeTx, quiet } = createRevisions({ S, isStuck: thread.isStuck, pageLoads: thread.pageLoads });
 
   let stateSeq = 0, stateShown = 0, renderedAt = 0;
   // The automatic restart happened (a new instance answers): save the drafts, then reload like restartCompanion.
   function followAutoRestart(was, now) {
     if (!(was?.autoRestart?.on || was?.autoRestart?.firing) || !now.instance || now.instance === was.instance) return;
-    void flushDrafts().finally(() => Promise.allSettled([...draftSaving.values()])).finally(() => { try { sessionStorage.setItem(RESTARTED, '1'); } catch {} location.reload(); });
+    void flushDrafts().finally(waitForDrafts).finally(() => { try { sessionStorage.setItem(RESTARTED, '1'); } catch {} location.reload(); });
   }
   // Live state and HTTP fallback share a reducer. Never apply an HTTP reply
   // over a WebSocket subscription that has already claimed its base revisions.
@@ -6964,7 +6723,7 @@ import { createPredict } from './predict.js';
   // A phone switching apps or a closing tab may never run the 700 ms draft debounce (frozen or gone): save pending drafts
   // now. Drafts the companion has not confirmed (offline, a save under way) are also kept in this tab (backupDrafts), and
   // where the thread was read (saveScroll), for a page the phone discards or reloads meanwhile.
-  const away = () => { backupDrafts(); saveScroll(); void flushDrafts({ keepalive: true }); };
+  const away = () => { backupDrafts(); thread.saveScroll(); void flushDrafts({ keepalive: true }); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
   window.addEventListener('pagehide', away);
 
@@ -7313,8 +7072,8 @@ import { createPredict } from './predict.js';
     else if (act === 'composerToggle') toggleComposer();
     else if (act === 'dismissKeyboard') $('#input')?.blur();
     else if (act === 'jumpLatest') jumpLatest();
-    else if (act === 'threadEarlier') threadEarlier();
-    else if (act === 'loadEarlier') loadEarlier();
+    else if (act === 'threadEarlier') thread.threadEarlier();
+    else if (act === 'loadEarlier' || act === 'loadNewer') thread.loadPage(act === 'loadEarlier');
     else if (act === 'compactPref') { closeMenu(a.closest('.menu')); S.compactComposer = !S.compactComposer; try { localStorage.setItem('omp-compact-composer', S.compactComposer ? '1' : '0'); } catch {} update(); }
     else if (act === 'disconnect') setToken('');
     else if (act === 'plugins') openPlugins('', a);
@@ -8177,22 +7936,12 @@ import { createPredict } from './predict.js';
   document.addEventListener('scroll', e => {
     if (e.target instanceof Element) touched.add(e.target);
     if (e.target.id === 'scroller') {
-      const sc = e.target;
-      // Moved up by a finger, its momentum or a wheel (not by a render trimming or growing the thread): the user's.
-      if (sc.scrollTop < lastTop - 1 && (thumbDown || Date.now() - gestureAt < 1000)) userUpAt = Date.now();
-      lastTop = sc.scrollTop;
-      scrollStuck = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48; markPromptRail(); syncReading();
+      thread.followScroll(e.target);
+      markPromptRail();
     }
     else if (e.target.classList?.contains('composer-wrap')) { const w = e.target; w._scrolled = w.scrollHeight - w.scrollTop - w.clientHeight > 4; }
     else if (e.target.id === 'input' && ghost) renderGhost();
   }, true);
-  // userScrolling's inputs: a finger on the chat, and when a finger, a flick or a wheel last moved it.
-  const onScroller = e => !!e.target?.closest?.('#scroller');
-  document.addEventListener('touchstart', e => { if (onScroller(e)) { thumbDown = true; gestureAt = Date.now(); } }, { passive: true, capture: true });
-  const lift = () => { if (thumbDown) { thumbDown = false; gestureAt = Date.now(); } };
-  document.addEventListener('touchend', lift, { passive: true, capture: true });
-  document.addEventListener('touchcancel', lift, { passive: true, capture: true });
-  document.addEventListener('wheel', e => { if (onScroller(e)) { gestureAt = Date.now(); if (e.deltaY < 0) userUpAt = gestureAt; } }, { passive: true, capture: true });
   // Moving the caret off the end hides the suggestion; returning brings it back.
   document.addEventListener('selectionchange', () => { if (ghost) renderGhost(); });
   document.addEventListener('input', e => {
