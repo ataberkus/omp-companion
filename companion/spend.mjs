@@ -1,6 +1,7 @@
 // Spend: transcript costs and per-model spend from OMP's stats.db, synced with `omp stats` in the background.
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { replaceFile } from './util.mjs';
 import * as os from 'node:os';
 export function createSpend(ctx){
  const {execOmp,statsFile=path.join(os.homedir(),'.omp','stats.db')}=ctx;
@@ -39,26 +40,57 @@ async function openStatsDb(file){
 // model "claude-code/<model>". Codex CLI turns too (Codex's own cost estimate per turn, codex-runner.mjs), as
 // "codex/<model>", and Antigravity CLI turns (the cost agy reports, when it reports one, agy-runner.mjs), as "agy/<model>".
 const ledgerFile=ctx.dataDir&&path.join(ctx.dataDir,'claude-spend.json');
-let ledger,ledgerTimer,ledgerWrite=Promise.resolve();
+let ledger,ledgerTimer,ledgerWrite=Promise.resolve(),loading,dirty=false;
+const charges=[];
+async function readLedger(){
+ const rows=new Map();
+ let raw;
+ try{raw=await fs.readFile(ledgerFile,'utf8');}catch(e){if(e.code==='ENOENT')return rows;throw e;}
+ let data;
+ try{data=JSON.parse(raw);}catch{}
+ if(data?.v>1)throw new Error('This spend ledger needs a newer companion.');
+ if(!Array.isArray(data?.rows)||data.rows.some(r=>!Number.isFinite(r?.at)||typeof r.model!=='string'||!Number.isFinite(r.cost))){
+  // A damaged ledger is never replaced unless its original bytes are safe.
+  const kept=ledgerFile+'.'+Date.now()+'.damaged';
+  await fs.copyFile(ledgerFile,kept,fs.constants.COPYFILE_EXCL);
+  console.error('Damaged spend history kept at',kept);
+ }else for(const r of data.rows)rows.set(r.at+'\n'+r.model,r);
+ return rows;
+}
 async function loadLedger(){
- if(ledger||!ledgerFile)return ledger;
- ledger=new Map();
- try{const d=JSON.parse(await fs.readFile(ledgerFile,'utf8'));for(const r of Array.isArray(d?.rows)?d.rows:[])if(Number.isFinite(r?.at)&&typeof r.model==='string'&&Number.isFinite(r.cost))ledger.set(r.at+'\n'+r.model,r);}catch{}
+ if(!ledgerFile)return;
+ if(!ledger)ledger=await (loading??=readLedger().finally(()=>{loading=undefined;}));
+ for(const {at,model,cost,usage} of charges.splice(0)){
+  const key=at+'\n'+model,r=ledger.get(key)||{at,model,cost:0};
+  r.cost+=Number(cost)||0;
+  for(const k of ['input','output','cacheRead','cacheWrite'])r[k]=(Number(r[k])||0)+(Number(usage[k])||0);
+  ledger.set(key,r);dirty=true;
+ }
  return ledger;
 }
-function saveLedger(){
- if(ledgerTimer||!ledgerFile)return;
- ledgerTimer=setTimeout(()=>{ledgerTimer=undefined;const rows=[...ledger.values()];const tmp=`${ledgerFile}.${process.pid}.tmp`;
-  ledgerWrite=ledgerWrite.then(async()=>{try{await fs.writeFile(tmp,JSON.stringify({v:1,rows}),{mode:0o600});await fs.rename(tmp,ledgerFile);}catch{await fs.rm(tmp,{force:true}).catch(()=>{});}});},2000);
+function scheduleLedger(){
+ if(ledgerTimer||ctx.closing)return;
+ ledgerTimer=setTimeout(()=>flushSpend().catch(e=>{console.error('Spend save failed:',e.code||'unavailable');scheduleLedger();}),2000);
  ledgerTimer.unref?.();
 }
-async function recordSpend(prefix,fallback,model,cost,usage={}){
+function flushSpend(){
+ clearTimeout(ledgerTimer);ledgerTimer=undefined;
+ return ledgerWrite=ledgerWrite.catch(()=>{}).then(async()=>{
+  if(!dirty&&!charges.length)return;
+  await loadLedger();
+  const tmp=`${ledgerFile}.${process.pid}.tmp`;
+  dirty=false;
+  try{
+   await fs.writeFile(tmp,JSON.stringify({v:1,rows:[...ledger.values()]}),{mode:0o600,flush:true});
+   await replaceFile(tmp,ledgerFile);
+  }catch(e){dirty=true;await fs.rm(tmp,{force:true}).catch(()=>{});throw e;}
+ });
+}
+function recordSpend(prefix,fallback,model,cost,usage={}){
  if(!ledgerFile||!(cost>0||usage.input||usage.output))return;
- await loadLedger();
- const at=Math.floor(Date.now()/3600000)*3600000,name=prefix+'/'+String(model||fallback).replace(/^codex\//,'').replace(/[\r\n]/g,'').slice(0,80),key=at+'\n'+name;
- const r=ledger.get(key)||{at,model:name,cost:0,input:0,output:0,cacheRead:0,cacheWrite:0};
- r.cost+=Number(cost)||0;for(const k of ['input','output','cacheRead','cacheWrite'])r[k]+=Number(usage[k])||0;
- ledger.set(key,r);saveLedger();
+ const at=Math.floor(Date.now()/3600000)*3600000,name=prefix+'/'+String(model||fallback).replace(/^codex\//,'').replace(/[\r\n]/g,'').slice(0,80);
+ charges.push({at,model:name,cost,usage:{...usage}});
+ scheduleLedger();
 }
 const recordClaudeSpend=(model,cost,usage)=>recordSpend('claude-code','claude',model,cost,usage);
 const recordCodexSpend=(model,cost,usage)=>recordSpend('codex','codex',model,cost,usage);
@@ -77,5 +109,5 @@ async function spend(sync){
  rows.push(...await claudeRows());
  return {rows,syncing:!!statsSync.running,syncError:statsSync.error};
 }
- return {spend,transcriptCost,recordClaudeSpend,recordCodexSpend,recordAgySpend};
+ return {spend,flushSpend,transcriptCost,recordClaudeSpend,recordCodexSpend,recordAgySpend};
 }

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GoalController, goalSlashHost } from './goal-host.mjs';
 import { loadPlanMode } from './plan-host.mjs';
 import { loadCommandHosts, unhostedMessage } from './command-hosts.mjs';
-import { RUNTIME_FILES, RUNTIME_PACKAGES, ompSources, preheat, setAside, versionAt } from './omp-sdk.mjs';
+import { pinSdk, RUNTIME_FILES, RUNTIME_PACKAGES, ompSources, preheat, setAside, versionAt } from './omp-sdk.mjs';
 import { loadCustomUI, customUI } from './custom-ui.mjs';
 import { loadFormDialog } from './form-dialog.mjs';
 import { loadMcpConfig } from './mcp-config.mjs';
@@ -157,6 +157,7 @@ export function ompHost(entry, { dataDir } = {}) {
  const load = () => loaded ??= (async () => {
   const sources = ompSources(entry, dataDir);
   pendingSrc = sources[0];
+  pinSdk(dataDir, pendingSrc);
   // A newer copy that does not load is set aside (omp-sdk.mjs setAside): the next start neither imports it nor warns again.
   const rt = await loadFirst(sources, (src, e) => { if (dataDir) void setAside(dataDir, src, e.message); });
   loadedSrc = rt.src;

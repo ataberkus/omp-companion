@@ -4,7 +4,7 @@
 // this companion (unfitParts): a copy that does not is never imported, and one that failed to load is set aside for good.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -115,6 +115,19 @@ function unfitReason(dataDir, version) {
  catch { return null; }
 }
 
+// Keep the lease for the process lifetime. OMP imports some modules only when a tool is first used.
+// A host can be running a previous build after the companion that started it is gone.
+export function pinSdk(dataDir,src){
+ if(!dataDir||!src)return;
+ const version=path.relative(store(dataDir),src).split(path.sep)[0];
+ if(VERSION.test(version))writeFileSync(path.join(store(dataDir),version,'.user-'+process.pid),'',{mode:0o600});
+}
+function alive(pid){try{process.kill(Number(pid),0);return true;}catch(e){return e.code!=='ESRCH';}}
+function inUse(dir){
+ try{return readdirSync(dir).some(n=>/^\.user-\d+$/.test(n)&&alive(n.slice(6)));}
+ catch(e){return e.code!=='ENOENT';}
+}
+
 /** Sets an SDK version aside: records why in <version>.unfit and removes its copy (no session in this process loaded it).
  *  `src` is the copy's src/ folder; anything outside the store (the bundled SDK, a checkout) is left alone. */
 export async function setAside(dataDir, src, reason) {
@@ -124,7 +137,7 @@ export async function setAside(dataDir, src, reason) {
  console.error(`OMP SDK ${version} does not fit this companion (${reason}); it is set aside and sessions use the next SDK.`);
  try {
   await fs.writeFile(unfitFile(dataDir, version), JSON.stringify({ at: Date.now(), companion: companionId(), reason: String(reason).slice(0, 500) }));
-  await fs.rm(path.join(store(dataDir), version), { recursive: true, force: true });
+  if (!inUse(path.join(store(dataDir), version))) await fs.rm(path.join(store(dataDir), version), { recursive: true, force: true });
  } catch (e) { console.error(`Could not set OMP SDK ${version} aside: ${e.message}`); }
 }
 
@@ -205,6 +218,10 @@ async function sync({ entry, dataDir, prune = () => false, timeout = 20 * 60 * 1
    await setAside(dataDir, srcIn(dir), `missing ${missing.join(', ')}`);
    return { status: 'error', version, output: `OMP SDK ${version} does not fit this companion (missing ${missing.join(', ')}); sessions keep OMP ${active}. Update the companion.` };
   }
+  if (inUse(dir)) {
+   await fs.rm(tmp, { recursive: true, force: true });
+   return { status: 'skipped', output: 'This OMP SDK is in use. Repair it after those sessions finish.' };
+  }
   await fs.rm(dir, { recursive: true, force: true });
   await fs.rename(tmp, dir);
   if (prune()) await pruneStore(dataDir, version);
@@ -214,12 +231,17 @@ async function sync({ entry, dataDir, prune = () => false, timeout = 20 * 60 * 1
 
 /** Deletes every entry of the SDK store except `keep` (a version folder) and the notes of versions this companion set
  *  aside (an earlier companion's notes no longer apply). */
-async function pruneStore(dataDir, keep) {
+export async function pruneStore(dataDir, keep) {
  const root = store(dataDir);
  let names;
  try { names = await fs.readdir(root); } catch { return; }
  const kept = n => n === keep || (n.endsWith('.unfit') && unfitReason(dataDir, n.slice(0, -'.unfit'.length)));
- await Promise.all(names.filter(n => !kept(n)).map(n => fs.rm(path.join(root, n), { recursive: true, force: true }).catch(() => {})));
+ await Promise.all(names.filter(n => {
+  if (kept(n)) return false;
+  const partial = /^\d+\.\d+\.\d+\.partial-(\d+)$/.exec(n);
+  if (partial) return !alive(partial[1]);
+  return VERSION.test(n) && !inUse(path.join(root, n));
+ }).map(n => fs.rm(path.join(root, n), { recursive: true, force: true }).catch(() => {})));
 }
 
 // Bun loads a module graph on its JavaScript thread, file after file: importing OMP's SDK (~8000 files) held the event

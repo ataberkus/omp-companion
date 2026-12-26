@@ -355,7 +355,7 @@ async function networkUp() {
 // It used to run first, with up to 45 s for `omp update`, and right after Windows starts (no network or DNS yet) that
 // wait plus a cold Bun went past the shell's limit ("did not start within 60 seconds"). A newer OMP SDK installed here
 // loads in a new process, so the companion restarts once no session is working (restartWhenIdle). Without OMP it is
-// installed here too, in the background. Older SDK copies are never pruned here: sessions may have loaded one.
+// installed here too, in the background. Each process pins the SDK it imports before pruning can remove it.
 async function backgroundUpdate(skipCli) {
   if (process.env.OMP_WEB_NO_UPDATE === '1') return;
   // Leaves the first seconds to the dashboard's own requests; a login launch first waits for the network.
@@ -368,7 +368,7 @@ async function backgroundUpdate(skipCli) {
   if (closing) return;
   const settle = r => { if (r?.status === 'installed' && !closing) companion.restartWhenIdle(); };
   try {
-    const update = await startupUpdate({ skipCli, prune: false, log: m => console.error(m) });
+    const update = await startupUpdate({ skipCli, log: m => console.error(m) });
     settle(update.sdk);
     update.sdkLate?.then(settle).catch(() => {});
   } catch (e) { console.error(`The OMP update check failed: ${e.message}`); }

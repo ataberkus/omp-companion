@@ -106,8 +106,7 @@ export const defaultDataDir=()=>process.env.OMP_WEB_DATA_DIR||path.join(os.homed
 // installed next (syncOmpSdk). Whatever of the time budget the CLI step left goes to that install; one still
 // running when the budget ends finishes in the background and counts from the next start. So does an OMP install,
 // with its SDK install after it. setup: installOmp's and ompSetup's injectables (tests).
-// prune=false (the desktop host, which runs this after the companion started): older SDK copies are kept, since sessions
-// may have loaded one already. The result carries the SDK step's own result as sdk (or sdkLate while it still runs).
+// The result carries the SDK step as sdk (or sdkLate while it still runs). Loaded copies carry process leases.
 export async function startupUpdate({entry=process.env.OMP_BIN||'omp',timeout=10*60*1000,log=console.log,dataDir=defaultDataDir(),env=process.env,setup={},skipCli=false,prune=true}={}){
  if(env.OMP_WEB_NO_UPDATE==='1')return {status:'skipped'};
  skipCli=skipCli||env.OMP_WEB_NO_CLI_UPDATE==='1';
