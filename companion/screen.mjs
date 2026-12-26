@@ -1,5 +1,6 @@
 // Screen sharing: viewer input as helper commands, the helper process, and the single-viewer WebSocket
 // (/api/screen/ws) with its ticket check.
+import { httpFailure } from './http-errors.mjs';
 import { STATUS_CODES } from 'node:http';
 import { createHash } from 'node:crypto';
 import * as path from 'node:path';
@@ -166,7 +167,7 @@ export function createScreen(ctx){
    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`);
    startViewer(socket,head,req.socket.remoteAddress);
   // Destroyed 2 s later as in wsClose: a peer that went offline never closes its side, which would keep the socket open forever.
-  }catch(e){const status=e.status||500;socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${e.message}`);setTimeout(()=>socket.destroy(),2000).unref();}
+  }catch(e){const {status,message}=httpFailure(e);socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n${message}`);setTimeout(()=>socket.destroy(),2000).unref();}
  }
  return {setScreen,screenSupported,screenTickets,screenOff,dropViewer,onUpgrade,get viewer(){return viewer;},get screenOn(){return screenOn;}};
 }

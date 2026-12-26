@@ -365,6 +365,6 @@ test('an app update the shell refuses reaches the dashboard as an error', async 
   child.stdin.write(JSON.stringify({ res: ask.req, ok: false, error: 'The update check failed.' }) + '\n');
   const res = await reply;
   assert.equal(res.status, 500);
-  assert.deepEqual(await res.json(), { error: 'The update check failed.' });
+  assert.deepEqual(await res.json(), { error: 'Internal server error.' });
   assert.deepEqual(await request({ cmd: 'quit' }), { id: 1, ok: true });
 });

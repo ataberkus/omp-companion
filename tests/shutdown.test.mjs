@@ -40,7 +40,7 @@ test('Shut down PC pauses and saves sessions first; a refused shutdown is report
   assert.equal(status('rev'), 'review', 'other sessions keep their status, as on quit');
 
   outcome = Object.assign(new Error('Could not shut down this PC: Access is denied.'), { status: 500 });
-  assert.deepEqual(await call('/shutdown', {}), [500, { error: 'Could not shut down this PC: Access is denied.' }]);
+  assert.deepEqual(await call('/shutdown', {}), [500, { error: 'Internal server error.' }]);
   const [code, state] = await call('/state');
   assert.equal(code, 200, 'the companion keeps serving after a refused shutdown');
   assert.equal(state.sessions.find(s => s.id === 'run').status, 'paused');

@@ -1,4 +1,5 @@
 // HTTP API dispatch: Host/Origin and token checks, CORS, gzip, the JSON body, then the route tables in routes/.
+import { httpFailure, loginBackoff } from './http-errors.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { gzip } from 'node:zlib';
 import { error } from './util.mjs';
@@ -15,6 +16,7 @@ import { codexRoutes } from './routes/codex.mjs';
 import { storeFile, storeVideo } from './videos.mjs';
 export function createRouter(ctx){
  const {serveStatic,token,password,checkOrigin,digest}=ctx;
+ const slowFailure=loginBackoff();
  const routes={...sessionRoutes(ctx),...historyRoutes(ctx),...workspaceRoutes(ctx),...settingsRoutes(ctx),...toolRoutes(ctx),...systemRoutes(ctx),...claudeRoutes(ctx),...agyRoutes(ctx),...codexRoutes(ctx)};
  async function onRequest(req,res,srv){
  // Big JSON (the viewed session's messages, transcripts, settings) goes out gzipped when the client accepts it; zlib runs off the event loop.
@@ -45,7 +47,10 @@ export function createRouter(ctx){
    const is=(v,secret)=>{const provided=Buffer.from(v),expected=Buffer.from('Bearer '+secret);return provided.length===expected.length&&timingSafeEqual(provided,expected);};
    const viaTailnet=await ctx.fromTailnet(req),matches=v=>is(v,token)||viaTailnet&&is(v,ctx.tailnetToken);
    let fromCookie=false;if(cookie)try{fromCookie=matches('Bearer '+decodeURIComponent(cookie));}catch{}
-   if(!fromCookie&&!matches(req.headers.authorization||''))throw error(password?'Wrong password.':'Invalid connection token.',401);
+   if(!fromCookie&&!matches(req.headers.authorization||'')){
+    if((cookie||req.headers.authorization)&&!await slowFailure(res))throw error('Too many failed sign-in attempts. Try again later.',429);
+    throw error(password?'Wrong password.':'Invalid connection token.',401);
+   }
    if(req.method==='GET'&&routes['GET '+url.pathname]){await routes['GET '+url.pathname]({req,res,url,send,json,tagged});return;}
    if(req.method!=='POST')throw error('Route not found.',404);
    // A video or other raw upload goes up as its raw bytes (?name= its file name), streamed to disk: no JSON, no 48 MB cap (videos.mjs).
@@ -61,7 +66,11 @@ export function createRouter(ctx){
    // Runners in the session host see the change (auto-approve, a model, launch options) at once.
    if(route){try{await route({req,res,url,body,send,json,tagged});}finally{if(ctx.hosts)for(const r of ctx.runners.values())r.sync?.();}return;}
    throw error('Route not found.',404);
-  }catch(e){json({error:e.message},e.status||500);}
+  }catch(e){
+   const {status,message}=httpFailure(e);
+   if(res.headersSent){res.destroy();return;}
+   if(!res.destroyed)json({error:message},status);
+  }
 }
  return {onRequest};
 }
