@@ -1,4 +1,4 @@
-// Apple push for OMP Control (ios/): "needs input" and "plan ready for review" reach the phone even while the app is not
+// Apple push for OMP Control (ios/). A completed turn, failure or question reaches the phone even while the app is not
 // running. Token-based APNs (a key from developer.apple.com → Keys) over HTTP/2. Off, silently, until configured:
 //   APNS_KEY_ID, APNS_TEAM_ID, and APNS_KEY_FILE (path to the .p8) or APNS_KEY (its PEM text, "\n" allowed);
 //   APNS_TOPIC defaults to the app's bundle ID, dev.omp.companion.
@@ -14,6 +14,30 @@ const MAX_DEVICES=20;
 const HOSTS={production:'https://api.push.apple.com',development:'https://api.sandbox.push.apple.com'};
 // The iOS app's own wording for a Face ID–locked phone (NotificationManager.scheduleLocalNotification).
 const COPY={question:{redacted:'A session needs input',title:t=>`${t} needs input`},plan:{redacted:'A plan is ready for review',title:t=>`Plan review: ${t}`},done:{redacted:'A Claude Code session finished',title:t=>`Claude Code finished in a terminal: ${t}`},'agy-done':{redacted:'An Antigravity CLI session finished',title:t=>`Antigravity CLI finished in a terminal: ${t}`},'codex-done':{redacted:'A Codex CLI session finished',title:t=>`Codex CLI finished in a terminal: ${t}`},'omp-done':{redacted:'An OMP session finished',title:t=>`OMP finished in a terminal: ${t}`},'omp-waiting':{redacted:'An OMP session is waiting for you',title:t=>`OMP is waiting for you: ${t}`}};
+COPY.review={redacted:'A session is ready',title:t=>'Ready: '+t};
+COPY.error={redacted:'A session failed',title:t=>'Error in '+t};
+const activityStatus={question:'Waiting for input',review:'Finished',error:'Failed',plan:'Plan ready',stopped:'Stopped'};
+const fallback={review:'Turn finished and ready for review',error:'Session failed',plan:'Plan ready for review',question:'Waiting for your answer'};
+
+export function pushPayload(device,{sessionId,title,kind,detail,extra,action},time=Date.now()) {
+ if(device.activitySessionId) {
+  if(device.activitySessionId!==sessionId||!activityStatus[kind])return null;
+  const timestamp=Math.floor(time/1000);
+  return {aps:{timestamp,event:'end','content-state':{status:activityStatus[kind]},'dismissal-date':timestamp+60}};
+ }
+ const copy=COPY[kind];
+ if(!copy)return null;
+ const alert=device.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}
+  :{title:copy.title(String(title||'Session').slice(0,160)),body:String(detail||'').slice(0,300)||fallback[kind]||'Finished'};
+ const payload={aps:{alert,sound:'default','thread-id':sessionId},sessionID:sessionId,hostID:device.hostRef,kind,...extra};
+ if(action&&!device.redact) {
+  payload.aps.category=action.category;
+  payload.requestID=action.requestID;
+  payload.notificationNonce=action.nonce;
+ }
+ return payload;
+}
+
 function loadConfig(env=process.env){
  const keyId=env.APNS_KEY_ID?.trim(),teamId=env.APNS_TEAM_ID?.trim(),file=env.APNS_KEY_FILE?.trim();
  let pem=env.APNS_KEY?.replace(/\\n/g,'\n').trim();
@@ -49,7 +73,8 @@ export async function createPush(ctx){
   s.setTimeout(5*60_000,()=>s.close());s.unref();sessions.set(env,s);return s;
  };
  const send=(env,token,payload,collapseId)=>new Promise((resolve,reject)=>{
-  const req=session(env).request({':method':'POST',':path':`/3/device/${token}`,authorization:`bearer ${providerToken()}`,'apns-topic':config.topic,'apns-push-type':'alert','apns-priority':'10','apns-expiration':String(Math.floor(Date.now()/1000)+86_400),'apns-collapse-id':collapseId.slice(0,64),'content-type':'application/json'});
+  const activity=payload.aps.event==='end';
+  const req=session(env).request({':method':'POST',':path':`/3/device/${token}`,authorization:`bearer ${providerToken()}`,'apns-topic':activity?config.topic+'.push-type.liveactivity':config.topic,'apns-push-type':activity?'liveactivity':'alert','apns-priority':'10','apns-expiration':String(Math.floor(Date.now()/1000)+86_400),'apns-collapse-id':collapseId.slice(0,64),'content-type':'application/json'});
   let status=0,text='';req.setEncoding('utf8');
   req.on('response',h=>{status=Number(h[':status']);});req.on('data',c=>{text+=c;});
   req.on('end',()=>{let reason=null;try{reason=text?JSON.parse(text).reason??null:null;}catch{reason=text.slice(0,100)||null;}
@@ -65,31 +90,44 @@ export async function createPush(ctx){
   const token=typeof body.token==='string'?body.token.trim().toLowerCase():'';
   if(!/^[0-9a-f]{64,200}$/.test(token))throw error('token must be the hex APNs device token.');
   if(body.remove===true){if(devices.delete(token))await save();return {ok:true,configured:!!config};}
-  if(!HOSTS[body.environment])throw error('environment must be development or production.');
+  if(!Object.hasOwn(HOSTS,body.environment))throw error('environment must be development or production.');
   if(typeof body.hostRef!=='string'||!body.hostRef.trim()||body.hostRef.length>100)throw error('hostRef is required (maximum 100 characters).');
   if(body.name!=null&&(typeof body.name!=='string'||body.name.length>100))throw error('name must be text (maximum 100 characters).');
-  devices.delete(token);devices.set(token,{token,deviceId,environment:body.environment,hostRef:body.hostRef.trim(),redact:body.redact===true,...(body.name?.trim()?{name:body.name.trim()}:{}),at:now()});
+  // Activity tokens are separate from ordinary APNs tokens and must never receive alert pushes.
+  const activitySessionId=body.activitySessionId;
+  let running;
+  if(activitySessionId!==undefined) {
+   if(typeof activitySessionId!=='string'||!activitySessionId)throw error('A session ID is required.');
+   running=ctx.store.sessions.find(s=>s.id===activitySessionId&&!s.hidden&&!s.deleted);
+   if(!running)throw error('Session not found.',404);
+   if(!config)return {ok:true,configured:false};
+  }
+  devices.delete(token);devices.set(token,{token,deviceId,activitySessionId,environment:body.environment,hostRef:body.hostRef.trim(),redact:body.redact===true,...(body.name?.trim()?{name:body.name.trim()}:{}),at:now()});
   // The least recently registered phones go first (Map order: re-registering moves a phone to the end).
-  for(const t of devices.keys()){if(devices.size<=MAX_DEVICES)break;devices.delete(t);}
+  const peers=[...devices.values()].filter(d=>!!d.activitySessionId===!!activitySessionId);
+  while(peers.length>MAX_DEVICES)devices.delete(peers.shift().token);
+  // The APNs token can arrive after the turn's final event.
+  if(running&&(!['running','queued'].includes(running.status)||running.uiRequests?.length)) {
+   const kind=running.status==='error'?'error':running.uiRequests?.length?'question':running.status==='review'?'review':'stopped';
+   notify({sessionId:running.id,kind},token);
+  }
   await save();return {ok:true,configured:!!config};
  }
- // An attention event worth waking the phone for: kind 'question' (a session asks), 'plan' (a plan awaits review) or
- // 'done' (a Claude Code turn in a terminal ended; claude-live.mjs). extra: more payload keys (done: claudeSessionId and
- // file, for a session the panel does not have). Never throws into the caller; failures are logged.
- function notify({sessionId,title,kind,detail,extra}){
-  if(!config||!devices.size||!COPY[kind])return;
+ // Only the app delegate's foreground, authenticated actions submit to the session.
+ function notify(event,onlyToken){
+  if(!config||!devices.size)return;
   void (async()=>{
    let changed=false;
    await Promise.all([...devices.values()].map(async d=>{
+    if(onlyToken&&onlyToken!==d.token)return;
     if(d.deviceId&&!ctx.access.active({id:d.deviceId}))return;
-    const copy=COPY[kind];
-    const alert=d.redact?{title:copy.redacted,body:'Unlock OMP Control to view.'}:{title:copy.title(title||'Session'),body:String(detail||'').slice(0,300)||(kind==='plan'?'Plan ready for review':kind==='done'||kind==='agy-done'||kind==='codex-done'?'Finished':'Waiting for your answer')};
-    const payload={aps:{alert,sound:'default','thread-id':sessionId},sessionID:sessionId,hostID:d.hostRef,kind,...(extra&&typeof extra==='object'?extra:{})};
+    const payload=pushPayload(d,event);
+    if(!payload)return;
     try{
-     // The same identifier as the app's local notification for this event (omp-<session>-<kind>), so the two replace each other.
-     const r=await send(d.environment,d.token,payload,`omp-${sessionId}-${kind}`);
-     if(deadToken(r)){if(devices.get(d.token)===d){devices.delete(d.token);changed=true;}}
-     else if(r.status!==200)console.error('[apns]',r.status,r.reason||'');
+     const r=await send(d.environment,d.token,payload,`omp-${event.sessionId}-${event.kind}`);
+     if(deadToken(r)||(d.activitySessionId&&r.status===200)){
+      if(devices.get(d.token)===d){devices.delete(d.token);changed=true;}
+     }else if(r.status!==200)console.error('[apns]',r.status,r.reason||'');
     }catch(e){console.error('[apns]',e.message);}
    }));
    if(changed)await save();

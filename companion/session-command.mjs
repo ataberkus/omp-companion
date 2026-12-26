@@ -1,5 +1,6 @@
 // Session commands from the dashboard (POST /api/sessions/:id/command): prompts, queues, models, preferences,
 // accounts, worktree actions and the rest, plus queued-message dispatch.
+import { consumeNotification } from './notification-actions.mjs';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -177,6 +178,7 @@ async function switchEngine(s,engine){
    else if(q.method==='ask')reply.answers=askAnswers(q,body.answers);
    else if(q.method==='confirm'){if(typeof body.confirmed!=='boolean')throw error('Choose Yes, No, or Cancel.');reply.confirmed=body.confirmed;}
    else{const max=q.method==='editor'?EDITOR_MAX:20000;if(typeof body.value!=='string'||body.value.length>max)throw error(`Answer must be text under ${max.toLocaleString('en-US')} characters.`);if(q.method==='select'&&!q.options.includes(body.value))throw error('Choose one of the listed options.');if(q.method==='select'&&q.disabled?.includes(q.options.indexOf(body.value)))throw error('That option is not available; choose another.');reply.value=body.value;}
+   consumeNotification(q,body);
    await runner.answer(id,reply);s.uiRequests=s.uiRequests.filter(x=>x.id!==id);return s;
   }
   // Approves OMP's tool-approval prompts as they arrive (approvalPrompt); turning it on also approves the ones already waiting.
@@ -262,7 +264,11 @@ async function switchEngine(s,engine){
     if(body.savePath!==undefined&&(body.action!=='save'||typeof body.savePath!=='string'||body.savePath.length>1000))throw error('A save path is only for Save and quit, as text under 1,000 characters.');
     if(s._planReview?.id!==proposalId)throw error('This plan is no longer pending. Reopen the current plan before approving.',409);
     const request={proposalId,action:body.action,...(body.feedback?.trim()?{feedback:body.feedback.trim()}:{}),...(body.executionModel?{executionModel:body.executionModel}:{}),...(body.savePath?.trim()?{savePath:body.savePath.trim()}:{})};
-    call=runner=>runner.approvePlan(request);
+    call=runner=>{
+     if(s._planReview?.id!==proposalId)throw error('This plan is no longer pending.',409);
+     consumeNotification(s._planReview,body);
+     return runner.approvePlan(request);
+    };
    }else call=runner=>runner.reviewPlan();
    busy();const runner=await start(s);
    if(!s._planSupported)throw error('This OMP build does not expose plan mode over RPC. Set OMP_BIN to an updated build or the patched checkout’s packages/coding-agent/src/cli.ts.',409);

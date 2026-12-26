@@ -1,5 +1,6 @@
 // Session transcript and activity-log writes: appending messages (unread steers stay last), notices, the
 // activity log and attention hooks.
+import { notificationAction } from './notification-actions.mjs';
 import { randomUUID } from 'node:crypto';
 import { now } from './util.mjs';
 import { capMessages } from './transcript.mjs';
@@ -7,12 +8,17 @@ export function createMessages(ctx){
  const {options,store,scheduleSave}=ctx;
  const activity=(s,message,type='update')=>{store.activity.unshift({id:randomUUID(),projectId:s?.projectId,sessionId:s?.id,text:message,type,at:now()});store.activity=store.activity.slice(0,500);};
  // A session that needs the user (finished, failed, asked a question). The desktop host turns it into a Windows notification;
- // the dashboard derives its own notifications and title badge from /api/state. Questions and plans awaiting review also
+ // the dashboard derives its own notifications and title badge from /api/state. Session events also
  // go to the phones registered for Apple push (push.mjs), which wake the iPhone app even when it is not running.
  const attention=(s,kind,detail='')=>{if(ctx.closing||s.hidden)return;const text=String(detail||'').slice(0,300);
   try{options.onAttention?.({id:s.id,title:s.title,kind,detail:text});}catch(e){console.error('Attention hook failed:',e.message);}
-  const pushKind=kind==='question'?'question':kind==='review'&&(s._planReview||s.planMode?.reviewPending)?'plan':null;
-  if(pushKind)ctx.push?.notify({sessionId:s.id,title:s.title,kind:pushKind,detail:text});};
+  const pushKind=kind==='review'&&(s._planReview||s.planMode?.reviewPending)?'plan':kind;
+  const event={sessionId:s.id,title:s.title,kind:pushKind,detail:text};
+  const action=notificationAction(s,pushKind);
+  ctx.webPush?.notify(event);
+  ctx.push?.notify({...event,action,...(action?.category==='OMP_CONFIRM'&&s.uiRequests.at(-1)?.message
+    ? {detail:[text,s.uiRequests.at(-1).message].join('\n')} : {})});
+ };
 // Steers the engine (OMP, Claude Code, Antigravity CLI, Codex CLI) hasn't read stay at the end of the transcript: the turn's activity
 // keeps arriving before them, so a steer sent mid-thought doesn't split the live activity group, and its echo moves it to
 // where the engine actually read it.
