@@ -17,3 +17,13 @@ try {
   if (lean) document.documentElement.classList.add('lean');
   if (low) document.documentElement.classList.add('low-data');
 } catch {}
+// A desktop update can land between fetching HTML and loading its graph.
+window.addEventListener('error', e => {
+  if (e.target?.type !== 'module' || !e.target.src) return;
+  try {
+    const key = 'omp-retry-graph';
+    if (Date.now() - Number(sessionStorage.getItem(key)) < 30000) return;
+    sessionStorage.setItem(key, String(Date.now()));
+    location.reload();
+  } catch {}
+}, true);

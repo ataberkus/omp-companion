@@ -34,16 +34,32 @@ export function createStatic(ctx){
  // rules and their preloads), so each is cached for good and fetched again only once it changed.
  const VERSIONED=/(href="|src="|url\()\/(app\.(?:css|js)|boot\.js|fonts\/[\w.-]+\.woff2)(?=[")])/g;
  const KATEX=['vendor/katex/katex.min.css','vendor/katex/katex.min.js','vendor/katex/contrib/copy-tex.min.js'];
+ // Pin the complete module graph to this companion. Relative imports, including lazy
+ // imports in an old tab, resolve under the same immutable path as the entry point.
+ let graph;
+ async function moduleGraph(root){
+  const names=(await fs.readdir(root)).filter(n=>/^[\w.-]+\.js$/.test(n)).sort();
+  const entries=await Promise.all(names.map(async n=>[n,await readFile(path.join(root,n))]));
+  return {id:digest(JSON.stringify(entries.map(([name,c])=>[name,c.hash]))),files:new Map(entries)};
+ }
+ const modules=root=>graph??=moduleGraph(root).catch(e=>{graph=null;throw e;});
  const serveStatic=async({req,res,url,host})=>{
     if(req.method!=='GET')throw error('Method not allowed.',405);
     const root=path.resolve(options.staticDir||path.join(path.dirname(fileURLToPath(import.meta.url)),'../../local-dist'));
     let file=path.resolve(root,'.'+decodeURIComponent(url.pathname));if(file!==root&&!file.startsWith(root+path.sep))throw error('Invalid path.',403);
     if(url.pathname==='/')file=path.join(root,'app.html');
-    let data,hash;try{({data,hash}=await staticFile(file));}catch{throw error('Dashboard files not found. Build with npm run build:local or use the prebuilt companion download.',404);}
+    const match=/^\/ui\/([\w-]+)\/([\w.-]+\.js)$/.exec(url.pathname);
+    let data,hash;
+    if(match){
+     const {id,files}=await modules(root);
+     if(id!==match[1]||!files.has(match[2]))throw error('Dashboard updated. Reload this tab.',404);
+     ({data,hash}=files.get(match[2]));
+    }else try{({data,hash}=await staticFile(file));}catch{throw error('Dashboard files not found. Build with npm run build:local or use the prebuilt companion download.',404);}
     const ext=path.extname(file);
     if(ext==='.html'){let html=data.toString('utf8');const names=[...new Set([...html.matchAll(VERSIONED)].map(m=>m[2]))];
      const v=Object.fromEntries(await Promise.all(names.map(async n=>[n,(await staticFile(path.join(root,n)).catch(()=>null))?.hash])));
-     html=html.replace(VERSIONED,(m,a,n)=>v[n]?`${a}/${n}?v=${v[n]}`:m);
+     const ui=names.includes('app.js')?await modules(root):null;
+     html=html.replace(VERSIONED,(m,a,n)=>n==='app.js'&&ui?.files.has(n)?`${a}/ui/${ui.id}/${n}`:v[n]?`${a}/${n}?v=${v[n]}`:m);
      // KaTeX loads the first time a message has math (app.js); its files' versions ride along, so it is cached for good too.
      const k=await Promise.all(KATEX.map(n=>staticFile(path.join(root,n)).then(x=>x.hash,()=>'')));
      if(k.some(Boolean))html=html.replace('</head>',`<meta name="omp-katex" content="${k.join(' ')}"/>\n</head>`);
@@ -53,7 +69,7 @@ export function createStatic(ctx){
      if(options.desktop&&['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))html=html.replace('</head>','<meta name="omp-desktop" content="1"/>\n</head>');
      data=Buffer.from(html);hash=digest(data);}
     const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2','.zip':'application/zip'};
-    const headers={'Content-Type':mime[ext]||'application/octet-stream','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':csp(host),'Cache-Control':ext!=='.html'&&url.searchParams.get('v')===hash?'public, max-age=31536000, immutable':'no-cache',ETag:`"${hash}"`};
+    const headers={'Content-Type':mime[ext]||'application/octet-stream','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':csp(host),'Cache-Control':ext!=='.html'&&(match||url.searchParams.get('v')===hash)?'public, max-age=31536000, immutable':'no-cache',ETag:`"${hash}"`};
     // Each encoding has its own validator, so If-None-Match is compared once the encoding is chosen. Vary keeps CORS's Origin.
     let body=data;if(['.js','.css','.svg'].includes(ext)&&data.length>=1024){headers.Vary=varyEncoding(res);if(acceptsGzip(req.headers['accept-encoding'])){const z=await gzOf(hash,data);if(z&&z.length<data.length){body=z;headers['Content-Encoding']='gzip';headers.ETag=`"${hash}-gz"`;}}}
     if(tagMatches(req.headers['if-none-match'],headers.ETag)){res.writeHead(304,headers);res.end();return;}

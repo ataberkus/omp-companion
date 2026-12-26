@@ -27,8 +27,11 @@ test('static assets are gzipped per encoding, with their own validators', async 
   assert.equal(page.status, 200);
   assert.equal(page.headers['content-encoding'], undefined, 'the page stays raw');
   assert.equal(page.headers.vary, undefined);
-  const js = /src="(\/app\.js\?v=[^"]+)"/.exec(page.body.toString())[1], raw = await readFile(new URL('../local-dist/app.js', import.meta.url));
+  const js = /src="(\/ui\/[\w-]+\/app\.js)"/.exec(page.body.toString())[1], raw = await readFile(new URL('../local-dist/app.js', import.meta.url));
 
+  const dep = js.replace('app.js', 'format.js');
+  assert.equal((await request(port, dep)).headers['cache-control'], 'public, max-age=31536000, immutable');
+  assert.equal((await request(port, '/ui/old-version/format.js')).status, 404);
   const z = await request(port, js, gzip);
   assert.equal(z.status, 200);
   assert.equal(z.headers['content-encoding'], 'gzip');
