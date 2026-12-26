@@ -16,7 +16,10 @@ const now = () => new Date().toISOString();
 async function boot(t, { omp, sessions = [] }) {
   const dir = await mkdtemp(join(tmpdir(), 'omp-open-'));
   const nativeDir = join(dir, 'native');
-  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'project', path: dir, name: 'Project', branch: 'main' }], sessions, activity: [] }));
+  const project = join(dir, 'project');
+  await mkdir(project);
+  for (const s of sessions) s.cwd = project;
+  await writeFile(join(dir, 'workspace.json'), JSON.stringify({ projects: [{ id: 'project', path: project, name: 'Project', branch: 'main' }], sessions, activity: [] }));
   const app = await createCompanion({ dataDir: dir, ompSessionsDir: nativeDir, omp });
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
@@ -29,7 +32,7 @@ async function boot(t, { omp, sessions = [] }) {
   return { dir, nativeDir, app, request };
 }
 
-const session = (over = {}) => ({ id: 'session', projectId: 'project', title: 'Chat', status: 'paused', cwd: process.cwd(), provider: 'opencode-go', model: 'muse-spark-1.3-contributor', native: false, messages: [], todos: [], createdAt: now(), updatedAt: now(), ...over });
+const session = (over = {}) => ({ id: 'session', projectId: 'project', title: 'Chat', status: 'paused', provider: 'opencode-go', model: 'muse-spark-1.3-contributor', native: false, messages: [], todos: [], createdAt: now(), updatedAt: now(), ...over });
 // OMP puts a prompt's user message in its conversation after admitting the prompt: the automatic title waits for it.
 function landed(c) { if (!/^\//.test(c.message)) setImmediate(() => { const message = { role: 'user', content: [{ type: 'text', text: c.message }] }; this.emit({ type: 'message_start', message }); this.emit({ type: 'message_end', message }); }); }
 const fake = () => fakeOmp({ state: () => ({ isSettled: true, todoPhases: [], model: { provider: 'opencode-go', id: 'muse-spark-1.3-contributor' } }), prompt(c) { landed.call(this, c); return {}; } });
@@ -91,12 +94,18 @@ test('an assistant message no user prompt caused never asks for a title', async 
 test('an automatic prompt (a restart or a resend) never asks for a title', async t => {
   const omp = fake();
   const { request } = await boot(t, { omp, sessions: [session({ id: 'restart', autoTitle: true }), session({ id: 'user', autoTitle: true })] });
-  await request('/sessions/restart/command', { type: 'prompt', message: 'Continue where you left off; the companion was restarted.', resume: true });
+  const restart = 'Continue where you left off; the companion was restarted.';
+  const prompts = session => session.calls.filter(c => c.method === 'prompt').map(c => c.args[0].message).filter(m => m !== '/advisor status');
+  const forMessage = message => omp.sessions.find(s => prompts(s).includes(message));
+  assert.equal((await request('/sessions/restart/command', { type: 'prompt', message: restart, resume: true }))[0], 200);
   await tick();
-  assert.ok(!omp.last.calls.some(c => c.method === 'prompt' && c.args[0]?.message === '/rename'), 'a companion resume of its own turn is not a user prompt');
-  await request('/sessions/user/command', { type: 'prompt', message: 'real ask' });
-  await until(() => renames(omp).length);
-  assert.ok(omp.last.calls.some(c => c.method === 'prompt' && c.args[0]?.message === '/rename'), 'a prompt the user sent asks once');
+  assert.deepEqual(prompts(forMessage(restart)), [restart]);
+  assert.equal((await request('/sessions/user/command', { type: 'prompt', message: 'real ask' }))[0], 200);
+  // A background session can open between these calls. Check the actual recipient of each prompt.
+  await until(() => forMessage('real ask') && prompts(forMessage('real ask')).includes('/rename'));
+  assert.deepEqual(prompts(forMessage('real ask')), ['real ask', '/rename']);
+  assert.deepEqual(prompts(forMessage(restart)), [restart]);
+  assert.equal(renames(omp).length, 1);
 });
 
 test('a failed automatic title is a notice that names the work, not a reply in the chat', async t => {
