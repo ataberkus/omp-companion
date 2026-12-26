@@ -193,6 +193,7 @@ public struct StoreSnapshot: Codable, Hashable, Sendable {
 }
 
 public struct StatePollResponse: Codable, Sendable {
+    var hostProtocol: HostProtocol?
     public var sx: StoreDelta?
     public var tx: TranscriptDelta?
     public var btw: [BtwRecord]?
@@ -3384,6 +3385,7 @@ public struct TailscaleSelfInfo: Codable, Hashable, Sendable {
 }
 
 public struct APIErrorBody: Codable, Sendable {
+    public var code: String?
     public var error: String?
 }
 

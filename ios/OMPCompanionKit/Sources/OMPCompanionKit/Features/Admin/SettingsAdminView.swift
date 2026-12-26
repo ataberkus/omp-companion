@@ -20,6 +20,7 @@ public struct SettingsAdminView: View {
         case tools
         case storage
         case system
+        case devices
     }
 
     /// A row that opens an admin page. Its title and subtitle are what Search matches.
@@ -147,6 +148,13 @@ public struct SettingsAdminView: View {
     private var maintenanceLinks: [AdminLink] {
         [
             AdminLink(
+                destination: .devices,
+                title: "Device access",
+                subtitle: "Connection, paired devices and recent actions",
+                icon: "iphone.and.arrow.forward",
+                tint: palette.green
+            ),
+            AdminLink(
                 destination: .tools,
                 title: String(localized: "OMP CLI tools and jobs", bundle: .main),
                 subtitle: String(localized: "Run OMP CLI actions and read their logs", bundle: .main),
@@ -226,6 +234,8 @@ public struct SettingsAdminView: View {
                     McpServersAdminView(store: store)
                 case .plugins:
                     PluginsAdminView(store: store)
+                case .devices:
+                    DevicesView(store: store)
                 case .tools:
                     CliToolsAdminView(store: store)
                 case .storage:

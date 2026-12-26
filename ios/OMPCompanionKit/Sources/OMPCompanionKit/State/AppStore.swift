@@ -206,6 +206,9 @@ public final class AppStore {
     private var scenePhase: ScenePhase = .active
     private var wasBackgrounded = false
     private var pollTask: Task<Void, Never>?
+    private var stateStream: StateStream?
+    private(set) var hostProtocol = HostProtocol()
+    var isStreaming: Bool { stateStream != nil }
     /// Waits for a restarted or updated companion on GET /api/instance (waitForNewInstance).
     private var instanceWaitTask: Task<Void, Never>?
     private var lastEtag: String?
@@ -337,13 +340,13 @@ public final class AppStore {
     }
 
     public var canPerformMutatingActions: Bool {
-        connectionStatus.isOnline
+        !hostProtocol.readOnly && connectionStatus.isOnline
     }
 
     /// The composer takes a message: sent at once while connected, otherwise held in `promptOutbox` until the PC answers.
     /// Not while the PC refuses this phone (wrong token or password) or answers with errors: nothing queued would go through.
     public var canComposePrompts: Bool {
-        guard activeHost != nil else { return false }
+        guard !hostProtocol.readOnly, activeHost != nil else { return false }
         switch connectionStatus {
         case .connected, .connecting:
             return true
@@ -983,6 +986,7 @@ public final class AppStore {
     /// host's data), the store, history, previews and catalogs. Bumping the generations drops replies still in flight.
     private func resetHostScopedState() {
         liveAudio.close()
+        hostProtocol = HostProtocol()
         syncReducer.reset()
         pollGeneration &+= 1
         nativeSessionsGeneration &+= 1
@@ -1039,17 +1043,71 @@ public final class AppStore {
     }
 
     public func startPolling() {
-        pollTask?.cancel()
+        stopPolling()
         guard activeHost != nil, scenePhase == .active, !isLockedOut else { return }
         pollTask = Task { [weak self] in
+            var retryStreamAfter = Date.distantPast
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.pollOnce()
+                guard !Task.isCancelled else { return }
+                if self.connectionStatus.isOnline, self.hostProtocol.version == ProtocolSchema.version,
+                   self.hostProtocol.capabilities.contains("stream"),
+                   Date() >= retryStreamAfter, let client = self.activeClient {
+                    do {
+                        try await self.receiveStateStream(client)
+                    } catch {
+                        // A proxy may pass ordinary requests but not upgrades. Keep syncing and retry it later.
+                        retryStreamAfter = Date().addingTimeInterval(20)
+                        continue
+                    }
+                }
                 let selected = self.selectedSession
                 let anyWorking = !(selected?.uiRequests?.isEmpty ?? true) || self.snapshot.sessions.contains { $0.isWorking }
                 let voice = self.consecutivePollFailures == 0 && selected?._live != nil
                 try? await Task.sleep(nanoseconds: voice ? 200_000_000 : Self.pollDelay(failures: self.consecutivePollFailures, anyWorking: anyWorking))
             }
+        }
+    }
+
+    /// Subscribe with the cursors applied by this store. A refresh or session change closes the old
+    /// stream before polling so an in-flight frame cannot replace a newer result.
+    private func receiveStateStream(_ client: CompanionClient) async throws {
+        let generation = pollGeneration
+        let stream = try await client.stateStream()
+        defer { stream.close() }
+        guard generation == pollGeneration, !Task.isCancelled, activeHost?.id == client.host.id else { return }
+        stateStream = stream
+        defer { if stateStream?.socket === stream.socket { stateStream = nil } }
+        let sessionID = selectedSessionID
+        let opening = Task {
+            try? await Task.sleep(for: .seconds(10))
+            if !Task.isCancelled { stream.close() }
+        }
+        defer { opening.cancel() }
+        let heartbeat = Task {
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(15))
+                    try await stream.socket.sendPing()
+                } catch {
+                    stream.close()
+                    return
+                }
+            }
+        }
+        defer { heartbeat.cancel() }
+        do {
+            try await stream.subscribe(StreamSubscription(sessionID: sessionID, reducer: syncReducer))
+            while !Task.isCancelled, sessionID == selectedSessionID {
+                let frame = try await stream.next()
+                opening.cancel()
+                guard stateStream?.socket === stream.socket, activeHost?.id == client.host.id,
+                      sessionID == selectedSessionID, !isLockedOut, !Task.isCancelled else { return }
+                await applyState(frame)
+            }
+        } catch {
+            if stateStream?.socket === stream.socket, !Task.isCancelled { throw error }
         }
     }
 
@@ -1075,6 +1133,8 @@ public final class AppStore {
     }
 
     public func stopPolling() {
+        stateStream?.close()
+        stateStream = nil
         pollTask?.cancel()
         pollTask = nil
     }
@@ -1157,6 +1217,12 @@ public final class AppStore {
     /// foreground, `selectSession`): each takes a generation number, and a reply is applied only if no newer poll or
     /// local change started since and the host is unchanged, so a slow older reply never overwrites newer state.
     public func pollOnce() async {
+        stateStream?.close()
+        stateStream = nil
+        await applyState(nil)
+    }
+
+    private func applyState(_ frame: StatePollResponse?) async {
         guard let host = activeHost, let client = activeClient else {
             connectionStatus = .disconnected
             return
@@ -1176,13 +1242,18 @@ public final class AppStore {
             let sid = selectedSessionID
             // An ETag only stands for a reply this store applied: without one for this host, ask for the whole reply.
             let etag = hasReceivedLiveSnapshotForHost ? lastEtag : nil
-            let result = try await client.fetchState(
-                sessionId: sid,
-                since: syncReducer.sinceToken(for: sid),
-                storeToken: syncReducer.storeToken,
-                orderDelta: true,
-                etag: etag
-            )
+            let result: PollResult<StatePollResponse>
+            if let frame {
+                result = .updated(frame, etag: nil)
+            } else {
+                result = try await client.fetchState(
+                    sessionId: sid,
+                    since: syncReducer.sinceToken(for: sid),
+                    storeToken: syncReducer.storeToken,
+                    orderDelta: true,
+                    etag: etag
+                )
+            }
             guard isCurrent(), sid == selectedSessionID else { return }
             consecutivePollFailures = 0
 
@@ -1192,6 +1263,7 @@ public final class AppStore {
                 lastSyncAt = Date()
                 reachabilityByHost[host.id] = .reachable(latencyMs: host.lastLatencyMs ?? 15)
             case .updated(let poll, let etag):
+                if let info = poll.hostProtocol { hostProtocol = info }
                 lastEtag = etag
                 let (nextSnapshot, retryTx) = syncReducer.apply(
                     poll: poll,
@@ -1623,7 +1695,7 @@ public final class AppStore {
     /// Starts `flushOutbox` when the last poll reached the active host and it has messages waiting (or its outbox is not
     /// read yet).
     func scheduleOutboxFlush() {
-        guard !isFlushingOutbox, !isLockedOut, connectionStatus.isOnline, let hostID = activeHost?.id,
+        guard !isFlushingOutbox, !isLockedOut, canPerformMutatingActions, let hostID = activeHost?.id,
               !promptOutbox.isLoaded(hostID: hostID) || promptOutbox.hasPending(hostID: hostID) else { return }
         Task { await flushOutbox() }
     }
@@ -1632,13 +1704,13 @@ public final class AppStore {
     /// right after a poll reached the PC, and never while Face ID locks the app. Stops at the first that cannot reach the
     /// PC; one the PC refuses is marked failed and the rest go on.
     public func flushOutbox() async {
-        guard !isFlushingOutbox, !isLockedOut, connectionStatus.isOnline,
+        guard !isFlushingOutbox, !isLockedOut, canPerformMutatingActions,
               let hostID = activeHost?.id, let client = activeClient else { return }
         isFlushingOutbox = true
         defer { isFlushingOutbox = false }
         guard await promptOutbox.load(hostID: hostID) else { return }
         var sent = 0, refused = 0
-        sending: while !isLockedOut, activeHost?.id == hostID,
+        sending: while !isLockedOut, !hostProtocol.readOnly, activeHost?.id == hostID,
                        let next = promptOutbox.items(hostID: hostID).first(where: { $0.state == .pending }) {
             switch await deliverOutboxItem(next.id, hostID: hostID, client: client) {
             case .sent: sent += 1
@@ -2417,6 +2489,7 @@ public final class AppStore {
 
     /// A new companion process: forget the old one's delta cursors, ETag and backoff.
     private func companionInstanceChanged() {
+        hostProtocol = HostProtocol()
         syncReducer.reset()
         lastEtag = nil
         consecutivePollFailures = 0

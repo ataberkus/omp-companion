@@ -254,3 +254,18 @@ extension AppStorePollingTests {
         XCTAssertNil(NotificationTarget(["hostID": id, "file": "/unlisted"])?.historyItem(in: rows))
     }
 }
+
+extension AppStorePollingTests {
+    @MainActor
+    func testReadOnlyDeviceCannotComposeOrFlushOutbox() async throws {
+        let (store, _) = try makeStore(baseURL: "https://readonly.invalid")
+        StubURLProtocol.handler = { request in
+            StubURLProtocol.reply(request, headers: ["X-OMP-Role": "read"], body: ProtocolSchema.stateExample)
+        }
+        await store.pollOnce()
+        XCTAssertFalse(store.canComposePrompts)
+        XCTAssertFalse(store.canPerformMutatingActions)
+        await store.flushOutbox()
+        XCTAssertFalse(StubURLProtocol.requests.contains { $0.httpMethod == "POST" })
+    }
+}

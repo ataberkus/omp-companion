@@ -83,6 +83,8 @@ public struct CompanionClient: Sendable {
         req.httpMethod = method
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("gzip, deflate", forHTTPHeaderField: "Accept-Encoding")
+        req.setValue(String(ProtocolSchema.version), forHTTPHeaderField: "X-OMP-Protocol")
+        req.setValue(ProtocolSchema.capabilities.joined(separator: ","), forHTTPHeaderField: "X-OMP-Capabilities")
         req.setValue(nil, forHTTPHeaderField: "Origin")
         if let etag, !etag.isEmpty {
             req.setValue(etag, forHTTPHeaderField: "If-None-Match")
@@ -123,9 +125,11 @@ public struct CompanionClient: Sendable {
                 return (Data(), http)
             }
             guard (200...299).contains(http.statusCode) else {
-                let errMsg = (try? decoder.decode(APIErrorBody.self, from: data).error)
-                    ?? String(data: data, encoding: .utf8)
-                throw TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: errMsg, url: req.url?.absoluteString)
+                let body = try? decoder.decode(APIErrorBody.self, from: data)
+                let message = body?.error ?? String(data: data, encoding: .utf8)
+                var error = TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: message, url: req.url?.absoluteString)
+                error.code = body?.code
+                throw error
             }
             return (data, http)
         } catch {
@@ -199,9 +203,11 @@ public struct CompanionClient: Sendable {
                 throw CompanionAPIError(kind: .unknown, serverMessage: "Non-HTTP response.")
             }
             guard (200...299).contains(http.statusCode) else {
-                let errMsg = (try? decoder.decode(APIErrorBody.self, from: data).error)
-                    ?? String(data: data, encoding: .utf8)
-                throw TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: errMsg, url: req.url?.absoluteString)
+                let body = try? decoder.decode(APIErrorBody.self, from: data)
+                let message = body?.error ?? String(data: data, encoding: .utf8)
+                var error = TailscaleDiagnostic.classifyHTTP(status: http.statusCode, message: message, url: req.url?.absoluteString)
+                error.code = body?.code
+                throw error
             }
             return try decode(VideoUploadResponse.self, from: data, path: path)
         } catch {
@@ -234,7 +240,23 @@ public struct CompanionClient: Sendable {
             items.append(URLQueryItem(name: "od", value: "1"))
         }
         items.append(URLQueryItem(name: "store", value: storeToken ?? ""))
-        return try await getTagged("/api/state", query: items, etag: etag, timeout: 25)
+        let (data, http) = try await sendRaw(method: "GET", path: "/api/state", query: items, etag: etag, timeout: 25)
+        if http.statusCode == 304 { return .notModified }
+        var poll = try decode(StatePollResponse.self, from: data, path: "/api/state")
+        poll.hostProtocol = HostProtocol(response: http)
+        return .updated(poll, etag: http.value(forHTTPHeaderField: "ETag"))
+    }
+
+    func stateStream() async throws -> StateStream {
+        let ticket: ScreenTicketResponse = try await post("/api/stream-ticket", jsonObject: [:], timeout: 8)
+        guard var parts = URLComponents(url: try makeURL(path: "/api/stream"), resolvingAgainstBaseURL: false)
+        else { throw CompanionAPIError(kind: .invalidURL) }
+        parts.scheme = parts.scheme == "https" ? "wss" : "ws"
+        parts.query = nil
+        guard let url = parts.url else { throw CompanionAPIError(kind: .invalidURL) }
+        let socket = session.webSocketTask(with: url, protocols: ["omp.v\(ProtocolSchema.version).\(ticket.ticket)"])
+        socket.maximumMessageSize = 64 * 1024 * 1024
+        return StateStream(socket: socket)
     }
 
     func earlierMessages(sessionID: String, before: String, limit: Int) async throws -> TranscriptPage {
@@ -242,6 +264,20 @@ public struct CompanionClient: Sendable {
             URLQueryItem(name: "before", value: before),
             URLQueryItem(name: "limit", value: String(limit))
         ])
+    }
+
+    func devices() async throws -> DeviceDirectory {
+        try await get("/api/devices")
+    }
+
+    func createDevice(name: String, role: String) async throws -> String {
+        struct Issued: Decodable { let token: String }
+        let result: Issued = try await post("/api/devices", jsonObject: ["name": name, "role": role])
+        return result.token
+    }
+
+    func revokeDevice(_ id: String) async throws {
+        _ = try await postRaw("/api/devices/revoke", jsonObject: ["id": id])
     }
 
     public func fetchTailscaleInfo() async throws -> TailscaleInfoResponse {
