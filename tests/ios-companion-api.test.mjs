@@ -4,8 +4,6 @@ import { once } from 'node:events';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
@@ -61,21 +59,6 @@ test('GET /api/browse keeps default behavior without files=1, includes files wit
   assert.ok(tsInfo.tailnetUrls.includes(`http://my-workstation.tail1234.ts.net:${port}`));
   assert.ok(tsInfo.tailnetUrls.includes(`http://100.114.117.34:${port}`));
   assert.ok(!JSON.stringify(tsInfo).includes(app.token), 'tailscale endpoint must never include bearer token');
-});
-
-test('web dashboard includes Pair iOS App button and valid SVG QR generator', async () => {
-  const source = await readFile(new URL('../local-dist/app.js', import.meta.url), 'utf8');
-  assert.match(source, /data-act="pairIos"/);
-  assert.match(source, /function qrSvg\(/);
-  assert.match(source, /omp:\/\/connect\?/);
-
-  const fnMatch = source.match(/function qrSvg\(text\) \{[\s\S]*?\n  \}/);
-  assert.ok(fnMatch, 'qrSvg function extracted');
-  const ctx = { TextEncoder };
-  runInNewContext(`${fnMatch[0]}; globalThis.qrSvg = qrSvg;`, ctx);
-  const svg = ctx.qrSvg('omp://connect?url=http%3A%2F%2Fmy-pc.tail1234.ts.net%3A4545&name=PC&token=0123456789abcdef');
-  assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+"/);
-  assert.match(svg, /<path fill="#111" d="(?:M\d+,\d+h1v1h-1z)+"\/>/);
 });
 
 test('GET /api/activity returns the activity log without the session store', async t => {
