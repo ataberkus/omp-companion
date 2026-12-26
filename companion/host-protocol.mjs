@@ -1,6 +1,6 @@
-// The session host's wire: one JSON message per line over a named pipe (Windows) or a Unix socket in the data folder.
+// The session host's wire: one JSON message per line over a named pipe (Windows) or a private Unix socket.
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 
 /** Raised when a message changes meaning. A host speaking another version is stopped, and its sessions resume as after a restart. */
@@ -9,7 +9,20 @@ export const PROTOCOL = 1;
 export const hostDir = dataDir => path.join(dataDir, 'host');
 export const handoffFile = dataDir => path.join(hostDir(dataDir), 'handoff.json');
 /** The name is random and only its owner can read the record that holds it, so no other program can take it first. */
-export const endpointFor = (dataDir, id) => process.platform === 'win32' ? `\\\\.\\pipe\\omp-session-host-${id}` : path.join(hostDir(dataDir), `${id}.sock`);
+export function endpointFor(dataDir, id) {
+ if (process.platform === 'win32') return `\\\\.\\pipe\\omp-session-host-${id}`;
+ // Darwin's sun_path has 104 bytes including the terminator. A runner's TMPDIR
+ // alone can use half of that. Keep the full UUID in the handoff record.
+ const name = createHash('sha256').update(id).digest('base64url').slice(0, 22) + '.sock';
+ const local = path.join(hostDir(dataDir), name);
+ if (Buffer.byteLength(local) <= 103) return local;
+ // Long custom data paths still need a short, private directory for the socket.
+ const uid = process.getuid(), dir = '/tmp/omp-host-' + uid;
+ try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+ const stat = lstatSync(dir);
+ if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077)) throw new Error('The session socket directory must be private to this user.');
+ return path.join(dir, name);
+}
 
 /** The companion's own code: a host started by another build only finishes the turns it has. */
 export function buildId(dir, extra = '') {

@@ -15,8 +15,8 @@ import { processAlive } from '../companion/cli-live-common.mjs';
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(check, what) { for (let i = 0; i < 400; i++) { const v = await check(); if (v) return v; await wait(25); } assert.fail(`Timed out: ${what}`); }
 
-async function bench(t) {
- const dir = await mkdtemp(path.join(os.tmpdir(), 'omp-host-')), pids = [];
+async function bench(t, prefix = 'omp-host-') {
+ const dir = await mkdtemp(path.join(os.tmpdir(), prefix)), pids = [];
  let app;
  const spawnHost = async build => {
   const id = randomUUID();
@@ -52,7 +52,8 @@ async function bench(t) {
 }
 
 test('a turn goes on through a restart, in the same agent, and can be steered after it', async t => {
- const c = await bench(t);
+ // A real restart must still work when a private workspace exceeds the Unix socket path limit.
+ const c = await bench(t, process.platform === 'win32' ? 'omp-host-' : 'omp-host-' + 'long-'.repeat(20));
  await c.open();
  c.add('a');
  await c.send('a', { type: 'prompt', message: 'something' });
