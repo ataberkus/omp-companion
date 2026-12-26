@@ -31,14 +31,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - run: npm ci
-      - run: npx playwright install chromium
       - name: Isolate test data
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "omp-$([guid]::NewGuid())"
           New-Item -Type Directory -Path $dir
           "OMP_WEB_DATA_DIR=$dir" >> $env:GITHUB_ENV
+      - run: npm ci
+      # Cargo invokes tauri-build directly. The macOS resource map needs runtime/
+      # even when Tauri's beforeBuildCommand has not run yet.
+      - name: Stage macOS resources for cargo test
+        if: runner.os == 'macOS'
+        run: node scripts/stage-runtime.mjs
+      - run: npx playwright install chromium
       - run: node --test --test-concurrency=1 "tests/*.test.mjs"
       - run: cargo test
         if: success() || failure()
