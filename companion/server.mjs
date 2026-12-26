@@ -23,6 +23,8 @@ import { createOriginCheck, tailnetAddress, tailscaleKeeper, tailscaleSelf, port
 import { updateOmp, installOmp, defaultDataDir, startupUpdate } from './update.mjs';
 import { createCliJobs } from './cli-tools.mjs';
 import { createWorkspaces } from './workspaces.mjs';
+import { createWorktreeSetup } from './worktree-setup.mjs';
+import { createMessageSearch } from './message-search.mjs';
 import { createTurns } from './turns.mjs';
 import { createStorage } from './storage.mjs';
 import { openStore } from './store.mjs';
@@ -134,6 +136,7 @@ export async function createCompanion(options={}){
  use(createPlugins(ctx));
  use(createEnhance(ctx));
  use(createWorkspaces(ctx));
+ use(createWorktreeSetup(ctx));
  use(createStorage(ctx));
  use(createSync(ctx));
  use(createHistory(ctx));
@@ -153,6 +156,7 @@ use(createSpend(ctx));
  use(createLifecycle(ctx));
  use(createHandover(ctx));
  use(createStream(ctx));
+ ctx.messageSearch=createMessageSearch(ctx);
  use(createRouter(ctx));
  const {store,persist,saveNow,commandProbes,armResume,resumeAfterRestart,restartWhenIdle,cliProcs,stopAllEnhance,refreshTimer,accountTimer,setScreen,dropViewer,onRequest,pauseSessions,onUpgrade}=ctx;
  // serve(): one more listener for this companion (the desktop app's tailnet address), sharing its sessions, token and screen;
@@ -180,6 +184,8 @@ use(createSpend(ctx));
    catch{console.error('Live update handoff failed. Working sessions will pause and resume after the update.');}
   }
   ctx.closing=true;
+  ctx.messageSearch.close();
+  await ctx.closeSetups();
   await ctx.migrate();
   ctx.claudeLive.stop();ctx.agyLive.stop();ctx.codexLive.stop();stopCodexUtility();ctx.ompLive.stop();
   clearInterval(refreshTimer);clearTimeout(accountTimer);dropViewer(1001,'The companion is closing.');
@@ -210,6 +216,7 @@ use(createSpend(ctx));
  let started;
  const start=()=>started??=(async()=>{
   // Loads OMP ahead of the first session so opening one does not pay for the import (its files are read ahead first).
+  ctx.messageSearch.start();
   void ctx.migrate().catch(e=>console.error("Migration stopped:",e.code||"unavailable"));
   if(!ctx.hosts || !options.omp)ctx.omp.warm?.();
   // Draft sessions (Enhance on New session) stay: their text, attachments and enhance result are in the companion's

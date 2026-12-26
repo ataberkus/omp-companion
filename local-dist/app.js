@@ -1,4 +1,6 @@
 import { createMessageSearch } from './message-search.js';
+import { turnHistory } from './turns.js';
+import { worktreeTools } from './worktree-setup.js';
 import { createLayers } from './layers.js';
 import { $, esc, base, norm, ago, agoText, clock, memo, trim, reduceMotion, fmtTokens, STATUS } from './format.js';
 import { createMarkdown } from './markdown.js';
@@ -1240,7 +1242,7 @@ import { createPredict } from './predict.js';
   function isoHintHtml(l, cc) {
     const mode = isoMode(l), est = S.home.estimate?.path === l.path && !S.home.estimate.loading ? S.home.estimate : null;
     const warn = mode === 'copy' && est?.big ? ` <span class="iso-warn">The copy will take about ${fmtSize(est.bytes)} (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}).</span>` : '';
-    return esc(isolateHint(cc, true, mode)) + '.' + warn;
+    return esc(isolateHint(cc, true, mode)) + '.' + warn + (mode === 'worktree' ? wtTools.setupButton(l.path) : '');
   }
   // What a copy of the picked folder would take (GET /copy-estimate), asked once per folder while isolation is on.
   function loadEstimate(l) {
@@ -2303,6 +2305,7 @@ import { createPredict } from './predict.js';
           ${idle ? '<button data-act="branch">Branch from an earlier message…</button><button data-act="handoff">Hand off to a fresh session…</button><button data-act="newSession">Start a fresh OMP session (/new)…</button><button data-act="switchSession">Switch to another saved session…</button>' : ''}
           ${voiceAvailable(s) ? `<button data-act="voice" data-voice="${s._live ? 'stop' : 'start'}">${s._live ? 'End live voice call' : 'Start live voice on the companion computer'} (/live)</button>` : ''}`)}
           ${menuGroup('Folder and git', `
+          ${S.role === 'read' ? '' : '<button data-act="turnHistory">Undo or redo file changes…</button>'}
           <button data-act="commit">Commit changes in this folder…</button>
           <button data-act="gitHistory">Branch &amp; recent commits</button>
           ${isCopyS(s) ? '<button data-act="worktree">Finish copy (apply, delete)…</button>' : s.isolated && s.branch?.startsWith('omp-web/') ? '<button data-act="worktree">Finish worktree (merge, push, delete)…</button>' : ''}
@@ -4819,6 +4822,7 @@ import { createPredict } from './predict.js';
   const alertSaid = new Set(); // session id + NUL + alert key already announced
   function renderExtras(s) {
     const el = $('#extras'), mobile = phone(), alerts = [], parts = [];
+    const info = wtTools.banner(s); if (info) parts.push(info);
     // /login's flow (s._login, the same for the typed command and the ⋯ menu, on every device): what OMP is doing, then its
     // link with Open and Copy (finish on another device: copy it there); ✕ cancels the login for everyone. Other sign-in
     // links (an extension's) only hide here. The desktop app opens links in the system browser (/__desktop/open).
@@ -5170,6 +5174,7 @@ import { createPredict } from './predict.js';
       wireCopyDialog(el); return;
     }
     modal('Finish worktree', wtBody(s, st));
+    wtTools.pullRequest(s, st);
     const box = $('#modal')?.querySelector('[data-wtsession]'); if (box) box._st = st;
   }
   // What deleting an isolated session's worktree loses, from its worktree_status: unmerged commits and uncommitted changes.
@@ -5220,20 +5225,21 @@ import { createPredict } from './predict.js';
     const box = btn.closest('[data-wtsession]'), st = box._st, action = btn.dataset.wtact, s = S.store?.sessions.find(x => x.id === box.dataset.wtsession);
     if (!s || !st) return;
     if (box.dataset.copy) return copyAct(btn, box, s, st);
-    if (action === 'commit') { closeModal(); openTool('commit', 'run', { dryRun: true }, s.cwd); return; }
+    if (action === 'commit' && !s.setup) { closeModal(); openTool('commit', 'run', { dryRun: true }, s.cwd); return; }
+    if (action === 'commit' && !await askConfirmation('Commit changes in the worktree, excluding copied private files?', 'Commit')) return;
     if (action === 'delete' && !await askConfirmation(wtDeleteText(st))) return;
     box.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try {
       const r = await api(`/sessions/${encodeURIComponent(s.id)}/command`, { type: 'worktree_finish', action }, { timeout: 150000 });
       if (r.deleted) { closeModal(); toast(`Deleted the worktree and ${st.branch}`); await refresh(); location.hash = '#/new'; return; }
-      toast({ merge: `Merged ${st.branch} into ${st.base}`, squash: `Squash-merged ${st.branch} into ${st.base}`, rebase: `Rebased onto ${st.base}`, push: `Pushed ${st.branch}` }[action]);
+      toast({ commit: 'Committed worktree changes', merge: `Merged ${st.branch} into ${st.base}`, squash: `Squash-merged ${st.branch} into ${st.base}`, rebase: `Rebased onto ${st.base}`, push: `Pushed ${st.branch}` }[action]);
       const body = box.closest('.modal-body');
-      if (body) { body.innerHTML = wtBody(s, r); body.querySelector('[data-wtsession]')._st = r; body.querySelector('button:not([disabled])')?.focus(); }
+      if (body) { body.innerHTML = wtBody(s, r); body.querySelector('[data-wtsession]')._st = r; wtTools.pullRequest(s, r); body.querySelector('button:not([disabled])')?.focus(); }
       refresh();
     } catch (e) {
       toast(e.message, 'err');
       const body = box.closest('.modal-body');
-      if (body) { body.innerHTML = wtBody(s, st); body.querySelector('[data-wtsession]')._st = st; }
+      if (body) { body.innerHTML = wtBody(s, st); body.querySelector('[data-wtsession]')._st = st; wtTools.pullRequest(s, st); }
     }
   }
 
@@ -7336,6 +7342,7 @@ import { createPredict } from './predict.js';
     else if (act === 'wtReload' && c.kind === 'changes') loadWorktree(c.parent.slice(2), true);
     else if (act === 'glReload' && c.kind === 'changes') loadGitLog(c.parent.slice(2), true);
     else if (act === 'gitHistory') { closeMenu(a.closest('.menu')); S.changesMode = 'commits'; saveLS('omp-changes', { mode: 'commits' }); location.hash = '#/changes/' + encodeURIComponent('s:' + c.id); }
+    else if (act === 'turnHistory') { closeMenu(a.closest('.menu')); turnHistory(current().id, { api, modal, askConfirmation, toast, refresh }); }
     else if (act === 'worktree') { closeMenu(a.closest('.menu')); openWorktree(); }
     else if (act === 'applyCopy') openWorktree();
     else if (act === 'copyCancel') cancelCopy(c.id);
@@ -8442,6 +8449,7 @@ import { createPredict } from './predict.js';
     if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !overlayOpen()) { e.preventDefault(); $('#search').focus(); return; }
     if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.metaKey && !/INPUT|TEXTAREA|SELECT/.test(t.tagName) && !t.isContentEditable && !overlayOpen()) { e.preventDefault(); openHelp(); }
   });
+  const wtTools = worktreeTools({ $, S, esc, toast, modal, closeModal, askConfirmation, api, refresh });
   $('#newBtn').addEventListener('click', () => newSession());
   // Touch swipe on a session row: right pins (or unpins), left archives (or restores); a long left swipe on a panel
   // session removes it from the panel. Each has Undo in its toast. Vertical moves stay the list's scroll (pan-y), and
