@@ -1,0 +1,109 @@
+# Only run the packaged desktop artifacts for the specified verification build on this branch.
+name: Packaged app sign-in
+
+on:
+  push:
+    branches: [ci/v2-builds]
+    paths: ['.github/workflows/v2-smoke.yml']
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Artifacts of 4b6c69c, without release signing or distribution.
+          - runner: windows-latest
+            run_id: '51912277936'
+            package: omp-control-room-windows-x64
+          - runner: macos-latest
+            run_id: '51913010307'
+            package: omp-control-room-macos-aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    env:
+      OMP_WEB_PORT: '26481'
+      OMP_WEB_HOST: '127.0.0.1'
+      OMP_WEB_NO_UPDATE: '1'
+      OMP_WEB_NO_OPEN: '1'
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run_id }}
+          name: ${{ matrix.package }}
+      - name: Isolate workspace
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "omp-smoke-$([guid]::NewGuid())"
+          New-Item -Type Directory -Path $dir
+          "OMP_WEB_DATA_DIR=$dir" >> $env:GITHUB_ENV
+      - name: Install and open the Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = (Get-Item *-setup.exe).FullName
+          $folder = Join-Path $env:RUNNER_TEMP 'omp-app'
+          $install = Start-Process -FilePath $setup -ArgumentList '/S', "/D=$folder" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS failed with exit code $($install.ExitCode)" }
+          $app = Start-Process -FilePath (Join-Path $folder 'omp-control-room.exe') -PassThru
+          "APP_PID=$($app.Id)" >> $env:GITHUB_ENV
+      - name: Mount the disk image and open the Mac app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount="$RUNNER_TEMP/image"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" ./*.dmg
+          app="$RUNNER_TEMP/OMP Control Room.app"
+          ditto "$mount/OMP Control Room.app" "$app"
+          hdiutil detach "$mount"
+          codesign --verify --strict "$app"
+          open --env "OMP_WEB_DATA_DIR=$OMP_WEB_DATA_DIR" --env "OMP_WEB_PORT=$OMP_WEB_PORT" \
+            --env "OMP_WEB_HOST=$OMP_WEB_HOST" --env OMP_WEB_NO_UPDATE=1 --env OMP_WEB_NO_OPEN=1 "$app"
+      - name: Check that the native window made an authenticated request
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { DatabaseSync } from 'node:sqlite';
+          import { join } from 'node:path';
+          import { setTimeout as wait } from 'node:timers/promises';
+          const file = join(process.env.OMP_WEB_DATA_DIR, 'workspace.sqlite');
+          const url = 'http://127.0.0.1:' + process.env.OMP_WEB_PORT;
+          let serving = false, signedIn = false;
+          for (let n = 0; n < 90 && !signedIn; n++) {
+            await wait(1000);
+            serving = await fetch(url, {signal: AbortSignal.timeout(2000)}).then(r => r.ok, () => false);
+            if (!serving) continue;
+            let db;
+            try {
+              db = new DatabaseSync(file, {readOnly:true});
+              signedIn = !!db.prepare("SELECT 1 FROM devices WHERE id='owner' AND lastSeen IS NOT NULL").get();
+            } catch (error) {
+              if (n === 89) throw error;
+            } finally { db?.close(); }
+          }
+          if (!serving) throw Error('The installed app did not serve the dashboard.');
+          if (!signedIn) throw Error('The desktop never connected to its companion as the owner.');
+          console.log('The packaged app served the dashboard and authenticated the desktop window.');
+          JS
+      - name: Quit the Windows app
+        if: always() && runner.os == 'Windows' && env.APP_PID
+        shell: pwsh
+        run: |
+          $app = Get-Process -Id $env:APP_PID
+          $event = [System.Threading.EventWaitHandle]::OpenExisting('Local\dev.omp.control-room.quit-for-uninstall')
+          $event.Set()
+          $event.Dispose()
+          if (!$app.WaitForExit(60000)) { throw 'The app did not quit.' }
+      - name: Quit the Mac app
+        if: always() && runner.os == 'macOS'
+        run: osascript -e 'tell application id "dev.omp.control-room" to quit'

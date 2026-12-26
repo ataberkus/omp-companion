@@ -7,7 +7,7 @@ on:
     paths-ignore:
       - 'ios/**'
       - '.github/workflows/ios-*.yml'
-      - '.github/workflows/v2-builds.yml'
+      - '.github/workflows/v2-*.yml'
 
 permissions:
   contents: read
