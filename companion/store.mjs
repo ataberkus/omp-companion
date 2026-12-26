@@ -208,7 +208,11 @@ export async function openStore(ctx){
   if(!s.historyIncomplete||ctx.closing||!store.sessions.includes(s))return;
   let prior;
   if(s.engine==='claude'&&s.claudeSessionId)prior=await claudeTranscript(await ctx.claudeFileFor(s.claudeSessionId),Infinity,Infinity);
-  else if(s.engine==='codex'&&s.codexThreadId)prior=(await rolloutTranscript(s.codexRollout||await ctx.codexFileFor(s.codexThreadId),Infinity)).messages;
+  else if(s.engine==='codex'&&s.codexThreadId){
+   const id=s.codexThreadId,result=await rolloutTranscript(s.codexRollout||await ctx.codexFileFor(id),Infinity);
+   if(result.historyIncomplete||id!==s.codexThreadId)return;
+   prior=result.messages;
+  }
   else if(s.engine==='agy'&&s.agySessionId)prior=(await ctx.agyTranscript(s.agySessionId,Infinity)).messages;
   else if(s.sessionFile){
    const info={},file=s.sessionFile;

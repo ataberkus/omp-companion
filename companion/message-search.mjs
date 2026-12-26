@@ -4,11 +4,16 @@ import { createHash } from 'node:crypto';
 import { error } from './util.mjs';
 import { importMessages } from './transcript.mjs';
 import { claudeTranscript } from './claude-history.mjs';
-import { rolloutTranscript } from './codex-history.mjs';
+import { rolloutTranscript, scanRollout } from './codex-history.mjs';
 
 const later = () => new Promise(resolve => setImmediate(resolve));
 const fold = value => value.normalize('NFKC').toLowerCase();
-const stamp = row => JSON.stringify([row.id, row.engine, row.updatedAt, row.size, row.count]);
+// Rebuild indexes made with flat OMP branches or just the Codex tail.
+function stamp(row) {
+ const fields = [row.id, row.engine, row.updatedAt, row.size, row.count];
+ if (!row.engine || row.engine === 'omp' || row.engine === 'codex') fields.push(2);
+ return JSON.stringify(fields);
+}
 const historyId = (message, index) => index + '-' + createHash('sha256').update(JSON.stringify([message.role, message.text])).digest('hex').slice(0, 20);
 
 // The sidebar and index use the same visibility rules and the same history limits.
@@ -19,9 +24,8 @@ export async function sidebarRows(ctx) {
 }
 
 const readers = {
- omp: (ctx, row, stash) => importMessages(ctx.sessionFileParam(row.file), Infinity, stash),
+ omp: (ctx, row, stash, info) => importMessages(ctx.sessionFileParam(row.file), Infinity, stash, info),
  claude: (ctx, row, stash) => claudeTranscript(ctx.claudeFileParam(row.file), Infinity, Infinity, { stash }),
- codex: async (ctx, row, stash) => (await rolloutTranscript(row.file, Infinity, stash)).messages,
  agy: async (ctx, row) => (await ctx.agyTranscript(row.agySessionId || row.id, Infinity)).messages,
 };
 
@@ -30,7 +34,7 @@ export function createMessageSearch(ctx) {
  let started = false, closed = false, worker, queued = false, listed = false, listing;
  const native = new Map(), backlog = new Set(), failures = new Set();
  const progress = { done: 0, total: 0, damaged: 0, running: true };
- let add, remove, pending, ack, batch, complete, unindex, known, grams = false;
+ let add, addOffset, offsets, remove, pending, ack, batch, complete, unindex, known, grams = false;
  function atomic(fn) {
   db.exec('SAVEPOINT search_batch');
   try { fn(); db.exec('RELEASE search_batch'); }
@@ -41,6 +45,10 @@ export function createMessageSearch(ctx) {
    CREATE TABLE IF NOT EXISTS search_sources(source TEXT PRIMARY KEY, stamp TEXT NOT NULL, marks TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS search_dirty(session TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(session,pos)) WITHOUT ROWID;
    CREATE TABLE IF NOT EXISTS search_docs(source TEXT NOT NULL, pos INTEGER NOT NULL, mid TEXT NOT NULL, role TEXT NOT NULL, body TEXT NOT NULL, folded TEXT NOT NULL, UNIQUE(source,pos));
+   CREATE TABLE IF NOT EXISTS search_rollout(
+    source TEXT NOT NULL, pos INTEGER NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, resultStart INTEGER, resultEnd INTEGER,
+    PRIMARY KEY(source,pos), FOREIGN KEY(source,pos) REFERENCES search_docs(source,pos) ON DELETE CASCADE
+   ) WITHOUT ROWID;
    CREATE TRIGGER IF NOT EXISTS search_insert AFTER INSERT ON messages BEGIN
     INSERT INTO search_dirty SELECT new.session,new.pos WHERE NOT EXISTS (SELECT 1 FROM search_dirty WHERE session=new.session AND pos=new.pos);
    END;
@@ -76,6 +84,8 @@ export function createMessageSearch(ctx) {
   }
   known = db.prepare('SELECT stamp FROM search_sources WHERE source=?');
   add = db.prepare('INSERT INTO search_docs(source,pos,mid,role,body,folded) VALUES(?,?,?,?,?,?)');
+  addOffset = db.prepare('INSERT INTO search_rollout VALUES(?,?,?,?,?,?)');
+  offsets = db.prepare('SELECT r.*,d.mid FROM search_rollout r JOIN search_docs d USING(source,pos) WHERE r.source=? AND r.pos>=? AND r.pos<=? ORDER BY r.pos');
   remove = db.prepare('DELETE FROM search_docs WHERE source=?');
   unindex = db.prepare('DELETE FROM search_sources WHERE source=?');
   complete = db.prepare('INSERT OR REPLACE INTO search_sources VALUES(?,?,?)');
@@ -145,14 +155,33 @@ export function createMessageSearch(ctx) {
     pos = items.at(-1).pos + 1;
     await later();
    }
+  } else if (row.engine === 'codex') {
+   const drop = removeOne();
+   const scan = await scanRollout(row.file, {
+    valid,
+    async onBatch(items) {
+     if (!valid()) return;
+     atomic(() => {
+      for (const { pos, message, start, end, resultStart, resultEnd } of items) {
+       if (resultStart != null) drop.run(source, pos);
+       put(source, pos, message, historyId(message, pos));
+       addOffset.run(source, pos, start, end, resultStart ?? null, resultEnd ?? null);
+      }
+     });
+     await later();
+    },
+   });
+   if (valid() && scan.historyIncomplete) throw new Error('Incomplete Codex history.');
   } else {
-   const messages = await readers[row.engine || 'omp'](ctx, row);
+   const info = {};
+   const messages = await readers[row.engine || 'omp'](ctx, row, undefined, info);
    for (let i = 0; valid() && i < messages.length; i += 40) {
     atomic(() => {
      for (let j = i; j < Math.min(i + 40, messages.length); j++) put(source, j, messages[j], historyId(messages[j], j));
     });
     await later();
    }
+   if (valid() && info.historyIncomplete) throw new Error('Incomplete OMP history.');
   }
   if (valid()) complete.run(source, version, JSON.stringify(marks));
  }
@@ -163,9 +192,13 @@ export function createMessageSearch(ctx) {
    queued = false;
    const next = backlog.values().next().value;
    if (next) {
+    const file = next.startsWith('f:') && next.slice(2), before = file && native.get(file);
     try { await index(next); failures.delete(next); }
     catch { failures.add(next); }
     backlog.delete(next);
+    // A sidebar refresh can queue a newer size while this file is still being
+    // scanned. The Set held only one copy of the key, so preserve the new work.
+    if (before && native.has(file) && stamp(native.get(file)) !== stamp(before)) backlog.add(next);
    } else {
     const dirty = pending.all();
     if (!dirty.length) break;
@@ -227,20 +260,50 @@ export function createMessageSearch(ctx) {
   }
   return { results, hasMore: false, progress: report() };
  }
+ // Read only the requested cards, the cursor (also for before/after) and any
+ // matching tool results. Non-message records between them can span many MiB.
+ async function rolloutPage(row, at, mid, from, to) {
+  const source = 'f:' + row.file, first = Math.min(at, from), last = Math.max(at + 1, to);
+  const rows = offsets.all(source, first, last);
+  const changed = () => error('Message changed. Search again.', 409);
+  if (rows[at - first]?.mid !== mid) throw changed();
+  const hasNewer = rows.at(-1).pos >= to;
+  if (rows.at(-1).pos === last) rows.pop();
+  const spans = [];
+  for (const r of rows) {
+   spans.push({ start: r.start, end: r.end });
+   if (r.resultStart != null) spans.push({ start: r.resultStart, end: r.resultEnd });
+  }
+  const ranges = [];
+  for (const span of spans.sort((a,b) => a.start - b.start)) {
+   if (ranges.at(-1)?.end === span.start) ranges.at(-1).end = span.end;
+   else ranges.push(span);
+  }
+  const scan = await rolloutTranscript(row.file, Infinity, ctx.stashImages, ranges).catch(() => { throw changed(); });
+  if (!ctx.keepHistoryRow()(row)) throw error('Conversation deleted.', 410);
+  if (scan.historyIncomplete || scan.messages.length !== rows.length ||
+      rows.some((r, i) => r.pos !== first + i || historyId(scan.messages[i], r.pos) !== r.mid)) throw changed();
+  const messages = scan.messages.slice(from - first, to - first).map((m, i) => ({ ...m, id: rows[from - first + i].mid }));
+  return { messages, hasMore: from > 0, hasNewer, historyIncomplete: !known.get(source)?.stamp };
+ }
  async function history(file, cursor, limit) {
   start();
   if (!listed) await listing;
   const row = native.get(file);
   if (!row || !ctx.keepHistoryRow()(row)) throw error('Conversation no longer listed.', 404);
-  const messages = await readers[row.engine || 'omp'](ctx, row, ctx.stashImages);
-  if (!ctx.keepHistoryRow()(row)) throw error('Conversation deleted.', 410);
   const mid = cursor.before || cursor.after || cursor.around;
   const at = Number(mid?.split('-')[0]);
-  if (!Number.isSafeInteger(at) || !messages[at] || historyId(messages[at], at) !== mid) throw error('Message changed. Search again.', 409);
+  if (!Number.isSafeInteger(at) || at < 0) throw error('Message changed. Search again.', 409);
   const startAt = cursor.before ? Math.max(0, at - limit) : cursor.after ? at + 1 : Math.max(0, at - Math.floor(limit / 2));
-  const end = cursor.before ? at : Math.min(messages.length, startAt + limit);
+  const end = cursor.before ? at : startAt + limit;
+  const view = { ...row, id: row.id || row.agySessionId, engine: row.engine || 'omp', searchWindow: true };
+  if (row.engine === 'codex') return { ...view, ...await rolloutPage(row, at, mid, startAt, end) };
+  const info = {};
+  const messages = await readers[view.engine](ctx, row, ctx.stashImages, info);
+  if (!ctx.keepHistoryRow()(row)) throw error('Conversation deleted.', 410);
+  if (!messages[at] || historyId(messages[at], at) !== mid) throw error('Message changed. Search again.', 409);
   const page = messages.slice(startAt, end).map((m, i) => ({ ...m, id: historyId(m, i + startAt) }));
-  return { ...row, id: row.id || row.agySessionId, engine: row.engine || 'omp', searchWindow: true, messages: page, hasMore: startAt > 0, hasNewer: end < messages.length, historyIncomplete: false };
+  return { ...view, messages: page, hasMore: startAt > 0, hasNewer: end < messages.length, historyIncomplete: !!info.historyIncomplete };
  }
  return { start, historyRows, schedule, purgeDeleted, search, history, close() { closed = true; } };
 }

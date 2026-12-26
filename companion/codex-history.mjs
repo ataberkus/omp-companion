@@ -18,6 +18,7 @@ import { toolRecord, toolSummary, editFiles } from './transcript.mjs';
 import { cardImages } from './images.mjs';
 import { clip, error } from './util.mjs';
 import { ompSources } from './omp-sdk.mjs';
+import { jsonRecords } from './json-lines.mjs';
 
 const str = v => typeof v === 'string' ? v : '';
 const ROLLOUT = /(?:^|[\\/])rollout-[^\\/]*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
@@ -136,17 +137,20 @@ const outputText = o => {
  return '';
 };
 
-// A rollout file read directly: {meta, messages, todos, count, title}. Messages as the panel keeps them.
-export async function rolloutTranscript(file, limit = 150, stash) {
- const meta = await rolloutMeta(file);
- const lines = await readLines(file);
- const messages = [];
- const calls = new Map();
- let todos = null, title = '';
- const push = m => { messages.push(m); return m; };
- for (const raw of lines) {
-  if (!raw) continue;
-  let j; try { j = JSON.parse(raw); } catch { continue; }
+// A tool result updates the same card, even if other calls or messages appeared
+// between the two records. Store both offsets so a page can seek to just its rows.
+export async function scanRollout(file, { ranges, tail, valid, onBatch }) {
+ const calls = new Map(), batch = [];
+ let todos = null, title = '', total = 0, count = 0, historyIncomplete = false;
+ for await (const { start, end, value: j } of jsonRecords(file, { ranges, tail, valid })) {
+  if (batch.length >= 40) await onBatch(batch.splice(0));
+  if (!j || typeof j.type !== 'string') { historyIncomplete = true; continue; }
+  const push = message => {
+   if (message.role === 'user' || message.role === 'assistant') count++;
+   const row = { message, pos: total++, start, end };
+   batch.push(row);
+   return row;
+  };
   const p = j?.payload || {};
   const at = j.timestamp || new Date().toISOString();
   if (j.type === 'event_msg') {
@@ -183,28 +187,42 @@ export async function rolloutTranscript(file, limit = 150, stash) {
    const card = p.type === 'web_search_call' ? { name: 'web_search', args: { query: str(p.action?.query) || (p.action?.queries || []).join(' · ') }, intent: '' } : callCard(p);
    if (card.plan) { const ph = codexTodoPhases(card.plan); if (ph) todos = ph; }
    const tool = toolRecord(card.name, card.args, card.intent);
-   tool.status = p.type === 'web_search_call' ? 'done' : 'running';
+   tool.status = 'done';
    if (card.files?.length) { const f = editFiles({ perFileResults: card.files }); if (f) tool.files = f; }
    const id = str(p.call_id || p.id) || randomUUID();
-   calls.set(id, push({ id: `tool-${id}`, role: 'tool', tool, text: toolSummary(tool), at }));
+   const row = push({ id: `tool-${id}`, role: 'tool', tool, text: toolSummary(tool), at });
+   if (p.type !== 'web_search_call') calls.set(id, row);
    continue;
   }
   if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') {
-   const m = calls.get(str(p.call_id));
-   if (!m) continue;
+   const id = str(p.call_id), row = calls.get(id);
+   if (!row) continue;
+   calls.delete(id);
+   const m = row.message;
    const out = outputText(p.output);
    const exit = /Process exited with code (\d+)|exit code:? (\d+)/i.exec(out);
    const failed = (exit && +(exit[1] || exit[2]) !== 0) || /^(error|failed)/i.test(out.trim()) || p.output?.success === false;
    m.tool.status = failed ? 'error' : 'done';
    m.tool.result = clip(out, 8000);
    m.text = toolSummary(m.tool);
+   batch.push({ ...row, resultStart: start, resultEnd: end });
   }
  }
- for (const m of calls.values()) if (m.tool.status === 'running') { m.tool.status = 'done'; m.text = toolSummary(m.tool); }
+ if (batch.length) await onBatch(batch);
+ return { todos, count, total, title, historyIncomplete };
+}
+
+// Bounded previews keep the fast tail. Full imports stream from the beginning.
+// Indexed pages supply only the byte ranges of the requested cards.
+export async function rolloutTranscript(file, limit = 150, stash, ranges) {
+ const meta = await rolloutMeta(file), messages = [];
+ const stats = await scanRollout(file, {
+  ranges, tail: limit === Infinity ? Infinity : 64 * 1024 * 1024,
+  onBatch(rows) { for (const { pos, message } of rows) messages[pos] = message; },
+ });
  const kept = keepLast(messages, limit);
  if (stash) for (const m of kept) if (m.role === 'tool') cardImages(m.tool, null, stash, meta.cwd || '');
- const count = messages.filter(m => m.role === 'user' || m.role === 'assistant').length;
- return { meta, messages: kept, todos, count, total: messages.length, title };
+ return { meta, messages: kept, ...stats };
 }
 // `limit` counts conversation messages; tool cards and thoughts between them come along, up to four times as many.
 function keepLast(messages, limit) {

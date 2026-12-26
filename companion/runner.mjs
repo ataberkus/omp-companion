@@ -7,7 +7,7 @@ import { now, error, contentText, samePath, clip, antigravityFailure } from './u
 import { toolImages, cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView, EDITOR_MAX } from './session-views.mjs';
-import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readTail, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
+import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readOmpEntries, activeOmpPath, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { engines, engineFor } from './engines/index.mjs';
 import { isCopy, copyPrompt } from './folder-copy.mjs';
@@ -632,24 +632,31 @@ async function backfillEntries(s,read){
 // OMP's entries on its active path (read() of backfillEntries) as the transcript, the companion's notes kept in time order.
 // False, changing nothing, when they hold none of OMP's prompts; null when the transcript changed meanwhile (try later).
 function adoptEntries(s,before,r){
- const entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
- for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
- const info={},rebuilt=entryMessages(entries.filter(e=>path.has(e?.id)),Infinity,stashImages,info);
- // A message sent (or any transcript change) while reading wins; the rebuild is dropped and tried again later.
- if(!rebuilt.some(m=>m.entryId))return false;
+ // A message sent (or any transcript change) while reading wins. Try again later.
  if(s.messages!==before||['running','queued'].includes(s.status))return null;
+ if(!r)return null;
+ const path=activeOmpPath(r);
+ if(path.historyIncomplete){
+  if(!s.historyIncomplete){s.historyIncomplete=true;scheduleSave(s);}
+  return false;
+ }
+ const info={},rebuilt=entryMessages(path.entries,Infinity,stashImages,info,r.cwd);
+ if(!rebuilt.some(m=>m.entryId)&&!path.entries.some(e=>e.type==='reset_boundary'))return false;
+ delete s.historyIncomplete;
+ const ids=new Set(rebuilt.map(m=>m.id));
  const t=m=>new Date(m.at).getTime()||0;
  // The rebuild is the same conversation: a prompt cut from it (or from the old transcript) still counts.
  if(info.promptTrimmed)s.promptTrimmed=true;
- s.messages=capMessages(s,[...rebuilt,...(before||[]).filter(m=>m.role==='system')].sort((a,b)=>t(a)-t(b)));delete s._entryCursor;scheduleSave(s);
+ s.messages=capMessages(s,[...rebuilt,...(before||[]).filter(m=>m.role==='system'&&!ids.has(m.id))].sort((a,b)=>t(a)-t(b)));delete s._entryCursor;scheduleSave(s);
  return true;
 }
 // The transcript after a move inside the session tree: OMP's active path from the running OMP alone (its file's last entry
 // may be on the branch left), without the branch it left or the notes that belonged to it.
 async function showPath(s,runner){
- const r=await runner.entries(),entries=Array.isArray(r?.entries)?r.entries:[],byId=new Map(entries.map(e=>[e?.id,e])),path=new Set();
- for(let id=r?.leafId;id&&!path.has(id);id=byId.get(id)?.parentId)path.add(id);
- const info={};s.messages=entryMessages(entries.filter(e=>path.has(e?.id)),Infinity,stashImages,info);
+ const path=activeOmpPath(await runner.entries());
+ if(path.historyIncomplete){s.historyIncomplete=true;scheduleSave(s);return;}
+ const info={};s.messages=entryMessages(path.entries,Infinity,stashImages,info);
+ delete s.historyIncomplete;
  if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
  s._backfilled=true;delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;
  await refresh(s,runner);
@@ -683,15 +690,7 @@ async function syncFromFile(s){
  const at=new Date(Date.parse(head.updatedAt)||st.mtimeMs).toISOString();if(!(s.updatedAt>=at))s.updatedAt=at;
  s.fileSeen=mark;scheduleSave(s);return true;
 }
- // The session file's entries and the leaf OMP resumes from when it loads them: the last entry, unless a model_usage entry
- // names another active leaf (OMP's own rule).
- async function fileEntries(file){
-  const entries=[];for(const line of (await readTail(file,12*1024*1024)).split('\n')){let f;try{f=JSON.parse(line);}catch{continue;}if(f?.id&&f.type!=='session')entries.push(f);}
-  const own=e=>e.type==='model_usage'&&e.activeLeafId!==undefined?e.activeLeafId:e.id,ids=new Set(entries.map(e=>e.id));
-  let leafId=entries.length?own(entries.at(-1)):null;
-  if(leafId!==null&&!ids.has(leafId))leafId=entries.findLast(e=>own(e)===e.id)?.id??null;
-  return {entries,leafId};
- }
+ const fileEntries=readOmpEntries;
  // Gives prompts typed in this panel their OMP entry ID once OMP has stored them (it is settled), matched by the exact
  // timestamp OMP echoed in message_start. Reads only entries newer than the last pass; one attempt per message.
  async function bindEntries(s,runner){
@@ -713,6 +712,7 @@ async function syncFromFile(s){
   const info={};
   s.messages=await importMessages(file,Infinity,stashImages,info).catch(e=>{if(e.code==='ENOENT')return [];throw error(`Could not read OMP's new session file: ${e.message}`);});
   if(info.promptTrimmed)s.promptTrimmed=true;else delete s.promptTrimmed;
+  if(info.historyIncomplete)s.historyIncomplete=true;else delete s.historyIncomplete;
   delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;}
  const lock=async(id,fn)=>{const previous=locks.get(id)||Promise.resolve();const next=previous.catch(()=>{}).then(fn);locks.set(id,next);try{return await next;}finally{if(locks.get(id)===next)locks.delete(id);}};
  return {start,hooks,lock,refresh,autoApprove,reload,showPath,advisorStatus,titleSession,needsBackfill,backfillEntries,fileEntries,resumeAfterRestart,restoreTranscript,syncFromFile,fileMoved,retriesStopped,offerLogin};

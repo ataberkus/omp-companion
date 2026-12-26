@@ -38,7 +38,7 @@ export async function openOmpInPanel(ctx,file,{model,thinking,advisor,launch:raw
  const imported={};let messages=await importMessages(file,Infinity,stashImages,imported).catch(()=>[]);const contextTokens=await lastContext(file).catch(()=>undefined);
  if(takeover)messages=messages.map(m=>m.role==='tool'&&m.tool?.status==='running'?{...m,tool:{...m.tool,status:'error'}}:m);
  messages.push({id:randomUUID(),role:'system',text:note||'Resumed from OMP session history. Avoid prompting it here while the same session is open in a terminal.',at:now()});
- const {selector,thinking:choice}=modelChoice({model,thinking});const launch=await launchOptions(rawLaunch);const s=await createSession(p,{title,native:true,sessionFile:file,messages,selector,thinking:choice,launch});s.contextTokens=contextTokens;if(imported.promptTrimmed)s.promptTrimmed=true;if(seen)s.fileSeen=seen;
+ const {selector,thinking:choice}=modelChoice({model,thinking});const launch=await launchOptions(rawLaunch);const s=await createSession(p,{title,native:true,sessionFile:file,messages,selector,thinking:choice,launch});s.contextTokens=contextTokens;if(imported.promptTrimmed)s.promptTrimmed=true;if(imported.historyIncomplete)s.historyIncomplete=true;if(seen)s.fileSeen=seen;
  if(!head.title&&!launch?.noTitle)s.autoTitle=true;
  // OMP resumes with the model saved in the transcript; show it until the runner reports its own state.
  if(!selector&&head.model?.includes('/')){const i=head.model.indexOf('/');s.provider=head.model.slice(0,i);s.model=head.model.slice(i+1);}if(!choice&&head.thinking)s.thinking=head.thinking;
