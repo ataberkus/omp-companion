@@ -890,7 +890,10 @@ public struct QuickStartSheet: View {
             // Closed while it started: the session opens, but no microphone.
             let stillOpen = store.isQuickStartPresented
             dismiss()
-            await store.selectSession(created.id, tab: .chat)
+            // The host was switched while it started: the session is not in this host's list.
+            guard store.activeHostID == client.host.id else { return }
+            // Puts the session in the list if another session's update made the store refuse the reply above.
+            await store.openSession(created)
             if mode.isLive, stillOpen { await startLive(in: created, here: mode == .liveHere, client: client) }
         } catch {
             errorMessage = error.localizedDescription

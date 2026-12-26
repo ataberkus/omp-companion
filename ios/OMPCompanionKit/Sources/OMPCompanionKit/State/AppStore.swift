@@ -1105,7 +1105,8 @@ public final class AppStore {
                 await self.pollOnce()
                 guard !Task.isCancelled else { return }
                 if self.connectionStatus.isOnline, self.hostProtocol.version == ProtocolSchema.version,
-                   self.hostProtocol.capabilities.contains("stream"),
+                   // Voice levels change without a store update, so during a call only polls carry them.
+                   self.hostProtocol.capabilities.contains("stream"), self.selectedSession?._live == nil,
                    Date() >= retryStreamAfter, let client = self.activeClient {
                     do {
                         try await self.receiveStateStream(client)
@@ -1143,7 +1144,8 @@ public final class AppStore {
                 do {
                     try await Task.sleep(for: .seconds(15))
                     stream.socket.sendPing { error in
-                        if error != nil { stream.close() }
+                        if error != nil { stream.close(); return }
+                        Task { @MainActor in self.streamAnswered(stream) }
                     }
                 } catch {
                     stream.close()
@@ -1154,7 +1156,7 @@ public final class AppStore {
         defer { heartbeat.cancel() }
         do {
             try await stream.subscribe(StreamSubscription(sessionID: sessionID, reducer: syncReducer))
-            while !Task.isCancelled, sessionID == selectedSessionID {
+            while !Task.isCancelled, sessionID == selectedSessionID, selectedSession?._live == nil {
                 let frame = try await stream.next()
                 opening.cancel()
                 guard stateStream?.socket === stream.socket, activeHost?.id == client.host.id,
@@ -1163,6 +1165,16 @@ public final class AppStore {
             }
         } catch {
             if stateStream?.socket === stream.socket, !Task.isCancelled { throw error }
+        }
+    }
+
+    /// A healthy stream sends nothing while the workspace is idle. Its pong stands in for the polls that kept the
+    /// sync time and the history list fresh.
+    private func streamAnswered(_ stream: StateStream) {
+        guard stateStream?.socket === stream.socket else { return }
+        lastSyncAt = Date()
+        if Date().timeIntervalSince(lastNativeSessionsFetchAt) > 20 {
+            Task { await refreshNativeSessions() }
         }
     }
 
