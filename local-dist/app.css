@@ -2297,3 +2297,18 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
 .paired-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
 .paired-row small{display:block;color:var(--muted);margin-top:4px}
 .reader :is(#newBtn,.composer,.foot-nav,[data-page="tools"],[data-page="spend"],[data-page="screen"],[data-page="settings"],[data-pin],[data-archive],[data-delete],[data-act="complete"],[data-act="menu"],[data-act="takeover"]){display:none!important}
+
+/* Action sheets share the modal layout. A confirmation can cover another sheet. */
+#choice{z-index:calc(var(--z-lightbox) + 1)}
+#choice .modal-card{width:min(460px,100%)}
+#choice-detail{white-space:pre-line;overflow-wrap:anywhere}
+#choice form>input{display:block;width:100%}
+#choice label{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+#choice input[type="number"]{width:6rem}
+#choice .question-actions{justify-content:flex-end;gap:8px;margin-top:16px}
+#choice .btn{min-width:88px}
+#choice .modal-head .btn{min-width:0}
+@media(max-width:820px){
+  #choice input,#choice textarea{font-size:16px}
+  #choice .question-actions .btn{flex:1;min-height:44px}
+}

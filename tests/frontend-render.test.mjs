@@ -158,8 +158,21 @@ test('Restart companion saves the pending draft, then reloads once the new compa
   await flush();
   app.els.get('input').value = 'half a thought';
   app.listeners.input[0]({ target: app.els.get('input') });
+  const create = app.document.createElement;
+  let accept;
+  app.document.createElement = tag => {
+    const el = create(tag);
+    el.addEventListener = (type, fn) => {
+      if (el.id === 'choice' && type === 'submit') accept = () => fn({ preventDefault() {}, stopPropagation() {} });
+    };
+    el.querySelector = sel => sel === 'form [data-modal-close]' ? create('button') : null;
+    return el;
+  };
   const act = { dataset: { act: 'restartCompanion' }, closest: () => null };
   app.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } });
+  assert.equal(instance, 'old', 'restart waits for confirmation');
+  accept();
+  app.document.createElement = create;
   await flush();
   assert.deepEqual(drafts, [[{ key: 'session:s1', text: 'half a thought' }, 'old']], 'the draft reaches the old companion before it stops');
   assert.equal(app.location.reloads, 0);

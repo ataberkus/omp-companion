@@ -1,6 +1,6 @@
 import { $, esc, base, norm, ago } from './format.js';
 
-export function createTools({ S, api, toast, current, SKEL_SET, main, route, setIfChanged, plain }) {
+export function createTools({ S, api, toast, askConfirmation, current, SKEL_SET, main, route, setIfChanged, plain }) {
   // ---------- OMP command-line tools ----------
   S.tools = { catalog: null, jobs: [], tool: 'commit', action: '', values: {}, cwd: '', error: '', q: '' };
   function buildTools() {
@@ -97,7 +97,7 @@ export function createTools({ S, api, toast, current, SKEL_SET, main, route, set
   async function runTool(form) {
     const T = S.tools, a = T.catalog[T.tool].actions[T.action];
     T.values = toolValues(form); T.cwd = form.elements.__cwd?.value.trim() || '';
-    if (a.confirm && (!a.confirmIf || T.values[a.confirmIf]) && !confirm(a.confirm)) return;
+    if (a.confirm && (!a.confirmIf || T.values[a.confirmIf]) && !await askConfirmation(a.confirm)) return;
     const btn = form.querySelector('[type=submit]'); btn.disabled = true;
     try {
       const job = await api('/cli', { tool: T.tool, action: T.action, values: T.values, ...(a.cwd && T.cwd ? { cwd: T.cwd } : {}) });
@@ -217,23 +217,23 @@ export function createTools({ S, api, toast, current, SKEL_SET, main, route, set
           <td class="num"><button class="btn sm danger" data-disk="removeOrphan" data-dir="${esc(o.dir)}"${off}>Remove</button></td></tr>`).join('')}
         </tbody></table></div></div>`)}</section>` : ''}`);
   }
-  function diskAct(btn) {
+  async function diskAct(btn) {
     const d = S.disk.data, act = btn.dataset.disk, r = d?.worktrees.find(x => x.id === btn.dataset.id);
     if (act === 'scan') return diskStart('scan', {});
     if (act === 'clearAttachments') {
       const l = d?.locations?.find(x => x.key === 'data:attachments');
-      if (!confirm(`Delete every stored PDF and video attachment${l?.bytes ? ` (${fmtSize(l.bytes)})` : ''}?\n\nMessages keep their PDF chips and video lines, but the files can no longer be opened, and OMP can no longer read them when a message is retried. Attachments waiting in a queued message are kept.`)) return;
+      if (!await askConfirmation(`Delete every stored PDF and video attachment${l?.bytes ? ` (${fmtSize(l.bytes)})` : ''}?\n\nMessages keep their PDF chips and video lines, but the files can no longer be opened, and OMP can no longer read them when a message is retried. Attachments waiting in a queued message are kept.`)) return;
       return api('/storage/clear-attachments', {}).then(r => { setDisk(r); toast(`Cleared ${r.cleared.count} ${r.cleared.count === 1 ? 'attachment' : 'attachments'} · freed ${fmtSize(r.cleared.freed)}`); renderDisk(); renderToolNav(); }, e => toast(e.message, 'err'));
     }
     if (act === 'removeSelected') {
       const sel = d.worktrees.filter(x => S.disk.sel.has(x.id));
-      if (!sel.length || !confirm(`Remove ${sel.length === 1 ? '1 worktree' : `${sel.length} worktrees`} (${fmtSize(sel.reduce((n, x) => n + x.bytes, 0))}) and ${sel.length === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${sel.length === 1 ? 'It has' : 'Each has'} nothing uncommitted and every commit is already in its project's branch. ${sel.length === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
+      if (!sel.length || !await askConfirmation(`Remove ${sel.length === 1 ? '1 worktree' : `${sel.length} worktrees`} (${fmtSize(sel.reduce((n, x) => n + x.bytes, 0))}) and ${sel.length === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${sel.length === 1 ? 'It has' : 'Each has'} nothing uncommitted and every commit is already in its project's branch. ${sel.length === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
       return diskStart('remove', { sessions: sel.map(x => x.id) });
     }
     if (act === 'removeArchived') {
       const arch = d.worktrees.filter(x => x.archived), go = arch.filter(x => x.safe), keep = arch.filter(x => !x.safe), un = d.unscanned || [], n = go.length + un.length;
       const kept = keep.slice(0, 8).map(x => `• ${x.title || x.id}: ${keepReason(x)}`).concat(keep.length > 8 ? [`• and ${keep.length - 8} more`] : []);
-      if (!n || !confirm(`Remove ${diskCount(n, 'archived worktree', 'archived worktrees')}${go.length ? ` (${fmtSize(go.reduce((s, x) => s + x.bytes, 0))}${un.length ? ' + unmeasured' : ''})` : ''} and ${n === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${go.length ? `${go.length === 1 ? 'It has' : `${go.length === n ? 'Each has' : `${go.length} of them have`}`} nothing uncommitted and every commit already in its project's branch.` : ''}${un.length ? ` ${diskCount(un.length, 'archived session was', 'archived sessions were')} archived since the last measure: each is checked first and kept if removing it would lose work.` : ''}${keep.length ? `\n\nKept (${keep.length}):\n${kept.join('\n')}` : ''}\n\n${n === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
+      if (!n || !await askConfirmation(`Remove ${diskCount(n, 'archived worktree', 'archived worktrees')}${go.length ? ` (${fmtSize(go.reduce((s, x) => s + x.bytes, 0))}${un.length ? ' + unmeasured' : ''})` : ''} and ${n === 1 ? 'its omp-web/ branch' : 'their omp-web/ branches'}?\n\n${go.length ? `${go.length === 1 ? 'It has' : `${go.length === n ? 'Each has' : `${go.length} of them have`}`} nothing uncommitted and every commit already in its project's branch.` : ''}${un.length ? ` ${diskCount(un.length, 'archived session was', 'archived sessions were')} archived since the last measure: each is checked first and kept if removing it would lose work.` : ''}${keep.length ? `\n\nKept (${keep.length}):\n${kept.join('\n')}` : ''}\n\n${n === 1 ? 'The session leaves the panel; its transcript stays' : 'The sessions leave the panel; their transcripts stay'} in OMP history.`)) return;
       return diskStart('remove', { archived: true });
     }
     if (act === 'removeAnyway') {
@@ -242,21 +242,21 @@ export function createTools({ S, api, toast, current, SKEL_SET, main, route, set
       const lost = x?.lost || row?.lost || [], orphan = !!x?.orphan, copy = x ? !!x.copy : row?.mode === 'copy', branch = x?.branch || row?.branch, bytes = x?.bytes ?? row?.bytes;
       if (!lost.length) return;
       const size = bytes != null ? ` (${fmtSize(bytes)})` : '';
-      if (!confirm(orphan ? `Delete the folder ${key}${size} anyway?\n\nThis loses ${lost.join(' and ')}. Its branch stays.` : `Remove ${x?.title || row?.title || key} anyway?\n\nThis deletes ${copy ? `its folder copy${size}` : `its worktree folder${size} and branch ${branch}`} and loses ${lost.join(' and ')}.${copy ? ' The project folder is not touched.' : ' Commits survive only if they were pushed somewhere else.'}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
+      if (!await askConfirmation(orphan ? `Delete the folder ${key}${size} anyway?\n\nThis loses ${lost.join(' and ')}. Its branch stays.` : `Remove ${x?.title || row?.title || key} anyway?\n\nThis deletes ${copy ? `its folder copy${size}` : `its worktree folder${size} and branch ${branch}`} and loses ${lost.join(' and ')}.${copy ? ' The project folder is not touched.' : ' Commits survive only if they were pushed somewhere else.'}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
       return diskStart('remove', orphan ? { orphans: [key], confirm: true } : { sessions: [key], confirm: true });
     }
     if (act === 'remove' && r) {
       const loses = r.dirty || r.ahead || !r.base || r.problem;
-      if (!confirm(`Delete the worktree folder (${fmtSize(r.bytes)}) and branch ${r.branch}?${r.ahead ? `\n\n${r.ahead} ${r.ahead === 1 ? 'commit is' : 'commits are'} not in ${r.base} and will be lost unless pushed.` : ''}${r.problem ? `\n\n${r.problem} Any commits not in the project branch and any uncommitted changes in it will be lost.` : r.base ? '' : '\n\nThe project folder is not on a branch, so whether its commits were merged is unknown; they will be lost unless pushed.'}${r.dirty ? `\n\n${r.dirty} uncommitted ${r.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
+      if (!await askConfirmation(`Delete the worktree folder (${fmtSize(r.bytes)}) and branch ${r.branch}?${r.ahead ? `\n\n${r.ahead} ${r.ahead === 1 ? 'commit is' : 'commits are'} not in ${r.base} and will be lost unless pushed.` : ''}${r.problem ? `\n\n${r.problem} Any commits not in the project branch and any uncommitted changes in it will be lost.` : r.base ? '' : '\n\nThe project folder is not on a branch, so whether its commits were merged is unknown; they will be lost unless pushed.'}${r.dirty ? `\n\n${r.dirty} uncommitted ${r.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`)) return;
       return diskStart('remove', { sessions: [r.id], confirm: !!loses });
     }
     if (act === 'clean' && r) {
-      if (!confirm(`Delete every file .gitignore matches in this worktree (${fmtSize(r.bytes - (r.tracked ?? 0))} of build output and untracked files): dependencies and build output, but also ignored local files such as .env?\n\nTracked files, untracked work, the folder and branch ${r.branch} stay. Rebuilding there reinstalls what it needs.`)) return;
+      if (!await askConfirmation(`Delete every file .gitignore matches in this worktree (${fmtSize(r.bytes - (r.tracked ?? 0))} of build output and untracked files): dependencies and build output, but also ignored local files such as .env?\n\nTracked files, untracked work, the folder and branch ${r.branch} stay. Rebuilding there reinstalls what it needs.`)) return;
       return diskStart('clean', { sessions: [r.id] });
     }
     if (act === 'removeOrphan') {
       const o = d.orphans.find(x => x.dir === btn.dataset.dir);
-      if (!o || !confirm(`Delete the folder ${o.dir} (${fmtSize(o.bytes)})?${o.dirty ? `\n\n${o.dirty} uncommitted ${o.dirty === 1 ? 'change' : 'changes'} in it will be lost.` : ''}${o.branch ? `\n\nBranch ${o.branch} stays.` : ''}`)) return;
+      if (!o || !await askConfirmation(`Delete the folder ${o.dir} (${fmtSize(o.bytes)})?${o.dirty ? `\n\n${o.dirty} uncommitted ${o.dirty === 1 ? 'change' : 'changes'} in it will be lost.` : ''}${o.branch ? `\n\nBranch ${o.branch} stays.` : ''}`)) return;
       return diskStart('remove', { orphans: [o.dir], confirm: !!o.dirty });
     }
   }

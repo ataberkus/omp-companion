@@ -6,7 +6,7 @@ import { terminalGuard } from './guard.mjs';
 export const omp = {
   id: 'omp', name: 'OMP', sessionKey: 'sessionFile',
   capabilities: {
-    advisor: true, preferences: true, fast: true, rpcPlanGuard: true, accountPinning: true, providerLogin: true, dynamicUsage: true,
+    goal: true, loop: true, advisor: true, preferences: true, fast: true, rpcPlanGuard: true, accountPinning: true, providerLogin: true, dynamicUsage: true,
     shell: true, copyText: true, voice: true, queueCommand: true, rename: true, transcriptEntries: true, reportsCost: true,
   },
   host: ctx => ctx.omp,

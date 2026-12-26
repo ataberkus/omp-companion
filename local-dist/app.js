@@ -1,3 +1,4 @@
+import { createLayers } from './layers.js';
 import { $, esc, base, norm, ago, agoText, clock, memo, trim, reduceMotion, fmtTokens, STATUS } from './format.js';
 import { createMarkdown } from './markdown.js';
 import { createScreen } from './screen.js';
@@ -302,7 +303,10 @@ import { createPredict } from './predict.js';
   const openItem = key => { location.hash = itemHash(key); };
   // Plain window.open (no noopener) so the new tab inherits sessionStorage, which holds the token.
   const openItemTab = key => window.open(location.pathname + location.search + itemHash(key), '_blank');
-  const closeCtx = () => $('#ctxMenu')?.remove();
+  const { modal, closeModal, toggleMenu, closeMenu, closeMenus, contextMenu, showContextMenu, closeCtx,
+    ask, askText, askConfirmation, cancelChoice, overlayOpen, layerKey } = createLayers({
+      $, S, esc, toast, closePicker, closeThinkMenu: () => closeThinkMenu(), closeUsage,
+    });
 
   function workTime(s) {
     const start = new Date(s.workStartedAt).getTime(), end = s.workFinishedAt ? new Date(s.workFinishedAt).getTime() : Date.now();
@@ -1248,7 +1252,7 @@ import { createPredict } from './predict.js';
     let est = S.home.estimate?.path === l.path && !S.home.estimate.loading ? S.home.estimate : null;
     if (!est) est = await api('/copy-estimate?path=' + encodeURIComponent(l.path), undefined, { timeout: 20000 }).catch(() => null);
     if (!est?.big) return true;
-    return confirm(`Copy ${base(l.path)} for this session?\n\nThe copy will take about ${fmtSize(est.bytes)} on disk (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}), without node_modules and build output. Cancel to go back, for example to turn isolation off.`);
+    return await askConfirmation(`Copy ${base(l.path)} for this session?\n\nThe copy will take about ${fmtSize(est.bytes)} on disk (${est.files.toLocaleString('en-US')} files${est.partial ? ' or more' : ''}), without node_modules and build output. Cancel to go back, for example to turn isolation off.`);
   }
   // insertText keeps the swap on the browser's undo stack (Ctrl+Z); plain assignment is the fallback.
   function replaceDraft(input, text) {
@@ -1330,9 +1334,9 @@ import { createPredict } from './predict.js';
   // Discard draft (the composer's status line): the only way a draft session goes besides sending it. The companion
   // removes the session with its draft, attachments, OMP process, session file and worktree or folder copy.
   const DISCARD_DRAFT_BTN = '<button class="btn sm ghost danger" data-act="discardDraft" title="Delete this draft session, its text and attachments">Discard draft</button>';
-  function discardDraft(view) {
+  async function discardDraft(view) {
     const s = S.store?.sessions.find(x => 'session:' + x.id === view);
-    if (!s?.draft || !confirm(`Discard the draft “${s.title}”? Its text and attachments are deleted, with its ${isCopyS(s) ? 'folder copy' : s.isolated ? 'worktree and branch' : 'session'}.`)) return;
+    if (!s?.draft || !await askConfirmation(`Discard the draft “${s.title}”? Its text and attachments are deleted, with its ${isCopyS(s) ? 'folder copy' : s.isolated ? 'worktree and branch' : 'session'}.`)) return;
     if (S.view === view) location.hash = '#/new';
     discardView(view);
   }
@@ -1415,7 +1419,7 @@ import { createPredict } from './predict.js';
   const engineViews = {
     omp: {
       id: 'omp', name: 'OMP', key: 'sessionFile', prefix: 'o:', ready: 'ompLiveReady',
-      capabilities: { voice: true, providerLogin: true, copyText: true, shell: true, transcriptEntries: true },
+      capabilities: { goal: true, loop: true, voice: true, providerLogin: true, copyText: true, shell: true, transcriptEntries: true },
       modelLabel, live: id => ompLiveOf(id), historyId: n => n.file,
       takeover: t => t.file ? { file: t.file } : { sessionId: t.sessionId },
       takeoverNote: 'OMP closes in the terminal and the session continues here, from the same session file.',
@@ -1866,7 +1870,7 @@ import { createPredict } from './predict.js';
   // or omp --resume with the session file).
   async function handBack(s) {
     const busy = s.status === 'running' || s.status === 'queued', name = engineView(s).name;
-    if (busy && !confirm(`${name} is working here. Stop it and hand the session back to the terminal?`)) return;
+    if (busy && !await askConfirmation(`${name} is working here. Stop it and hand the session back to the terminal?`)) return;
     if (busy && !await sessionAction({ type: 'abort' })) return;
     copy(`cd "${s.cwd}" && ${engineView(s).resume(s)}`, 'Command copied: paste it in a terminal');
   }
@@ -2214,7 +2218,7 @@ import { createPredict } from './predict.js';
   }
   async function continueEngine(s, engine) {
     const view = engineView(engine);
-    if (!confirm(`Continue this conversation in ${view.name}? ${view.continuation}`)) return;
+    if (!await askConfirmation(`Continue this conversation in ${view.name}? ${view.continuation}`)) return;
     try { await api('/sessions/continue-' + view.id, { id: s.id }, { timeout: 150000 }); await refresh(); refreshNative(); toast('Continues in ' + view.name); }
     catch (e) { toast(e.message, 'err'); }
   }
@@ -2281,6 +2285,8 @@ import { createPredict } from './predict.js';
           <button data-act="lastReply">Copy last reply</button>
           <button data-act="btwOpen">Ask a side question (/btw)…</button>
           <button data-act="newHere">New session in this folder</button>
+          ${idle && !live && features(s).goal ? `<button data-act="startGoal">${s.goal?.objective ? 'Replace goal' : 'Start goal'}…</button>` : ''}
+          ${idle && !live && features(s).loop && !s._loop && !s._unhosted?.includes('loop') ? '<button data-act="startLoop">Start loop…</button>' : ''}
           ${phone() ? `${side ? '<button data-act="side">Background tasks and advisors</button>' : ''}<button data-act="usage" aria-haspopup="dialog">Provider usage</button>${s.planMode?.enabled ? `<button data-plan-review="${esc(s.id)}" ${S.planBusy.has(s.id) || !idle || s._task || s._bash ? 'disabled' : ''}>Reopen plan review</button>` : ''}` : ''}${phonePlanItem(s)}
           ${phone() ? `<div class="session-details">${meta}</div>` : '<div class="menu-sep"></div>'}
           <!--mode-->
@@ -2317,11 +2323,14 @@ import { createPredict } from './predict.js';
           ${pref('interruptMode', s.modes?.interrupt === 'wait', 'Hold steers until the turn ends', 'wait', 'immediate')}
           ${s._slow?.supported ? pref('slowMode', s._slow.enabled, s._slow.scope === 'global' ? 'Slow mode: continue at low priority after the Claude session limit (all sessions)' : 'Slow mode: flex service tier') : ''}
           ${s._cacheWarming ? [['off', 'Cache warming off'], ['streaming', 'Cache warming while tools run'], ['idle', 'Cache warming, also while idle']].map(([m, label]) => `<button data-pref="cacheWarming" data-value="${esc(JSON.stringify(m))}" aria-pressed="${s._cacheWarming === m}"><span class="check" aria-hidden="true">${s._cacheWarming === m ? '✓' : ''}</span>${esc(label)}</button>`).join('') : ''}`)}
+          ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
+        </div></div>
+        <div class="menu app-menu"><button class="btn sm ghost" data-act="menu" aria-label="App and PC" title="App and PC" aria-expanded="false">⚙</button><div class="menu-pop">
           ${menuGroup('Display', `
           <button data-act="expandAll">${S.expandAll ? 'Collapse' : 'Expand'} tool activity by default</button>
           <button class="phone-only" data-act="compactPref" aria-pressed="${S.compactComposer}"><span class="check" aria-hidden="true">${S.compactComposer ? '✓' : ''}</span>Shrink the composer while OMP works</button>
           <button class="phone-only" data-act="mathSize" aria-haspopup="dialog" aria-controls="mathSize">Formula size…</button>`)}
-          ${menuGroup('Accounts, updates and PC', `
+          <div class="menu-sep"></div>
           <button data-act="login">Log in to a provider…</button>
           <button data-act="accounts">Choose provider accounts…</button>
           ${S.store?.canAppUpdate ? '<button data-act="appUpdate">Check for updates and update</button>' : ''}
@@ -2329,8 +2338,7 @@ import { createPredict } from './predict.js';
           ${S.store?.canRestart ? `<button data-act="autoRestart" aria-pressed="${!!S.store?.autoRestart?.on}"><span class="check" aria-hidden="true">${S.store?.autoRestart?.on ? '✓' : ''}</span>Restart companion when all work is done</button>` : ''}
           ${S.store?.sessionHost && !S.store.sessionHost.fixed ? `<button data-act="sessionHost" aria-pressed="${!!S.store.sessionHost.on}"><span class="check" aria-hidden="true">${S.store.sessionHost.on ? '✓' : ''}</span>Keep sessions running during a restart</button>` : ''}
           <button class="danger" data-act="shutdownPc">Shut down PC…</button>
-          <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>`)}
-          ${idle ? '<div class="menu-sep"></div><button class="danger" data-act="hide">Remove from panel</button>' : ''}
+          <button class="danger" data-act="autoShutdown" aria-pressed="${!!S.store?.autoShutdown?.on}"><span class="check" aria-hidden="true">${S.store?.autoShutdown?.on ? '✓' : ''}</span>Shut down PC when all work is done</button>
         </div></div>
       </div>`;
     // An engine that lacks everything in a group shows no empty group.
@@ -2486,7 +2494,7 @@ import { createPredict } from './predict.js';
     if (sel && patchAroundSelect(el, sel, html)) { el._html = html; return; }
     const open = el.querySelector('.menu.open'), top = open?.querySelector('.menu-pop')?.scrollTop;
     swapHtml(el, html); el._html = html;
-    const menu = open && el.querySelector('.menu');
+    const menu = open && el.querySelector(open.classList.contains('app-menu') ? '.menu.app-menu' : '.menu');
     if (!menu) return;
     menu.classList.add('open'); menu.querySelector('[data-act="menu"]')?.setAttribute('aria-expanded', 'true');
     // Polls re-render the topbar while its ⋯ menu is open; swapHtml restored offsets while the new .menu-pop was still
@@ -4143,9 +4151,14 @@ import { createPredict } from './predict.js';
     const r = btn.getBoundingClientRect();
     // Right-align under the button, but never let the left edge leave the viewport (narrow screens).
     el.style.top = r.bottom + 6 + 'px'; el.style.right = Math.max(8, Math.min(innerWidth - r.right, innerWidth - el.offsetWidth - 8)) + 'px';
-    renderUsage(); usagePoll();
+    renderUsage(); usagePoll(); el.querySelector('button')?.focus({ preventScroll: true });
   }
-  function closeUsage() { const el = $('#usagePanel'); if (!el) return; clearTimeout(S.usage.timer); el.remove(); }
+  function closeUsage() {
+    const el = $('#usagePanel'); if (!el) return;
+    const back = el.contains(document.activeElement);
+    clearTimeout(S.usage.timer); el.remove();
+    if (back && el._btn?.isConnected) el._btn.focus({ preventScroll: true });
+  }
   async function usagePoll() {
     if (!$('#usagePanel')) return; // closeUsage already cleared the timer
     clearTimeout(S.usage.timer);
@@ -4473,7 +4486,13 @@ import { createPredict } from './predict.js';
     // raw: null follows the message (a very long one starts as plain text, which renders at once); busy: the request
     // in flight ('save', 'send', 'remove', 'requeue'); md: the last formatted text, so polls don't parse it again.
     dialog._qv = { sid: c.id, id, last: q, mode: 'read', raw: null, base: '', busy: '', md: { key: null, html: '' } };
-    dialog._beforeClose = () => !qvDirty(dialog) || confirm(QV_DISCARD);
+    dialog._beforeClose = () => {
+      if (!qvDirty(dialog)) return true;
+      askConfirmation(QV_DISCARD, 'Discard').then(ok => {
+        if (ok && dialog.isConnected) { delete dialog._beforeClose; closeModal(); }
+      });
+      return false;
+    };
     if (edit) qvEdit(dialog);
     else { renderQueueView(dialog); qvFocus(dialog); }
   }
@@ -4534,13 +4553,13 @@ import { createPredict } from './predict.js';
     renderQueueView(dialog);
     ta.focus({ preventScroll: true }); ta.setSelectionRange(0, 0); ta.scrollTop = 0;
   }
-  function qvCancel(dialog) {
-    if (dialog._qv.busy || (qvDirty(dialog) && !confirm(QV_DISCARD))) return;
+  async function qvCancel(dialog) {
+    if (dialog._qv.busy || (qvDirty(dialog) && !await askConfirmation(QV_DISCARD))) return;
     dialog._qv.mode = 'read';
     renderQueueView(dialog); qvFocus(dialog);
   }
-  function qvReload(dialog) {
-    if (qvDirty(dialog) && !confirm('Replace your text with the version changed elsewhere?')) return;
+  async function qvReload(dialog) {
+    if (qvDirty(dialog) && !await askConfirmation('Replace your text with the version changed elsewhere?')) return;
     qvEdit(dialog);
   }
   function qvStep(dialog, d) {
@@ -4580,7 +4599,7 @@ import { createPredict } from './predict.js';
   }
   async function qvRemove(dialog) {
     const qv = dialog._qv;
-    if (qv.busy || !confirm('Remove this queued message? It has not been sent to OMP.')) return;
+    if (qv.busy || !await askConfirmation('Remove this queued message? It has not been sent to OMP.')) return;
     const at = qvItems(qv).findIndex(q => q.id === qv.id);
     qv.busy = 'remove'; renderQueueView(dialog);
     const ok = await queuedAction('cancel_follow_up', qv.id, undefined, qv.sid);
@@ -4932,7 +4951,7 @@ import { createPredict } from './predict.js';
     modal(`Codex config: ${s._codexDiag.count === 1 ? '1 warning' : s._codexDiag.count + ' warnings'}`, codexDiagHtml(s._codexDiag));
   }
   async function removeCodexMcpFromDiag(name) {
-    if (!confirm(`Remove the MCP server ${name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) return;
+    if (!await askConfirmation(`Remove the MCP server ${name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) return;
     try { S.codexMcp = await api('/codex/mcp', { action: 'remove', name }, { timeout: 100000 }); closeModal(); toast(`Removed MCP server ${name}. Codex sessions started from now on no longer load it.`); }
     catch (e) { toast(e.message, 'err'); }
   }
@@ -4976,7 +4995,7 @@ import { createPredict } from './predict.js';
   }
   // ---------- subagents: stop / steer one from the Activity panel ----------
   async function stopSubagent(id, claude) {
-    if (!confirm(claude ? `Stop subagent ${id}? Only this subagent stops; the main turn keeps going and gets told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.` : `Stop subagent ${id}? What it did so far stays in its transcript.`)) return;
+    if (!await askConfirmation(claude ? `Stop subagent ${id}? Only this subagent stops; the main turn keeps going and gets told it was stopped. If Claude Code refuses, the whole turn is stopped instead. What it did so far stays in its transcript.` : `Stop subagent ${id}? What it did so far stays in its transcript.`)) return;
     try { const r = await sessionApi({ type: 'subagent_cancel', id }); toast(!r.cancelled ? 'That subagent had already finished' : r.scope === 'turn' ? 'Claude Code could not stop just the subagent, so the whole turn was stopped' : 'Subagent stopped'); }
     catch (e) { toast(e.message, 'err'); }
     loadBg(bgFile(), true);
@@ -5103,10 +5122,10 @@ import { createPredict } from './predict.js';
   }
   async function copyAct(btn, box, s, st) {
     const action = btn.dataset.wtact, sel = box._sel || { off: new Set(), write: new Set() };
-    if (action === 'delete' && !confirm(copyDeleteText(st))) return;
+    if (action === 'delete' && !await askConfirmation(copyDeleteText(st))) return;
     const ch = st.changed || [], picked = ch.filter(c => !sel.off.has(c.path));
     const go = picked.filter(c => !c.conflict || sel.write.has(c.path));
-    if (action === 'apply-delete' && !confirm(go.length ? `Apply ${go.length} ${go.length === 1 ? 'file' : 'files'} to ${st.root}, then delete the copy?${ch.length > go.length ? `\n\n${ch.length - go.length} other ${ch.length - go.length === 1 ? 'change in the copy is' : 'changes in the copy are'} not applied and will be lost.` : ''}` : copyDeleteText(st))) return;
+    if (action === 'apply-delete' && !await askConfirmation(go.length ? `Apply ${go.length} ${go.length === 1 ? 'file' : 'files'} to ${st.root}, then delete the copy?${ch.length > go.length ? `\n\n${ch.length - go.length} other ${ch.length - go.length === 1 ? 'change in the copy is' : 'changes in the copy are'} not applied and will be lost.` : ''}` : copyDeleteText(st))) return;
     const body = { type: 'worktree_finish', action };
     if (action === 'apply' || action === 'apply-delete') { if (picked.length < ch.length) body.paths = picked.map(c => c.path); body.overwrite = picked.filter(c => c.conflict && sel.write.has(c.path)).map(c => c.path); }
     box.querySelectorAll('button, input, select').forEach(b => { b.disabled = true; });
@@ -5147,7 +5166,7 @@ import { createPredict } from './predict.js';
   const wtDeleteText = st => `Delete the worktree folder and branch ${st.branch}?${st.ahead ? `\n\n${st.ahead} ${st.ahead === 1 ? 'commit is' : 'commits are'} not in ${st.base || 'the project branch'} and will be lost unless pushed.` : ''}${st.dirty ? `\n\n${st.dirty} uncommitted ${st.dirty === 1 ? 'change' : 'changes'} will be lost.` : ''}${st.problem || st.ahead === undefined ? `\n\n${st.problem || 'Git could not read the worktree.'} Any commits not in the project branch and any uncommitted changes in it will be lost.` : ''}\n\nThe session leaves the panel; its transcript stays in OMP history.`;
   // Stops a folder copy still being made and removes its session (copy_cancel); the project folder is not touched.
   async function cancelCopy(id) {
-    if (!confirm('Stop copying the folder? The partial copy and this session are removed; the project folder is not touched.')) return;
+    if (!await askConfirmation('Stop copying the folder? The partial copy and this session are removed; the project folder is not touched.')) return;
     try { await api(`/sessions/${encodeURIComponent(id)}/command`, { type: 'copy_cancel' }, { timeout: 60000 }); } catch (e) { return toast(e.message, 'err'); }
     toast('Stopped the folder copy');
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
@@ -5159,7 +5178,7 @@ import { createPredict } from './predict.js';
     const path = `/sessions/${encodeURIComponent(id)}/command`;
     const sess = S.store?.sessions.find(x => x.id === id), copy = isCopyS(sess);
     const st = await api(path, { type: 'worktree_status' }, { timeout: 120000 }).catch(() => ({ branch: sess?.branch || '', cwd: sess?.cwd, root: sess?.copyOf }));
-    if (!confirm(copy || st.mode === 'copy' ? copyDeleteText(st) : wtDeleteText(st))) return;
+    if (!await askConfirmation(copy || st.mode === 'copy' ? copyDeleteText(st) : wtDeleteText(st))) return;
     try { await api(path, { type: 'worktree_finish', action: 'delete' }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
     toast(copy || st.mode === 'copy' ? 'Deleted the folder copy' : `Deleted the worktree and ${st.branch}`);
     if (current().kind === 'session' && current().id === id) location.hash = '#/new';
@@ -5172,7 +5191,7 @@ import { createPredict } from './predict.js';
     let plan;
     try { plan = await api('/sessions/delete', { id, preview: true }, { timeout: 120000 }); } catch (e) { return toast(e.message, 'err'); }
     const list = a => a.map(x => '  • ' + x).join('\n');
-    if (!confirm(`Delete the conversation “${plan.title}”?\n\nThis removes:\n${list(plan.removes)}${plan.warnings.length ? '\n\n' + plan.warnings.join('\n') : ''}${plan.keeps.length ? '\n\n' + plan.keeps.join('\n') : ''}\n\nThis can’t be undone.`)) return;
+    if (!await askConfirmation(`Delete the conversation “${plan.title}”?\n\nThis removes:\n${list(plan.removes)}${plan.warnings.length ? '\n\n' + plan.warnings.join('\n') : ''}${plan.keeps.length ? '\n\n' + plan.keeps.join('\n') : ''}\n\nThis can’t be undone.`)) return;
     let r;
     try { r = await api('/sessions/delete', { id }, { timeout: 150000 }); } catch (e) { return toast(e.message, 'err'); }
     // Its draft goes with it: nothing here may save it again, nor bring it back to New session (rescueDraft).
@@ -5191,7 +5210,7 @@ import { createPredict } from './predict.js';
     if (!s || !st) return;
     if (box.dataset.copy) return copyAct(btn, box, s, st);
     if (action === 'commit') { closeModal(); openTool('commit', 'run', { dryRun: true }, s.cwd); return; }
-    if (action === 'delete' && !confirm(wtDeleteText(st))) return;
+    if (action === 'delete' && !await askConfirmation(wtDeleteText(st))) return;
     box.querySelectorAll('button').forEach(b => { b.disabled = true; });
     try {
       const r = await api(`/sessions/${encodeURIComponent(s.id)}/command`, { type: 'worktree_finish', action }, { timeout: 150000 });
@@ -5207,21 +5226,6 @@ import { createPredict } from './predict.js';
     }
   }
 
-  // ---------- dialogs ----------
-  function modal(title, body) {
-    // Opened from a ⋯ menu: the item is hidden once the menu closes, so return focus to the menu's trigger.
-    const returnFocus = document.activeElement?.closest?.('.menu')?.querySelector('[data-act="menu"]') || document.activeElement;
-    // A dialog that refuses to close (a plan review submitting, an unsaved edit the user keeps) stays.
-    if (!closeModal()) { if ($('#modal')?._planOwner) toast('Wait for the current dialog to finish.', 'err'); return null; }
-    const el = document.createElement('div');
-    el.id = 'modal'; el.className = 'modal'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', title);
-    el._returnFocus = returnFocus;
-    el.innerHTML = `<div class="modal-card"><div class="modal-head"><strong>${esc(title)}</strong><button class="btn sm ghost" data-modal-close aria-label="Close">✕</button></div><div class="modal-body">${body}</div></div>`;
-    document.body.appendChild(el);
-    (el.querySelector('.modal-body textarea, .modal-body button:not([disabled])') || el.querySelector('[data-modal-close]')).focus();
-    return el;
-  }
-  const closeModal = () => { const el = $('#modal'); if (el?._planOwner && S.planBusy.has(el._planOwner)) return false; if (el?._beforeClose && !el._beforeClose()) return false; const focus = el?._returnFocus; el?.remove(); if (focus?.isConnected && focus.offsetParent !== null) focus.focus(); else if (el) $('#input')?.focus(); return true; };
   // ?lean=1 (here and on the other session commands whose reply is the session): the reply leaves out the transcript and
   // /btw answers, which the poll that follows brings as changes; callers read only the session's other fields, if any.
   // Replies that are not the session (branch_messages, stats, tree, ...) are the same either way.
@@ -5358,7 +5362,7 @@ import { createPredict } from './predict.js';
   }
   // OMP's RPC branch is the only rewind it offers: a new session file holding everything before the last prompt.
   async function editLast() {
-    if (($('#input')?.value.trim() || attached().length) && !confirm('Replace the draft in the composer with your last message?')) return;
+    if (($('#input')?.value.trim() || attached().length) && !await askConfirmation('Replace the draft in the composer with your last message?')) return;
     try {
       const r = await sessionApi({ type: 'edit_last' });
       await refresh(); S.lastSig = '';
@@ -5978,7 +5982,7 @@ import { createPredict } from './predict.js';
     catch (e) { toast(e.message, 'err'); form.querySelectorAll('button,input,select,textarea').forEach(x => { x.disabled = false; }); }
   }
 
-  const { buildTools, refreshJobs, openTool, renderTools, renderToolNav, runTool, fmtSize, renderDisk, diskAct } = createTools({ S, api, toast, current, SKEL_SET, main, route, setIfChanged, plain });
+  const { buildTools, refreshJobs, openTool, renderTools, renderToolNav, runTool, fmtSize, renderDisk, diskAct } = createTools({ S, api, toast, askConfirmation, current, SKEL_SET, main, route, setIfChanged, plain });
 
   const { spendModelRows, buildSpend, loadSpend } = createSpend({ S, api, current, SKEL_SET, main, usd4, keepFocus });
 
@@ -6925,12 +6929,6 @@ import { createPredict } from './predict.js';
   window.addEventListener('pagehide', away);
 
   // ---------- events ----------
-  const closeMenu = m => {
-    if (!m) return; m.classList.remove('open'); m.querySelector('[data-act="menu"]')?.setAttribute('aria-expanded', 'false');
-    if (m.id === 'mathSize') document.querySelectorAll('[data-act="mathSize"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
-  };
-  const closeMenus = () => document.querySelectorAll('.menu.open').forEach(closeMenu);
-  const overlayOpen = () => !!(S.picker || $('#modal') || $('#lightbox'));
   const keyIs = (e, k) => keyChar(e) === k;
   // The phone drawer (≤820 px, and landscape phones) covers the page, so the page is inert while it is open.
   function setNav(open, moveFocus) {
@@ -6981,7 +6979,7 @@ import { createPredict } from './predict.js';
     closePicker();
     ctx.apply(s.sel, s.thinking);
   }
-  document.addEventListener('click', e => {
+  document.addEventListener('click', async e => {
     const t = e.target;
     const planToggle = t.closest('[data-plan-toggle]'), planReview = t.closest('[data-plan-review]');
     if (planToggle) { closeMenu(planToggle.closest('.menu')); togglePlan(planToggle.dataset.planToggle); return; }
@@ -7118,7 +7116,7 @@ import { createPredict } from './predict.js';
     const qsend = t.closest('[data-qsend]');
     if (qsend) { qsend.disabled = true; queuedAction('send_follow_up', qsend.dataset.qsend); return; }
     const qremove = t.closest('[data-qremove]');
-    if (qremove) { if (confirm('Remove this queued message? It has not been sent to OMP.')) queuedAction('cancel_follow_up', qremove.dataset.qremove); return; }
+    if (qremove) { if (await askConfirmation('Remove this queued message? It has not been sent to OMP.')) queuedAction('cancel_follow_up', qremove.dataset.qremove); return; }
     const ld = t.closest('[data-desc], .set-desc.long');
     if (ld) { const key = ld.closest('[data-row]')?.dataset.row; if (key == null) return; S.set.descOpen.has(key) ? S.set.descOpen.delete(key) : S.set.descOpen.add(key); redrawRow(key); return; }
     const aa = t.closest('[data-advact]');
@@ -7138,7 +7136,7 @@ import { createPredict } from './predict.js';
     const hr = t.closest('[data-hotkeyreset]');
     if (hr) { saveHotkey(hr.dataset.hotkeyreset, HOTKEYS.find(h => h[0] === hr.dataset.hotkeyreset)[3]); return; }
     const pa = t.closest('[data-pluginaction]');
-    if (pa) { if (pa.dataset.pluginaction === 'uninstall' && !confirm(`Uninstall ${pa.dataset.plugin}?`)) return; savePlugin(pa.dataset.pluginaction, pa.dataset.plugin); return; }
+    if (pa) { if (pa.dataset.pluginaction === 'uninstall' && !await askConfirmation(`Uninstall ${pa.dataset.plugin}?`)) return; savePlugin(pa.dataset.pluginaction, pa.dataset.plugin); return; }
     const mm = t.closest('[data-mmkey]');
     if (mm) { pickMapModel(mm.dataset.mmkey, mm.dataset.mmname); return; }
     const md = t.closest('[data-mmdel]');
@@ -7241,17 +7239,16 @@ import { createPredict } from './predict.js';
     // Formula size sheet (sidebar Σ, or ⋯ › Formula size… on phones): the drawer closes so the thread's formulas show
     // behind it and grow with the slider.
     else if (act === 'mathSize') {
-      const m = $('#mathSize'), open = !m.classList.contains('open'); closeMenus();
-      if (open) {
-        m.classList.add('open'); document.querySelectorAll('[data-act="mathSize"]').forEach(b => b.setAttribute('aria-expanded', 'true'));
+      const m = $('#mathSize');
+      if (toggleMenu(m, a.closest('.menu')?.querySelector('[data-act="menu"]') || a)) {
+        document.querySelectorAll('[data-act="mathSize"]').forEach(b => b.setAttribute('aria-expanded', 'true'));
         if ($('#app').classList.contains('nav-open')) setNav(false);
         showMathPreview(); $('#mathScale')?.focus({ preventScroll: true });
       }
     }
     else if (act === 'mathSizeClose') { closeMenus(); }
     else if (act === 'menu') {
-      const m = a.closest('.menu'), open = !m.classList.contains('open'); closeMenus();
-      if (open) { m.classList.add('open'); a.setAttribute('aria-expanded', 'true'); }
+      const m = a.closest('.menu'), open = toggleMenu(m, a);
       // The phone composer's ⋯ sits in a scrolling stack that would clip it: it opens fixed, above its button.
       if (open && m.classList.contains('composer-more')) { const r = a.getBoundingClientRect(), w = $('.composer-wrap'); w?.style.setProperty('--more-bottom', Math.round(innerHeight - r.top + 6) + 'px'); w?.style.setProperty('--more-right', Math.round(innerWidth - r.right) + 'px'); }
     }
@@ -7277,7 +7274,7 @@ import { createPredict } from './predict.js';
     else if (act === 'disconnect') setToken('');
     else if (act === 'plugins') openPlugins('', a);
     else if (act === 'homeLaunch') openLaunch('home');
-    else if (act === 'clearTodos') { if (confirm('Clear the task plan for this session?')) editTodos(phases => { phases.length = 0; }); }
+    else if (act === 'clearTodos') { if (await askConfirmation('Clear the task plan for this session?')) editTodos(phases => { phases.length = 0; }); }
     else if (['compact', 'tree', 'lastReply', 'cycleModel', 'cycleThinking', 'launch', 'newSession', 'switchSession', 'share', 'commit'].includes(act)) {
       closeMenu(a.closest('.menu'));
       const s = S.store?.sessions.find(x => x.id === c.id);
@@ -7286,7 +7283,7 @@ import { createPredict } from './predict.js';
       else if (act === 'lastReply') copyLastReply();
       else if (act === 'cycleModel' || act === 'cycleThinking') cycle(act === 'cycleModel' ? 'cycle_model' : 'cycle_thinking');
       else if (act === 'launch') { if (!S.models) ensureModels().then(() => openLaunch('session'), () => openLaunch('session')); else openLaunch('session'); }
-      else if (act === 'newSession') { if (confirm(engineView(s).clear)) sessionAction({ type: 'new_session' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; refreshNative(); toast('Started a fresh session'); } }); }
+      else if (act === 'newSession') { if (await askConfirmation(engineView(s).clear)) sessionAction({ type: 'new_session' }, { timeout: 70000 }).then(ok => { if (ok) { S.lastSig = ''; refreshNative(); toast('Started a fresh session'); } }); }
       else if (act === 'switchSession') openSwitch();
       else if (act === 'share' && s?.sessionFile) openTool('share', 'share', { session: s.sessionFile });
       else if (act === 'commit' && s) openTool('commit', 'run', { dryRun: true }, s.cwd);
@@ -7311,7 +7308,7 @@ import { createPredict } from './predict.js';
     else if (act === 'agyMcp') checkAgyMcp();
     else if (act === 'codexRecheck') { toast('Looking for the Codex CLI…'); loadCodex(true).then(d => toast(d.found ? `Found Codex CLI${d.version ? ' ' + d.version : ''}${d.reason ? ' · ' + d.reason : ''}` : 'Codex CLI not found', d.found && !d.reason ? undefined : 'err')); }
     else if (act === 'codexMcp') checkCodexMcp();
-    else if (act === 'codexMcpRemove') { if (confirm(`Remove the MCP server ${a.dataset.name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) codexMcpChange({ action: 'remove', name: a.dataset.name }); }
+    else if (act === 'codexMcpRemove') { if (await askConfirmation(`Remove the MCP server ${a.dataset.name} from Codex CLI? Every Codex session, in the panel or a terminal, stops loading it.`)) codexMcpChange({ action: 'remove', name: a.dataset.name }); }
     else if (act === 'codexCfgReset') saveCodexConfig(a.dataset.key, null);
     else if (act === 'claudeRawSave') { const t = $('#claudeRaw')?.value ?? ''; try { const v = JSON.parse(t); if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('settings.json must be a JSON object.'); } catch (err) { toast(err.message.startsWith('settings.json') ? err.message : 'Not valid JSON: ' + err.message, 'err'); return; } saveClaudeSetting({ text: t }); }
     else if (act === 'claudeRawReset') { S.claudeRaw = undefined; renderSettings(); }
@@ -7343,6 +7340,17 @@ import { createPredict } from './predict.js';
     else if (act === 'loginCancel') sessionAction({ type: 'login_cancel' });
     else if (act === 'loginTo') sessionAction({ type: 'login', provider: a.dataset.provider });
     else if (act === 'voice') { closeMenus(); voiceAction(a.dataset.voice); }
+    else if (act === 'startGoal' || act === 'startLoop') {
+      closeMenu(a.closest('.menu'));
+      const loop = act === 'startLoop', s = S.store?.sessions.find(item => item.id === c.id);
+      if (!s || !features(s)[loop ? 'loop' : 'goal']) return;
+      const title = loop ? 'Start loop' : s.goal?.objective ? 'Replace goal' : 'Start goal';
+      const detail = loop ? 'Enter the prompt to repeat. Stop pauses the loop. Stop loop turns it off.' : 'Describe the objective. OMP will continue until it finishes, reaches a limit or needs your help.';
+      const result = await ask(title, detail, { value: loop ? '' : s.goal?.objective || '', action: title, multiline: true, repeats: loop });
+      if (!result || current().id !== c.id) return;
+      const message = loop ? `/loop ${result.count} ${result.answer}` : '/goal set ' + result;
+      await sessionAction({ type: 'prompt', message, control: true });
+    }
     else if (act === 'loopOff') sessionAction({ type: 'prompt', message: '/loop off', control: true });
     else if (act === 'toggleOverlap') { const o = S.overlapOpen ||= new Set(); o.delete(a.dataset.id) || o.add(a.dataset.id); update(); }
     else if (act === 'toggleAlerts') { S.alertsOpen = !S.alertsOpen; update(); }
@@ -7352,10 +7360,10 @@ import { createPredict } from './predict.js';
     }
     else if (['rename', 'branch', 'editLast', 'regenerate', 'handoff', 'export', 'stats', 'login', 'accounts'].includes(act)) {
       closeMenu(a.closest('.menu'));
-      if (act === 'rename') { const s = S.store.sessions.find(x => x.id === c.id); const name = prompt('Session name', s?.title || ''); if (name?.trim() && name.trim() !== s?.title) sessionAction({ type: 'rename', name: name.trim() }); }
+      if (act === 'rename') { const s = S.store.sessions.find(x => x.id === c.id); const name = await askText('Session name', s?.title || ''); if (name?.trim() && name.trim() !== s?.title) sessionAction({ type: 'rename', name: name.trim() }); }
       else ({ branch: openBranch, editLast, regenerate, handoff: openHandoff, export: exportHtml, stats: showStats, login: openLogin, accounts: openAccounts })[act]();
     }
-    else if (act === 'hide') { if (confirm('Remove this session from the panel? The OMP session file is kept, so you can continue it later from history.')) sessionCommand('hide').then(ok => { if (ok) { refreshNative(); location.hash = '#/new'; } }); }
+    else if (act === 'hide') { if (await askConfirmation('Remove this session from the panel? The OMP session file is kept, so you can continue it later from history.')) sessionCommand('hide').then(ok => { if (ok) { refreshNative(); location.hash = '#/new'; } }); }
     else if (['side', 'openPlan', 'sideTab', 'closeSide'].includes(act)) {
       closeMenu(a.closest('.menu'));
       const shown = S.sideCounts?.total && S.sideTab === 'plan' ? 'plan' : 'activity';
@@ -7369,12 +7377,12 @@ import { createPredict } from './predict.js';
     // Opens on the computer running the companion (cmd on Windows), also when the panel is used from a phone.
     else if (act === 'terminal') { closeMenu(a.closest('.menu')); api('/terminal', { path: a.dataset.path }).then(r => toast(`Opened a terminal in ${r.path}`), e => toast(e.message, 'err')); }
     // Turns off the computer running the companion, not the device showing the panel; sessions are paused and saved first.
-    else if (act === 'shutdownPc') { closeMenu(a.closest('.menu')); if (confirm('Shut down the computer running the companion?\n\nRunning sessions are paused and saved first; continue them after the PC is back on. Unsaved work in other programs on that computer may be lost.')) api('/shutdown', {}, { timeout: 60000 }).then(() => toast('Shutting down the PC…'), e => toast(e.message, 'err')); }
+    else if (act === 'shutdownPc') { closeMenu(a.closest('.menu')); if (await askConfirmation('Shut down the computer running the companion?\n\nRunning sessions are paused and saved first; continue them after the PC is back on. Unsaved work in other programs on that computer may be lost.')) api('/shutdown', {}, { timeout: 60000 }).then(() => toast('Shutting down the PC…'), e => toast(e.message, 'err')); }
     // Armed on the companion, so it holds when this tab closes; the shutdown itself is the Shut down PC flow above.
     else if (act === 'autoShutdown' || act === 'autoShutdownOff') {
       closeMenu(a.closest('.menu'));
       const on = act === 'autoShutdown' && !S.store?.autoShutdown?.on;
-      if (!on || confirm('Shut down the computer running the companion when all work is done?\n\nThe companion waits until no session is running or queued and no compaction, handoff or shell command is in progress, then pauses and saves sessions and shuts down. Queued messages of a stopped session stay queued for later. If nothing is working now, it shuts down right away. Unsaved work in other programs on that computer may be lost.'))
+      if (!on || await askConfirmation('Shut down the computer running the companion when all work is done?\n\nThe companion waits until no session is running or queued and no compaction, handoff or shell command is in progress, then pauses and saves sessions and shuts down. Queued messages of a stopped session stay queued for later. If nothing is working now, it shuts down right away. Unsaved work in other programs on that computer may be lost.'))
         api('/shutdown/auto', { on }).then(r => { if (S.store) { S.store.autoShutdown = r; if (on) S.store.autoRestart = { ...S.store.autoRestart, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic shutdown canceled.' : r.firing ? 'Nothing is working: shutting down the PC…' : 'The PC shuts down when all work is done.'); }, e => toast(e.message, 'err'));
     }
     else if (act === 'autoRestart' || act === 'autoRestartOff') {
@@ -7383,7 +7391,7 @@ import { createPredict } from './predict.js';
       api('/restart/auto', { on }).then(r => { if (S.store) { S.store.autoRestart = r; if (on) S.store.autoShutdown = { ...S.store.autoShutdown, on: false }; } S.stateTag = ''; renderAutoShutdown(); update(); toast(!on ? 'Automatic restart canceled.' : r.firing ? 'Nothing is working: restarting the companion…' : 'The companion restarts when all work is done.'); }, e => toast(e.message, 'err'));
     }
     else if (act === 'appUpdate') { closeMenu(a.closest('.menu')); void appUpdate(); }
-    else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); const h = S.store?.sessionHost; if (confirm(`Restart the companion?\n\n${h?.on && h.active ? 'Running sessions go on working while it restarts.' : 'Running sessions are paused and saved first; continue them once it is back.'} The PC keeps running.`)) restartCompanion(); }
+    else if (act === 'restartCompanion') { closeMenu(a.closest('.menu')); const h = S.store?.sessionHost; if (await askConfirmation(`Restart the companion?\n\n${h?.on && h.active ? 'Running sessions go on working while it restarts.' : 'Running sessions are paused and saved first; continue them once it is back.'} The PC keeps running.`)) restartCompanion(); }
     else if (act === 'sessionHost') {
       closeMenu(a.closest('.menu'));
       api('/session-host', { on: !S.store?.sessionHost?.on }).then(r => { if (S.store) S.store.sessionHost = r; S.stateTag = ''; update(); toast(!r.on ? 'Sessions pause when the companion restarts.' : r.active ? 'Sessions go on working while the companion restarts.' : 'On from the next restart: that one still pauses running sessions, later ones do not.'); }, e => toast(e.message, 'err'));
@@ -7459,40 +7467,28 @@ import { createPredict } from './predict.js';
     const item = e.target.closest('.item[data-key]');
     if (!item) return;
     e.preventDefault();
-    const m = document.createElement('div');
-    m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu'; m._item = item;
+    const m = contextMenu(item, 'Conversation');
     const cd = item.closest('.item-row')?.querySelector('[data-convdelete]');
     m.innerHTML = `<button data-newtab="${esc(item.dataset.key)}">Open in new tab</button>` + (cd ? `<button class="danger" data-convdelete="${esc(cd.dataset.convdelete)}">Delete conversation…</button>` : '');
-    document.body.appendChild(m);
-    // The keyboard context-menu key reports no pointer position: anchor to the row instead.
-    const at = e.clientX || e.clientY ? { left: e.clientX, top: e.clientY } : item.getBoundingClientRect();
-    m.style.left = Math.min(at.left, innerWidth - m.offsetWidth - 4) + 'px';
-    m.style.top = Math.min(at.top, innerHeight - m.offsetHeight - 4) + 'px';
-    m.querySelector('button').focus({ preventScroll: true });
+    showContextMenu(m, e.clientX || e.clientY ? { left: e.clientX, top: e.clientY } : item.getBoundingClientRect());
   });
   addEventListener('blur', closeCtx);
   addEventListener('resize', closeCtx);
   document.addEventListener('scroll', closeCtx, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ctxMenu')) { const item = $('#ctxMenu')._item; closeCtx(); if (item?.isConnected) item.focus(); } });
   // Touch screens cannot hover a row to reveal its pin, archive and delete buttons: the row's ⋯ (a pin when pinned) lists
   // them. Delete worktree and branch (Delete folder copy) stays its own action: it keeps the transcript in history, while
   // Delete conversation also erases the conversation and its engine's transcript.
   function openRowMenu(btn) {
     const key = btn.dataset.rowmenu, row = btn.closest('.item-row'), pin = row?.querySelector('[data-pin]'), arch = row?.querySelector('[data-archive]'), del = row?.querySelector('[data-convdelete]');
     const wt = arch && del?.dataset.wt;
-    const m = document.createElement('div');
-    m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu row-menu'; m._item = btn; m._row = key; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', btn.getAttribute('aria-label'));
+    const m = contextMenu(btn, btn.getAttribute('aria-label'), 'row-menu'); m._row = key;
     m.innerHTML = (pin ? `<button role="menuitem" data-pin="${esc(key)}" data-unpin="${esc(pin.dataset.unpin)}">${esc(pin.title)}</button>` : '')
       + (arch ? `<button role="menuitem" data-archive="${esc(key)}" data-restore="${esc(arch.dataset.restore)}">${esc(arch.title)}</button>` : '')
       + `<button role="menuitem" data-newtab="${esc(key)}">Open in new tab</button>`
       + (wt ? `<button role="menuitem" class="danger" data-wtdelete="${esc(del.dataset.convdelete)}" title="Frees its disk space; the transcript stays in history">${wt === 'copy' ? 'Delete folder copy…' : 'Delete worktree and branch…'}</button>` : '')
       + (del ? `<button role="menuitem" class="danger" data-convdelete="${esc(del.dataset.convdelete)}">Delete conversation…</button>` : '')
       + (row?.querySelector('[data-copycancel]') ? `<button role="menuitem" class="danger" data-copycancel="${esc(row.querySelector('[data-copycancel]').dataset.copycancel)}">Cancel folder copy…</button>` : '');
-    document.body.appendChild(m);
-    const r = btn.getBoundingClientRect(), h = m.offsetHeight;
-    m.style.left = Math.max(4, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = (r.bottom + 4 + h <= innerHeight - 4 ? r.bottom + 4 : Math.max(4, r.top - 4 - h)) + 'px';
-    m.querySelector('button').focus({ preventScroll: true });
+    showContextMenu(m);
   }
   // ---------- workspaces: header menu, quick switcher, attention stepping ----------
   // The ⋯ on a project header: focus, start, rename, colour, branch, terminal, hide. A folder known only from OMP's
@@ -7500,8 +7496,7 @@ import { createPredict } from './predict.js';
   function openWsMenu(btn) {
     const cwd = btn.dataset.wsmenu, p = projectAt(cwd), name = p?.name || base(cwd), color = p?.color || pathColor(cwd);
     const branch = p?.branch && p.branch !== 'workspace' ? p.branch : '', focused = S.focus === norm(cwd), a = `data-path="${esc(cwd)}"`;
-    const m = document.createElement('div');
-    m.id = 'ctxMenu'; m.className = 'menu-pop ctx-menu ws-menu'; m._item = btn; m._ws = cwd; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Workspace ' + name);
+    const m = contextMenu(btn, 'Workspace ' + name, 'ws-menu'); m._ws = cwd;
     m.innerHTML = `<div class="ws-menu-head" style="--pc:${esc(color)}"><span class="swatch" aria-hidden="true"></span><b>${esc(name)}</b><small title="${esc(cwd)}">${esc(midPath(cwd))}${branch ? ' · ⎇ ' + esc(branch) : ''}</small></div>
       <button role="menuitem" data-wsact="focus" ${a}>${focused ? 'Show all workspaces' : 'Show only this workspace'}</button>
       <button role="menuitem" data-wsact="new" ${a}>New session here</button>
@@ -7512,18 +7507,14 @@ import { createPredict } from './predict.js';
       <button role="menuitem" data-wsact="copy" ${a}>Copy path</button>
       <div class="menu-sep"></div>
       <button role="menuitem" data-wsact="hide" ${a}>${p?.hidden ? 'Show workspace' : 'Hide workspace'}</button>`;
-    document.body.appendChild(m);
-    const r = btn.getBoundingClientRect();
-    m.style.left = Math.max(4, Math.min(r.left, innerWidth - m.offsetWidth - 4)) + 'px';
-    m.style.top = Math.min(r.bottom + 4, innerHeight - m.offsetHeight - 4) + 'px';
-    m.querySelector('[data-wsact]').focus({ preventScroll: true });
+    showContextMenu(m);
   }
   async function wsAction(act, cwd, color) {
     const p = projectAt(cwd), name = p?.name || base(cwd);
     const upd = async body => { try { await api('/projects/update', { ...(p ? { id: p.id } : { path: cwd }), ...body }); await refresh(); return true; } catch (e) { toast(e.message, 'err'); return false; } };
     if (act === 'focus') setFocus(S.focus === norm(cwd) ? '' : cwd);
     else if (act === 'new') newSession(cwd);
-    else if (act === 'rename') { const v = prompt('Workspace name', name)?.trim(); if (v && v !== name && await upd({ name: v })) toast('Workspace renamed'); }
+    else if (act === 'rename') { const v = await askText('Workspace name', name); if (v && v !== name && await upd({ name: v })) toast('Workspace renamed'); }
     else if (act === 'color') await upd({ color });
     else if (act === 'branch') { if (await upd({ refreshBranch: true })) { const b = projectAt(cwd)?.branch; toast(b && b !== 'workspace' ? `On branch ${b}` : 'Not a Git repository'); } }
     else if (act === 'terminal') api('/terminal', { path: cwd }).then(r => toast(`Opened a terminal in ${r.path}`), e => toast(e.message, 'err'));
@@ -8359,15 +8350,7 @@ import { createPredict } from './predict.js';
   document.addEventListener('keydown', e => {
     if (e.isComposing || e.keyCode === 229) return; // IME composition: Enter confirms a character, not the message
     if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'p')) { e.preventDefault(); if (!S.picker && !$('#modal') && current().kind === 'session') togglePlan(current().id); return; }
-    // Keep keyboard focus inside whichever dialog is on top.
-    const dialog = $('#lightbox') || (S.picker ? $('#picker .picker') : $('#modal'));
-    if (dialog && e.key === 'Tab') {
-      const nodes = [...dialog.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),a[href],[tabindex="0"]')].filter(n => n.offsetParent !== null);
-      const first = nodes[0], last = nodes[nodes.length - 1];
-      if (!dialog.contains(document.activeElement)) { e.preventDefault(); first?.focus(); }
-      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-    }
+    if (layerKey(e)) return;
     // Shift+Tab in a Claude Code session's composer cycles its permission mode, as in Claude Code's terminal.
     if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.id === 'input' && !S.slash && current().kind === 'session' && (() => { const s = S.store?.sessions.find(x => x.id === current().id); return features(s).permissionModes; })()) { e.preventDefault(); cyclePermission(); return; }
     // Arrow keys move between the engine radios on New session.
@@ -8378,17 +8361,13 @@ import { createPredict } from './predict.js';
     if ((e.ctrlKey || e.metaKey) && keyIs(e, 'p') && (S.picker || e.target.id === 'input' || e.target.id === 'homePrompt')) { e.preventDefault(); if (S.picker) { closePicker(); return; } cycleRole(e.shiftKey ? -1 : 1); return; }
     // Ctrl/⌘+K opens the quick switcher; again closes it.
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && keyIs(e, 'k')) { e.preventDefault(); if ($('#modal')?._switcher) closeModal(); else if (!overlayOpen()) openSwitcher(); return; }
-    if (e.key === 'Escape' && $('#modal') && !S.picker) { e.stopPropagation(); closeModal(); return; }
     if (e.target.id === 'swInput') {
       const sw = $('#modal')._switcher;
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sw.hi = Math.max(0, Math.min(sw.rows.length - 1, sw.hi + (e.key === 'ArrowDown' ? 1 : -1))); renderSwitcher(); return; }
       if (e.key === 'Enter') { e.preventDefault(); pickSwitcher(sw.hi); return; }
     }
-    if (e.key === 'Escape' && ($('#thinkMenu') || $('#advMenu'))) { closeThinkMenu(); return; }
-    if (e.key === 'Escape' && $('#usagePanel')) { const b = $('#usagePanel')._btn; closeUsage(); if (b?.isConnected) b.focus(); return; }
     const t = e.target;
     if (S.picker) {
-      if (e.key === 'Escape') { e.preventDefault(); closePicker(); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); S.picker.kbd = true; pickerHi(Math.max(0, Math.min(S.picker.flat.length - 1, S.picker.hi + (e.key === 'ArrowDown' ? 1 : -1))))?.scrollIntoView({ block: 'nearest' }); return; }
       // Enter in the search box picks the highlighted row; focused buttons (rows, providers, levels, ★) activate natively.
       if (e.key === 'Enter' && t.id === 'pickerQ') { e.preventDefault(); pickModel(S.picker.hi); return; }
@@ -8442,8 +8421,6 @@ import { createPredict } from './predict.js';
     if (t.id === 'search' && e.key === 'Enter') { const first = $('#list [data-key]'); if (first) openItem(first.dataset.key); return; }
     if (e.altKey && !e.ctrlKey && !e.metaKey && keyIs(e, 'n')) { e.preventDefault(); if (!overlayOpen()) newSession(); return; }
     if (e.key === 'Escape') {
-      const menu = t.closest?.('.menu.open');
-      closeMenus(); menu?.querySelector('[data-act="menu"]')?.focus();
       if ($('#app').classList.contains('nav-open')) setNav(false, true);
       if (t.id === 'search') { t.value = ''; S.search = ''; renderList(); t.blur(); }
       else if (innerWidth <= 1100 && S.sideOpen && $('#tasks') && !$('#tasks').hidden) { S.sideOpen = false; $('#topbar')._html = ''; update(); }
@@ -8507,7 +8484,7 @@ import { createPredict } from './predict.js';
   window.addEventListener('hashchange', () => {
     // Overlays act on the view they were opened from: close them all when the view changes (a submitting plan review refuses).
     const c = current();
-    if (c.kind + ':' + (c.id || c.file || c.parent || '') !== S.view) { closePicker(); closeThinkMenu(); closeUsage(); closeCtx(); closeLightbox(); closeMenus(); closeModal(); }
+    if (c.kind + ':' + (c.id || c.file || c.parent || '') !== S.view) { cancelChoice(); closePicker(); closeThinkMenu(); closeUsage(); closeCtx(); closeLightbox(); closeMenus(); closeModal(); }
     const t = new URLSearchParams(location.hash.slice(1)).get('token');
     if (t) { history.replaceState(null, '', location.pathname); setToken(t); refreshNative(); return; }
     route();
