@@ -840,6 +840,11 @@
   }
   let listStale = false;
   function renderConn() {
+    const progress = $('#migration'), m = S.store?.migration;
+    if (progress) {
+      progress.hidden = !m || (m.done >= m.total && !m.damaged);
+      if (!progress.hidden) progress.textContent = (m.done < m.total ? `Importing conversations · ${m.done}/${m.total}` : 'Import complete') + (m.damaged ? ` · ${m.damaged} damaged` : '');
+    }
     $('#conn').className = 'conn ' + (S.online ? 'on' : S.online === false ? 'off' : '');
     $('#conn').title = S.online ? 'Connected to the local companion' : 'Companion not reachable';
     $('#conn').setAttribute('aria-label', $('#conn').title);
@@ -1282,7 +1287,7 @@
       renderTopbarSession(s);
       // Another session's poll may still be in S.store; only the thread waits for this one's messages, the chrome renders now.
       if (!s.messages) { S.lastSig = ''; $('#thread').innerHTML = loadingThread('Loading…'); }
-      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined), history: !isClaude(s) && !isAgy(s) && !isCodex(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : isAgy(s) ? { speaker: 'Antigravity CLI' } : isCodex(s) ? { speaker: 'Codex CLI' } : {}) }); }
+      else { loadAdvisorTx(s.sessionFile || ''); renderThread(withAdvisor(s.messages, s.sessionFile), s.status, s.id, { page: S.tx?.session === s.id ? S.tx : null, compacting: s._compacting, lastActivityAt: s.lastActivityAt, retry: s._retry, task: s._task || (s.uiRequests?.length ? 'Waiting for your answer' : undefined), history: !isClaude(s) && !isAgy(s) && !isCodex(s) && s.status !== 'running' && s.status !== 'queued' && s.messages.some(m => m.role === 'user'), ...(isClaude(s) ? { speaker: 'Claude Code' } : isAgy(s) ? { speaker: 'Antigravity CLI' } : isCodex(s) ? { speaker: 'Codex CLI' } : {}) }); }
       renderExtras(s);
       renderBtw(s);
       showNotices(s);
@@ -1722,9 +1727,8 @@
     const p = ws === false || !cwd ? null : projectAt(cwd), name = p?.name || (ws === false || !cwd ? '' : base(cwd));
     return `<div class="meta">${name ? `<span class="ws-chip" style="--pc:${esc(p?.color || pathColor(cwd))}" title="${esc('Workspace ' + name)}">${esc(name)}</span>` : ''}${extra}<button type="button" class="btn-reset path" style="white-space:nowrap" data-copy-text="${esc(cwd)}" title="Copy ${esc(cwd)}" aria-label="Copy path ${esc(cwd)}">${esc(midPath(cwd))}</button></div>`;
   }
-  // The session has had a prompt of the user's: one in its transcript, or one the companion's 600-message cap trimmed out
-  // of it (promptTrimmed) after a long autonomous run. Fresh sessions (nothing sent, a /btw only) have neither.
-  const hasPrompt = s => !!s.promptTrimmed || !!s.messages?.some(m => m.role === 'user');
+  // A prompt may sit on an earlier page, or have been trimmed by an older companion.
+  const hasPrompt = s => !!s.hasPrompt || !!s.promptTrimmed || !!s.messages?.some(m => m.role === 'user');
   // ---------- Claude Code ----------
   // The second engine (companion/claude-runner.mjs): a session with engine 'claude' runs the Claude Code CLI. S.claude is
   // GET /api/claude: { found, path, version, login, reason, prefs: { defaultEngine, model, permissionMode }, mcp }.
@@ -3239,6 +3243,7 @@
     const w = threadWin;
     if (w.owner !== owner) Object.assign(w, { owner, start: '', pinned: false }, savedWindow(owner));
     w.keys = parts.map(p => p[0]);
+    if (w.reveal) { w.reveal = false; w.start = parts[0]?.[0] || ''; return parts; }
     if (!lean() || parts.length <= THREAD_WINDOW) { w.start = ''; return parts; }
     let from = w.start ? w.keys.indexOf(w.start) : -1;
     if (from < 0 || (atBottom && !w.pinned)) { from = Math.max(0, parts.length - (lowData() ? 30 : THREAD_WINDOW)); w.pinned = false; }
@@ -3246,14 +3251,46 @@
     if (!from) return parts;
     return [['earlier', `<div class="thread-earlier"><button type="button" class="btn sm ghost" data-act="threadEarlier" aria-label="Show ${from} earlier ${from === 1 ? 'item' : 'items'} of this conversation">↑ Show earlier <span class="muted">(${from})</span></button></div>`], ...parts.slice(from)];
   }
-  // "Show earlier": the window grows upward by another THREAD_WINDOW, and what was on screen stays where it was: the first
-  // part shown before keeps its place on screen, again over the next frames as the added parts take their real heights.
+  // Older pages are separate from the live window used to merge transcript deltas.
+  const PAGE_SIZE = 80;
+  const pageLoads = new Set();
+  async function loadEarlier() {
+    const id = stateSession(), tx = S.tx;
+    if (!id || tx?.session !== id || !tx.hasMore || pageLoads.has(id)) return;
+    const before = (tx.older[0] || tx.messages[0])?.id;
+    if (!before) return;
+    pageLoads.add(id);
+    const button = $('#thread [data-act="loadEarlier"]');
+    if (button) { button.disabled = true; button.textContent = 'Loading…'; }
+    try {
+      const page = await api(`/sessions/${encodeURIComponent(id)}/messages?before=${encodeURIComponent(before)}&limit=${PAGE_SIZE}`);
+      // Another poll may have extended the tail while this page was in flight.
+      const live = S.tx, s = S.store?.sessions.find(x => x.id === id);
+      if (!s || current().kind !== 'session' || stateSession() !== id || live?.session !== id || live.epoch !== tx.epoch || s.messages?.[0]?.id !== before) return;
+      const held = new Set(s.messages.map(m => m.id));
+      const older = page.messages.filter(m => !held.has(m.id));
+      if (!older.length && page.hasMore) throw new Error('The earlier messages changed. Try again.');
+      live.older = [...older, ...live.older];
+      live.hasMore = !!page.hasMore;
+      live.historyIncomplete = !!page.historyIncomplete;
+      s.messages = [...live.older, ...live.messages];
+      revealEarlier('loadEarlier', () => { threadWin.reveal = true; });
+    } catch (e) { if (!e.auth) toast(e.message, 'err'); }
+    finally {
+      pageLoads.delete(id);
+      if (button?.isConnected) { button.disabled = false; button.textContent = '↑ Load earlier messages'; }
+    }
+  }
   function threadEarlier() {
-    const w = threadWin, sc = $('#scroller'), from = w.keys.indexOf(w.start);
+    const w = threadWin, from = w.keys.indexOf(w.start);
     if (from <= 0) return;
-    const anchor = $('#thread [data-act="threadEarlier"]')?.closest?.('.thread-earlier')?.nextElementSibling, y = anchor?.getBoundingClientRect?.().top;
-    const back = sc ? sc.scrollHeight - sc.scrollTop : 0;
-    w.start = w.keys[Math.max(0, from - THREAD_WINDOW)]; w.pinned = true; userUpAt = Date.now();
+    revealEarlier('threadEarlier', () => { w.start = w.keys[Math.max(0, from - THREAD_WINDOW)]; });
+  }
+  // Keep the first visible part in place while the added parts take their real heights.
+  function revealEarlier(action, reveal) {
+    const sc = $('#scroller'), anchor = $(`#thread [data-act="${action}"]`)?.closest?.('.thread-earlier')?.nextElementSibling;
+    const y = anchor?.getBoundingClientRect?.().top, back = sc ? sc.scrollHeight - sc.scrollTop : 0;
+    reveal(); threadWin.pinned = true; scrollStuck = false; userUpAt = Date.now();
     S.lastSig = ''; update();
     const keep = () => { if (sc && anchor?.isConnected && y !== undefined) sc.scrollTop += anchor.getBoundingClientRect().top - y; };
     if (sc) sc.scrollTop = sc.scrollHeight - back;
@@ -3263,7 +3300,7 @@
     let frames = 0;
     const settle = () => { if (thumbDown || gestureAt > t0) return; keep(); if (++frames < 30) requestAnimationFrame(settle); };
     settle();
-    if (!$('#thread [data-act="threadEarlier"]')) $('#thread')?.firstElementChild?.querySelector?.('button, summary, [tabindex]')?.focus?.({ preventScroll: true });
+    if (!$('#thread .thread-earlier')) $('#thread')?.firstElementChild?.querySelector?.('button, summary, [tabindex]')?.focus?.({ preventScroll: true });
   }
   // Scroll position and window across a suspended or discarded tab (a phone switching apps, a Tailscale reconnect that
   // reloads the page): kept in sessionStorage when the page is hidden, applied by the first render of the same thread.
@@ -3346,7 +3383,7 @@
       if (u && !u.steer && (u.entryId || u.ompAt)) { for (let i = lastUser + 1; i < messages.length; i++) if (messages[i].role === 'assistant') lastReply = i; }
       else lastUser = -1;
     }
-    const sig = [ownerId, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
+    const sig = [ownerId, opts.page?.hasMore, opts.page?.historyIncomplete, messages[0]?.id, messages.length, last?.id, last?.text?.length, last?.text?.slice(-64), last?.pdfs?.length, last?.tool?.status, tail?.id, tail?.text?.length, tail?.text?.slice(-64), runningTools, toolImages, liveOutput, steers, S.editSteer?.id, status, opts.compacting, opts.retry?.attempt, opts.task, idle >= 20 ? Math.floor(idle / 10) : 0, pending?.text, pending?.imagePreview?.length, pending?.pdfs?.length, S.expandAll, diffMode(), S.advReviews, S.advImportant, S.advHidden, opts.extra || '', opts.history ? messages.filter(m => m.entryId).length + ':' + lastUser + ':' + lastReply : '', lean() ? 1 : 0].join('|');
     // A spoken reply can still be streaming above a delegation, a typed command or its agent reply.
     const spoken = messages.findLast(m => m.role === 'live-assistant')?.text;
     if (sig === S.lastSig && spoken === S.lastSpoken) return;
@@ -3464,6 +3501,11 @@
     const place = threadWin.view !== S.view ? readPlaces.get(S.view) : null;
     if (threadWin.view !== S.view) { threadWin.view = S.view; if (place) Object.assign(threadWin, { owner: ownerId, start: place.start, pinned: place.pinned }); }
     const shown = windowParts(parts, ownerId, nearBottom && !place).map(([k, h, x]) => [k, typeof h === 'function' ? h() : h, x]).filter(p => p[1]);
+    // Expand the existing lean window first. Only the first visible page needs a network request.
+    if (opts.page && shown[0]?.[0] !== 'earlier') {
+      if (opts.page.hasMore) shown.unshift(['page', '<div class="thread-earlier"><button type="button" class="btn sm ghost" data-act="loadEarlier">↑ Load earlier messages</button></div>']);
+      if (opts.page.historyIncomplete) shown.unshift(['incomplete', '<div class="history-note" role="status">Some earlier messages could not be recovered.</div>']);
+    }
     setKeyed($('#thread'), shown);
     S.lastSig = sig; // only once rendered: a throwing render retries on the next poll instead of claiming it is done
     showThreadImages($('#thread'));
@@ -8375,7 +8417,7 @@
     if (S.tx && S.tx.session !== view) { S.txPrev.set(S.tx.session, S.tx); trim(S.txPrev, innerWidth <= 820 ? 1 : 2); S.tx = null; }
     if (!t || !s || t.session !== view) { S.tx = null; return true; }
     const whole = kept ? t.messages : s.messages;
-    if (whole) { s.messages = whole; S.tx = t.epoch ? { session: view, epoch: t.epoch, rev: t.rev, messages: whole } : null; return true; }
+    if (whole) return holdTranscript(s, t, whole, sent);
     // The changes are of the transcript this poll was sent with (sent, whose rev it sent): merged into that one they give the
     // companion's at t.rev exactly. Not into the one held now: a poll out at the same time may have landed meanwhile, one
     // the companion answered later (held moved on: an edit applied there can fit and be wrong) or earlier (held moved back
@@ -8387,7 +8429,24 @@
     const ids = base?.map(m => m.id), order = t.orderEdit ? editOrder(ids, t.orderEdit) : t.order || ids;
     const messages = byId && order?.map(id => byId.get(id));
     if (!messages || messages.some(m => !m)) { S.tx = null; return false; }
-    s.messages = messages; S.tx = { session: view, epoch: t.epoch, rev: t.rev, messages };
+    return holdTranscript(s, t, messages, sent);
+  }
+  // Keep the wire order separate from earlier pages: orderEdit always describes the live window alone.
+  function holdTranscript(s, t, messages, sent) {
+    const prev = S.tx?.session === s.id ? S.tx : sent;
+    let older = [], hasMore = !!t.hasMore;
+    if (hasMore && prev && prev.epoch === t.epoch && (prev.older.length || !scrollStuck || pageLoads.has(s.id))) {
+      const all = [...prev.older, ...prev.messages], at = all.findIndex(m => m.id === messages[0]?.id);
+      if (at >= 0) {
+        // An append moves the first message out of the window. Keep it for the reader.
+        const live = new Set(messages.map(m => m.id));
+        older = all.slice(0, at).filter(m => !live.has(m.id));
+        hasMore = prev.hasMore;
+      }
+    }
+    if (t.hasPrompt != null) s.hasPrompt = t.hasPrompt;
+    s.messages = older.length ? [...older, ...messages] : messages;
+    S.tx = t.epoch ? { session: s.id, epoch: t.epoch, rev: t.rev, messages, older, hasMore, historyIncomplete: !!t.historyIncomplete } : null;
     return true;
   }
   // tx.orderEdit { drop, at, del, add, n }: the held order's IDs with the first `drop` dropped, then the `del` at `at`
@@ -8422,7 +8481,7 @@
     const lp = pollLive();
     try {
       // od=1: a changed order comes as an edit of the one held (mergeTx), not all its IDs (~23 KB at 600 messages).
-      const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? held.epoch + '.' + held.rev + '&od=1' : '') : '') + '&store=' + (S.sx ? S.sx.epoch + '.' + S.sx.rev : ''), undefined, { etag });
+      const st = await api('/state?session=' + encodeURIComponent(view) + (view ? '&since=' + (held ? held.epoch + '.' + held.rev + '&od=1' : '') : '') + (view ? '&limit=' + PAGE_SIZE : '') + '&store=' + (S.sx ? S.sx.epoch + '.' + S.sx.rev : ''), undefined, { etag });
       // A reply that is no store at all (a proxy's empty page, say) fails the poll; its ETag must not make the next one a 304.
       if (st && !st.sx && !st.sessions) { S.stateTag = ''; throw new Error('The companion sent an incomplete reply.'); }
       S.online = true; S.fails = 0; retryDrafts();
@@ -8915,6 +8974,7 @@
     else if (act === 'dismissKeyboard') $('#input')?.blur();
     else if (act === 'jumpLatest') jumpLatest();
     else if (act === 'threadEarlier') threadEarlier();
+    else if (act === 'loadEarlier') loadEarlier();
     else if (act === 'compactPref') { closeMenu(a.closest('.menu')); S.compactComposer = !S.compactComposer; try { localStorage.setItem('omp-compact-composer', S.compactComposer ? '1' : '0'); } catch {} update(); }
     else if (act === 'disconnect') setToken('');
     else if (act === 'plugins') openPlugins('', a);

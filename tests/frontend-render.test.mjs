@@ -219,11 +219,11 @@ test('/state is asked for the viewed session only, switching sessions fetches at
   } });
   await flush();
   const asked = c => c.url.startsWith('/api/state?') && Object.fromEntries(new URL(c.url, 'http://x').searchParams);
-  assert.ok(app.calls.some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's1', since: '', store: '' })), 'nothing held yet: since and store are empty');
+  assert.ok(app.calls.some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's1', since: '', limit: '80', store: '' })), 'nothing held yet: since and store are empty');
   assert.match(app.thread(), /first session reply/);
   const n = app.calls.length;
   await app.go('#/s/s2');
-  assert.ok(app.calls.slice(n).some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's2', since: '', store: '' })), 'no wait for the next poll');
+  assert.ok(app.calls.slice(n).some(c => JSON.stringify(asked(c)) === JSON.stringify({ session: 's2', since: '', limit: '80', store: '' })), 'no wait for the next poll');
   assert.match(app.thread(), /Loading…/);
   assert.match(app.els.get('topbar').innerHTML, /Chat s2/, 'the top bar shows the new session at once');
   assert.match(app.els.get('buttons').innerHTML, /data-act="follow_up"/, 'the composer already has the running session’s buttons');
