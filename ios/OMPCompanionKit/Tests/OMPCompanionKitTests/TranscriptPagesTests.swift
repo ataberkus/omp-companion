@@ -85,3 +85,26 @@ extension TranscriptPagesTests {
         XCTAssertEqual(pages.hasMore, false)
     }
 }
+
+extension TranscriptPagesTests {
+    func testRecoveredPrefixReopensPagingWithoutReplacingTheVisibleTail() {
+        let tail = [TranscriptMessage(id: "last", role: .assistant, text: "Last")]
+        let first = TranscriptMessage(id: "old", role: .user, text: "First in the old tail")
+        var pages = TranscriptPages()
+        pages.prepend(TranscriptPage(messages: [first], hasMore: false, historyIncomplete: true),
+                      before: "last", tail: tail)
+        XCTAssertEqual(pages.hasMore, false)
+        pages.reconcileHistory(incomplete: nil)
+        XCTAssertTrue(pages.incomplete)
+        pages.reconcileHistory(incomplete: false)
+        XCTAssertFalse(pages.incomplete)
+        XCTAssertNil(pages.hasMore)
+        XCTAssertEqual(pages.visible(tail: tail).map(\.id), ["old", "last"])
+        let restored = TranscriptMessage(id: "restored", role: .user, text: "Earlier")
+        pages.prepend(TranscriptPage(messages: [restored], hasMore: false, historyIncomplete: false),
+                      before: "old", tail: tail)
+        pages.reconcileHistory(incomplete: false)
+        XCTAssertEqual(pages.hasMore, false)
+        XCTAssertEqual(pages.visible(tail: tail).map(\.id), ["restored", "old", "last"])
+    }
+}

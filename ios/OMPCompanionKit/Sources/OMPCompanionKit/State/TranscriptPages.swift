@@ -55,6 +55,14 @@ struct TranscriptPages {
         hasNewer = false
     }
 
+    /// A migration can recover an older prefix without changing any live message ID.
+    /// Ask the session for paging availability again and leave the visible rows in place.
+    mutating func reconcileHistory(incomplete current: Bool?) {
+        guard incomplete, current == false else { return }
+        incomplete = false
+        hasMore = nil
+    }
+
     mutating func prepend(_ page: TranscriptPage, before: String, tail: [TranscriptMessage]) {
         guard (earlier.first ?? tail.first)?.id == before else { return }
         var seen = Set(visible(tail: tail).map(\.id))

@@ -228,6 +228,9 @@ public struct TranscriptView: View {
                 .task(id: anchorRequest) {
                     if let saved = anchorRequest { await loadAnchor(saved, proxy: proxy) }
                 }
+                .onChange(of: session.historyIncomplete) { _, current in
+                    pages.reconcileHistory(incomplete: current)
+                }
                 .onChange(of: session.messages) { old, new in
                     guard !isPinnedToBottom || !pages.earlier.isEmpty else { return }
                     pages.advance(from: old ?? [], to: new ?? [])
@@ -369,6 +372,7 @@ public struct TranscriptView: View {
                   current.id == session.id else { return }
             let previous = pages.earlier.count
             pages.prepend(page, before: before, tail: current.messages ?? [])
+            pages.reconcileHistory(incomplete: current.historyIncomplete)
             revealEarlier(count: pages.earlier.count - previous)
         } catch {
             guard store.activeHostID == client.host.id else { return }
@@ -477,6 +481,7 @@ public struct TranscriptView: View {
                 restoreFailed = true
                 return
             }
+            pages.reconcileHistory(incomplete: current.historyIncomplete)
             let visible = pages.visible(tail: tail).filter { $0.control != true }
             lastObservedCount = visible.count
             showAnchor(saved, in: visible, proxy: proxy)
