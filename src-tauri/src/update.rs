@@ -508,8 +508,8 @@ pub fn check_now(app: &AppHandle) {
 
 /// Check for updates and update without asking: the dashboard's ⋯ menu (also from a phone, through the companion). A
 /// prepared update installs at once; a newer release found by the background check downloads and installs as soon as its
-/// signature is verified; otherwise the check runs now. Sessions are paused and saved by the install, and the new version
-/// resumes the ones that were working. Returns what the caller can show, since the app restarts before it could ask
+/// signature is verified; otherwise the check runs now. The install hands off running turns, and the new version
+/// resumes any that had to pause. Returns what the caller can show, since the app restarts before it could ask
 /// anything else.
 pub fn auto(app: &AppHandle) -> Value {
     let current = current(app);
@@ -1344,7 +1344,7 @@ fn apply_flow(app: &AppHandle) {
         state["detail"] = json!(detail);
         state
     };
-    set_ui(app, phase("save", Some(0.0), "Pausing and saving sessions"));
+    set_ui(app, phase("save", Some(0.0), "Saving sessions and handing off running turns"));
     show(app, true);
     let started = Instant::now();
     stop_companion(app, true);

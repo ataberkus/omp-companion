@@ -190,6 +190,7 @@ test('a fresh update note resumes its sessions at launch and is deleted; an upda
   assert.equal((await statuses(port, token)).idle, 'paused', 'a session not in the note stays paused');
   assert.deepEqual(await request({ cmd: 'quit', resume: true }), { id: 1, ok: true });
   // The app's update window shows these as Saving sessions: one step per stopped session, then the final save.
+  assert.deepEqual(events.find(e => e.event === 'update-paused'), { event: 'update-paused', count: 1, saved: true });
   const progress = events.filter(e => e.event === 'quit-progress');
   assert.ok(progress.length >= 1, 'an update quit reports its progress');
   const lastStep = progress.at(-1);

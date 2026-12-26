@@ -8,8 +8,8 @@
 //   | {"event":"restart"} (Restart companion, or the restart after an OMP SDK update: the host exits next, and the shell starts a new one)
 //   | {"event":"quit-progress","done","total"} (an update quit stopping the sessions, before its reply).
 // Requests: {"id","cmd":"busy"|"lan"|"screen"|"links"|"quit",...} → {"id","ok":true,...} | {"id","ok":false,"error"}.
-//   {"cmd":"quit","resume":true} (an app update) also leaves the resume note below before replying, so the new version
-//   resumes the sessions that were working; a plain quit does not.
+//   {"cmd":"quit","resume":true} hands running turns to the new version. When this is unavailable, the
+//   update-paused event reports the fallback and a resume note tells the next version which turns to resume.
 // Asks: {"req":N,"what":"app-update"} → {"res":N,"ok":true,"state":"up-to-date"|"downloading"|"installing"|"error",…}
 //   (the companion asking the shell for an app update; the shell installs and restarts without asking).
 import * as fs from 'node:fs/promises';
@@ -66,6 +66,8 @@ progress('modules');
 const { busySessions, createCompanion, portBusy, startupUpdate, tailscaleKeeper, tailscaleSelf } = await import('../companion/server.mjs');
 const { restartHandoff } = await import('../companion/system.mjs');
 const { defaultDataDir } = await import('../companion/update.mjs');
+const { launchHost } = await import('../companion/host-client.mjs');
+const { sessionRuntime } = await import('../companion/session-runtime.mjs');
 const { phoneLinks, pickTailnetHost } = await import('./links.mjs');
 
 const port = Number(process.env.OMP_WEB_PORT || 4545);
@@ -117,7 +119,7 @@ const answers = new Map();
 function askShell(what, timeout = 60000, more = {}) {
   const req = ++asked;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { answers.delete(req); reject(new Error('The app did not answer. Try again.')); }, timeout);
+    const timer = setTimeout(() => { answers.delete(req); reject(Object.assign(new Error('The app did not answer. Try again.'), { code: 'ETIMEDOUT' })); }, timeout);
     answers.set(req, {
       resolve: msg => { clearTimeout(timer); resolve(msg); },
       reject: error => { clearTimeout(timer); reject(error); },
@@ -128,6 +130,17 @@ function askShell(what, timeout = 60000, more = {}) {
 // The app's own version, from the shell at launch: after an update it differs, and the dashboard says the update worked.
 const appVersion = process.env.OMP_WEB_APP_VERSION || '';
 delete process.env.OMP_WEB_APP_VERSION;
+
+// Windows starts each session outside the companion's job object. The shell
+// derives the path itself and never accepts an executable from a request.
+// On macOS a detached host inherits the user's login shell environment.
+const runtime = sessionRuntime({
+  dataDir: defaultDataDir(), version: process.env.OMP_WEB_DESKTOP_DEV ? '' : appVersion,
+  launch: (options, isolated) => process.platform === 'win32'
+    ? askShell('start-session-host', 15_000, { ...options, isolated: !!isolated })
+    : launchHost({ ...options, ...isolated }),
+});
+delete process.env.OMP_WEB_DESKTOP_DEV;
 
 // Rebind the same server instead of restarting the companion: close() would kill every running agent.
 // The Host/Origin allowlist is recomputed from server.address() per request, so it follows the new bind.
@@ -226,7 +239,7 @@ function closeTailnet() {
 }
 
 // companion.close() closes every listener, the tailnet one included, and resolves with the IDs of the sessions it paused.
-const shutdown = onProgress => { clearTimeout(tailnetRetry); return (closing ??= companion ? companion.close(onProgress) : Promise.resolve()); };
+const shutdown = (onProgress, options) => { clearTimeout(tailnetRetry); return (closing ??= companion ? companion.close(onProgress, options) : Promise.resolve()); };
 
 // The resume note: an app update (the tray's Install update, or a newer installer asking the app to quit) or a restart
 // (Restart companion) writes {at, resume} here, and the next host resumes those sessions. Tray Quit, sign-out and crash
@@ -292,10 +305,16 @@ async function handle(line) {
   const { id, cmd } = msg;
   if (cmd === 'quit') {
     try {
-      // An update quit reports each stopped session ({"event":"quit-progress","done","total"}) for the update window.
-      const paused = await shutdown(msg.resume === true ? ({ done, total }) => send({ event: 'quit-progress', done, total }) : undefined);
-      // Written before the reply: the shell waits for it, then the installer replaces the app's files.
-      if (msg.resume === true) await writeUpdateNote(paused).catch(e => console.error(`Could not save the sessions to resume after the update: ${e.message}`));
+      const update = msg.resume === true;
+      const progress = ({ done, total }) => send({ event: 'quit-progress', done, total });
+      const paused = await shutdown(update ? progress : undefined, { update, canDetach: update && await runtime.canDetach() });
+      if (update && paused?.length) {
+        // Written before the reply, so the new version cannot miss the fallback note.
+        let saved = true;
+        try { await writeUpdateNote(paused); }
+        catch (e) { saved = false; console.error(`Could not save the sessions to resume after the update: ${e.message}`); }
+        send({ event: 'update-paused', count: paused.length, saved });
+      }
     } finally { send({ id, ok: true }, () => process.exit(0)); }
     return;
   }
@@ -413,10 +432,10 @@ async function main() {
   const appUpdate = () => askShell('app-update');
   // Its steps report as their own stages (files, sessions, setup, cleanup, save). Loading OMP's SDK, resuming the sessions
   // of the resume note and discarding drafts wait for start() after ready (deferStart): none of them holds up the window.
-  // On Windows everything Bun starts ends with it (the shell's job object), so the shell starts the session host.
-  const sessionHost = process.platform === 'win32' ? { launch: o => askShell('start-session-host', 15_000, o) } : undefined;
+  const sessionHost = { launch: runtime.launch };
   try { companion = await createCompanion({ desktop: true, sessionHost, deferStart: true, onStage: progress, onAttention, screen, onScreen, onScreenNote, restart, appUpdate, appVersion, ...(token && !process.env.OMP_WEB_PASSWORD ? { token } : {}), ...(resume.length ? { resume } : {}) }); }
   catch (e) { return fatal(`The companion could not start: ${e.message}`); }
+  void runtime.prune().catch(() => console.error('Old session runtimes could not be cleaned up. Will try again next launch.'));
   const { server } = companion;
   // Network access comes back as it was left (desktop-network.json) in the first listen, 0.0.0.0 instead of 127.0.0.1, so it costs no
   // rebind and the tray shows the state the host is in at ready. Should 0.0.0.0 fail, the app starts on 127.0.0.1 alone.

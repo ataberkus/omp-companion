@@ -31,8 +31,7 @@ use tauri_plugin_updater::Update;
 use tauri_plugin_window_state::StateFlags;
 
 const TITLE: &str = "OMP Control Room";
-// OMP runs inside the companion, so an OMP crash ends it: the shell restarts it, but gives up after this many crashes
-// within RESTART_WINDOW (something is broken for good, and restarting would only lose the error).
+// Engine crashes normally affect just their session. Restart a failed companion up to this many times within RESTART_WINDOW.
 const RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(600);
 const RESTART_DELAYS: [u64; RESTARTS] = [1, 5, 15];
@@ -139,7 +138,7 @@ fn startup_action(app: &AppHandle, action: &str) {
                 let _ = tx.send(true);
             }
         }
-        "quit" => quit(app, false),
+        "quit" => quit(app, QuitReason::User),
         "logs" => {
             if let Ok(dir) = app.path().app_log_dir() {
                 let _ = fs::create_dir_all(&dir);
@@ -283,6 +282,14 @@ fn on_event(app: AppHandle) -> impl Fn(Value) + Send + 'static {
                 let _ = app.notification().builder().title(TITLE).body(text).show();
             }
         }
+        Some("update-paused") => {
+            let detail = if msg["saved"].as_bool() == Some(true) {
+                "Working sessions had to pause for this update. They will resume when the app reopens."
+            } else {
+                "Working sessions paused for this update. The resume list could not be saved. Resume them in the dashboard."
+            };
+            let _ = app.notification().builder().title(TITLE).body(detail).show();
+        }
         Some("restart") => {
             if let Some(shell) = app.try_state::<Shell>() {
                 shell.restarting.store(true, Ordering::SeqCst);
@@ -357,6 +364,17 @@ fn on_request(app: AppHandle) -> impl Fn(Value, host::Reply) + Send + 'static {
 // The program is always the app's own: the request only names its data folder, its log and its settings.
 fn start_session_host(app: &AppHandle, msg: &Value) -> Result<(), String> {
     let (bun, script) = paths(app)?;
+    // The JS host stages a complete copy before asking. A caller can only select
+    // the current release in the desktop user's own data directory.
+    if msg["isolated"].as_bool() == Some(true) {
+        let data = match std::env::var_os("OMP_WEB_DATA_DIR").filter(|d| !d.is_empty()) {
+            Some(dir) => PathBuf::from(dir),
+            None => app.path().home_dir().map_err(|e| e.to_string())?.join(".omp-web"),
+        };
+        let root = data.join("session-runtimes").join(format!("v{}", app.package_info().version));
+        let runtime = root.join(format!("bun{}", std::env::consts::EXE_SUFFIX));
+        return host::spawn_session_host(&runtime, &root.join("companion/session-host-main.mjs"), msg);
+    }
     let root = script.parent().and_then(|desktop| desktop.parent()).ok_or("The app's files were not found.")?;
     host::spawn_session_host(&bun, &root.join("companion").join("session-host-main.mjs"), msg)
 }
@@ -393,8 +411,10 @@ fn boot(app: AppHandle) {
     });
     #[cfg(windows)]
     {
-        let handle = app.clone();
-        thread::spawn(move || quit_on_installer_request(handle));
+        for reason in [QuitReason::Update, QuitReason::Uninstall] {
+            let handle = app.clone();
+            thread::spawn(move || quit_on_installer_request(handle, reason));
+        }
     }
     // An app update started by the previous version hands over its token (update::install_ready), so the window and
     // copied phone links reconnect to the new version instead of asking for a token that changed. Normal launches have
@@ -1206,7 +1226,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     let app = app.clone();
     thread::spawn(move || match id.as_str() {
         "autostart" => toggle_autostart(&app),
-        "quit" => quit(&app, false),
+        "quit" => quit(&app, QuitReason::User),
         "start_retry" => startup_action(&app, "retry"),
         // Only in the running menu: the companion's own settings.
         _ if app.try_state::<Shell>().is_none() => {}
@@ -1322,18 +1342,25 @@ fn on_app_menu_event(app: &AppHandle, event: MenuEvent) {
     }
     // Off the event loop: quit() asks and waits for the companion.
     let app = app.clone();
-    thread::spawn(move || quit(&app, false));
+    thread::spawn(move || quit(&app, QuitReason::User));
 }
 
-// for_update: a newer installer asked (quit_on_installer_request), so there is no prompt and the new version resumes the
-// sessions that were working. The tray's and the app menu's Quit ask first and leave them paused.
-fn quit(app: &AppHandle, for_update: bool) {
+// An uninstaller must end the session processes too. Only an update leaves them running.
+#[derive(Clone, Copy, PartialEq)]
+enum QuitReason {
+    User,
+    Update,
+    #[cfg(windows)]
+    Uninstall,
+}
+
+fn quit(app: &AppHandle, reason: QuitReason) {
     let Some(shell) = app.try_state::<Shell>() else { return quit_starting(app) };
     // An update being installed quits by itself.
     if update::applying() || shell.quitting.swap(true, Ordering::SeqCst) {
         return;
     }
-    if !for_update {
+    if reason == QuitReason::User {
         let busy = busy_sessions(&shell);
         if busy > 0 {
             let message = if busy == 1 {
@@ -1355,17 +1382,16 @@ fn quit(app: &AppHandle, for_update: bool) {
             }
         }
     }
-    stop_companion(app, for_update);
+    stop_companion(app, reason == QuitReason::Update);
     // An update ready to install goes in on the way out (not when an installer asked: it installs its own version).
-    if !for_update {
+    if reason == QuitReason::User {
         update::apply_on_quit(app);
     }
     app.exit(0);
 }
 
-// Quit and updates: the tray goes first so nothing starts new work, then close() pauses running sessions, saves
-// workspace.json and stops every OMP session. For an update (resume) the host also writes the IDs of the sessions it
-// paused to its update note before replying, and the next launch resumes them; Quit, sign-out and crash recovery don't.
+// The tray goes first so nothing starts new work. Updates detach running turns
+// or leave a resume note for sessions that had to pause. Quit stops all hosts.
 // wait_exit then ends whatever Bun leaves running (or Bun itself, should close() hang), so nothing holds the port or OMP's
 // files once the app exits.
 fn stop_companion(app: &AppHandle, resume: bool) {
@@ -1378,16 +1404,15 @@ fn stop_companion(app: &AppHandle, resume: bool) {
 }
 
 // A newer installer started by hand sets this event before it replaces the app's files (installer-hooks.nsh,
-// OMP_STOP_APP): quit without asking, so sessions are paused and saved and Bun's files come free, and leave the update
-// note so the version it installs resumes the sessions that were working. The uninstaller sets it too; its note goes
-// stale unread unless the app is installed and started again within minutes.
+// OMP_STOP_APP). An uninstall sets a separate event so it cannot leave a session running.
 // The installer waits for this process to end and closes it by force only after that times out. Windows only: the macOS
 // updater replaces the app bundle from inside the app.
 #[cfg(windows)]
-fn quit_on_installer_request(app: AppHandle) {
+fn quit_on_installer_request(app: AppHandle, reason: QuitReason) {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
-    let name: Vec<u16> = format!("Local\\{}.quit-for-update", app.config().identifier).encode_utf16().chain(Some(0)).collect();
+    let action = if reason == QuitReason::Update { "update" } else { "uninstall" };
+    let name: Vec<u16> = format!("Local\\{}.quit-for-{action}", app.config().identifier).encode_utf16().chain(Some(0)).collect();
     // Manual reset, initially unset; the name is per user session, like the per-user install.
     let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
     if event.is_null() {
@@ -1397,7 +1422,7 @@ fn quit_on_installer_request(app: AppHandle) {
     let signaled = unsafe { WaitForSingleObject(event, INFINITE) } == WAIT_OBJECT_0;
     unsafe { CloseHandle(event) };
     if signaled {
-        quit(&app, true);
+        quit(&app, reason);
     }
 }
 

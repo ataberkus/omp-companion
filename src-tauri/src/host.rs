@@ -206,6 +206,12 @@ pub fn spawn(
 ) -> Result<(Host, Ready), StartError> {
     let mut cmd = Command::new(bun);
     cmd.env("OMP_WEB_APP_VERSION", version);
+    // Keep development sessions on the live source tree.
+    if cfg!(debug_assertions) {
+        cmd.env("OMP_WEB_DESKTOP_DEV", "1");
+    } else {
+        cmd.env_remove("OMP_WEB_DESKTOP_DEV");
+    }
     if autostart {
         cmd.env("OMP_WEB_AUTOSTART", "1");
     }
@@ -404,7 +410,7 @@ pub fn spawn(
 
 /// Starts the session host (companion/session-host-main.mjs): the process that keeps sessions running while the companion
 /// restarts. It is started here because it must not be in Bun's `Tree`, and with a hidden console, which the commands its
-/// agents run share instead of opening windows. It ends itself: on the companion's request (Quit, an update), or when no
+/// agents run share instead of opening windows. It ends itself on the companion's request (Quit), or when no
 /// companion has come for a while.
 pub fn spawn_session_host(bun: &Path, script: &Path, msg: &Value) -> Result<(), String> {
     let field = |name: &str| msg[name].as_str().ok_or_else(|| format!("The request has no {name}."));
