@@ -29,8 +29,12 @@ test('a search opens an old panel or engine message, including on a narrow scree
   await page.addInitScript(token => sessionStorage.setItem('omp-web-token', token), app.token);
   await page.goto('http://127.0.0.1:' + app.server.address().port + '/#/s/s1');
   await page.locator('#thread').getByText('Message number 279.').waitFor();
-  if (width < 800) await page.locator('[data-act=nav]:visible').first().click();
-  await page.getByRole('button', { name: 'Search messages' }).click();
+  if (width < 800) {
+   await page.getByRole('link', { name: 'Back to the inbox' }).click();
+   await page.locator('#tabbar').getByRole('button', { name: 'Sessions' }).click();
+  }
+  await page.getByRole('button', { name: 'Filter and view options' }).click();
+  await page.getByRole('button', { name: 'Search inside messages…' }).click();
   await page.getByLabel('Find text in messages').fill('message number 81.');
   await page.locator('[data-result]').filter({ hasText: 'Panel transcript' }).click();
   const match = page.locator('#thread .search-match');

@@ -1,6 +1,6 @@
 # Recurring tasks and spending limits
 
-Open **App and PC → Tasks & budgets** in a session or use **Settings → Scheduled work**. On iOS open **Engines and tasks**. A task runs with the selected session's permissions. Use a dedicated session if you want its context and working folder kept separate.
+Open **⋯ → App and PC → Tasks & budgets** in a session or use **Settings → Scheduled work**. On iOS open **Engines and tasks**. A task runs with the selected session's permissions. Use a dedicated session if you want its context and working folder kept separate.
 
 1. Choose a session in OMP, Claude Code, Codex or Antigravity. Save the task name, exact prompt and interval in minutes. Choose the first run or leave it blank to wait one interval. Zero minutes creates a webhook-only task.
 2. Check the next run and last delivery status. A busy session keeps a due task waiting. When the companion restarts, a missed task runs once and advances to the next future interval. The companion checks due tasks every 15 seconds.

@@ -12,7 +12,7 @@ export function createSpend({ S, api, current, SKEL_SET, main, usd4, keepFocus }
   }
   let spendPoll;
   function buildSpend() {
-    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
+    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3ZM9 5v14"/></svg></button>
       <div class="title-block"><h1>Spend</h1><div class="meta"><span title="From OMP's usage stats and the Claude Code, Codex CLI and Antigravity CLI sessions run here">Dollar cost per model, all engines</span></div></div>
       <div class="actions"><button class="btn sm ghost" data-act="spendReload" title="Sync OMP usage stats again" aria-label="Reload spend">↻ <span class="lbl">Reload</span></button></div></div>
       <div class="settings"><div class="set-main" id="spend"></div></div>`;

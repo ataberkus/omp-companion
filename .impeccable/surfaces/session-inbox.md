@@ -4,14 +4,14 @@ Mode: Operate. Browser/desktop and native iPhone/iPad. Developers glance across 
 
 ## Direction contract
 
-**THESIS:** A dispatch list, not a wall of statistics. Open any request directly from its row.
+**THESIS:** The inbox is the app. What needs you is answered where it is listed, and the next session starts from the same page.
 
-**OWN-WORLD:** Cloud-blue rail and white sheet, ink navy type, cobalt selection; deep maritime slate at night. A departure-board rhythm aligns the status symbol and label with project, title and age. Geist on web, Dynamic Type on Apple platforms.
+**OWN-WORLD:** Cloud-blue rail and white sheet, ink navy type, cobalt selection; deep maritime slate at night. Requests sit in one bordered box with hairlines between them; everything else is a quiet one-line row. Geist on web, Dynamic Type on Apple platforms.
 
-**STORY:** Questions precede failures, reviews and unread updates. Scan what is working next, filter to one queue, open a conversation, and return to the inbox.
+**STORY:** Questions precede failures, reviews and unread updates. Answer, retry or finish in the row, type the next task in the box below, and use Next to move through sessions that need you.
 
-**FIRST VIEWPORT:** Persistent desktop session rail, Inbox with a pending count and New session; main Session inbox with count filters and compact rows. Phone puts project and state under the title. Native retains tabs and the iPad split view.
+**FIRST VIEWPORT:** The rail is the same on every page: New session, Inbox with its count, one search field, sessions by workspace, and pages and connection at the bottom. The main column holds Needs you, Working and Recent over a docked start box. In a session the question and the composer are one box in the same place. Phones have four tabs, which leave the screen inside a session.
 
-**FORM:** Dispatch list, first choice, selected by the user through the structured fallback. seed: none (unavailable). The image-role reference guides alignment, palette and status language, not fictitious navigation or sample figures.
+**FORM:** Third coded template, chosen by the user after two rounds. seed: none (unavailable). Coded in HTML and CSS; no image references and no raster assets.
 
 **FINISH:** unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance

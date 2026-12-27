@@ -194,69 +194,80 @@ a{text-underline-offset:.18em}
 .btn.sm{padding:5px 10px;font-size:12.5px;border-radius:7px}
 /* Touch: every button is at least 44×44 (the Screen toolbar keeps its own compact sizes; the skip link stays hidden). */
 @media (max-width:820px),(pointer:coarse){.btn:not(.skip-link,.screen-bar .btn){min-height:44px;min-width:44px}}
-.new-btn{width:100%;justify-content:flex-start;padding:8px 12px}
-.new-btn kbd{margin-left:auto}
-.inbox-link{display:flex;align-items:center;gap:9px;padding:8px 12px;min-height:38px;border-radius:var(--r-md);font-weight:600;text-decoration:none;color:var(--fg-soft)}
+.new-btn{width:100%;justify-content:flex-start;gap:9px;min-height:40px;padding:0 12px}
+.search-wrap kbd,.btn.new-btn kbd{margin-left:auto;padding:0;border:0;background:none;font:500 12px var(--sans);color:inherit}
+.inbox-link{display:flex;align-items:center;gap:9px;padding:8px 12px;min-height:38px;border-radius:var(--r-md);font-weight:550;text-decoration:none;color:var(--fg-soft)}
 .inbox-link:hover{background:var(--hover)}
-.inbox-link[aria-current]{color:var(--accent);background:var(--accent-soft)}
-#inboxBadge{margin-left:auto;padding:1px 7px;border-radius:var(--r-pill);font-size:12px;font-variant-numeric:tabular-nums;background:var(--accent);color:var(--accent-fg)}
-.search-wrap{position:relative;margin-top:4px}
-.search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
-.search{width:100%;padding:7px 38px 7px 33px;border-radius:var(--r-md);border-color:var(--input);background:var(--card);font-size:13.5px}
-.search-wrap kbd{position:absolute;right:8px;top:50%;transform:translateY(-50%)}
+.inbox-link[aria-current]{color:color-mix(in oklab,var(--accent) 75%,var(--fg));background:var(--accent-soft);font-weight:600}
+#inboxBadge{margin-left:auto;min-width:20px;padding:1px 6px;border-radius:var(--r-pill);font-size:12px;font-weight:650;text-align:center;font-variant-numeric:tabular-nums;background:var(--accent);color:var(--accent-fg)}
+.search-row{display:flex;gap:4px;margin-top:4px}
+.search-wrap{position:relative;flex:1;min-width:0;color:var(--muted)}
+.search-icon{position:absolute;left:12px;top:50%;transform:translateY(-50%);pointer-events:none}
+.search{width:100%;min-height:38px;padding:7px 56px 7px 37px;border-radius:var(--r-md);border-color:var(--input);background:var(--card);font-size:14px}
+.search-wrap kbd{position:absolute;right:11px;top:50%;transform:translateY(-50%);pointer-events:none}
+.search:focus~kbd,.search:not(:placeholder-shown)~kbd{display:none}
+.btn.view-btn{flex:none;width:38px;height:38px;padding:0}
+.btn.view-btn.on{color:var(--accent)}
+/* What the sidebar leaves out, and the way back: one chip per limit. */
+.rail-chips{display:flex;flex-wrap:wrap;gap:6px}
+.rail-chips:not(:has(>:not([hidden]))){display:none}
+.view-chip{display:inline-flex;align-items:center;gap:7px;min-width:0;min-height:28px;padding:0 8px 0 11px;border:1px solid var(--accent-line);border-radius:var(--r-pill);background:var(--accent-soft);color:var(--fg);font-size:12.5px;font-weight:550;cursor:pointer}
+.view-chip[hidden]{display:none}
+.view-chip:hover{border-color:var(--accent)}
 .filters{display:flex;gap:2px;min-width:0;flex-wrap:wrap}
 .filters button{flex:1;padding:4px 0;border:0;border-radius:var(--r-sm);background:none;color:var(--muted);font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background var(--dur),color var(--dur)}
 .filters button:hover{color:var(--fg)}
 .filters button.on{color:var(--accent);background:var(--accent-soft)}
-#filters button{padding-inline:4px}
 /* Size + layout containment: the list's box comes from the sidebar, never its rows, so a row that changes (running timers,
    "ago" labels, every poll) lays out only the list instead of the whole page with the thread (~25 ms with ~1,000 rows). */
 .session-list{flex:1;min-height:0;overflow-y:auto;margin:0 -6px;padding:0 6px;contain:size layout}
-.rail-mode:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0 0 6px;font-size:13px;font-weight:600;color:var(--muted)}
-.rail-mode .btn{color:var(--accent);font-weight:500;padding-inline:6px}
-.sidebar:has(.workspace-index) .list-tools,.workspace-index .empty-list{display:none}
-.workspace-index .group-head.project{padding:0 6px;margin:0;border-radius:var(--r-md)}
-.workspace-index .group-head.project:is(:hover,:focus-within){background:var(--hover)}
-.workspace-index .group-head.project .group-label{padding-inline:6px;gap:9px;min-height:40px;font-size:14px;font-weight:500;color:var(--fg)}
-.workspace-index .group-label svg{flex:none;color:var(--muted)}
-.workspace-index .group-label .gcount{font-size:12px;font-variant-numeric:tabular-nums}
-.workspace-index .group-head:not(:hover,:focus-within) .group-acts{width:0;overflow:hidden}
-.workspace-index .group-head:is(:hover,:focus-within) .gcount{display:none}
-.workspace-index .item-row{margin-left:17px}
-@media (hover:none){
-  .workspace-index .group-head:not(:hover,:focus-within) .group-acts{width:auto;overflow:visible}
-  .workspace-index .group-label .gcount{display:none}
-}
-.group-head{display:flex;align-items:center;gap:5px;padding:12px 6px 4px}
+/* One symbol per state, in one color, wherever a session is listed. */
+.row-state{display:grid;place-items:center;flex:none;color:var(--muted)}
+.row-state>svg{display:block;width:17px;height:17px}
+.row-state.ask{color:var(--amber)}.row-state.error{color:var(--red)}.row-state:is(.review,.unseen){color:var(--accent)}.row-state.working{color:var(--green)}
+.row-state.working>svg{animation:turn 1.2s linear infinite}
+html.lean .row-state.working>svg{animation:none}
+@keyframes turn{to{rotate:1turn}}
+.group-head{display:flex;align-items:center;gap:4px;min-height:32px;margin-top:8px;padding:0 4px 0 6px;border-radius:var(--r-sm)}
+.group-head:is(:hover,:focus-within){background:var(--hover)}
 .group-head.dragging{opacity:.4}
 .group-head.drop-before{box-shadow:inset 0 2px 0 var(--accent)}
 #list.drop-end{box-shadow:inset 0 -2px 0 var(--accent)}
-.group-label{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:0;border:0;background:none;text-align:left;cursor:pointer;font:600 12px/1.4 var(--sans);letter-spacing:0;text-transform:none;color:var(--muted)}
+.group-label{display:flex;align-items:center;gap:6px;flex:1;min-width:0;min-height:32px;padding:0;border:0;background:none;text-align:left;cursor:pointer;font:650 13px/1.4 var(--sans);letter-spacing:0;text-transform:none;color:var(--fg-soft)}
 .group-label:hover{color:var(--fg)}
-.group-label .chev{flex:none;transition:transform .12s}
+.group-label .chev{flex:none;color:var(--pc,var(--faint));transition:transform .12s}
 .group-label[aria-expanded="true"] .chev{transform:rotate(90deg)}
 .group-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-head:not(:hover,:focus-within) .group-acts{width:0;overflow:hidden}
+@media (hover:none){.group-head:not(:hover,:focus-within) .group-acts{width:auto;overflow:visible}.group-head .group-act:not(.group-new,[data-wsmenu]){display:none}}
 .btn.group-new{flex:none;width:24px;height:24px;padding:0;font-size:18px;line-height:1}
-.gcount{flex:none;float:none;margin-left:auto;font-weight:500;color:var(--faint)}
-.item{display:grid;grid-template-columns:10px minmax(0,1fr) fit-content(45%);gap:0 6px;min-width:0;align-items:center;width:100%;padding:var(--row-py) 6px;border:0;border-radius:var(--r-md);background:none;text-align:left;cursor:pointer}
+.gcount{flex:none;float:none;margin-left:auto;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+.rail-more{display:block;width:100%;min-height:30px;padding:0 8px 0 35px;border:0;border-radius:var(--r-sm);background:none;color:var(--muted);font-size:12.5px;text-align:left;cursor:pointer}
+.rail-more:hover{background:var(--hover);color:var(--fg)}
+.item{display:grid;grid-template-columns:18px minmax(0,1fr) fit-content(45%);gap:0 9px;min-width:0;min-height:32px;align-items:center;width:100%;padding:var(--row-py) 8px;border:0;border-radius:var(--r-sm);background:none;text-align:left;cursor:pointer}
+.item .row-state>svg{width:15px;height:15px}
+/* Under a workspace's name a row is one line; the comfortable density, and lists that mix workspaces, keep the second. */
+/* One-line rows show the state as an icon alone; screen readers still get it in words. */
+html:not([data-density="comfortable"]) .session-list:not(.flat) .row2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .item:hover{background:var(--hover)}
-.item.sel{background:var(--accent-soft)}
-.item.sel .t{font-weight:600;color:var(--accent)}
+.item.sel{background:var(--active)}
+.item.sel .t,.item.unseen .t{font-weight:600;color:var(--fg)}
+.item.sel :is(.ago,.m){color:color-mix(in oklab,var(--fg-soft) 50%,var(--fg))}
 .item .t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--row-fs)}
 .item .m{grid-column:2;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--muted)}
 .item .m:last-child{grid-column:2/4}
 .item .m .st{color:var(--fg-soft)}
 .item .m .eng{color:var(--violet);font-weight:600}
-.item .ago{font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.item .ago{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .item .row2{grid-column:2/-1;display:flex;align-items:baseline;gap:8px;min-width:0}
 .item .row2>.m{flex:1 1 auto}
 .item .work-time{flex:none;font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
 html:not([data-density="comfortable"]) .item .work-time[data-done]{display:none}
 .item .ago{min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.item .dot.running~.row2 :is(.work-time,.st),.item .dot.queued~.row2 .st{color:var(--green);font-weight:600}
-.item .dot.review~.row2 .st{color:var(--accent);font-weight:600}
-.item .dot.ask~.row2 .st{color:var(--amber);font-weight:600}
-.item .dot.error~.row2 .st{color:var(--red)}
+.item .row-state.working~.row2 :is(.work-time,.st){color:var(--green);font-weight:600}
+.item .row-state.review~.row2 .st{color:var(--accent);font-weight:600}
+.item .row-state.ask~.row2 .st{color:var(--amber);font-weight:600}
+.item .row-state.error~.row2 .st{color:var(--red)}
 .item .m .cli-live{max-width:100%;vertical-align:bottom}
 .item.history .t{color:var(--fg-soft)}
 .item-row{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}
@@ -276,31 +287,13 @@ html:not([data-density="comfortable"]) .item .work-time[data-done]{display:none}
   .brand .logo{width:28px;height:28px}
   .brand-text b{font-size:14px}
   .inbox-link{min-height:44px}
-  .search{padding-right:46px}
-  .filters button{position:relative;min-height:32px;min-width:44px}
-  .filters button::after{content:'';position:absolute;inset:-6px 0}
-  .sidebar #filters{padding-block:6px}
-  .view-pop .filters button::after{content:none}
-  .sidebar .list-bar{min-height:36px}
-  .list-bar .seg{overflow:visible}
-  .list-bar .seg button{position:relative;min-height:30px}
-  .list-bar .seg button::after{content:'';position:absolute;inset:-7px 0}
-  .list-bar .seg button:first-child{border-radius:6px 0 0 6px}
-  .list-bar .seg button:last-child{border-radius:0 6px 6px 0}
-  .list-bar-act{position:relative;min-height:44px}
+  .rail-more,.view-chip{min-height:44px}
+  .group-head,.group-label{min-height:44px}
+  .group-head .group-act{width:44px;height:44px}
+  .btn.view-btn{width:44px;height:44px}
   .item-row .row-acts button{flex:none;width:44px;height:44px}
-  /* Footer: the four pages keep icon + label (the tab bar replaces them on phones), the tools row stays 44px targets,
-     Disconnect at the end; the theme toggle moves up beside the connection dot. */
-  .sidebar .sidebar-foot{gap:0;padding:2px 0 0}
-  .sidebar-foot a,.sidebar-foot .link{display:inline-flex;align-items:center;min-height:44px}
-  .sidebar-foot a{justify-content:center}
-  .sidebar-foot a svg{width:18px;height:18px}
-  .foot-tools>.link:not(#disconnect),.foot-tools .math-size-btn{width:44px;height:44px}
-  .sidebar-foot #disconnect{margin-left:auto;padding:0 6px}
   .sidebar .side-collapse{display:none}
-  .sidebar .theme-btn{position:absolute;top:max(8px,env(safe-area-inset-top,0px));right:30px;justify-content:center;width:44px;height:44px;margin:0}
 }
-@media (hover:none){.foot-tools .help-btn{display:none}}
 /* Touch: a row shows one ⋯ (a pin when pinned) that lists pin and archive, so the title keeps the row's width. */
 @media (hover:none){
   .item-row .row-acts :is(.pin,.arch,.del){display:none}
@@ -314,15 +307,19 @@ html:not([data-density="comfortable"]) .item .work-time[data-done]{display:none}
 .dot.review{background:var(--accent)}.dot.ask{background:var(--amber)}.dot.error{background:var(--red)}.dot.done,.dot.paused{background:var(--muted)}
 .dot.history{background:transparent;border:1.5px solid var(--faint)}
 .empty-list{padding:20px 10px;color:var(--muted);font-size:13px;text-align:center}
-.sidebar-foot{display:flex;flex-direction:column;gap:2px;padding:6px 0 0;border-top:1px solid var(--border);font-size:12.5px}
+.sidebar-foot{display:flex;flex-direction:column;gap:2px;margin:0 -12px;padding:8px 12px 4px;border-top:1px solid var(--border);font-size:12.5px}
 .foot-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
-.foot-nav a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;border-radius:var(--r-sm);font-size:12px;font-weight:500}
+.foot-nav a{display:flex;flex-direction:column;align-items:center;gap:4px;padding:7px 0;border-radius:var(--r-md);font-size:12.5px}
+.foot-nav a svg{width:17px;height:17px}
 .foot-nav a:hover,.foot-nav a[aria-current="page"]{background:var(--hover)}
 .foot-nav a[aria-current="page"]{color:var(--accent)}
-.foot-tools{display:flex;align-items:center;gap:2px;padding:2px 2px 0}
-.foot-tools>.link:not(#disconnect),.foot-tools .math-size-btn{display:grid;place-items:center;width:28px;height:28px;border-radius:var(--r-sm)}
-.foot-tools>.link:not(#disconnect):hover,.foot-tools .math-size-btn:hover{background:var(--hover)}
-.foot-tools #disconnect{margin-left:auto;padding:4px 6px;border-radius:var(--r-sm)}
+.host{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:0 8px;border:0;border-radius:var(--r-sm);background:none;color:var(--muted);font-size:13px;text-align:left;cursor:pointer}
+.host:hover,.host[aria-expanded="true"]{background:var(--hover);color:var(--fg)}
+.host:focus-visible{outline-offset:-2px}
+.host svg{margin-left:auto}
+.host-menu .menu-pop{top:auto;bottom:calc(100% + 6px);left:0;right:0;min-width:0}
+:is(.host-menu,.tab-menu) .menu-pop :is(button,a){display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:36px}
+:is(.host-menu,.tab-menu) .menu-pop small{color:var(--muted);font-size:12.5px}
 .sidebar-foot a,.link{color:var(--muted);text-decoration:none;background:none;border:0;cursor:pointer;padding:0}
 .sidebar-foot a:hover,.link:hover{color:var(--fg)}
 .auto-shutdown{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px;padding:7px 10px;border-radius:8px;border:1px solid color-mix(in oklch,var(--red) 30%,transparent);background:color-mix(in oklch,var(--red) 9%,transparent);color:var(--red);font-size:12.5px;font-weight:600}
@@ -347,7 +344,7 @@ html:not([data-density="comfortable"]) .item .work-time[data-done]{display:none}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border:1px solid transparent;border-radius:999px;background:var(--hover);font-size:12px;font-weight:600;color:var(--muted)}
 .pill.running,.pill.queued{color:var(--green);background:color-mix(in oklch,var(--green) 10%,transparent);border-color:color-mix(in oklch,var(--green) 24%,transparent)}
 .pill.ask{color:var(--amber);background:color-mix(in oklch,var(--amber) 11%,transparent);border-color:color-mix(in oklch,var(--amber) 24%,transparent)}
-.pill.review{color:var(--cyan);background:color-mix(in oklch,var(--cyan) 11%,transparent);border-color:color-mix(in oklch,var(--cyan) 22%,transparent)}.pill.error{color:var(--red);background:color-mix(in oklch,var(--red) 11%,transparent)}.pill.done{color:var(--green);background:color-mix(in oklch,var(--green) 11%,transparent);border-color:color-mix(in oklch,var(--green) 22%,transparent)}
+.pill.review{color:var(--cyan);background:color-mix(in oklch,var(--cyan) 11%,transparent);border-color:color-mix(in oklch,var(--cyan) 22%,transparent)}.pill.error{color:var(--red);background:color-mix(in oklch,var(--red) 11%,transparent)}
 .pill.warn{color:var(--amber);background:color-mix(in oklch,var(--amber) 11%,transparent);border-color:color-mix(in oklch,var(--amber) 24%,transparent)}
 button.pill.warn{cursor:pointer}
 .actions{display:flex;gap:6px;align-items:center}
@@ -365,6 +362,7 @@ button.pill.warn{cursor:pointer}
 #topbar .meta>span.pill{order:-4;background:none;border:0;padding:0}
 #topbar .meta>.cli-live{order:-3}
 #topbar .meta .ws-chip{border:0;background:none;padding:0}
+#topbar .meta>.engine-badge{border:0;background:none;padding:0;color:inherit;font-size:inherit;font-weight:500}
 .menu{position:relative}
 .menu-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:var(--z-menu);min-width:260px;max-height:min(70vh,560px);overflow-y:auto;padding:4px;border:1px solid var(--input);border-radius:var(--r-lg);background:var(--raised);box-shadow:0 16px 48px -12px var(--shadow);display:none}
 .menu.open .menu-pop{animation:pop-in var(--dur) var(--ease)}
@@ -570,21 +568,34 @@ button.pill.warn{cursor:pointer}
 .composer-wrap>.composer[hidden]{display:none}
 .composer-wrap>.composer>.attach-preview{overflow-y:auto}
 .composer-wrap>.composer>.composer-bar{flex-shrink:0}
-.questions{max-width:860px;max-height:min(42vh,360px);overflow-y:auto;margin:0 auto 10px}
+/* A question sits on the message box as one piece: the options answer it, and so does what is typed below. */
+.questions{width:100%;max-width:860px;max-height:min(46vh,420px);overflow-y:auto;margin:0 auto;border:1px solid var(--input);border-bottom:0;border-radius:var(--r-xl) var(--r-xl) 0 0;background:color-mix(in oklab,var(--accent) 7%,var(--card))}
+.questions:not([hidden])+.composer{border-radius:0 0 var(--r-xl) var(--r-xl)}
+.questions:not([hidden])+.composer:not(:focus-within){border-top-color:var(--border)}
 .questions[hidden]{display:none}
-.question{padding:13px 15px;border:1px solid var(--input);border-radius:12px;background:var(--panel);box-shadow:0 1px 0 var(--inset-hi) inset}
-.question+.question{margin-top:8px}
-.question>strong{display:block;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
-.question p{margin:8px 0 10px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+.question{padding:14px 16px}
+.question+.question{border-top:1px solid var(--border)}
+.question-head{display:flex;align-items:flex-start;gap:10px;color:var(--amber)}
+.question-head>svg{flex:none;margin-top:3px}
+.question-head strong{flex:1;min-width:0;font-size:16px;font-weight:600;line-height:1.45;letter-spacing:-.012em;color:var(--fg);overflow-wrap:anywhere}
+.question p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
 .question-options{display:grid;gap:6px;margin-top:10px}
-.question-options button{display:flex;flex-direction:column;gap:2px;width:100%;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);text-align:left;cursor:pointer}
-.question-options button:hover{border-color:var(--accent);background:var(--accent-soft)}
-.question-options button.checked{border-color:var(--accent);background:var(--accent-soft)}
-.question-options small{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.question-option{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;padding:8px 14px;border:1px solid var(--input);border-radius:var(--r-md);background:var(--card);font-weight:550;text-align:left;cursor:pointer}
+.question-option:hover:not(:disabled){border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,var(--card))}
+.question-option.checked{border-color:var(--accent);background:var(--accent-soft)}
+.question-option:disabled{opacity:.55;cursor:default}
+.qo-text{display:grid;gap:2px;flex:1;min-width:0;overflow-wrap:anywhere}
+.question-options small{font-size:12.5px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.question-option kbd{border:0;padding:0;background:none;font:500 13px var(--sans);color:var(--muted)}
 .question form{margin-top:10px}
 .question input,.question textarea{display:block;width:100%;padding:8px 10px;font-size:14px;resize:vertical}
 .question-actions{display:flex;gap:7px;margin-top:10px}
-.question-cancel{margin-top:8px}
+/* A read-only device sees the question and its options, and nothing to press. */
+.reader .questions{border-bottom:1px solid var(--input);border-radius:var(--r-xl)}
+.reader :is(.question-cancel,.question-actions,.question-option kbd,.custom-keys){display:none}
+.reader .question-option:disabled{opacity:1;border-color:var(--border);background:none;font-weight:450}
+.question-head .question-cancel{flex:none;margin:-3px -4px 0 0}
+@media (max-width:820px),(pointer:coarse){.question-head .question-cancel{margin:-11px -8px -11px 0}}
 .questions:has([data-askform]){max-height:min(62vh,560px)}
 .questions:has([data-uicustom]){max-height:min(72vh,640px)}
 /* The PTY is resized to this max-height (panelCells), so the panel always fills it: size it to what the window leaves
@@ -593,7 +604,7 @@ button.pill.warn{cursor:pointer}
 .custom-panel:focus{border-color:var(--field)}
 /* Keys, text field and Close share one row when the width allows, wrapping on narrow screens. */
 .question:has(>.custom-panel){display:flex;flex-wrap:wrap;align-items:center;column-gap:7px}
-.question:has(>.custom-panel)>:is(strong,.custom-panel){flex:1 0 100%}
+.question:has(>.custom-panel)>:is(.question-head,.custom-panel){flex:1 0 100%}
 .custom-keys{flex-wrap:wrap}
 .question .custom-keys{margin-top:8px}
 .question .custom-text{display:flex;flex:1 1 220px;gap:7px;margin-top:8px}
@@ -613,7 +624,7 @@ button.pill.warn{cursor:pointer}
 .ask-preview{max-height:160px;overflow:auto;margin:4px 0 0;padding:6px 8px;border-radius:6px;background:var(--panel);font-size:12px;white-space:pre-wrap}
 .question .ask-other{margin-top:6px}
 .ask-opt>span{overflow-wrap:anywhere}
-.ask-opt.rec:not(:has(input:checked)){border-color:var(--accent-line);box-shadow:inset 3px 0 0 var(--accent-line)}
+.ask-opt.rec:not(:has(input:checked)),.question-option.rec{border-color:var(--accent-line)}
 .ask-rec{white-space:nowrap}
 @media (pointer:coarse){.ask-opt{min-height:44px;align-items:center}.question .ask-opt input{margin:0;width:20px;height:20px}.question .ask-other{min-height:44px}}
 .ask-opt.off{opacity:.55;cursor:not-allowed}
@@ -721,25 +732,46 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
 .activity[open]>summary .ti-thumbs,.row[open]>summary .ti-thumbs:not(.ti-none){display:none}
 @media (max-width:820px),(pointer:coarse){.open-file.ti-open-file{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;margin:-6px -8px}}
 @media (prefers-reduced-motion:reduce){.ti-view img:not([src]){animation:none}.ti-view{transition:none}}
-.composer-bar .hint:has(.check){display:flex;flex-wrap:wrap;gap:2px 14px;white-space:normal;flex-basis:100%;order:1;padding-top:4px}
-.composer-bar:has(.hint .check) [data-act=start]{margin-left:auto}
-.attach-btn{flex-shrink:0}
-/* Toolbar: quiet bordered setting chips left, filled actions right; one 30px height and radius so both groups read as one row.
+/* Toolbar: quiet bordered setting chips left, filled actions right; one 34px height and radius so both groups read as one row.
    Wraps instead of truncating; the action group stays right-aligned when it drops to its own line. */
-.composer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:2px 6px var(--chrome-gap)}
+.composer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 8px 8px}
 .composer-bar .dismiss-keyboard{display:none}
-.composer-bar #modelSlot{flex-wrap:wrap;gap:6px}
-.bar-tools,#commitSlot{display:contents}
-.composer-bar :is(.model-chip,.btn){height:30px;border-radius:8px;line-height:1}
-.composer-bar .model-chip{max-width:100%;padding:0 10px;font-size:12.5px}
-.composer-bar .btn{padding:0 12px;font-size:13px}
+.composer-bar #modelSlot{flex-wrap:wrap;gap:4px}
+.bar-tools,#commitSlot,#enhanceModeSlot{display:contents}
+.composer-bar :is(.model-chip,.btn){height:34px;border-radius:var(--r-md);line-height:1}
+.composer-bar .model-chip{max-width:100%;padding:0 10px;border-color:transparent;font-size:13.5px;font-weight:500}
+.composer-bar .model-chip:hover{background:var(--hover);color:var(--fg)}
+.composer-bar .model-chip.on{color:var(--accent)}
+.composer-bar .btn{padding:0 14px;font-size:13.5px}
 .composer-bar .btn.ghost{font-size:12.5px;font-weight:500;padding-inline:8px}
 .composer-bar .btn.ghost:hover:not(:disabled),.composer-bar .btn.ghost.on{background:var(--hover);color:var(--fg)}
-.composer-bar :is(.enhance-btn,[data-act=abort]){width:30px;padding:0}
-.composer-bar .enhance-mode,#homeEnhance .enhance-mode{appearance:none;height:30px;margin-left:4px;padding:0 26px 0 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' stroke='%237184a0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E") no-repeat right 7px center;color:var(--muted);font:500 12.5px var(--sans);cursor:pointer}
-.composer-bar .enhance-mode:hover,#homeEnhance .enhance-mode:hover{color:var(--fg);border-color:var(--accent)}
-@media (forced-colors:active){.composer-bar .enhance-mode,#homeEnhance .enhance-mode{appearance:auto;background-image:none;padding-right:6px}}
-@media (max-width:820px),(pointer:coarse){.composer-bar .enhance-mode,#homeEnhance .enhance-mode{height:44px}}
+.composer-bar :is(.enhance-btn,.plus-btn,[data-act=abort]:not(.menu-pop *)){width:34px;padding:0}
+/* The + menu: what a message can carry, and how it runs. It opens over the conversation. */
+.plus-menu .menu-pop{top:auto;bottom:calc(100% + 8px);left:0;right:auto;width:min(380px,calc(100vw - 32px))}
+.plus-menu .menu-pop :is(.btn,button:not(.seg,.model-chip)){display:flex;align-items:center;justify-content:flex-start;width:100%;height:auto;min-height:36px;padding:6px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--fg);font-size:13.5px;font-weight:400;line-height:1.4;text-align:left;white-space:normal}
+.plus-menu .menu-pop :is(.btn,button:not(.seg,.model-chip)):hover:not(:disabled){background:var(--hover)}
+.plus-menu .menu-pop .check{display:flex;width:auto;min-height:36px;gap:9px;padding:0 10px;border-radius:var(--r-sm);color:var(--fg);font-size:13.5px}
+.plus-menu .menu-pop .check:hover{background:var(--hover)}
+.plus-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px}
+.plus-chips:empty{display:none}
+.plus-menu .plus-chips .model-chip{display:inline-flex;width:auto;height:32px;border-color:var(--border)}
+.plus-menu .engine-pick{flex-direction:column;align-items:stretch;gap:6px;margin:0;padding:6px 6px 4px}
+.plus-menu .engine-label{padding-left:4px}
+.plus-menu .segmented{display:grid;grid-template-columns:1fr 1fr;flex:none;width:100%;max-width:none}
+.menu-field{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;margin-top:4px;padding:6px 6px 2px 10px;border-top:1px solid var(--border);font-size:13.5px}
+.enhance-mode{appearance:none;height:32px;padding:0 26px 0 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' stroke='%237184a0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E") no-repeat right 7px center;color:var(--fg);font:500 13px var(--sans);cursor:pointer}
+.enhance-mode:hover{border-color:var(--accent)}
+@media (forced-colors:active){.enhance-mode{appearance:auto;background-image:none;padding-right:6px}}
+@media (max-width:820px),(pointer:coarse){.enhance-mode,.plus-menu .menu-pop :is(.btn,button:not(.seg,.model-chip),.check),.plus-menu .plus-chips .model-chip{min-height:44px}}
+/* The workspace a new session starts in. */
+.start-ws{position:relative;display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:210px;height:34px;padding:0 8px;border-radius:var(--r-md);color:var(--muted);font-size:13.5px;font-weight:500}
+.start-ws:hover{background:var(--hover);color:var(--fg)}
+.start-ws>svg{flex:none;width:15px;height:15px}
+.start-ws>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The select lies over its label: 16px, so a phone does not zoom in when it opens. */
+.start-ws select{position:absolute;inset:0;width:100%;opacity:0;font-size:16px;cursor:pointer}
+.start-ws:has(select:focus-visible){outline:2px solid var(--accent);outline-offset:-2px;color:var(--fg)}
+@media (max-width:820px),(pointer:coarse){.start-ws{height:44px}}
 /* Enhance's Undo/Redo/Use enhanced control: one bordered pair in the toolbar, outliving the toast it replaced. The label
    keeps its own width (no wrap, no shrink) and the × joins it as a compact, separate dismissal target. */
 .enhance-undo{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;margin-left:2px}
@@ -754,102 +786,113 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
 .composer-bar .enhance-btn>svg:not(.send-ico){width:18px;height:18px}
 /* Touch: the toolbar keeps one height, now the 44px of its buttons. */
 @media (max-width:820px),(pointer:coarse){.composer-bar .model-chip{height:44px}}
-/* Hint + actions wrap as one unit, so a crowded bar becomes settings on top and hint + actions below. */
-.bar-end{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0}
-#buttons{display:flex;gap:6px;margin-left:auto}
-.composer-bar .hint{flex:1;min-width:0;font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Actions wrap as one unit, so a crowded bar becomes settings on top and actions below. */
+.bar-end{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 auto;min-width:0}
+#buttons{display:flex;gap:6px}
+#enhanceSlot,#homeEnhance{display:inline-flex;align-items:center}
 .status-line{max-width:860px;margin:0 auto var(--message-gap);display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);min-height:22px}
 .status-line:empty{display:none}
 .status-line.err{color:var(--red)}
 .status-line .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* A failure is read whole: it wraps (a narrow phone included) instead of ending in an ellipsis mid-sentence. */
 .status-line .grow.wrap{white-space:normal;overflow-wrap:anywhere}
+.status-line .grow>svg{width:15px;height:15px;margin-right:6px;vertical-align:-2px}
+.overlap>svg{width:12px;height:12px;margin-right:3px;vertical-align:-1.5px}
+.ov-mark{display:inline-flex}
+.ov-mark>svg{width:15px;height:15px}
 
-/* Session inbox: one row per conversation, regardless of the sidebar grouping. */
-.inbox{container:inbox / inline-size;display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;--gutter:clamp(16px,3.2cqi,48px)}
-.inbox-head,.inbox-filters,.inbox-rows{width:min(100%,1280px);margin-inline:auto;padding-inline:var(--gutter)}
-.inbox-head{display:flex;align-items:center;gap:10px;padding-top:30px;padding-bottom:14px}
-.inbox-head h1{margin:0 auto 0 0;font-size:1.875rem;line-height:1.25;font-weight:650;letter-spacing:-.035em}
-.inbox-head .btn{font-size:13px}
-.inbox-head .inbox-switch{gap:10px;border-color:var(--border);font-weight:500}
-.inbox-switch kbd{margin-left:15px}
-.inbox-head .inbox-next{color:var(--accent);background:var(--accent-soft);border-color:transparent}
-.inbox-head .inbox-next:hover{border-color:var(--accent-line)}
-.inbox-next[hidden],.inbox-head .inbox-new,.reader .inbox-head .inbox-new{display:none}
-.inbox-new{text-decoration:none}
-.inbox-filters{display:flex;gap:clamp(14px,2.6cqi,36px);flex-wrap:wrap;position:relative}
-.inbox-filters[hidden]{display:none}
-.inbox-filters::before{content:'';position:absolute;inset:auto var(--gutter) 0;border-bottom:1px solid var(--border)}
-.inbox-filters button{display:flex;align-items:center;gap:7px;position:relative;border:0;border-bottom:2px solid transparent;padding:0 2px;min-height:46px;background:none;color:var(--muted);font-weight:550;cursor:pointer}
-.inbox-filters button:hover{color:var(--fg)}
-.inbox-filters [aria-pressed=true]{border-bottom-color:var(--accent);color:var(--accent)}
-.inbox-count{padding:1px 6px;min-width:20px;border-radius:var(--r-sm);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;background:var(--panel)}
-.inbox-count:empty{display:none}
-[aria-pressed=true] .inbox-count{background:var(--accent-soft)}
-#inboxOffline{padding:8px var(--gutter);color:var(--amber);text-align:center;background:var(--panel)}
-.inbox-rows{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:32px}
-.inbox-group{display:flex;align-items:baseline;gap:8px;margin:20px 0 0;padding:8px 12px;font-size:13px;font-weight:650;color:var(--fg-soft);background:var(--panel);border-radius:var(--r-sm)}
-.inbox-group span{font-size:12px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
-.inbox-row{grid-template-columns:minmax(0,1fr) minmax(120px,23%) minmax(174px,22%) 56px;grid-template-areas:"title model state age" "project model state age";gap:3px 18px;padding:calc(var(--row-py) + 5px) 12px;border-bottom:1px solid var(--border);border-radius:0}
-.inbox-row:focus-visible,.inbox-more:focus-visible{outline-offset:-2px}
-.inbox-name{grid-area:title;line-height:1.4;font-size:15px;font-weight:570;letter-spacing:-.012em}
-.inbox-row:hover .inbox-name{color:var(--accent)}
-.inbox-project,.inbox-model,.inbox-age{color:var(--muted);font-size:13px}
-.inbox-project{grid-area:project;display:flex;align-items:center;gap:6px}
-.inbox-project svg{width:14px;height:14px}
-.inbox-model{grid-area:model}
-.inbox-age{grid-area:age;justify-self:end;font-variant-numeric:tabular-nums;white-space:nowrap}
-.inbox-state{grid-area:state;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--muted)}
-.inbox-row svg{flex:none}
-.inbox-name,.inbox-model,.inbox-project span,.inbox-state span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.inbox-state.ask{color:var(--amber)}
-.inbox-state.review,.inbox-state.unseen{color:var(--accent)}
-.inbox-state.error{color:var(--red)}
-.inbox-state.working{color:var(--green)}
-.btn.inbox-more{width:100%;min-height:44px;color:var(--accent);font-size:13px}
+/* Inbox: what needs the user is boxed, says what to do and lets them do it there; everything else is one quiet line. The
+   message box under it starts a session. All three share one 860px column. */
+.inbox{container:inbox / inline-size;display:flex;flex:1;flex-direction:column;min-height:0;min-width:0;--gutter:max(28px,(100cqi - 860px)/2)}
+.inbox-rows{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:0 var(--gutter) 24px}
+.start-box{position:relative;z-index:var(--z-raised);padding:6px var(--gutter) 18px}
+.start-box[hidden]{display:none}
+.start-box .composer{max-width:none}
+.start-box .iso-hint{padding:6px 4px 0}
+.inbox-head{display:flex;align-items:center;gap:8px;padding:30px 0 8px}
+.inbox-head h1{margin:0;font-size:1.625rem;line-height:1.25;font-weight:650;letter-spacing:-.03em}
+.inbox-offline{margin:8px 0 0;color:var(--amber);font-weight:550}
+.inbox-group{display:flex;align-items:baseline;gap:8px;margin:28px 0 8px;font-size:15px;font-weight:650;letter-spacing:-.01em;color:var(--fg)}
+.inbox-head+.inbox-group{margin-top:14px}
+.inbox-group span{font-weight:450;color:var(--muted);font-variant-numeric:tabular-nums}
+.inbox-clear{margin:14px 0 0;padding:18px;border:1px solid var(--border);border-radius:var(--r-xl);color:var(--muted)}
+.inbox-age{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.inbox-row{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.req{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 12px;padding:16px 18px 16px 16px;border:1px solid var(--input);background:var(--card)}
+.inbox-group+.req{border-top-left-radius:var(--r-xl);border-top-right-radius:var(--r-xl)}
+.req+.req{border-top-color:var(--border)}
+.req:has(+.req){border-bottom-width:0}
+.req:not(:has(+.req)){border-bottom-left-radius:var(--r-xl);border-bottom-right-radius:var(--r-xl)}
+.req.ask{background:color-mix(in oklab,var(--accent) 7%,var(--card))}
+.req>.row-state{align-self:start;margin-top:3px}
+.req h3{margin:0;font-size:16px;line-height:1.45;font-weight:600;letter-spacing:-.012em;text-wrap:pretty;overflow-wrap:anywhere}
+.req .inbox-row::after{content:'';position:absolute;inset:0;border-radius:inherit}
+.req .inbox-row:hover{color:var(--accent)}
+.req .inbox-row:focus-visible{outline:0}
+.req .inbox-row:focus-visible::after{outline:2px solid var(--accent);outline-offset:-4px;border-radius:var(--r-xl)}
+.req p{margin:2px 0 0;max-width:68ch;color:var(--muted);overflow-wrap:anywhere}
+.req-sub{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+.req-note{white-space:pre-wrap}
+.req>.inbox-age{padding-top:2px}
+.req-acts{position:relative;z-index:1;grid-column:2/-1;display:flex;flex-wrap:wrap;gap:8px;width:fit-content;margin-top:12px}
+.req-acts .btn{min-height:36px;padding:0 14px;border-color:var(--input);border-radius:var(--r-md);background:var(--card);font-size:14px;font-weight:550;white-space:normal;text-align:left}
+.req-acts .btn:hover{background:var(--hover);border-color:var(--field)}
+.req-acts .btn.rec{border-color:var(--accent-line)}
+.req-acts .btn.ghost{padding:0 10px;border-color:transparent;background:none}
+.req-acts .btn.ghost:hover{background:var(--hover)}
+.inbox-row.line{display:grid;grid-template-columns:22px minmax(0,1.25fr) minmax(0,1fr) 128px 44px;gap:0 12px;align-items:center;width:100%;min-height:44px;padding:0 18px 0 16px;border-top:1px solid var(--border)}
+html[data-density="comfortable"] .inbox-row.line{min-height:52px}
+.inbox-row.line:not(:has(+.line)){border-bottom:1px solid var(--border)}
+.inbox-row.line:hover{background:var(--hover)}
+.inbox-row.line:focus-visible,.inbox-more:focus-visible{outline-offset:-2px}
+.inbox-row.line>span:not(.row-state,.sr-only){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line-name{grid-column:2;font-size:14.5px;font-weight:550}
+.line:has(.row-state:is(.done,.idle)) .line-name{font-weight:450;color:var(--fg-soft)}
+.line-now{grid-column:3;font-size:13.5px;color:var(--muted)}
+.line-where{grid-column:4;font-size:13.5px;color:var(--muted)}
+.line>.inbox-age{grid-column:5}
+.btn.inbox-more{width:100%;min-height:44px;color:var(--accent);font-size:13.5px}
 .inbox-empty{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:440px;margin:10vh auto 0;text-align:center}
 .inbox-empty>svg{color:var(--accent);width:34px;height:34px}
 .inbox-empty h2{font-size:20px;font-weight:600;letter-spacing:-.02em;margin:0}
 .inbox-empty p{color:var(--muted);margin:0}
 .inbox-empty .folder-head{width:100%;padding:4px 0;border:0}
 .inbox-empty .link{display:inline-flex;align-items:center;min-height:44px;color:var(--accent);font-weight:550}
-@container inbox (max-width:760px){
-  .inbox-head{padding-top:18px;padding-bottom:8px}
-  .inbox-head h1{font-size:1.5rem}
-  .inbox-row{grid-template-columns:minmax(0,1fr) 165px 52px;grid-template-areas:"title state age" "project state age";column-gap:12px}
-  .inbox-model,.inbox-switch kbd{display:none}
+@media (pointer:coarse){.start-box [data-act="start"] svg{display:none}}
+@container inbox (max-width:720px){
+  .inbox-row.line{grid-template-columns:22px minmax(0,1fr) 120px 44px}
+  .line-now{display:none}
+  .line-where{grid-column:3}
+  .line>.inbox-age{grid-column:4}
 }
 @container inbox (max-width:560px){
-  .inbox-head{gap:6px;padding-top:12px}
-  .inbox-head h1{font-size:1.375rem}
-  .inbox-head .inbox-switch{padding:0;width:44px;height:44px;border:0}
-  .inbox-switch svg{width:19px;height:19px}
-  .inbox-switch span,.inbox-head .inbox-next,.inbox-new span{display:none}
-  .inbox-filters{gap:6px;justify-content:space-between}
-  .inbox-filters button{gap:4px;font-size:13px;padding:0;min-width:44px}
-  .inbox-count{padding:1px 4px;min-width:17px;font-size:11.5px}
-  .inbox-group{margin-top:12px;padding:7px 9px}
-  .inbox-row{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"title title age" "project state state";gap:5px 10px;padding:12px 6px}
-  .inbox-state{font-size:12.5px;gap:5px;max-width:48cqi;justify-self:end}
-  .inbox-state svg{width:15px;height:15px}
-  .inbox-age,.inbox-project{font-size:12.5px}
-  .inbox-name{white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .inbox-rows{padding-inline:14px}
+  .inbox-head{padding:18px 4px 4px}
+  .inbox-head h1{font-size:1.75rem}
+  .inbox-group{padding-left:4px;font-size:16px}
+  .req{gap:0 10px;padding:15px 14px}
+  .req h3{font-size:17px}
+  .req p{font-size:15px}
+  .req-acts{width:auto}
+  .inbox-row.line,html[data-density="comfortable"] .inbox-row.line{grid-template-columns:22px minmax(0,1fr) auto;gap:0 10px;min-height:58px;padding:9px 14px}
+  .line>.row-state{grid-row:1/3}
+  .line-name{font-size:16px}
+  .line-where{grid-area:2/2}
+  .line>.inbox-age{grid-area:1/3}
+  /* The message box waits as one line until it is used. */
+  .start-box{padding:6px 10px 8px}
+  .start-box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .start-ws{max-width:164px}
+  .start-box:not(:focus-within):has(textarea:placeholder-shown):has(#imagePreview[hidden]) .composer-bar{display:none}
 }
-@container inbox (max-width:380px){
-  .inbox-filters button:not([data-inbox="needs"]) .inbox-count{display:none}
-  .inbox-filters button{font-size:12.5px}
-  .inbox-head h1{font-size:1.25rem}
-}
-@media (max-width:820px),(pointer:coarse) and (max-height:500px){
-  .inbox-head .inbox-new{display:inline-flex}
-  .inbox-link{display:none}
-  .inbox-new svg{width:19px;height:19px}
-  .inbox-next{display:none}
-}
+@media (max-width:820px),(pointer:coarse){.req-acts .btn{min-height:44px}}
+@media (max-width:820px),(pointer:coarse) and (max-height:500px){.sidebar .inbox-link{display:none}}
 @media (pointer:coarse) and (max-height:500px){
-  .inbox-head{padding-block:2px}
+  .inbox-head{padding-block:6px 0}
   .inbox-head h1{font-size:1.25rem}
   .inbox-empty{margin-top:12px}
+  .start-box{padding-block:4px 6px}
+  .start-box:not(:focus-within):has(textarea:placeholder-shown):has(#imagePreview[hidden]) .composer-bar{display:none}
 }
 
 /* home / new session */
@@ -916,9 +959,7 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .app.nav-open .sidebar{transform:none;visibility:visible;transition:transform .2s}
   /* The tab bar opens the inbox and the session drawer. New session stays available in both. */
   .sidebar-foot :is(.foot-nav,#disconnect),.app:not(:has(.screen-bar)) .menu-btn{display:none}
-  .sidebar .sidebar-foot,.sidebar-foot .foot-tools{display:contents}
-  .sidebar .foot-tools>.link:not(#disconnect){width:44px;height:44px}
-  .foot-tools .help-btn{position:absolute;top:max(8px,env(safe-area-inset-top,0px));right:110px}
+  .sidebar .sidebar-foot{display:none}
   /* Nothing of a long question shows below the composer it scrolls under. */
   .composer-wrap:has(>.questions:not([hidden]))>.composer{box-shadow:0 12px 0 var(--bg)}
   .app.nav-open .scrim{display:block;position:fixed;inset:0;z-index:var(--z-scrim);background:var(--scrim)}
@@ -964,9 +1005,6 @@ button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px
   .composer-wrap>.composer>.attach-preview{max-height:min(30dvh,216px)}
   .composer-wrap:has(>.slash:not([hidden]))>:is(.btw,.extras:not(:has(.live-call)),.questions,.queued-messages),
   .composer-wrap:has(>.slash:not([hidden]))>.extras>:not(.live-call){display:none}
-  .composer-bar .hint:not(:has(.check)){display:none}
-  /* New session's options (Advisor, Auto-approve, Isolated git worktree) wrap; each box and its label stays a 44 px target. */
-  .composer-bar .hint .check{min-height:44px}
   /* Chat composer toolbar: chips scroll sideways in one row instead of wrapping to 3-4 rows; actions stay beside them, never overlapping. */
   .composer-wrap .composer-bar{flex-wrap:nowrap}
   .composer-wrap .bar-tools{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;padding:4px 16px 4px 4px;margin:-4px 0 -4px -4px;scroll-padding-inline:4px 16px;mask-image:linear-gradient(to left,transparent,#000 16px)}
@@ -1685,33 +1723,39 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 }
 /* Keep the task count beside the title. Full session metadata lives in More. */
 @media (max-width:820px),(pointer:coarse) and (max-height:500px){
-  .session-head{flex-wrap:nowrap;padding:4px 4px 4px 12px;gap:0}
+  .session-head{flex-wrap:nowrap;padding:4px 4px 4px 2px;gap:0}
   .session-head #topbar>.menu-btn,.session-head .lbl,.session-head .chat-plan-current,.prompt-rail{display:none}
   .session-head .title-block{flex:1 1 0}
   .session-head .actions{flex:none;flex-wrap:nowrap;gap:0}
   .session-head .actions>.btn,.session-head .actions>.menu>.btn{padding:0;font-size:17px}
   .session-state{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;overflow:hidden;white-space:nowrap}
   .session-state .pill,.session-state .engine-badge{background:none;border:0;padding:0;flex:none}
-  .session-head #topbar .session-details .meta{flex-wrap:wrap;gap:6px 10px;mask-image:none;padding:8px 10px;overflow-wrap:anywhere;border-block:1px solid var(--border)}
-  .session-head #topbar .session-details .meta>*{max-width:100%}
+  .session-head #topbar>.back-btn{display:inline-flex;padding:0}
+  .session-head .next-lbl{display:none}
+  .session-head #topbar .session-details .meta{mask-image:none}
   .session-head .menu-pop{width:min(320px,calc(100vw - 12px));min-width:0}
   .chat-plan .chat-plan-link{position:relative;min-height:44px;min-width:44px;justify-content:center}
   .chat-plan .chat-plan-link::after{content:'';position:absolute;inset:auto 8px 8px;height:2px;background:var(--accent-line)}
   .chat-plan-link strong{white-space:nowrap;font-weight:500}
   .chat-plan-link strong span{color:var(--accent);margin:0;font-variant-numeric:tabular-nums}
   .composer-wrap .model-chip,.composer-wrap .enhance-mode{min-width:44px}
-  .composer-wrap.reply>.composer{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"ta tog end" "prev prev prev" "tools tools dismiss";align-items:end;--draft-pad:11px 6px 11px 12px;--draft-min:46px}
+  .composer-wrap.reply>.composer{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"ta ta tog end" "prev prev prev prev" "plus tools tools dismiss";align-items:end;--draft-pad:11px 6px 11px 12px;--draft-min:46px}
   .app.typing .composer-wrap.reply>.composer{--draft-pad:11px 6px 11px 12px;--draft-min:46px}
   .composer-wrap.reply .composer-bar{display:contents}
   .composer-wrap.reply textarea{grid-area:ta;min-width:0;min-height:46px;overflow-y:auto}
   .composer-wrap.reply textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .composer-wrap.reply .composer-toggle{display:inline-flex;grid-area:tog;width:44px;height:44px;padding:0}
   .composer-wrap.reply .bar-end{grid-area:end;padding:0 1px 0 0}
-  .composer-wrap.reply .bar-tools{grid-area:tools;margin:0 4px 3px;gap:4px}
+  /* 44 px to tap, drawn 36 px so the filled ones keep clear of the box's corner. */
+  .composer-wrap.reply #buttons :is(.composer-send,.composer-abort,.composer-done){border:4px solid transparent;border-radius:calc(var(--r-md) + 4px);background-clip:padding-box}
+  .composer-wrap.reply .composer-abort:not(:hover,:active){background:none}
+  .composer-wrap.reply:not(.has-draft) #enhanceSlot{display:none}
+  .composer-wrap.reply .plus-menu{grid-area:plus;align-self:center;margin-left:4px}
+  .composer-wrap.reply .bar-tools{grid-area:tools;align-self:center;margin:0 4px;gap:4px}
   .composer-wrap.reply .attach-preview{grid-area:prev}
-  .composer-wrap.folded .bar-tools:not(:has(.enhance-undo)){display:none}
+  .composer-wrap.folded :is(.bar-tools,.plus-menu){display:none}
   .composer-wrap.reply .composer-toggle[aria-expanded=true]{color:var(--accent);background:var(--accent-soft)}
-  .composer-wrap.reply .attach-btn{order:-1}
+  .composer-wrap.reply:not(.foldable) .composer-toggle{display:none}
   .composer-wrap.reply .bar-tools>*{flex-shrink:0}
   .composer-wrap .composer :is(textarea,#ghost){font-size:16px}
   .composer-wrap .status-line{overflow-x:auto}
@@ -1919,12 +1963,6 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 /* Drawer layouts: the drawer has a fixed width, so no handle (≤820px, and landscape phones). */
 @media (max-width:820px),(pointer:coarse) and (max-height:500px){.side-resize{display:none}}
 /* "Group by Status | Project" and the focused workspace */
-.list-bar{display:flex;align-items:center;gap:8px;min-height:24px;padding:0 2px;font-size:12px;color:var(--faint)}
-.list-bar-label{flex:none}
-.list-bar-act{flex:none;border:1px solid var(--border);border-radius:7px;background:none;color:var(--muted);font:600 11.5px var(--sans);padding:2px 9px;cursor:pointer;white-space:nowrap}
-.list-bar-act:hover{color:var(--fg);background:var(--active)}
-.list-bar-act:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.list-bar-act[hidden]{display:none}
 .seg.sm button{padding:2px 9px;font-size:11.5px;font-weight:600}
 .focus-chip{display:inline-flex;align-items:center;gap:6px;min-width:0;margin-left:auto;padding:2px 4px 2px 8px;border:1px solid var(--border);border-radius:999px;color:var(--fg-soft);font-weight:600}
 .focus-chip[hidden]{display:none}
@@ -2011,12 +2049,8 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
 .sw-plus{display:grid;place-items:center;color:var(--accent)}
 .sw-empty{padding:18px;text-align:center;color:var(--muted);font-size:13px}
 .sw-foot{font-size:11.5px;color:var(--faint)}
-/* Sidebar footer: icon + label links, theme toggle */
-.foot-tools{flex-wrap:wrap}
-.theme-btn{display:inline-grid;place-items:center;width:24px;height:24px;margin-left:auto;border-radius:6px}
-.theme-btn:hover{background:var(--hover)}
 /* Theme picker: a card above the sidebar footer, a bottom sheet on phones. System on top, then light and dark columns. */
-.theme-pop{position:fixed;top:auto;right:auto;left:12px;bottom:82px;width:min(404px,calc(100vw - 24px));min-width:0}
+.theme-pop{position:fixed;top:auto;right:auto;left:12px;bottom:56px;width:min(404px,calc(100vw - 24px));min-width:0}
 .theme-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:0 4px;margin-top:4px;border-top:1px solid var(--border)}
 .theme-head{padding:8px 8px 4px;color:var(--muted);font-size:12px}
 .menu-pop .theme-col .theme-opt{gap:10px;min-height:44px}
@@ -2071,7 +2105,8 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
   .composer-wrap>.status-line:empty{display:none}
   .composer-wrap>.slash{order:2}
   .composer-wrap>.queued-messages{order:3}
-  .composer-wrap>.composer{order:4}
+  .composer-wrap>.questions{order:4}
+  .composer-wrap>.composer{order:5}
   /* Alerts and plugin rows sit on the status line, in view with the composer (fitStack keeps the budget above them);
      panels scrolled away over the budget are the side question and asks above. */
   .extras>*{order:1;flex-shrink:0;margin-bottom:6px}
@@ -2147,7 +2182,7 @@ html.lb-open,html.lb-open body{overflow:hidden;overscroll-behavior:none}
    there the phone thread window (app.js windowParts) keeps long threads short instead. */
 @supports (overflow-anchor:auto){
   .thread>*:not(:nth-last-child(-n+3)){content-visibility:auto;contain-intrinsic-size:auto 160px}
-  .session-list>.item-row:not(:nth-child(-n+16)){content-visibility:auto;contain-intrinsic-size:auto 52px}
+  .session-list>.item-row:not(:nth-child(-n+16)){content-visibility:auto;contain-intrinsic-size:auto 32px}
 }
 .thread-earlier{display:flex;justify-content:center}
 .thread-earlier .btn{min-height:40px;padding:0 16px}
@@ -2167,7 +2202,10 @@ html.lean .toast{box-shadow:0 4px 12px var(--shadow-toast)}
 }
 @media (min-width:821px) and (pointer:fine){
   .main:has(.session-head){--chat-width:clamp(860px,76vw,1180px)}
-  .session-head~.body .thread,.session-head~.composer-wrap>:is(.composer,.status-line){max-width:var(--chat-width)}
+  .session-head~.body .thread,.session-head~.composer-wrap>:is(.composer,.status-line,.questions){max-width:var(--chat-width)}
+  /* The left padding makes up for the scrollbar and the prompt rail, so the text keeps the message box's edges. */
+  .session-head~.body .scroller{padding-left:24px;scrollbar-gutter:stable}
+  .session-head~.body .thread{padding-inline:0}
   .session-head~.composer-wrap{container-type:inline-size}
   /* Tools and actions share one row under the draft; the hint gives way first. */
   .composer-wrap .bar-tools :is(.btn.sm,.model-chip){padding-inline:7px}
@@ -2261,11 +2299,8 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .modal-body .cli-unsure{padding:8px 10px;border-radius:8px;color:var(--fg);background:color-mix(in oklch,var(--amber) 14%,transparent)}
 @media (max-height:600px){.cli-bar{flex-wrap:nowrap;max-height:56px;padding:6px 10px;overflow:hidden}.cli-bar-text .long,.cli-bar .cli-queued,.cli-bar .cli-ask{display:none}.cli-bar-text .short{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cli-bar .cli-err{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 
-/* ---------- sidebar view options: engine, grouping and density in one popover; its button names what differs ---------- */
-.view-btn{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
-.view-btn>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
-.view-btn.on{color:var(--fg);border-color:var(--accent-line);background:var(--accent-soft)}
-.view-menu .menu-pop.view-pop{left:0;right:auto;min-width:252px;padding:6px}
+/* ---------- sidebar view options: what shows, engine, grouping and density in one popover ---------- */
+.view-menu .menu-pop.view-pop{left:auto;right:0;width:260px;min-width:0;padding:6px}
 .view-sec{display:flex;flex-direction:column;gap:6px;padding:6px 4px}
 .view-sec+.view-sec{border-top:1px solid var(--border)}
 .view-label{font-size:12px;font-weight:600;color:var(--muted)}
@@ -2276,8 +2311,7 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .view-pop .seg{display:flex;width:100%}
 .view-pop .seg button{border-radius:0}
 .view-pop .seg button.on,.view-pop .seg button[aria-pressed="true"]{background:var(--active);color:var(--fg)}
-.view-pop #sortRecent{width:100%;margin-top:2px;text-align:center}
-.list-bar .focus-chip{margin-left:auto}
+.view-pop #sortRecent{width:100%;margin-top:2px}
 
 /* ---------- mobile primary navigation: a bottom tab bar in portrait, a left rail in phone landscape ---------- */
 .tabbar{display:none}
@@ -2292,15 +2326,16 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 .tab-badge[hidden]{display:none}
 @media (max-width:820px),(pointer:coarse) and (max-height:500px){
   .app{grid-template-rows:minmax(0,1fr) auto}
-  .app:has(.session-head){--tab-h:46px}
-  .app:has(.session-head) .tab{gap:2px;font-size:11.5px}
+  /* A session has the whole screen; its header leads back to the inbox. */
+  .app:has(.session-head) .tabbar{display:none}
+  .app:has(.session-head) .sidebar{bottom:0}
   .main{grid-row:1;grid-column:1}
-  .tabbar{grid-row:2;grid-column:1;position:relative;z-index:35;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));height:calc(var(--tab-h) + env(safe-area-inset-bottom,0px));padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);border-top:1px solid var(--border);background:var(--panel)}
+  .tabbar{grid-row:2;grid-column:1;position:relative;z-index:35;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);height:calc(var(--tab-h) + env(safe-area-inset-bottom,0px));padding:0 env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);border-top:1px solid var(--border);background:var(--panel)}
   /* The drawer ends above the tab bar, so Sessions stays in reach to close it; the bar carries the four pages. */
   .sidebar{bottom:calc(var(--tab-h) + env(safe-area-inset-bottom,0px));padding-bottom:8px}
   .foot-nav{display:none}
   .toasts{bottom:calc(var(--tab-h) + 12px + env(safe-area-inset-bottom,0px))}
-  body:has(.session-head) .toasts{bottom:calc(var(--tab-h) + 60px + env(safe-area-inset-bottom,0px))} /* clear of the one-row composer */
+  body:has(.session-head) .toasts{bottom:calc(66px + env(safe-area-inset-bottom,0px))} /* clear of the one-row composer */
   .composer-wrap{padding-bottom:var(--chrome-gap)}
   .app.typing{position:fixed;inset:var(--chat-top,0px) 0 auto;height:var(--chat-height,100dvh)}
   .app.typing .tabbar{display:none}
@@ -2318,10 +2353,10 @@ code.ellipsis{display:inline-block;max-width:100%;overflow:hidden;text-overflow:
 @media (pointer:coarse) and (max-height:500px){
   .app{grid-template-columns:auto minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
   .main{grid-column:2;grid-row:1}
-  .tabbar{grid-column:1;grid-row:1;grid-template-columns:none;grid-template-rows:repeat(6,minmax(44px,1fr));width:calc(60px + env(safe-area-inset-left,0px));height:auto;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);border-top:0;border-right:1px solid var(--border)}
+  .tabbar{grid-column:1;grid-row:1;grid-auto-flow:row;grid-auto-rows:minmax(44px,1fr);grid-auto-columns:auto;width:calc(60px + env(safe-area-inset-left,0px));height:auto;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);border-top:0;border-right:1px solid var(--border)}
   .tab{font-size:10px;gap:2px}
   .tab svg{width:18px;height:18px}
-  .tab-badge{top:3px}
+  .tab-badge{top:calc(50% - 20px)}
   .sidebar{left:calc(60px + env(safe-area-inset-left,0px));bottom:0;padding-left:12px;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}
   .toasts{bottom:calc(14px + env(safe-area-inset-bottom,0px))}
   /* The live screen takes the whole width: its own toolbar carries ☰. */
@@ -2442,18 +2477,28 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
 .codex-mcp-add input[name=name]{flex:0 1 120px}
 .claude-mcp .link{margin-left:6px;color:var(--accent);font-size:12.5px}
 @media (max-width:820px),(pointer:coarse){.codex-mcp-add input,.codex-mcp-add .btn{min-height:44px}.claude-mcp .link{min-height:44px;display:inline-flex;align-items:center}}
-/* ---------- session list tools: filters and the view button share a row until the view differs from the default ---------- */
-.list-tools{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.list-tools>.filters{flex:1 1 0}
-.list-tools>.list-bar{flex:none;padding:0}
-.list-tools:has(.view-btn.on,.focus-chip:not([hidden]))>.filters,.list-tools:has(.view-btn.on,.focus-chip:not([hidden]))>.list-bar{flex:1 1 100%}
-.view-btn:not(.on)>#viewSummary{display:none}
-.view-btn:not(.on){min-width:28px;min-height:26px;padding:0 6px;justify-content:center;border-color:transparent}
-.view-menu:has(.view-btn:not(.on)) .menu-pop.view-pop{left:auto;right:0}
-@media (max-width:820px),(pointer:coarse){.view-btn:not(.on){min-width:44px;min-height:44px}}
+.tab-menu{display:grid}
+.tab-menu:has([aria-current="page"])>.tab{color:var(--accent)}
+.tab-menu .menu-pop a{padding:calc(var(--row-py) + 1px) 10px;border-radius:var(--r-sm);color:inherit;text-decoration:none}
+.tab-menu .menu-pop a:hover{background:var(--hover)}
+.tab-menu .menu-pop [aria-current="page"]{color:var(--accent);font-weight:600}
+@media (max-width:820px),(pointer:coarse){.tab-menu .menu-pop :is(a,button){min-height:48px;font-size:15px}}
+/* A phone in landscape has the bar on the left: More opens beside it. */
+@media (pointer:coarse) and (max-height:500px) and (min-width:821px){.tab-menu .menu-pop{top:auto;right:auto;bottom:0;left:calc(100% + 6px)}}
+/* Which session: the way back on phones, and on to the next one that needs the user. */
+.back-btn{display:none}
+.next-btn{border-color:transparent;background:var(--accent-soft);color:color-mix(in oklab,var(--accent) 80%,var(--fg))}
+.next-btn:hover{background:var(--accent-soft);border-color:var(--accent-line)}
+.next-btn svg{width:15px;height:15px}
+.next-count{font-variant-numeric:tabular-nums}
+/* What a session runs on and what it used heads its menu. */
+.session-details{padding:8px 10px;border-bottom:1px solid var(--border);margin-bottom:4px;font-size:12.5px}
+#topbar .session-details .meta{flex-wrap:wrap;gap:6px 12px;margin:0;overflow:visible;font-size:12.5px}
+#topbar .session-details .meta>*{max-width:100%}
+#topbar .session-details .meta button{display:inline-flex;width:auto;padding:0;font-size:inherit}
 /* The session menu's named groups. */
 .menu-group{border-top:1px solid var(--border)}
-.menu-group+.menu-group{border-top:0}
+:is(.menu-group,.menu-sep)+.menu-group{border-top:0}
 .menu-group>summary{display:flex;align-items:center;gap:6px;padding:calc(var(--row-py) + 1px) 10px;border-radius:var(--r-sm);font-size:13px;color:var(--fg-soft);list-style:none;cursor:pointer}
 .menu-group>summary::-webkit-details-marker{display:none}
 .menu-group>summary::after{content:'';flex:none;width:6px;height:6px;margin-left:auto;margin-right:3px;border:solid var(--faint);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform var(--dur)}
@@ -2506,7 +2551,7 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
 .pair-fields svg{margin:auto;max-width:100%}
 .paired-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid var(--border);padding:12px 0;overflow-wrap:anywhere}
 .paired-row small{display:block;color:var(--muted);margin-top:4px}
-.reader :is(#newBtn,.composer,.foot-nav,[data-page="tools"],[data-page="spend"],[data-page="screen"],[data-page="settings"],[data-pin],[data-archive],[data-delete],[data-act="complete"],[data-act="menu"],[data-act="takeover"]){display:none!important}
+.reader :is(#newBtn,.composer,.foot-nav,[data-page="tools"],[data-page="spend"],[data-page="screen"],[data-page="settings"],[data-pin],[data-archive],[data-delete],[data-act="complete"],.main [data-act="menu"],[data-act="takeover"]){display:none!important}
 
 /* Action sheets share the modal layout. A confirmation can cover another sheet. */
 #choice{z-index:calc(var(--z-lightbox) + 1)}
@@ -2523,7 +2568,6 @@ html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
   #choice .question-actions .btn{flex:1;min-height:44px}
 }
 
-#searchMessages{position:absolute;top:0;bottom:0;right:0;width:36px;padding:0;justify-content:center}
 .message-search input{display:block;width:100%;margin-bottom:10px}
 .message-search [role="status"]{font-size:12px;color:var(--muted)}
 .message-search .modal-list button{display:grid;gap:4px;white-space:normal;overflow-wrap:anywhere}

@@ -6,7 +6,7 @@ A session process isolates engine failures. It still runs as your user, with you
 
 ## Launch and memory
 
-**App and PC → Keep sessions running during a restart** controls session hosting. Turning it on while the companion runs without hosts takes effect after the next restart. That first restart still pauses work. The setting is hidden when an environment variable fixes it.
+In a session, **⋯ → App and PC → Keep sessions running during a restart** controls session hosting. Turning it on while the companion runs without hosts takes effect after the next restart. That first restart still pauses work. The setting is hidden when an environment variable fixes it.
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |

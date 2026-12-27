@@ -71,7 +71,7 @@ export function createScreen({ S, api, toast, current, main }) {
     screenWs.send(JSON.stringify(m));
   }
   function buildScreen() {
-    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
+    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3ZM9 5v14"/></svg></button>
       <div class="title-block"><h1>Screen</h1><div class="meta" id="screenMeta"></div></div><div class="actions" id="screenActs"></div></div>
       <div class="screen-view" id="screenView">
         <div class="screen-bar" id="screenBar" hidden></div>
@@ -956,14 +956,14 @@ export function createScreen({ S, api, toast, current, main }) {
     }
     // Phones: one row of what's used all the time; settings (⋯) and the extra keys (Keys) open as rows below it on demand,
     // so the picture keeps the height. The key rows scroll sideways; their fading edge shows there is more. Held sideways, the
-    // header goes and the main row becomes a column beside the picture, so it carries ☰, the connection bars and ⋯ carries
+    // header goes and the main row becomes a column beside the picture, so it carries the sidebar button, the connection bars and ⋯ carries
     // Disconnect (screen-land).
     const full = document.fullscreenElement?.id === 'screenView' || sc.max;
     const typing = document.activeElement?.id === 'screenType';
     const more = sc.more ? `<div class="screen-row">${mons}${quality}${viewOnly}${ctl && !sc.trackpad ? tog('scroll', '↕ Scroll', sc.scroll, 'One-finger drag scrolls instead of dragging') : ''}${ctl ? tog('loupe', '🔍 Magnifier', sc.loupe, 'Show a magnifier under your finger while pointing') : ''}${tools}<button class="btn sm screen-land" data-act="screenStop">Disconnect</button></div>` : '';
     const extra = ctl && sc.keys ? `<div class="screen-row screen-keys">${mods}${keys}${nav5}</div>
       <div class="screen-row screen-keys">${tog('fn', 'Fn', sc.fn, sc.fn ? 'Back to your shortcuts' : 'F1–F12')}${sc.fn ? fkeys : edit + combos}</div>` : '';
-    const nav = `<button class="btn sm ghost screen-land" data-act="nav" aria-label="Open navigation" aria-expanded="${$('#app').classList.contains('nav-open')}" aria-controls="sidebar">☰</button>`;
+    const nav = `<button class="btn sm ghost screen-land" data-act="nav" aria-label="Open navigation" aria-expanded="${$('#app').classList.contains('nav-open')}" aria-controls="sidebar"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3ZM9 5v14"/></svg></button>`;
     bar.innerHTML = `<div class="screen-row">${nav}${ctl ? tog('trackpad', 'Trackpad', sc.trackpad, 'Move the pointer like a laptop touchpad instead of touching where to click') + tog('keyboard', '⌨', typing, typing ? 'Close the keyboard' : 'Open the keyboard') + tog('keys', 'Keys', sc.keys, 'Ctrl, Alt, Win, arrows, Esc, F-keys and shortcuts') : ''}
       ${sc.viewOnly && !sc.more ? viewOnly : ''}${find}${fit}<span class="screen-sep"></span><span class="screen-land">${screenQualityHtml()}</span>${tog('full', '⛶', full, full ? 'Leave full screen' : 'Full screen')}${tog('more', '⋯', sc.more, 'Display, quality, clipboard, windows and more')}</div>${more}${extra}`;
   }

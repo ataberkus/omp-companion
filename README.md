@@ -30,14 +30,15 @@
 - **Undo file changes** for one file or a whole turn, including changes made by shell commands. [Turn history and recovery](docs/data-and-recovery.md) explains exclusions and conflict checks.
 - [Prepare a worktree and open a pull request](docs/worktrees.md) with a saved setup command, private files and a port range. Bring failed checks or review comments back to the session.
 - **Other engines** in the session menu can compare independent runs, review a diff or take over after a quota error. [See engine support](docs/engines.md).
-- [Schedule a task](docs/automation.md), create a task-specific webhook and set daily and monthly limits in **App and PC → Tasks & budgets**.
+- [Schedule a task](docs/automation.md), create a task-specific webhook and set daily and monthly limits in **⋯ → App and PC → Tasks & budgets**.
 - [Give each device its own access](docs/remote-access.md). Install the web app over HTTPS, enable Web Push or use [OMP Companion for iOS](docs/ios.md).
 
 **Upgrading from 1.x** — Quit the previous companion first and back up the complete data folder. Version 2 imports the existing files into SQLite in the background and keeps the originals for rollback. [Read the recovery guide](docs/data-and-recovery.md) before alternating between versions.
 
 ## Features
 
-- **Every session in one sidebar**, including ones started in a terminal: group by status or project, pin, search, archive, and jump to the next session that needs you (**Alt+J**). **Ctrl+K** opens the command palette; **?** lists every shortcut.
+- **Inbox:** every question, failure and finished session in one list. Answer, retry or mark as done in the row, and start the next session from the box below.
+- **Every session in one sidebar**, including ones started in a terminal: group by workspace or status, pin, search (**Ctrl+K**, twice for the command palette), archive, and jump to the next session that needs you (**Alt+J**); **?** lists every shortcut.
 - **Terminal sessions:** see which OMP sessions are open in a terminal, then **Take over** or **Hand back** without the two writing to the same file.
 - **Readable chat:** Markdown, code, LaTeX math, and tool calls and thinking folded into one activity summary.
 - **GitHub-style diffs** of what a session changed (its edits, the working tree or its commits), with per-file *Viewed* and line comments sent back as **Request changes**.

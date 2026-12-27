@@ -28,7 +28,7 @@ function boot({ hash = '#/s/s1', token = 'tok', respond, elements = {}, session:
     querySelector: () => null, querySelectorAll: () => [], focus() {}, contains: () => false, matches: () => false, closest: () => null,
     appendChild(c) { if (id === 'toasts') toasts.push(c.textContent); }, append() {}, remove() {},
   });
-  const els = new Map('app main list conn input thread topbar newBtn scrim groupBy disconnect slash scroller tasks chatPlan extras questions queued statusLine modelSlot hint buttons imagePreview toasts composer-wrap composer promptRail tokenInput search sidebar home'.split(' ').map(id => [id, node(id)]));
+  const els = new Map('app main list conn input thread topbar newBtn scrim groupBy disconnect slash scroller tasks chatPlan extras questions queued statusLine modelSlot toolSlot hint buttons imagePreview toasts composer-wrap composer promptRail tokenInput search sidebar home'.split(' ').map(id => [id, node(id)]));
   const document = {
     hidden: false, activeElement: null, compatMode: 'CSS1Compat', body: node('body'), head: head && { appendChild: el => head.push(el) },
     getElementById: id => els.get(id) || null, querySelector: sel => els.get(sel.replace(/^[#.]/, '')) || null, querySelectorAll: () => [], createElement: tag => node(tag),
@@ -110,7 +110,7 @@ test('live controls work on a phone without sending a draft or aborting a delega
     if (url.startsWith('/api/sessions/s1/command')) { commands.push(JSON.parse(opts.body)); return { body: s }; }
   } });
   await flush();
-  assert.match(app.els.get('modelSlot').innerHTML, /data-voice="start"/);
+  assert.match(app.els.get('toolSlot').innerHTML, /data-voice="start"/);
   const click = async voice => {
     const act = { dataset: { act: 'voice', voice }, closest: () => null };
     app.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } });
@@ -798,7 +798,7 @@ const markDone = /data-act="complete"/, editLast = /data-act="editLast"/;
 // Waits for a condition with a generous deadline: the full suite runs test files in parallel on a busy machine.
 async function until(ok, ms = 20000) { for (const end = Date.now() + ms; !ok() && Date.now() < end;) await new Promise(r => setTimeout(r, 10)); }
 
-test('a long run keeps its prompt across a restart and offers Mark done and Edit last even when the prompt is on an earlier page', async t => {
+test('a long run keeps its prompt across a restart and offers Mark as done and Edit last even when the prompt is on an earlier page', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'omp-trimmed-prompt-'));
   let app;
   t.after(async () => { await app?.close(); await rm(dataDir, { recursive: true, force: true }); });
@@ -819,7 +819,7 @@ test('a long run keeps its prompt across a restart and offers Mark done and Edit
   });
   await writeFile(join(dataDir, 'workspace.json'), JSON.stringify({ projects: [], activity: [], archived: [], sessions: [
     session('s1', [], { launch: { planYolo: true } }),
-    // Never prompted (a /btw only): no Mark done, however its transcript looks.
+    // Never prompted (a /btw only): no Mark as done, however its transcript looks.
     session('s2', [{ id: 'n1', role: 'system', text: 'a note', at: at() }], { status: 'review' }),
   ] }));
   app = await createCompanion({ dataDir, omp, ompSessionsDir: join(dataDir, 'omp-sessions') });
@@ -844,10 +844,10 @@ test('a long run keeps its prompt across a restart and offers Mark done and Edit
   const act = { dataset: { act: 'complete' }, closest: () => null };
   page.listeners.click[0]({ preventDefault() {}, target: { closest: sel => sel === '[data-act]' ? act : null } });
   await until(() => s.status === 'done');
-  assert.equal(s.status, 'done', 'clicking Mark done completes the session');
+  assert.equal(s.status, 'done', 'clicking Mark as done completes the session');
   await page.go('#/s/s2');
   await until(() => /Chat s2/.test(page.els.get('topbar').innerHTML));
-  assert.doesNotMatch(page.els.get('topbar').innerHTML, markDone, 'a session never prompted has no Mark done');
+  assert.doesNotMatch(page.els.get('topbar').innerHTML, markDone, 'a session never prompted has no Mark as done');
   assert.doesNotMatch(page.els.get('topbar').innerHTML, editLast);
 
   // A restart restores the prompt, so the session is past its first launch.
@@ -864,7 +864,7 @@ test('a long run keeps its prompt across a restart and offers Mark done and Edit
   assert.ok(omp2.last && !omp2.last.args.includes('--plan-yolo'), 'a relaunch does not force plan mode again');
 });
 
-test('sessions saved before the trimmed-prompt flag existed: a full transcript without a prompt still shows Mark done', async t => {
+test('sessions saved before the trimmed-prompt flag existed: a full transcript without a prompt still shows Mark as done', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'omp-trimmed-legacy-'));
   const full = Array.from({ length: 600 }, (_, i) => i % 2 ? reply('a' + i, 'step ' + i, i) : { id: 't' + i, role: 'tool', text: 'Done · read', at: at(i), tool: { name: 'read', args: '{}', status: 'done', result: 'ok' } });
   await writeFile(join(dataDir, 'workspace.json'), JSON.stringify({ projects: [], activity: [], archived: [], sessions: [

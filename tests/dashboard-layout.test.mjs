@@ -33,8 +33,6 @@ async function dashboard(t) {
     });
     await page.goto('http://127.0.0.1:'+app.server.address().port+'/#/s/alpha');
     await page.locator('#thread table').waitFor();
-    if (phone) await page.locator('[data-act=nav]:visible').first().click();
-    await page.locator('#list .group-head.project').first().waitFor();
     return page;
   };
 }
@@ -43,28 +41,35 @@ test('dashboard controls and responsive layout in Chromium', { timeout:60000 }, 
   const open = await dashboard(t);
   for (const phone of [false,true]) {
     const page = await open(phone);
-    const style = await page.evaluate(() => {
+    const thread = await page.evaluate(() => {
       const cell = document.querySelector('#thread td'), table = cell.closest('table'), scroller = table.parentElement;
-      const more = document.querySelector('.item-row .row-more'), pin = document.querySelector('.item-row .pin');
-      const theme = document.querySelector('.sidebar .theme-btn');
-      const group = document.querySelector('.group-head .group-new');
       return {
         overflow:getComputedStyle(cell).overflowWrap, fontSize:getComputedStyle(cell).fontSize,
         width:cell.getBoundingClientRect().width, scrollable:scroller.scrollWidth > scroller.clientWidth,
+      };
+    });
+    if (phone) {
+      await page.getByRole('link',{name:'Back to the inbox'}).click();
+      await page.locator('#tabbar').getByRole('button',{name:'Sessions'}).click();
+    }
+    await page.locator('#list .group-head.project').first().waitFor();
+    const style = await page.evaluate(() => {
+      const more = document.querySelector('.item-row .row-more'), pin = document.querySelector('.item-row .pin');
+      return {
         sidebar:getComputedStyle(more).display, pin:getComputedStyle(pin).display, moreHeight:more.offsetHeight,
-        theme:theme.offsetHeight, group:group.offsetHeight,
+        view:document.querySelector('#viewBtn').offsetHeight, group:document.querySelector('.group-head .group-new').offsetHeight,
         viewport:document.documentElement.clientWidth, pageWidth:document.documentElement.scrollWidth,
       };
     });
-    assert.equal(style.overflow,phone?'break-word':'anywhere');
-    assert.equal(style.fontSize,'13.5px');
-    assert.equal(style.scrollable,phone);
+    assert.equal(thread.overflow,phone?'break-word':'anywhere');
+    assert.equal(thread.fontSize,'13.5px');
+    assert.equal(thread.scrollable,phone);
     assert.equal(style.pageWidth,style.viewport);
     assert.equal(style.sidebar==='none',!phone);
     assert.equal(style.pin==='none',phone);
     if (phone) {
-      assert.ok(style.width >= 7 * parseFloat(style.fontSize));
-      assert.ok(style.moreHeight >= 44 && style.theme >= 44 && style.group >= 44);
+      assert.ok(thread.width >= 7 * parseFloat(thread.fontSize));
+      assert.ok(style.moreHeight >= 44 && style.view >= 44 && style.group >= 44);
       await page.close();
       continue;
     }

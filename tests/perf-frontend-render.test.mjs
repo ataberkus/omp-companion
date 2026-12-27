@@ -130,7 +130,7 @@ test('ago() and clock() read exactly like toLocale*String, from formatters rebui
   const messages = Array.from({ length: 40 }, (_, i) => i % 2 ? reply('a' + i, 'answer ' + i, i * 3700) : user('u' + i, 'question ' + i, i * 3700));
   const old = Array.from({ length: 30 }, (_, i) => session('o' + i, [], { updatedAt: new Date(T0 - (8 + i * 9) * 86400e3).toISOString() }));
   let st = store([session('s1', messages, { status: 'running' }), ...old]);
-  const app = boot({ respond: stateOf(() => st), intl, now: true });
+  const app = boot({ respond: stateOf(() => st), intl, now: true, ls: { 'omp-group-by': 'status' } });
   await flush();
   for (const m of messages) assert.ok(app.thread().includes(`<time>${new Date(m.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time>`), m.id);
   const list = app.els.get('list').innerHTML;
@@ -389,9 +389,9 @@ test('home: workspace cards and recent sessions follow the last interaction (gro
   assert.deepEqual(cards, [['C:\\Proj\\B', '1 needs attention'], ['/proj/a', '1 working · 1 needs attention'], ['/proj/c', '3 sessions']], 'each card at its newest row, a garbled time last');
   const recent = [...home.matchAll(/<button class="item[^"]*" data-key="s:([^"]*)"/g)].map(m => m[1]);
   assert.deepEqual(recent, ['s8', 's5', 's3', 's9', 's1'], 'by last interaction, whatever the status');
-  // The sidebar lists what needs you first (failures before finished work), then the other groups in items() order.
+  // The sidebar lists workspace by workspace, each in items() order; what needs you waits in the inbox.
   const side = [...app.els.get('list').innerHTML.matchAll(/data-key="s:([^"]*)"/g)].map(m => m[1]);
-  assert.deepEqual(side, ['s9', 's3', 's2', 's8', 's5', 's1', 's4', 's7', 's10']);
+  assert.deepEqual(side, ['s8', 's5', 's3', 's4', 's9', 's1', 's2', 's7', 's10', 's6']);
 });
 
 test('omp-debug-parts catches a part whose input is missing from its ctx (here: a message edited in place)', async () => {

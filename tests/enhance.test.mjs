@@ -24,7 +24,7 @@ async function boot({ hash = '#/s/a', sessions = [], routes = {}, home } = {}) {
     scrollTo() {}, scrollIntoView() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0 }),
     ...extra,
   });
-  for (const id of ['app', 'main', 'list', 'conn', 'input', 'ghost', 'enhanceSlot', 'thread', 'topbar', 'newBtn', 'scrim', 'groupBy', 'disconnect', 'search', 'slash', 'scroller', 'tasks', 'chatPlan', 'extras', 'questions', 'queued', 'statusLine', 'modelSlot', 'hint', 'buttons', 'imagePreview', 'toasts', 'promptRail', 'home', 'homePrompt']) elements.set(id, node(id));
+  for (const id of ['app', 'main', 'list', 'conn', 'input', 'ghost', 'enhanceSlot', 'enhanceModeSlot', 'thread', 'topbar', 'newBtn', 'scrim', 'groupBy', 'disconnect', 'search', 'slash', 'scroller', 'tasks', 'chatPlan', 'extras', 'questions', 'queued', 'statusLine', 'modelSlot', 'hint', 'buttons', 'imagePreview', 'toasts', 'promptRail', 'home', 'homePrompt']) elements.set(id, node(id));
   elements.get('input').tagName = 'TEXTAREA';
   Object.assign(document, {
     hidden: false, body: node('body'),
@@ -104,20 +104,20 @@ test('Enhance replaces the draft, Undo restores it, Send is blocked meanwhile', 
 test('the composer mode picker switches the mode at once; a failed save puts the previous mode back', async () => {
   let refuse = false;
   const d = await boot({ sessions: [idle('a')], routes: { '/enhance': body => body ? { id: 'j', model: 'p/m', mode: body.mode } : { status: 'running', step: '' }, '/enhance-mode': () => refuse ? { httpStatus: 500, error: 'disk full' } : { mode: 'fast' } } });
-  assert.match(d.elements.get('enhanceSlot').innerHTML, /data-enhmode[^>]*>.*<option value="full" [^>]*selected/);
+  assert.match(d.elements.get('enhanceModeSlot').innerHTML, /data-enhmode[^>]*>.*<option value="full" [^>]*selected/);
   await d.type('fix it');
   const pick = mode => d.fire('change', { target: d.node('', { tagName: 'SELECT', value: mode, matches: s => s === '[data-enhmode]' }) });
   await pick('fast');
   assert.deepEqual(d.posts('/enhance-mode'), [{ mode: 'fast' }]);
   assert.match(d.elements.get('enhanceSlot').innerHTML, /title="Rewrite this draft with project context: Fast/);
-  assert.match(d.elements.get('enhanceSlot').innerHTML, /<option value="fast" [^>]*selected/);
+  assert.match(d.elements.get('enhanceModeSlot').innerHTML, /<option value="fast" [^>]*selected/);
   refuse = true;
   await pick('max');
-  assert.match(d.elements.get('enhanceSlot').innerHTML, /<option value="fast" [^>]*selected/, 'back to the saved mode');
+  assert.match(d.elements.get('enhanceModeSlot').innerHTML, /<option value="fast" [^>]*selected/, 'back to the saved mode');
   await d.fire('click', { target: d.act('enhance') });
   assert.deepEqual(d.posts('/enhance'), [{ session: 'a', text: 'fix it', mode: 'fast' }]);
   assert.match(d.elements.get('statusLine').innerHTML, /Enhancing \(Fast\)/);
-  assert.doesNotMatch(d.elements.get('enhanceSlot').innerHTML, /data-enhmode/, 'no picker while it runs');
+  assert.match(d.elements.get('enhanceModeSlot').innerHTML, /data-enhmode[^>]* disabled/, 'the mode stays put while it runs');
 });
 
 test('an edited draft is not overwritten; the composer offer applies it', async () => {
@@ -386,10 +386,10 @@ const discardUrls = d => d.calls.filter(c => c.body?.type === 'discard').map(c =
 // New session as rendered: its prompt holds the draft, its staged image is shown, ✨ and Start are usable.
 const homeHasDraft = d => {
   const html = d.elements.get('home').innerHTML;
-  assert.match(html, /aria-label="Initial prompt"[^>]*>fix it<\/textarea>/);
+  assert.match(html, /aria-label="First message"[^>]*>fix it<\/textarea>/);
   assert.match(d.elements.get('imagePreview').innerHTML, /src="data:image\/jpeg;base64,UFJF"/);
   assert.match(html, /aria-label="Enhance prompt"(?![^>]*disabled)/);
-  assert.match(html, /data-act="start"(?![^>]*disabled)[^>]*>Start session/);
+  assert.match(html, /data-act="start"(?![^>]*disabled)[^>]*>Start</);
 };
 // The companion lists the session as soon as it is created, before /quick-start answers (`started`).
 const created = (sessions, started) => ({
@@ -575,7 +575,7 @@ for (const outcome of ['done', 'error']) test(`a draft left while its enhance ru
   assert.equal(d.input.readOnly, false);
   // A failure names its reason on the draft (the toast goes, the status line stays); a result leaves the plain draft notice.
   if (outcome === 'done') assert.match(d.elements.get('statusLine').innerHTML, /Draft · kept until you send or discard it/);
-  else assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: model down · Draft kept until you send or discard it/);
+  else assert.match(d.elements.get('statusLine').innerHTML, /Enhance failed: model down · Draft kept until you send or discard it/);
   assert.match(d.elements.get('imagePreview').innerHTML, /src="data:image\/jpeg;base64,UFJF"/);
   await d.go('#/new');
   assert.equal(discards(), 0, 'an unsent draft with nothing running is kept');
@@ -589,7 +589,7 @@ test('a failed enhance keeps the draft and its reason; a new enhance replaces it
   await d.runPolls();
   assert.equal(d.input.value, 'fix it', 'the draft is untouched');
   assert.equal(d.input.readOnly, false, 'and editable again');
-  assert.match(d.elements.get('statusLine').innerHTML, /⚠ Enhance failed: provider unreachable · Draft kept until you send or discard it/);
+  assert.match(d.elements.get('statusLine').innerHTML, /Enhance failed: provider unreachable · Draft kept until you send or discard it/);
   assert.match(d.elements.get('statusLine').className, /\berr\b/);
   assert.ok(errToasts(d).some(t => /provider unreachable/.test(t)), 'the toast carries the same reason');
   assert.match(d.elements.get('enhanceSlot').innerHTML, /aria-label="Enhance prompt"(?![^>]*disabled)/);

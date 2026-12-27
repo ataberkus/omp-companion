@@ -40,12 +40,10 @@ test('dashboard creates a session, answers a question, sends a diff review and r
  page.on('pageerror', e => errors.push(e.message));
  const button = name => page.getByRole('button', { name });
  await page.goto('http://127.0.0.1:' + app.server.address().port);
- await button('New session').first().click();
  await page.getByLabel('Folder path').fill(project);
  await page.getByLabel('Folder path').press('Enter');
- await button(/Start session/).click();
- await page.getByLabel('Message OMP').fill('Edit the heading');
- await button(/^Send/).click();
+ await page.getByLabel('First message').fill('Edit the heading');
+ await button(/^Start/).click();
  await page.getByText('Pick a colour', { exact: true }).waitFor();
  await button('Blue').click();
  await page.getByRole('link', { name: '1 file changed' }).click();
@@ -53,8 +51,10 @@ test('dashboard creates a session, answers a question, sends a diff review and r
  await page.getByRole('table').getByText('Blue heading').click();
  await page.getByLabel('Comment on line 1').fill('Use sentence case');
  await button('Add comment').click();
+ const reviewed = page.waitForResponse(r => r.request().method() === 'POST' && !!r.request().postData()?.includes('Use sentence case'));
  await button(/Request changes/).click();
  await page.locator('#thread').getByText('Use sentence case', { exact: false }).first().waitFor();
+ await reviewed;
  assert.ok(requests.some(message => message.includes('heading.txt') && message.includes('Use sentence case')));
  assert.equal(app.store.sessions.length, 1);
  await page.setViewportSize({ width: 390, height: 844 });

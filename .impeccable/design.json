@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-26T21:47:16Z",
+  "generatedAt": "2026-12-27T01:33:47Z",
   "title": "Design System: OMP Control Room",
   "extensions": {
     "colorMeta": {
@@ -548,55 +548,72 @@
     "typographyMeta": {
       "display": {
         "displayName": "Display",
-        "purpose": "Inbox title; steps down as the inbox narrows."
+        "purpose": "Inbox title."
       },
       "headline": {
         "displayName": "Headline",
-        "purpose": "Empty-state titles."
+        "purpose": "Empty inbox title."
       },
       "title": {
         "displayName": "Title",
         "purpose": "Title of an open session or page in the top bar."
       },
+      "request-title": {
+        "displayName": "Request Title",
+        "purpose": "What a session asks for, in the inbox and above the message box."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Needs you, Working and Recent headings."
+      },
       "row-title": {
         "displayName": "Row Title",
-        "purpose": "Session name in an inbox row."
+        "purpose": "Session name in a Working or Recent row."
       },
       "body": {
         "displayName": "Body",
         "purpose": "Default text."
       },
-      "status": {
-        "displayName": "Status",
-        "purpose": "State label in an inbox row."
-      },
       "meta": {
         "displayName": "Meta",
-        "purpose": "Project, model and age."
+        "purpose": "Current step and workspace in a Working or Recent row."
+      },
+      "age": {
+        "displayName": "Age",
+        "purpose": "How long ago an inbox row changed, with tabular figures."
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Queue headers, in sentence case."
+        "purpose": "Workspace and group names in the rail."
+      },
+      "status": {
+        "displayName": "Status",
+        "purpose": "State word under a session title and on a rail row's second line."
       },
       "count": {
         "displayName": "Count",
-        "purpose": "Filter counts, with tabular figures."
+        "purpose": "Attention badge, with tabular figures."
       },
       "shortcut": {
         "displayName": "Shortcut",
-        "purpose": "Key hints inside controls."
+        "purpose": "Key hints in menus."
       }
     },
     "shadows": [
       {
         "name": "composer",
         "value": "0 4px 14px -9px var(--shadow-side)",
-        "purpose": "Message composer at rest."
+        "purpose": "Message box at rest; left out on phones, touch screens and slow links."
       },
       {
         "name": "menu",
         "value": "0 16px 48px -12px var(--shadow)",
         "purpose": "Menus and popovers."
+      },
+      {
+        "name": "sheet",
+        "value": "0 0 0 100vmax var(--scrim), 0 -10px 40px var(--shadow)",
+        "purpose": "A menu on a phone, with the page dimmed behind it."
       },
       {
         "name": "toast",
@@ -611,7 +628,7 @@
       {
         "name": "focus-halo",
         "value": "0 0 0 3px var(--accent-soft)",
-        "purpose": "Search and composer focus, with a cobalt border."
+        "purpose": "Search and message box focus, with a cobalt border."
       }
     ],
     "motion": [
@@ -646,16 +663,12 @@
         "value": "1100px"
       },
       {
-        "name": "inbox-drop-model",
-        "value": "760px"
+        "name": "inbox-drop-step",
+        "value": "720px"
       },
       {
         "name": "inbox-two-line",
         "value": "560px"
-      },
-      {
-        "name": "inbox-counts",
-        "value": "380px"
       },
       {
         "name": "landscape-phone-height",
@@ -677,64 +690,64 @@
       "kind": "button",
       "refersTo": "button-secondary",
       "description": "Supporting actions.",
-      "html": "<button class=\"ds-btn-secondary\">Show all sessions</button>",
+      "html": "<button class=\"ds-btn-secondary\">Queue</button>",
       "css": ".ds-btn-secondary{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:var(--hover);border-color:var(--border);color:var(--fg);}.ds-btn-secondary:hover{background:var(--active);}.ds-btn-secondary:active{background:var(--active);}.ds-btn-secondary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-btn-secondary:disabled{opacity:.55;cursor:default}"
     },
     {
       "name": "Ghost Button",
       "kind": "button",
       "refersTo": "button-ghost",
-      "description": "Quiet actions in toolbars and panels.",
-      "html": "<button class=\"ds-btn-ghost\">Cancel question</button>",
+      "description": "Quiet actions in rows, toolbars and panels.",
+      "html": "<button class=\"ds-btn-ghost\">Cancel</button>",
       "css": ".ds-btn-ghost{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:transparent;color:var(--muted);}.ds-btn-ghost:hover{background:var(--hover);color:var(--fg);}.ds-btn-ghost:active{background:var(--hover);color:var(--fg);}.ds-btn-ghost:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}"
     },
     {
-      "name": "Review Next",
+      "name": "Next",
       "kind": "button",
-      "refersTo": "button-review-next",
-      "description": "Opens the next session that needs the user; shown only when there is one.",
-      "html": "<button class=\"ds-review-next\">Review next <svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 12h16m-6-6 6 6-6 6\"/></svg></button>",
-      "css": ".ds-review-next{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 13px;border:1px solid transparent;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .12s,filter .12s;background:var(--accent-soft);color:var(--accent);}.ds-review-next:hover{border-color:var(--accent-line);}.ds-review-next:active{border-color:var(--accent-line);}.ds-review-next:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-review-next{font-size:13px}"
+      "refersTo": "button-next",
+      "description": "Session header: opens the next session that needs the user, with how many others wait.",
+      "html": "<button class=\"ds-next\">Next<span class=\"ds-next-count\">5</span><svg width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 12h14M13 6l6 6-6 6\"/></svg></button>",
+      "css": ".ds-next{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border:1px solid transparent;border-radius:7px;background:var(--accent-soft);color:color-mix(in oklab,var(--accent) 80%,var(--fg));font-size:12.5px;line-height:1.5;font-weight:600;white-space:nowrap;cursor:pointer}.ds-next:hover,.ds-next:active{border-color:var(--accent-line)}.ds-next:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-next-count{font-variant-numeric:tabular-nums}"
     },
     {
       "name": "Inbox Link",
       "kind": "nav",
       "refersTo": "inbox-link-current",
       "description": "Rail entry for the inbox, shown as the current page with its attention badge.",
-      "html": "<a class=\"ds-inbox-link\" href=\"#\" aria-current=\"page\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 13l4-8h10l4 8v6H3zM3 13h5l2 3h4l2-3h5\"/></svg>Inbox<span class=\"ds-badge\">3</span></a>",
-      "css": ".ds-inbox-link{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:275px;min-height:38px;padding:8px 12px;border-radius:8px;font-size:14px;line-height:1.5;font-weight:600;text-decoration:none;color:var(--fg-soft)}.ds-inbox-link:hover,.ds-inbox-link:active{background:var(--hover)}.ds-inbox-link[aria-current]{color:var(--accent);background:var(--accent-soft)}.ds-inbox-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-badge{margin-left:auto;padding:1px 7px;border-radius:999px;font-size:12px;font-variant-numeric:tabular-nums;background:var(--accent);color:var(--accent-fg)}"
-    },
-    {
-      "name": "Queue Filters",
-      "kind": "nav",
-      "refersTo": "queue-filter",
-      "description": "Filters the inbox to one queue; the selected filter is underlined.",
-      "html": "<div class=\"ds-filters\" role=\"group\" aria-label=\"Filter inbox\"><button class=\"ds-filter\" aria-pressed=\"true\">All<span class=\"ds-count\">12</span></button><button class=\"ds-filter\" aria-pressed=\"false\">Needs you<span class=\"ds-count\">3</span></button><button class=\"ds-filter\" aria-pressed=\"false\">Working<span class=\"ds-count\">4</span></button></div>",
-      "css": ".ds-filters{display:flex;gap:28px;border-bottom:1px solid var(--border)}.ds-filter{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:flex;align-items:center;gap:7px;min-height:46px;margin-bottom:-1px;padding:0 2px;border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font-size:14px;font-weight:550;cursor:pointer}.ds-filter:hover,.ds-filter:active{color:var(--fg)}.ds-filter[aria-pressed=true]{color:var(--accent);border-bottom-color:var(--accent)}.ds-filter:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}.ds-count{padding:1px 6px;min-width:20px;box-sizing:border-box;border-radius:6px;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;background:var(--panel)}.ds-filter[aria-pressed=true] .ds-count{background:var(--accent-soft)}"
-    },
-    {
-      "name": "Inbox Row",
-      "kind": "custom",
-      "refersTo": "inbox-row",
-      "description": "One conversation; the whole row opens it. The status color follows the state.",
-      "html": "<button class=\"ds-row\"><span class=\"ds-row-title\">Add workspace permissions</span><span class=\"ds-row-project\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z\"/></svg>Relay</span><span class=\"ds-row-model\">claude-sonnet-4-6</span><span class=\"ds-row-state\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2ZM10 9a2 2 0 1 1 3 1.7q-1 .6-1 1.3m0 2.5v.1\"/></svg>Waiting for answer</span><span class=\"ds-row-age\">2m</span></button>",
-      "css": ".ds-row{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,23%) minmax(174px,22%) 56px;grid-template-areas:\"title model state age\" \"project model state age\";gap:3px 18px;align-items:center;width:100%;min-width:640px;padding:11px 12px;border:0;border-bottom:1px solid var(--border);background:var(--bg);color:var(--fg);text-align:left;cursor:pointer}.ds-row:hover{background:var(--hover)}.ds-row:active{background:var(--active)}.ds-row:hover .ds-row-title{color:var(--accent)}.ds-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.ds-row-title{grid-area:title;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:1.4;font-weight:570;letter-spacing:-.012em}.ds-row-project,.ds-row-model,.ds-row-age{font-size:13px;color:var(--muted)}.ds-row-project{grid-area:project;display:flex;align-items:center;gap:6px}.ds-row-model{grid-area:model}.ds-row-state{grid-area:state;display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:500;color:var(--amber)}.ds-row-age{grid-area:age;justify-self:end;font-variant-numeric:tabular-nums}"
+      "html": "<a class=\"ds-inbox-link\" href=\"#\" aria-current=\"page\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3 13l4-8h10l4 8v6H3zM3 13h5l2 3h4l2-3h5\"/></svg>Inbox<span class=\"ds-badge\">6</span></a>",
+      "css": ".ds-inbox-link{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:flex;align-items:center;gap:9px;width:100%;min-height:38px;padding:8px 12px;border-radius:8px;font-size:14px;line-height:1.5;font-weight:550;text-decoration:none;color:var(--fg-soft)}.ds-inbox-link:hover,.ds-inbox-link:active{background:var(--hover)}.ds-inbox-link[aria-current]{color:color-mix(in oklab,var(--accent) 75%,var(--fg));background:var(--accent-soft);font-weight:600}.ds-inbox-link:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-badge{box-sizing:border-box;margin-left:auto;min-width:20px;padding:1px 6px;border-radius:999px;font-size:12px;font-weight:650;text-align:center;font-variant-numeric:tabular-nums;background:var(--accent);color:var(--accent-fg)}"
     },
     {
       "name": "Session Search",
       "kind": "input",
       "refersTo": "search-field",
-      "description": "Searches sessions from the rail.",
-      "html": "<label class=\"ds-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6\"/></svg><input class=\"ds-search-input\" type=\"search\" aria-label=\"Search sessions\" placeholder=\"Search sessions…\"></label>",
-      "css": ".ds-search{position:relative;display:block;width:275px;color:var(--muted)}.ds-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);pointer-events:none}.ds-search-input{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;width:100%;padding:7px 38px 7px 33px;border:1px solid var(--input);border-radius:8px;background:var(--card);color:var(--fg);font-size:13.5px;line-height:1.5;outline:none}.ds-search-input::placeholder{color:var(--faint);opacity:1}.ds-search-input:hover{border-color:var(--input)}.ds-search-input:focus-visible,.ds-search-input:active{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}"
+      "description": "The one search field in the rail, on every page.",
+      "html": "<label class=\"ds-search\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"10.5\" cy=\"10.5\" r=\"7\"/><path d=\"M16 16l5 5\"/></svg><input class=\"ds-search-input\" aria-label=\"Search sessions\" placeholder=\"Search\"><kbd class=\"ds-search-key\" aria-hidden=\"true\">Ctrl K</kbd></label>",
+      "css": ".ds-search{position:relative;display:block;width:100%;color:var(--muted)}.ds-search svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);pointer-events:none}.ds-search-input{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;width:100%;min-height:38px;padding:7px 56px 7px 37px;border:1px solid var(--input);border-radius:8px;background:var(--card);color:var(--fg);font-size:14px;line-height:1.5;outline:none}.ds-search-input::placeholder{color:var(--faint);opacity:1}.ds-search-input:hover{border-color:var(--input)}.ds-search-input:focus-visible,.ds-search-input:active{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}.ds-search-key{position:absolute;right:11px;top:50%;transform:translateY(-50%);font:500 12px var(--sans);pointer-events:none}.ds-search-input:focus~.ds-search-key,.ds-search-input:not(:placeholder-shown)~.ds-search-key{display:none}"
     },
     {
-      "name": "Question Panel",
+      "name": "Request Row",
+      "kind": "custom",
+      "refersTo": "request-row",
+      "description": "Sessions that need the user, in one bordered box; short answers settle in the row.",
+      "html": "<div class=\"ds-reqs\"><article class=\"ds-req ds-req-ask\"><span class=\"ds-req-state\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 5h16v11h-8l-5 4v-4H4zM9.8 9.2a2.2 2.2 0 1 1 3.2 2c-.7.4-1 .7-1 1.3M12 14.2v.1\"/></svg></span><div><h3 class=\"ds-req-title\"><button class=\"ds-req-open\">Which platforms should get the alerts first?</button></h3><p class=\"ds-req-sub\">Move traffic alerts to push, TrafficApp</p></div><span class=\"ds-req-age\">4m</span><div class=\"ds-req-acts\"><button class=\"ds-req-btn\">iPhone and iPad</button><button class=\"ds-req-btn\">Android</button><button class=\"ds-req-btn\">Both at once</button></div></article><article class=\"ds-req ds-req-error\"><span class=\"ds-req-state\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3.5 21 19.5H3zM12 10v4.5M12 17v.1\"/></svg></span><div><h3 class=\"ds-req-title\"><button class=\"ds-req-open\">Nightly backup of the store stopped with an error</button></h3><p class=\"ds-req-sub\">scripts: The disk is full: 0 bytes free on D:</p></div><span class=\"ds-req-age\">38m</span><div class=\"ds-req-acts\"><button class=\"ds-req-btn\">Try again</button><button class=\"ds-req-btn ds-req-quiet\">Open</button></div></article></div>",
+      "css": ".ds-reqs{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;min-width:480px;border:1px solid var(--input);border-radius:14px;overflow:hidden;color:var(--fg);font-size:14px;line-height:1.5}.ds-req{position:relative;display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:0 12px;padding:16px 18px 16px 16px;background:var(--card)}.ds-req+.ds-req{border-top:1px solid var(--border)}.ds-req-ask{background:color-mix(in oklab,var(--accent) 7%,var(--card))}.ds-req-state{margin-top:3px}.ds-req-state svg{display:block}.ds-req-ask .ds-req-state{color:var(--amber)}.ds-req-error .ds-req-state{color:var(--red)}.ds-req-title{margin:0;font-size:16px;line-height:1.45;font-weight:600;letter-spacing:-.012em}.ds-req-open{padding:0;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-align:left;cursor:pointer}.ds-req-open::after{content:\"\";position:absolute;inset:0}.ds-req-open:hover,.ds-req-open:active{color:var(--accent)}.ds-req-open:focus-visible{outline:0}.ds-req-open:focus-visible::after{outline:2px solid var(--accent);outline-offset:-4px;border-radius:14px}.ds-req-sub{margin:2px 0 0;color:var(--muted)}.ds-req-age{padding-top:2px;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}.ds-req-acts{position:relative;z-index:1;grid-column:2/-1;display:flex;flex-wrap:wrap;gap:8px;width:fit-content;margin-top:12px}.ds-req-btn{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:inline-flex;align-items:center;min-height:36px;padding:0 14px;border:1px solid var(--input);border-radius:8px;background:var(--card);color:var(--fg);font-size:14px;line-height:1.5;font-weight:550;cursor:pointer}.ds-req-btn:hover,.ds-req-btn:active{background:var(--hover);border-color:var(--field)}.ds-req-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-req-btn:disabled{opacity:.55;cursor:default}.ds-req-quiet{padding:0 10px;border-color:transparent;background:none;color:var(--muted)}.ds-req-quiet:hover,.ds-req-quiet:active{border-color:transparent;color:var(--fg)}"
+    },
+    {
+      "name": "Working and Recent Rows",
+      "kind": "custom",
+      "refersTo": "quiet-row",
+      "description": "One line per session: symbol, name, current step, workspace and age.",
+      "html": "<div><button class=\"ds-line ds-line-working\"><span class=\"ds-line-state\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 3a9 9 0 1 0 9 9\"/></svg></span><span class=\"ds-line-name\">Split the settings page into sections</span><span class=\"ds-line-now\">Running the tests</span><span class=\"ds-line-where\">omp-companion</span><span class=\"ds-line-age\">1m</span></button><button class=\"ds-line ds-line-done\"><span class=\"ds-line-state\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m5 12.5 4.5 4.5L19 7.5\"/></svg></span><span class=\"ds-line-name\">Update the pricing table</span><span class=\"ds-line-now\"></span><span class=\"ds-line-where\">omp-companion</span><span class=\"ds-line-age\">2h</span></button></div>",
+      "css": ".ds-line{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:grid;grid-template-columns:22px minmax(0,1.25fr) minmax(0,1fr) 128px 44px;gap:0 12px;align-items:center;width:100%;min-width:640px;min-height:44px;padding:0 18px 0 16px;border:0;border-top:1px solid var(--border);background:none;color:var(--fg);font-size:14px;line-height:1.5;text-align:left;cursor:pointer}.ds-line:last-child{border-bottom:1px solid var(--border)}.ds-line:hover,.ds-line:active{background:var(--hover)}.ds-line:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.ds-line-state{color:var(--muted)}.ds-line-state svg{display:block}.ds-line-working .ds-line-state{color:var(--green)}.ds-line-name,.ds-line-now,.ds-line-where{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ds-line-name{font-size:14.5px;font-weight:550}.ds-line-done .ds-line-name{font-weight:450;color:var(--fg-soft)}.ds-line-now,.ds-line-where{font-size:13.5px;color:var(--muted)}.ds-line-age{font-size:13px;color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Question and Message Box",
       "kind": "card",
       "refersTo": "question-option",
-      "description": "A pending decision above the composer.",
-      "html": "<div class=\"ds-question\"><strong class=\"ds-question-title\">Who can invite new members?</strong><button class=\"ds-option\">Workspace admins</button><button class=\"ds-option\">Any member</button></div>",
-      "css": ".ds-question{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:grid;gap:6px;max-width:860px;padding:13px 15px;border:1px solid var(--input);border-radius:12px;background:var(--panel);color:var(--fg)}.ds-question-title{margin-bottom:4px;font-size:14px;line-height:1.4}.ds-option{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;width:100%;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--fg);font-size:14px;line-height:1.5;text-align:left;cursor:pointer}.ds-option:hover,.ds-option:active{border-color:var(--accent);background:var(--accent-soft)}.ds-option:focus-visible{outline:2px solid var(--accent);outline-offset:2px;}"
+      "description": "A pending question joined to the message box; an option answers at once, and typed text answers too.",
+      "html": "<div><section class=\"ds-question\"><header class=\"ds-question-head\"><svg width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 5h16v11h-8l-5 4v-4H4zM9.8 9.2a2.2 2.2 0 1 1 3.2 2c-.7.4-1 .7-1 1.3M12 14.2v.1\"/></svg><strong>How large may the tile cache grow?</strong></header><div class=\"ds-options\"><button class=\"ds-option\"><span class=\"ds-option-text\"><span>200 MB</span><small>About one city</small></span><kbd aria-hidden=\"true\">1</kbd></button><button class=\"ds-option ds-option-rec\"><span class=\"ds-option-text\"><span>1 GB <em class=\"ds-rec\">Recommended</em></span><small>A whole region</small></span><kbd aria-hidden=\"true\">2</kbd></button></div></section><div class=\"ds-composer\"><textarea class=\"ds-composer-input\" rows=\"1\" aria-label=\"Message OMP\" placeholder=\"Or type your own answer\"></textarea><div class=\"ds-composer-bar\"><button class=\"ds-answer\">Answer</button></div></div></div>",
+      "css": ".ds-question{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;max-width:860px;padding:14px 16px;border:1px solid var(--input);border-bottom:0;border-radius:14px 14px 0 0;background:color-mix(in oklab,var(--accent) 7%,var(--card));color:var(--fg);font-size:14px;line-height:1.5}.ds-question-head{display:flex;align-items:flex-start;gap:10px;color:var(--amber)}.ds-question-head svg{flex:none;margin-top:3px}.ds-question-head strong{color:var(--fg);font-size:16px;font-weight:600;line-height:1.45;letter-spacing:-.012em}.ds-options{display:grid;gap:6px;margin-top:10px}.ds-option{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:42px;padding:8px 14px;border:1px solid var(--input);border-radius:8px;background:var(--card);color:var(--fg);font-size:14px;line-height:1.5;font-weight:550;text-align:left;cursor:pointer}.ds-option-rec{border-color:var(--accent-line)}.ds-option:hover{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,var(--card))}.ds-option:active{border-color:var(--accent);background:var(--accent-soft)}.ds-option:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.ds-option-text{display:grid;gap:2px;flex:1;min-width:0}.ds-option small{font-size:12.5px;font-weight:400;color:var(--muted)}.ds-option kbd{font:500 13px var(--sans);color:var(--muted)}.ds-rec{margin-left:6px;font-size:11px;font-style:normal;color:var(--accent)}.ds-composer{box-sizing:border-box;max-width:860px;border:1px solid var(--input);border-top-color:var(--border);border-radius:0 0 14px 14px;background:var(--card);box-shadow:0 4px 14px -9px var(--shadow-side)}.ds-composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}.ds-composer-input{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;display:block;width:100%;min-height:44px;padding:10px 13px 5px;border:0;background:none;color:var(--fg);font-size:14.5px;line-height:1.5;outline:none;resize:none}.ds-composer-input::placeholder{color:var(--faint);opacity:1}.ds-composer-bar{display:flex;justify-content:flex-end;padding:4px 8px 8px}.ds-answer{font-family:var(--sans);letter-spacing:-.005em;box-sizing:border-box;height:34px;padding:0 14px;border:1px solid transparent;border-radius:8px;background:var(--accent);color:var(--accent-fg);font-size:13.5px;font-weight:600;line-height:1;cursor:pointer}.ds-answer:hover,.ds-answer:active{filter:brightness(1.07)}.ds-answer:focus-visible{outline:2px solid var(--accent);outline-offset:2px}"
     },
     {
       "name": "Chip",
@@ -747,18 +760,19 @@
   ],
   "narrative": {
     "northStar": "The Dispatch List",
-    "overview": "Control Room reads like a departure board for coding sessions. Each conversation is one row, and every row answers the same questions in the same places: what it is, which project it belongs to, what state it is in, and how long ago it changed. The list is the product. Statistics, launch controls and decoration stay out of its way.\n\nThe world is daylight cloud blue and white with navy ink, and a deep maritime slate at night. One cobalt accent carries action and selection. Amber, crimson and teal belong to session state. The palette is quiet so that a request for the user is the strongest thing on the screen.\n\nThe web and native clients share one palette and one status vocabulary, and each keeps its own platform manners. The browser has a persistent rail, keyboard shortcuts and Geist. iPhone and iPad have system tabs, a split view, swipe actions, SF Symbols and Dynamic Type.",
+    "overview": "Control Room reads like a departure board for coding sessions. The inbox lists what needs the user first, says what each session asks for, and puts the buttons that settle it in the row. Working and recent sessions follow as quiet single lines, and a message box docked under the list starts the next session.\n\nThe world is daylight cloud blue and white with navy ink, and a deep maritime slate at night. One cobalt accent carries action and selection. Amber, crimson and teal belong to session state. The palette is quiet so that a request for the user is the strongest thing on the screen.\n\nThe web and native clients share one palette and one set of request wordings, and each keeps its own platform manners. The browser has a persistent rail, keyboard shortcuts and Geist. iPhone and iPad have system tabs, a split view, swipe actions, SF Symbols and Dynamic Type.",
     "keyCharacteristics": [
-      "Rows separated by hairlines, grouped under tinted queue headers.",
-      "Status is a symbol and a word in one color, in a fixed column on wide layouts.",
-      "Project and age stay visible at every width; the model name gives way first.",
+      "Requests share one bordered box with hairlines between them; everything else is a one-line row.",
+      "Every state has its own symbol and color, drawn the same in the rail and the inbox.",
+      "The rail is the same on every page.",
+      "A question and the message box under it are one piece.",
       "One cobalt accent on neutral blue surfaces.",
       "Compact by default, with a comfortable density the user can choose."
     ],
     "rules": [
       {
         "name": "The One Accent Rule",
-        "body": "Cobalt means \"act here\", \"you are here\" or \"ready for you to look at\". Finished and idle sessions are slate, never cobalt.",
+        "body": "Cobalt means \"act here\", \"you are here\" or \"ready for you to look at\". In the rail and the inbox, finished and idle sessions are slate, never cobalt.",
         "section": "colors"
       },
       {
@@ -778,17 +792,17 @@
       },
       {
         "name": "The Sentence Case Rule",
-        "body": "Queue and section labels are written in sentence case. Weight and surface mark them as headers.",
+        "body": "Section and group labels are written in sentence case. Weight and space mark them as headers.",
         "section": "typography"
       },
       {
         "name": "The Attention First Rule",
-        "body": "Queues run Needs you, Working, Recent. Inside Needs you, questions come first, then failures, reviews and new activity.",
+        "body": "The inbox runs Needs you, Working, Recent. Inside Needs you, questions come first, then failures, reviews and new activity.",
         "section": "layout"
       },
       {
         "name": "The Identity Survives Rule",
-        "body": "When space runs out, drop the model, then icon labels. Title, project, status and age stay.",
+        "body": "When space runs out, drop the current step, then button labels. Title, workspace, state and age stay.",
         "section": "layout"
       },
       {
@@ -798,24 +812,24 @@
       },
       {
         "name": "The Floating Only Rule",
-        "body": "If an element moves with the page, separate it with tone or a line. Lists and queue headers have no shadow.",
+        "body": "If an element moves with the page, separate it with tone or a line. The request box, list rows and section headings have no shadow.",
         "section": "elevation"
       }
     ],
     "dos": [
-      "Do open the conversation directly from its row, with the whole row as the target.",
-      "Do show every status as a symbol or dot plus a word, so color is never the only signal.",
-      "Do keep project and age visible at every width, down to 320px.",
+      "Do settle a request in its row when the answer is short, and let the rest of the row open the session.",
+      "Do give every state its own symbol, so color is never the only signal.",
+      "Do keep workspace and age visible in the inbox at every width, down to 320px.",
       "Do use the role tokens so light, night, alternative themes and OLED Black all work.",
       "Do keep 44 by 44 touch targets, including on controls that look smaller.",
-      "Do size inbox layouts by container width (760, 560 and 380px), not by the window.",
+      "Do size inbox layouts by container width (720 and 560px), not by the window.",
       "Do use Dynamic Type styles, SF Symbols and system navigation on iPhone and iPad.",
       "Do keep transitions near 160ms and honor Reduce Motion."
     ],
     "donts": [
       "Don't turn the inbox into statistic tiles or a grid of cards.",
       "Don't use amber, crimson or teal as decoration.",
-      "Don't put a shadow on a list row or queue header.",
+      "Don't put a shadow on a list row, the request box or a section heading.",
       "Don't imply that opening a row approves or completes the work.",
       "Don't let a search or a focused project hide a request from the web inbox.",
       "Don't hide a control from touch users behind hover.",

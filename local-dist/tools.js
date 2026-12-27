@@ -4,7 +4,7 @@ export function createTools({ S, api, toast, askConfirmation, current, SKEL_SET,
   // ---------- OMP command-line tools ----------
   S.tools = { catalog: null, jobs: [], tool: 'commit', action: '', values: {}, cwd: '', error: '', q: '' };
   function buildTools() {
-    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar">☰</button>
+    main().innerHTML = `<div class="topbar"><button class="btn sm ghost menu-btn" data-act="nav" aria-label="Open navigation" aria-expanded="false" aria-controls="sidebar"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18v14H3ZM9 5v14"/></svg></button>
       <div class="title-block"><h1>OMP tools</h1><div class="meta"><span>Run OMP's command-line tools from here. Output appears below each form.</span></div></div></div>
       <div class="settings"><nav class="set-nav" id="toolNav"><input type="search" id="toolQ" class="nav-search" placeholder="Filter tools" aria-label="Filter tools" autocomplete="off" spellcheck="false" value="${esc(S.tools.q)}" hidden><div id="toolNavList" class="nav-list"></div></nav><div class="set-main"><div id="toolForm"><div class="working"><span class="spinner"></span> Loading tools…</div>${SKEL_SET(4)}</div><div id="toolJobs"></div></div></div>`;
     loadTools();

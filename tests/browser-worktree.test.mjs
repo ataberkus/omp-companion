@@ -24,7 +24,8 @@ test('a repository recipe is presented as a suggestion, and explicitly approved'
  await page.goto('http://127.0.0.1:'+app.server.address().port);
  const field=page.getByLabel('Folder path');
  await field.fill(dir); await field.press('Enter');
- await page.getByRole('checkbox',{name:'Isolated git worktree'}).check();
+ await page.getByRole('button',{name:'Attach, engine and options'}).click();
+ await page.getByRole('checkbox',{name:'Work in an isolated git worktree'}).check();
  await page.getByRole('button',{name:'Worktree setup…'}).click();
  await page.getByText('Suggested by .omp-worktree.json',{exact:false}).waitFor();
  assert.equal(await page.getByLabel('Setup command').inputValue(),'npm ci');

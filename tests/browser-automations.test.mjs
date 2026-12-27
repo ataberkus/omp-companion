@@ -26,7 +26,8 @@ test('tasks, one-time webhook keys and manual budget approval work on desktop an
   app.store.sessions.push({id,title:id,cwd:dir,projectId:'p',status:'paused',messages:[],renamed:true,createdAt:new Date().toISOString()});
   await page.goto('http://127.0.0.1:'+app.server.address().port+'/#/s/'+id);
   const button=name=>page.getByRole('button',{name,exact:true});
-  await button('App and PC').click();
+  await button('More').click();
+  await page.locator('#topbar summary').filter({hasText:'App and PC'}).click();
   await button('Tasks & budgets…').click();
   await page.getByLabel('Task name').fill(id);
   await page.getByLabel('Saved prompt').fill('Check the build');
