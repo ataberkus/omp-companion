@@ -405,13 +405,20 @@ extension AppStorePollingTests {
             guard request.url?.path == "/api/state" else {
                 return StubURLProtocol.reply(request, status: 404, body: notFoundBody)
             }
-            return StubURLProtocol.reply(request, body: #"{"tx":{"session":"s1","epoch":"t","rev":1,"messages":[{"id":"u1","role":"user","text":"What is this?","hasImage":true}],"hasMore":false}}"#)
+            // The store lists the session too, as it does for any inbox row: a poll closes one it does not list.
+            return StubURLProtocol.reply(request, body: #"{"sx":{"epoch":"e1","rev":1,"order":["s1"],"changed":[{"id":"s1","title":"First","status":"error"}]},"tx":{"session":"s1","epoch":"t","rev":1,"messages":[{"id":"u1","role":"user","text":"What is this?","hasImage":true}],"hasMore":false}}"#)
         }
 
         await store.retryLastPrompt(in: SessionSummary(id: "s1", title: "First", cwd: "", status: .error))
 
-        XCTAssertFalse(Self.sessionPaths().contains("/api/sessions/s1/command"))
         XCTAssertEqual(store.toast?.isError, true)
-        XCTAssertEqual(store.selectedSessionID, "s1", "the session opens so the image can be attached again")
+        XCTAssertEqual(Self.stateRequests(host: "retry-image.invalid").count, 1, "the row is free again before the session loads")
+
+        for _ in 0..<80 where store.selectedSession?.messages == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(store.selectedSession?.messages?.map(\.id), ["u1"], "the session opens so the image can be attached again")
+        XCTAssertTrue(store.isDetailActiveOnCompact)
+        XCTAssertFalse(Self.sessionPaths().contains("/api/sessions/s1/command"))
     }
 }

@@ -41,7 +41,8 @@ extension AppStore {
                         : String(localized: "Reattach the PDF before resending.", bundle: .main),
                     isError: true
                 )
-                await selectSession(session.id, tab: .chat, openDetail: true)
+                // Not awaited: the retry is over, so its row must not stay busy while the session loads.
+                Task { await selectSession(session.id, tab: .chat, openDetail: true) }
                 return
             }
             let updated = try await client.sendSessionPrompt(sessionId: session.id, type: "prompt", message: text)
