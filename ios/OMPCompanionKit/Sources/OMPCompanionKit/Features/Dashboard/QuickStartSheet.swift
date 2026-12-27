@@ -24,9 +24,9 @@ public struct QuickStartSheet: View {
     @State private var launchOptions: SessionLaunchOptions?
     @State private var attachments: [PendingImageAttachment] = []
     @State private var engine: String = "omp"
-    @State private var claudeModel: String = "sonnet"
+    @State private var claudeModel: String = NewSessionDefaults.fallbackClaudeModel
     @State private var claudeEffort: String = ""
-    @State private var agyModel: String = "gemini-4-carbon"
+    @State private var agyModel: String = NewSessionDefaults.fallbackAgyModel
     @State private var agyEffort: String = ""
     /// "" is Codex's own default (Settings › Codex CLI, else its config.toml, else its model list's).
     @State private var codexModel: String = ""
@@ -50,16 +50,10 @@ public struct QuickStartSheet: View {
     /// What a folder copy of the picked folder would take, read while isolation is on in copy mode.
     @State private var copySize: CopyEstimate?
     /// Start was tapped for a copy past 1 GB: the alert asks first, then starts this way.
-    @State private var pendingBigCopy: StartMode?
+    @State private var pendingBigCopy: NewSessionMode?
     @State private var confirmingLiveVoice = false
-
-    private enum StartMode {
-        case prompt, draft
-        /// A `/live` call in the new session, on this phone's audio or the companion computer's; the prompt stays unsent in its composer.
-        case liveHere, liveOnComputer
-
-        var isLive: Bool { self == .liveHere || self == .liveOnComputer }
-    }
+    /// The prompt came from the inbox's field, which empties once a session starts with it.
+    @State private var cameFromInboxField = false
 
     public init(store: AppStore) {
         self.store = store
@@ -680,38 +674,23 @@ public struct QuickStartSheet: View {
                 }
             }
             .onAppear {
-                if let initial = store.quickStartInitialPath, !initial.isEmpty {
-                    folderPath = initial
-                    store.quickStartInitialPath = nil
-                } else if let selectedProj = store.selectedProjectID,
-                          let p = store.snapshot.projects.first(where: { $0.id == selectedProj }) {
-                    folderPath = p.path
-                } else if let first = store.visibleProjects.first {
-                    folderPath = first.path
+                if let path = store.quickStartInitialPath ?? store.defaultWorkspacePath { folderPath = path }
+                if let typed = store.quickStartInitialPrompt {
+                    prompt = typed
+                    cameFromInboxField = true
                 }
-                if lastEngine == "omp" || lastEngine == ClaudeCode.engine || lastEngine == AntigravityCLI.engine || lastEngine == CodexCLI.engine { engine = lastEngine }
+                store.quickStartInitialPath = nil
+                store.quickStartInitialPrompt = nil
+                engine = store.newSessionDefaults(lastEngine: lastEngine).engine
             }
             .task {
-                async let c: Void = store.refreshClaudeStatus()
-                async let a: Void = store.refreshAgyStatus()
-                async let x: Void = store.refreshCodexStatus()
-                _ = await (c, a, x)
-                if let prefs = store.claudeStatus?.prefs {
-                    if lastEngine.isEmpty {
-                        if prefs.defaultEngine == ClaudeCode.engine { engine = ClaudeCode.engine }
-                        else if prefs.defaultEngine == AntigravityCLI.engine { engine = AntigravityCLI.engine }
-                        else if prefs.defaultEngine == CodexCLI.engine { engine = CodexCLI.engine }
-                    }
-                    if let m = prefs.model, !m.isEmpty { claudeModel = m }
-                }
-                if let aPrefs = store.agyStatus?.prefs {
-                    if lastEngine.isEmpty, aPrefs.defaultEngine == AntigravityCLI.engine { engine = AntigravityCLI.engine }
-                    if let m = aPrefs.model, !m.isEmpty { agyModel = m }
-                }
-                if let xPrefs = store.codexStatus?.prefs {
-                    if lastEngine.isEmpty, xPrefs.defaultEngine == CodexCLI.engine { engine = CodexCLI.engine }
-                    if let m = xPrefs.model, !m.isEmpty, codexModel.isEmpty { codexModel = m }
-                }
+                await store.refreshEngineStatuses()
+                let defaults = store.newSessionDefaults(lastEngine: lastEngine)
+                // An engine picked while this loaded stays, unless Settings names a default and none was used before.
+                if lastEngine.isEmpty, defaults.engine != "omp" { engine = defaults.engine }
+                if let model = defaults.claudeModel { claudeModel = model }
+                if let model = defaults.agyModel { agyModel = model }
+                if let model = defaults.codexModel, codexModel.isEmpty { codexModel = model }
             }
             .sheet(isPresented: $showWorktreeSetup) {
                 WorktreeSetupView(store: store, path: folderPath.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -838,17 +817,13 @@ public struct QuickStartSheet: View {
         !folderPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStarting && videoUploader.uploads.isEmpty && store.canPerformMutatingActions
     }
 
-    private var isLivePrompt: Bool {
-        ["/live", "/live start"].contains(prompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
-    }
-
-    /// The Start button. A typed /live means this phone, as in a session's composer.
+    /// The Start button.
     private func start() {
-        let mode: StartMode = !isCli && attachments.isEmpty && isLivePrompt ? .liveHere : .prompt
+        let mode = NewSessionMode.forTyped(prompt, engine: engine, hasAttachments: !attachments.isEmpty)
         Task { await launchSession(mode) }
     }
 
-    private func launchSession(_ mode: StartMode, confirmedBigCopy: Bool = false) async {
+    private func launchSession(_ mode: NewSessionMode, confirmedBigCopy: Bool = false) async {
         guard !isStarting, let client = store.activeClient else { return }
         // In the sheet itself: a toast would show behind it.
         if mode.isLive, let problem = store.secondCallProblem(in: nil) {
@@ -866,78 +841,38 @@ public struct QuickStartSheet: View {
         defer { isStarting = false }
 
         do {
-            let previews = mode.isLive ? [] : attachments.compactMap(\.previewDataURL)
-            let created = try await client.quickStart(
-                path: cleanPath,
-                title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : title,
-                prompt: mode.isLive ? "" : prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-                images: mode.isLive ? [] : attachments.map(\.wireImagePart),
-                preview: previews.isEmpty ? nil : previews,
-                isolate: isolate,
-                model: isClaude ? claudeModel : isAgy ? agyModel : isCodex ? (codexModel.isEmpty ? nil : codexModel) : (selectedModel.isEmpty ? nil : selectedModel),
-                thinking: isClaude ? (claudeEffort.isEmpty ? nil : claudeEffort) : isAgy ? (agyEffort.isEmpty ? nil : agyEffort) : isCodex ? (codexEffort.isEmpty ? nil : codexEffort) : (selectedThinking.isEmpty ? nil : selectedThinking),
-                autoApprove: autoApprove ? true : nil,
-                fast: !isCli && fastMode ? true : nil,
-                advisor: !isCli && advisorEnabled ? true : nil,
-                draft: mode == .draft,
-                launch: isCli ? nil : launchOptions?.toDictionary(),
-                engine: isClaude ? ClaudeCode.engine : isAgy ? AntigravityCLI.engine : isCodex ? CodexCLI.engine : nil
-            )
+            let created = try await store.createSession(request(path: cleanPath, mode: mode), client: client)
             lastEngine = engine
-            store.integrateSession(created, from: client)
-            if mode.isLive { await keepUnsentPrompt(in: created, client: client) }
-            store.notificationManager.triggerHaptic(.success)
+            if cameFromInboxField { store.newSessionDraft = "" }
             // Closed while it started: the session opens, but no microphone.
             let stillOpen = store.isQuickStartPresented
             dismiss()
-            // The host was switched while it started: the session is not in this host's list.
-            guard store.activeHostID == client.host.id else { return }
-            // Puts the session in the list if another session's update made the store refuse the reply above.
-            await store.openSession(created)
-            if mode.isLive, stillOpen { await startLive(in: created, here: mode == .liveHere, client: client) }
+            await store.openNewSession(created, mode: stillOpen ? mode : .prompt, client: client)
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)
         }
     }
 
-    /// Text and images typed before a live start wait in the new session's composer, which reads them from the companion.
-    private func keepUnsentPrompt(in created: SessionSummary, client: CompanionClient) async {
-        let text = isLivePrompt ? "" : prompt
-        guard !text.isEmpty || !attachments.isEmpty else { return }
-        // Picked photos share one name; a draft's attachments are told apart by theirs.
-        var taken = Set<String>()
-        var images: [[String: Any]] = []
-        for var item in attachments {
-            item.name = PdfAttachmentProcessor.uniqueName(item.name, taken: taken)
-            taken.insert(item.name)
-            images.append(item.wireDraftImageEntry())
-        }
-        do {
-            _ = try await client.saveDraft(key: created.draftKey, text: text, images: images)
-        } catch {
-            store.setLocalDraft(text, sessionID: created.id)
-            store.showToast(error.localizedDescription, isError: true)
-        }
-    }
-
-    /// Starts the call in the session just opened; left meanwhile, no microphone opens.
-    private func startLive(in created: SessionSummary, here: Bool, client: CompanionClient) async {
-        guard store.selectedSessionID == created.id, !store.refusesSecondCall(in: created.id) else { return }
-        do {
-            if created.copying == true {
-                store.showToast(String(localized: "Start Live once the folder copy is ready.", bundle: .main))
-                return
-            }
-            if here {
-                try await store.liveAudio.start(sessionID: created.id, client: client)
-            } else {
-                store.integrateSession(try await client.sendSessionPrompt(sessionId: created.id, type: "prompt", message: "/live start", control: true), from: client)
-            }
-        } catch {
-            store.showToast(error.localizedDescription, isError: true)
-        }
-        store.startPolling()
+    private func request(path: String, mode: NewSessionMode) -> NewSessionRequest {
+        // An empty choice is left to the engine.
+        let model = isClaude ? claudeModel : isAgy ? agyModel : isCodex ? codexModel : selectedModel
+        let thinking = isClaude ? claudeEffort : isAgy ? agyEffort : isCodex ? codexEffort : selectedThinking
+        return NewSessionRequest(
+            path: path,
+            title: title,
+            prompt: prompt,
+            mode: mode,
+            attachments: attachments,
+            isolate: isolate,
+            engine: engine,
+            model: model.isEmpty ? nil : model,
+            thinking: thinking.isEmpty ? nil : thinking,
+            autoApprove: autoApprove,
+            fast: fastMode,
+            advisor: advisorEnabled,
+            launch: launchOptions
+        )
     }
 }
 

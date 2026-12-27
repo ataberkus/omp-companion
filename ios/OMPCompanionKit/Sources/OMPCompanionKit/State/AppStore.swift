@@ -133,6 +133,7 @@ public final class AppStore {
     public var selectedSessionID: String? {
         didSet {
             if searchTarget?.sessionId != selectedSessionID { searchTarget = nil }
+            if sessionLanding?.sessionID != selectedSessionID { sessionLanding = nil }
             // Remembered per host for the next launch. A host switch clears the selection; that must not forget it.
             if let selectedSessionID, let hostID = activeHost?.id {
                 defaults.set(selectedSessionID, forKey: Self.lastSessionDefaultsPrefix + hostID.uuidString)
@@ -185,6 +186,14 @@ public final class AppStore {
     }
     public var isQuickStartPresented: Bool = false
     public var quickStartInitialPath: String?
+    /// Text New Session opens with, typed in the inbox's field.
+    var quickStartInitialPrompt: String?
+    /// The inbox field's text. Held here so it outlives the list, and until a session starts with it.
+    var newSessionDraft: String = ""
+    /// The inbox field's height, which toasts stay above. Zero while it is not shown.
+    var newSessionDockHeight: CGFloat = 0
+    /// Set when an inbox row opens a session at a certain place; that screen clears it once there.
+    var sessionLanding: SessionLanding?
     /// A session whose Changes view should open on the Copy or Worktree section.
     public var openCopyFinishFor: String?
     public var isQuickSwitcherPresented: Bool = false
@@ -343,6 +352,9 @@ public final class AppStore {
     public var isOfflineReadOnly: Bool {
         connectionStatus.isOfflineReadOnly
     }
+
+    /// The PC gave this device read access only: it shows sessions and offers nothing that changes one.
+    var isReadOnlyDevice: Bool { hostProtocol.readOnly }
 
     public var canPerformMutatingActions: Bool {
         !hostProtocol.readOnly && connectionStatus.isOnline
@@ -627,8 +639,9 @@ public final class AppStore {
         isAddHostPresented = true
     }
 
-    public func presentQuickStart(projectPath: String? = nil) {
-        quickStartInitialPath = projectPath
+    public func presentQuickStart(projectPath: String? = nil, prompt: String? = nil) {
+        quickStartInitialPath = projectPath?.isEmpty == false ? projectPath : nil
+        quickStartInitialPrompt = prompt?.isEmpty == false ? prompt : nil
         isQuickStartPresented = true
     }
 
@@ -1574,6 +1587,13 @@ public final class AppStore {
         if let status = try? await client.fetchCodexStatus() {
             codexStatus = status
         }
+    }
+
+    func refreshEngineStatuses() async {
+        async let claude: Void = refreshClaudeStatus()
+        async let agy: Void = refreshAgyStatus()
+        async let codex: Void = refreshCodexStatus()
+        _ = await (claude, agy, codex)
     }
 
     /// Re-check: the companion looks for the Codex CLI again (installed, updated or signed in since).

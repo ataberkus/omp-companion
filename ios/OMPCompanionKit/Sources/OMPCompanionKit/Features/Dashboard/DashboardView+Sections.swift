@@ -21,11 +21,16 @@ extension DashboardView {
     }
 
     @ViewBuilder
-    func cappedRows(_ items: [DashboardItem], key: String, limit: Int?, showFolder: Bool, emphasizeAttention: Bool = false, inbox: Bool = false) -> some View {
+    func cappedRows<Row: View>(
+        _ items: [DashboardItem],
+        key: String,
+        limit: Int?,
+        @ViewBuilder row: @escaping (DashboardItem) -> Row
+    ) -> some View {
         let limit = limit ?? Self.rowPageSize
         let step = 100
         ForEach(items.count > limit ? Array(items.prefix(limit)) : items) { item in
-            sessionRow(item, showFolder: showFolder, emphasizeAttention: emphasizeAttention, inbox: inbox)
+            row(item)
         }
         if items.count > limit {
             Button {
@@ -62,7 +67,9 @@ extension DashboardView {
                 let isCollapsed = parsedSearch.isEmpty && store.isGroupCollapsed(group.bucket.title)
                 Section {
                     if !isCollapsed {
-                        cappedRows(group.items, key: "time:\(group.bucket.id)", limit: limits["time:\(group.bucket.id)"], showFolder: true)
+                        cappedRows(group.items, key: "time:\(group.bucket.id)", limit: limits["time:\(group.bucket.id)"]) {
+                            sessionRow($0, showFolder: true)
+                        }
                     }
                 } header: {
                     timeSectionHeader(group.bucket, count: group.items.count, collapsed: isCollapsed)
@@ -89,7 +96,9 @@ extension DashboardView {
                 let attnCollapsed = parsedSearch.isEmpty && store.isGroupCollapsed(SidebarLayoutHelper.attentionGroupKey)
                 Section {
                     if !attnCollapsed {
-                        cappedRows(attention, key: SidebarLayoutHelper.attentionGroupKey, limit: limits[SidebarLayoutHelper.attentionGroupKey], showFolder: true, emphasizeAttention: true)
+                        cappedRows(attention, key: SidebarLayoutHelper.attentionGroupKey, limit: limits[SidebarLayoutHelper.attentionGroupKey]) {
+                            sessionRow($0, showFolder: true, emphasizeAttention: true)
+                        }
                     }
                 } header: {
                     attentionSectionHeader(count: attention.count, collapsed: attnCollapsed)
@@ -118,7 +127,9 @@ extension DashboardView {
                             .listRowBackground(Color.clear)
                             .listRowInsets(density.listRowInsets)
                         } else {
-                            cappedRows(group.items, key: "proj:\(group.normKey)", limit: limits["proj:\(group.normKey)"], showFolder: false)
+                            cappedRows(group.items, key: "proj:\(group.normKey)", limit: limits["proj:\(group.normKey)"]) {
+                                sessionRow($0, showFolder: false)
+                            }
                         }
                     }
                 } header: {

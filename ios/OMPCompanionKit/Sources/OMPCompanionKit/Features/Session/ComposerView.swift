@@ -18,6 +18,8 @@ public struct ComposerView: View {
     @Binding public var pdfAttachments: [PendingPdfAttachment]
     /// Grown into a full-height editor for a long prompt; the owner folds the transcript away meanwhile.
     @Binding public var isExpanded: Bool
+    /// Pending questions scroll past this height, so the transcript keeps some room.
+    public var questionMaxHeight: CGFloat
 
     public var onOpenModes: () -> Void
     public var onOpenBtw: () -> Void
@@ -69,6 +71,7 @@ public struct ComposerView: View {
         attachments: Binding<[PendingImageAttachment]>,
         pdfAttachments: Binding<[PendingPdfAttachment]>,
         isExpanded: Binding<Bool> = .constant(false),
+        questionMaxHeight: CGFloat,
         onOpenModes: @escaping () -> Void,
         onOpenBtw: @escaping () -> Void
     ) {
@@ -78,6 +81,7 @@ public struct ComposerView: View {
         self._attachments = attachments
         self._pdfAttachments = pdfAttachments
         self._isExpanded = isExpanded
+        self.questionMaxHeight = questionMaxHeight
         self.onOpenModes = onOpenModes
         self.onOpenBtw = onOpenBtw
     }
@@ -301,6 +305,7 @@ public struct ComposerView: View {
     }
 
     private var placeholder: String {
+        if session.composerRequest != nil { return String(localized: "Or type your own answer", bundle: .main) }
         if !store.canPerformMutatingActions, store.connectionStatus != .connecting {
             return String(localized: "PC unreachable: messages wait on this phone…", bundle: .main)
         }
@@ -376,22 +381,256 @@ public struct ComposerView: View {
         session.status == .running || session.status == .queued
     }
 
-    /// A terminal has this session open (Claude Code or OMP): read-only here, Take over in place of the composer.
+    /// The pending question and the composer read as one container. The composer gives way where nothing can be sent: on a
+    /// read-only device, and to Take over while a terminal has this session open (Claude Code or OMP).
     public var body: some View {
-        Group {
-            if let live = session._cliLive {
-                CliLiveComposerLock(store: store, session: session, live: live)
+        VStack(spacing: 0) {
+            if isLocked {
+                if hasQuestion { questionAlone }
+                if let live = session._cliLive, !store.isReadOnlyDevice {
+                    CliLiveComposerLock(store: store, session: session, live: live)
+                }
             } else {
                 composer
             }
         }
-        // The lock has no editor to fill the screen with: give the transcript back.
-        .onChange(of: session._cliLive != nil) { _, locked in
+        // A locked composer has no editor to fill the screen with: give the transcript back.
+        .onChange(of: isLocked) { _, locked in
             if locked { isExpanded = false }
+        }
+        // Other answer in the inbox: the session opens ready to type.
+        .task(id: landsOnAnswer) {
+            guard landsOnAnswer else { return }
+            try? await Task.sleep(nanoseconds: SessionLanding.settleNanoseconds)
+            guard !Task.isCancelled else { return }
+            if !isLocked { isInputFocused = true }
+            store.sessionLanding = nil
         }
         // A Codex session's chips list the models and efforts Codex offers (GET /api/codex), read once per connection.
         .task(id: session.isCodex) {
             if session.isCodex && store.codexStatus == nil { await store.refreshCodexStatus() }
+        }
+    }
+
+    private var isLocked: Bool { store.isReadOnlyDevice || session._cliLive != nil }
+
+    private var landsOnAnswer: Bool {
+        store.sessionLanding == SessionLanding(sessionID: session.id, place: .answer)
+    }
+
+    // MARK: - Pending question
+
+    private var hasQuestion: Bool { !(session.uiRequests?.isEmpty ?? true) }
+
+    /// The question where there is no composer under it.
+    private var questionAlone: some View {
+        PendingQuestionPanel(store: store, session: session, composerRequestID: nil, maxHeight: questionMaxHeight)
+            .background(palette.card)
+            .clipShape(RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                    .stroke(palette.borderStrong, lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, OMPSpace.sm)
+            .background(palette.surface)
+            .overlay(alignment: .top) {
+                Rectangle().fill(palette.border).frame(height: 1)
+            }
+    }
+
+    private var canAnswer: Bool {
+        !isSending && store.canPerformMutatingActions
+            && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Answer in place of the send button. While the session works, holding it still steers the turn or queues a message.
+    @ViewBuilder
+    private func answerControls(for request: UIRequest) -> some View {
+        if session.isWorking {
+            HStack(spacing: OMPSpace.xs) {
+                stopButton
+                Menu {
+                    sendMenuItems
+                } label: {
+                    answerLabel
+                } primaryAction: {
+                    Task { await submitAnswer(to: request) }
+                }
+                .disabled(!canSend)
+                .accessibilityHint("Touch and hold to steer the turn or queue a message instead.")
+            }
+        } else {
+            Button {
+                Task { await submitAnswer(to: request) }
+            } label: {
+                answerLabel
+            }
+            .buttonStyle(.plain)
+            .disabled(!canAnswer)
+        }
+    }
+
+    private var answerLabel: some View {
+        HStack(spacing: OMPSpace.xs) {
+            if isSending { ProgressView().controlSize(.small) }
+            Text("Answer")
+                .lineLimit(1)
+        }
+        .font(OMPFont.body.weight(.semibold))
+        .foregroundStyle(canAnswer ? palette.accentForeground : palette.muted)
+        .padding(.horizontal, OMPSpace.md)
+        .frame(minHeight: 34)
+        .background(canAnswer ? palette.accent : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+        .frame(minHeight: 44)
+        .padding(.trailing, OMPSpace.xs)
+        .fixedSize()
+        .contentShape(Rectangle())
+    }
+
+    /// Sends the text as the question's answer. It stays in the field until the answer is in; attachments stay for the next
+    /// message, since an answer takes text only.
+    private func submitAnswer(to request: UIRequest) async {
+        guard canAnswer else { return }
+        let typed = text
+        isSending = true
+        defer { isSending = false }
+        do {
+            let fields = request.answer(typing: typed.trimmingCharacters(in: .whitespacesAndNewlines))
+            guard try await store.answerRequest(request.id, in: session.id, with: fields) else { return }
+            store.notificationManager.triggerHaptic(.success)
+            isInputFocused = false
+            if text == typed {
+                text = ""
+                predictedSuffix = nil
+                hasLocalUnpushedEdits = true
+                scheduleDraftSave()
+            }
+            if isExpanded {
+                withAnimation(OMPMotion.standard(reduceMotion)) { isExpanded = false }
+            }
+        } catch {
+            store.showToast(error.localizedDescription, isError: true)
+            store.notificationManager.triggerHaptic(.error)
+        }
+    }
+
+    /// What the send button does: answers the question it stands under, steers a running turn, or sends a prompt.
+    private func sendPrimary() async {
+        if let request = session.composerRequest {
+            await submitAnswer(to: request)
+        } else {
+            await dispatch(type: session.isWorking ? "steer" : "prompt")
+        }
+    }
+
+    // MARK: - Field and send controls
+
+    /// The text, its expand toggle and the send, steer, stop or answer controls.
+    private var inputRow: some View {
+        HStack(alignment: .bottom, spacing: 0) {
+            PasteAwareTextField(
+                placeholder: placeholder,
+                text: $text,
+                isFocused: $isInputFocused,
+                maxLines: isHeightCompact ? 3 : 6,
+                fillsHeight: isExpanded,
+                onPasteAttachment: attachClipboardContent
+            )
+            .frame(maxHeight: isExpanded ? .infinity : nil)
+            .padding(.leading, OMPSpace.md)
+            .padding(.trailing, OMPSpace.md + 26)
+            .padding(.vertical, OMPSpace.sm)
+            .overlay(alignment: isExpanded ? .topTrailing : .bottomTrailing) {
+                expandToggle
+            }
+            .disabled(!store.canComposePrompts)
+            .onChange(of: text) { _, next in
+                if next != lastSyncedText {
+                    hasLocalUnpushedEdits = true
+                    scheduleDraftSave()
+                }
+                if next.isEmpty { expandHintDismissed = false }
+                handleMentionSearch(next)
+                scheduleWordPrediction(next)
+            }
+
+            if let request = session.composerRequest {
+                answerControls(for: request)
+            } else {
+                sendControls
+            }
+        }
+        .frame(maxHeight: isExpanded ? .infinity : nil, alignment: .bottom)
+    }
+
+    @ViewBuilder
+    private var sendControls: some View {
+        if session.isWorking {
+            HStack(spacing: OMPSpace.xs) {
+                stopButton
+                Menu {
+                    sendMenuItems
+                } label: {
+                    sendGlyph(tint: canSend ? palette.accent : palette.raised, enabled: canSend)
+                } primaryAction: {
+                    Task { await sendPrimary() }
+                }
+                .disabled(!canSend)
+                .accessibilityLabel("Steer turn or queue follow-up")
+            }
+        } else {
+            Button {
+                Task { await sendPrimary() }
+            } label: {
+                if isSending {
+                    ProgressView()
+                        .frame(width: 44, height: 44)
+                } else {
+                    sendGlyph(tint: canSend ? palette.accent : palette.raised, enabled: canSend)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Send prompt")
+        }
+    }
+
+    private var stopButton: some View {
+        Button {
+            Task { await store.abortActiveSession() }
+        } label: {
+            Image(systemName: "stop.fill")
+                .font(OMPFont.body.weight(.bold))
+                .foregroundStyle(palette.background)
+                .frame(width: 34, height: 34)
+                .background(palette.red, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!store.canPerformMutatingActions)
+        .accessibilityLabel("Stop active turn")
+    }
+
+    /// The ways to send while a turn runs.
+    @ViewBuilder
+    private var sendMenuItems: some View {
+        Button {
+            Task { await dispatch(type: "steer") }
+        } label: {
+            Label("Steer Current Turn", systemImage: "arrow.triangle.turn.up.right.diamond")
+        }
+        Button {
+            Task { await dispatch(type: "follow_up") }
+        } label: {
+            Label("Queue Follow-Up", systemImage: "text.append")
+        }
+        Button {
+            Task { await dispatch(type: "interrupt") }
+        } label: {
+            Label("Stop & Send Immediately", systemImage: "bolt.circle")
         }
     }
 
@@ -477,7 +716,30 @@ public struct ComposerView: View {
             // Main composer card
             VStack(spacing: OMPSpace.xs) {
                 if let call = session._live { voiceBar(call) }
-                // Top chip row: Model, Modes, Context
+                // One container: a pending question with its options, then the text and its controls.
+                VStack(spacing: 0) {
+                    if hasQuestion {
+                        PendingQuestionPanel(
+                            store: store,
+                            session: session,
+                            composerRequestID: session.composerRequest?.id,
+                            maxHeight: questionMaxHeight
+                        )
+                        Rectangle().fill(palette.border).frame(height: 1)
+                    }
+                    inputRow
+                }
+                .frame(maxHeight: isExpanded ? .infinity : nil, alignment: .bottom)
+                .background(palette.card)
+                .clipShape(RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
+                        .stroke(isInputFocused ? palette.accentLine : palette.borderStrong, lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
+                .padding(.horizontal, OMPSpace.md)
+
+                // Chip row: model, modes, context
                 if showsSecondaryRows {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: OMPSpace.xs) {
@@ -664,101 +926,6 @@ public struct ComposerView: View {
                     }
                 }
 
-                // One field: the text, its expand toggle and the send/steer/stop controls share a single outline.
-                HStack(alignment: .bottom, spacing: 0) {
-                    PasteAwareTextField(
-                        placeholder: placeholder,
-                        text: $text,
-                        isFocused: $isInputFocused,
-                        maxLines: isHeightCompact ? 3 : 6,
-                        fillsHeight: isExpanded,
-                        onPasteAttachment: attachClipboardContent
-                    )
-                    .frame(maxHeight: isExpanded ? .infinity : nil)
-                    .padding(.leading, OMPSpace.md)
-                    .padding(.trailing, OMPSpace.md + 26)
-                    .padding(.vertical, OMPSpace.sm)
-                    .overlay(alignment: isExpanded ? .topTrailing : .bottomTrailing) {
-                        expandToggle
-                    }
-                    .disabled(!store.canComposePrompts)
-                    .onChange(of: text) { _, next in
-                        if next != lastSyncedText {
-                            hasLocalUnpushedEdits = true
-                            scheduleDraftSave()
-                        }
-                        if next.isEmpty { expandHintDismissed = false }
-                        handleMentionSearch(next)
-                        scheduleWordPrediction(next)
-                    }
-
-                    // Primary send/steer/stop controls
-                    if session.isWorking {
-                        HStack(spacing: OMPSpace.xs) {
-                            Button {
-                                Task { await store.abortActiveSession() }
-                            } label: {
-                                Image(systemName: "stop.fill")
-                                    .font(OMPFont.body.weight(.bold))
-                                    .foregroundStyle(palette.background)
-                                    .frame(width: 34, height: 34)
-                                    .background(palette.red, in: Circle())
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(!store.canPerformMutatingActions)
-                            .accessibilityLabel("Stop active turn")
-
-                            Menu {
-                                Button {
-                                    Task { await dispatch(type: "steer") }
-                                } label: {
-                                    Label("Steer Current Turn", systemImage: "arrow.triangle.turn.up.right.diamond")
-                                }
-                                Button {
-                                    Task { await dispatch(type: "follow_up") }
-                                } label: {
-                                    Label("Queue Follow-Up", systemImage: "text.append")
-                                }
-                                Button {
-                                    Task { await dispatch(type: "interrupt") }
-                                } label: {
-                                    Label("Stop & Send Immediately", systemImage: "bolt.circle")
-                                }
-                            } label: {
-                                sendGlyph(tint: canSend ? palette.accent : palette.raised, enabled: canSend)
-                            } primaryAction: {
-                                Task { await dispatch(type: "steer") }
-                            }
-                            .disabled(!canSend)
-                            .accessibilityLabel("Steer turn or queue follow-up")
-                        }
-                    } else {
-                        Button {
-                            Task { await dispatch(type: "prompt") }
-                        } label: {
-                            if isSending {
-                                ProgressView()
-                                    .frame(width: 44, height: 44)
-                            } else {
-                                sendGlyph(tint: canSend ? palette.accent : palette.raised, enabled: canSend)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canSend)
-                        .accessibilityLabel("Send prompt")
-                    }
-                }
-                .frame(maxHeight: isExpanded ? .infinity : nil, alignment: .bottom)
-                .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
-                        .stroke(isInputFocused ? palette.accentLine : palette.borderStrong, lineWidth: 1)
-                        .allowsHitTesting(false)
-                )
-                .padding(.horizontal, OMPSpace.md)
-
                 // Attachment & utility toolbar
                 if showsSecondaryRows {
                     HStack(spacing: 0) {
@@ -848,7 +1015,7 @@ public struct ComposerView: View {
                 // Cmd+Return sends (or steers while working); Escape leaves the full editor.
                 VStack {
                     Button("Send prompt") {
-                        Task { await dispatch(type: session.isWorking ? "steer" : "prompt") }
+                        Task { await sendPrimary() }
                     }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canSend)

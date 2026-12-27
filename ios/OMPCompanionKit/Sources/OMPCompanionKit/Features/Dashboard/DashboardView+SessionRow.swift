@@ -4,96 +4,144 @@ import UIKit
 #endif
 
 extension DashboardView {
+    /// A session in the grouped lists, by time or by project.
     @ViewBuilder
-    func sessionRow(_ item: DashboardItem, showFolder: Bool, emphasizeAttention: Bool = false, inbox: Bool = false) -> some View {
-        let isSelected = horizontalSizeClass == .regular && item.session != nil && store.selectedSessionID == item.session?.id
+    func sessionRow(_ item: DashboardItem, showFolder: Bool, emphasizeAttention: Bool = false) -> some View {
+        let isSelected = isRowSelected(item)
         let glance = rowGlance(for: item)
-        let inboxState = inbox ? DashboardInboxState(item, glance: glance) : nil
         // At accessibility text sizes the title keeps the full width and wraps; the time moves below it.
         let isLargeText = dynamicTypeSize.isAccessibilitySize
 
-        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
-            Button {
-                openRow(item)
-            } label: {
-                HStack(alignment: .top, spacing: OMPSpace.sm) {
-                    if let inboxState, inboxState.glance == nil {
-                        Image(systemName: "text.bubble.fill")
-                            .font(OMPFont.meta.weight(.semibold))
-                            .foregroundStyle(inboxState.color(palette))
-                            .frame(width: rowGlyphSize, height: rowGlyphSize)
+        rowContainer(item, glance: glance) {
+            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                Button {
+                    openRow(item)
+                } label: {
+                    HStack(alignment: .top, spacing: OMPSpace.sm) {
+                        SessionGlanceIndicator(glance)
                             .padding(.top, 1)
-                    } else {
-                        SessionGlanceIndicator(inboxState?.glance ?? glance)
-                            .padding(.top, 1)
-                    }
 
-                    VStack(alignment: .leading, spacing: density.rowLineSpacing) {
-                        HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
-                            Text(item.title)
-                                .font(OMPFont.rowTitle.weight(item.isUnseen ? .semibold : .medium))
-                                .foregroundStyle(palette.foreground)
-                                .lineLimit(isLargeText ? 3 : density.rowTitleLineLimit)
-                                .multilineTextAlignment(.leading)
+                        VStack(alignment: .leading, spacing: density.rowLineSpacing) {
+                            HStack(alignment: .firstTextBaseline, spacing: OMPSpace.xs) {
+                                Text(item.title)
+                                    .font(OMPFont.rowTitle.weight(item.isUnseen ? .semibold : .medium))
+                                    .foregroundStyle(palette.foreground)
+                                    .lineLimit(isLargeText ? 3 : density.rowTitleLineLimit)
+                                    .multilineTextAlignment(.leading)
 
-                            if !isLargeText {
-                                Spacer(minLength: OMPSpace.xs)
-                                pinAndAge(item)
+                                if !isLargeText {
+                                    Spacer(minLength: OMPSpace.xs)
+                                    rowAge(item)
+                                }
                             }
-                        }
 
-                        if emphasizeAttention, let session = item.session, let reason = attentionReason(for: session) {
-                            Text(reason)
-                                .font(OMPFont.micro.weight(.medium))
-                                .foregroundStyle(glance.color(palette))
-                                .lineLimit(1)
-                        }
+                            if emphasizeAttention, let session = item.session, let reason = attentionReason(for: session) {
+                                Text(reason)
+                                    .font(OMPFont.micro.weight(.medium))
+                                    .foregroundStyle(glance.color(palette))
+                                    .lineLimit(1)
+                            }
 
-                        if let inboxState {
-                            inboxStatusLine(item, state: inboxState)
-                            if let detail = inboxDetail(item) {
-                                Text(detail)
-                                    .font(OMPFont.meta)
+                            metaLine(item, showFolder: showFolder)
+
+                            if isLargeText { rowAge(item) }
+
+                            if density.showsRowPreview, let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
+                                Text(preview)
+                                    .font(OMPFont.micro)
                                     .foregroundStyle(palette.muted)
-                                    .lineLimit(item.needsYou ? 2 : 1)
+                                    .lineLimit(2)
                                     .multilineTextAlignment(.leading)
                             }
-                        } else {
-                            metaLine(item, showFolder: showFolder)
-                        }
-
-                        if isLargeText {
-                            HStack(spacing: OMPSpace.xs) { pinAndAge(item) }
-                        }
-
-                        if density.showsRowPreview, let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
-                            Text(preview)
-                                .font(OMPFont.micro)
-                                .foregroundStyle(palette.muted)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
+                .buttonStyle(.borderless)
 
-            if let session = item.session, session.resolvedSubagentCount > 0 || (!inbox && (session.totalCost ?? 0) > 0) {
-                subagentInlineBar(for: session)
-                    .padding(.leading, OMPSpace.sm + 16)
+                if let session = item.session, session.resolvedSubagentCount > 0 || (session.totalCost ?? 0) > 0 {
+                    subagentInlineBar(for: session)
+                        .padding(.leading, OMPSpace.sm + 16)
+                }
             }
+            .padding(.vertical, density.rowVerticalPadding)
+            .ompListRow(palette, density: density, selected: isSelected, tint: emphasizeAttention ? palette.amberSoft.opacity(0.18) : nil)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilityLabel(for: item, state: glance.label, detail: rowStatusLabel(for: item)))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityActions { rowAccessibilityActions(item) }
         }
-        .padding(.vertical, density.rowVerticalPadding)
+    }
+
+    /// A Needs you row of the inbox, part of one bordered group; a question's row is tinted.
+    @ViewBuilder
+    func requestRow(_ item: DashboardItem, isFirst: Bool, isLast: Bool) -> some View {
+        let isSelected = isRowSelected(item)
+        let glance = rowGlance(for: item)
+        let request = DashboardRequest(item)
+        let tint: Color? = isSelected ? palette.accentSoft : (request.isQuestion ? palette.questionTint : nil)
+
+        rowContainer(item, glance: glance) {
+            InboxRequestRow(
+                request: request,
+                state: DashboardInboxState(item, glance: glance),
+                age: ago(item),
+                isPinned: item.isPinned,
+                isSelected: isSelected,
+                showsButtons: !store.isReadOnlyDevice,
+                isOnline: store.canPerformMutatingActions,
+                isBusy: item.session.map { busySessionIDs.contains($0.id) } ?? false,
+                open: { openRow(item) },
+                perform: { action in perform(action, request, on: item) }
+            ) {
+                rowAccessibilityActions(item)
+            }
+            .ompGroupedListRow(palette, isFirst: isFirst, isLast: isLast, tint: tint)
+        }
+    }
+
+    /// A Working or Recent row of the inbox.
+    @ViewBuilder
+    func quietRow(_ item: DashboardItem) -> some View {
+        let isSelected = isRowSelected(item)
+        let glance = rowGlance(for: item)
+        let state = DashboardInboxState(item, glance: glance)
+        let step = item.currentStep(state)
+
+        rowContainer(item, glance: glance) {
+            InboxQuietRow(
+                title: item.title,
+                state: state,
+                step: step,
+                folder: item.folder,
+                age: ago(item),
+                isPinned: item.isPinned,
+                isUnseen: item.isUnseen,
+                open: { openRow(item) }
+            )
+            .ompListRow(palette, density: density, selected: isSelected)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(accessibilityLabel(for: item, state: state.label, detail: step))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityActions { rowAccessibilityActions(item) }
+        }
+    }
+
+    private func isRowSelected(_ item: DashboardItem) -> Bool {
+        horizontalSizeClass == .regular && item.session != nil && store.selectedSessionID == item.session?.id
+    }
+
+    /// What every row shares: its place in the scroll memory, the swipe actions and the long-press menu.
+    private func rowContainer<Row: View>(
+        _ item: DashboardItem,
+        glance: SessionGlance,
+        @ViewBuilder row: () -> Row
+    ) -> some View {
+        row()
         .id(item.id)
         .onAppear { scrollMemory.visibleRowIDs.insert(item.id) }
         .onDisappear { scrollMemory.visibleRowIDs.remove(item.id) }
-        .ompListRow(palette, density: density, selected: isSelected, tint: emphasizeAttention ? palette.amberSoft.opacity(0.18) : nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel(for: item, state: inboxState?.label ?? glance.label, detail: inbox ? inboxDetail(item) : rowStatusLabel(for: item)))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityActions { rowAccessibilityActions(item) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
                 togglePin(item)
@@ -177,75 +225,17 @@ extension DashboardView {
         return compact.isEmpty ? CompanionFormatters.relativeDate(item.updatedAt) : compact
     }
 
-    @ViewBuilder
-    private func pinAndAge(_ item: DashboardItem) -> some View {
-        if item.isPinned {
-            Image(systemName: "pin.fill")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(palette.muted)
-                .accessibilityHidden(true)
-        }
-        Text(ago(item))
-            .font(OMPFont.count)
-            .foregroundStyle(item.isUnseen ? palette.accent : palette.muted)
-            .lineLimit(1)
-            .fixedSize()
+    private func rowAge(_ item: DashboardItem) -> some View {
+        SessionRowAge(age: ago(item), isPinned: item.isPinned, isUnseen: item.isUnseen)
     }
 
-    /// State, then workspace, then tags and model as far as the width and text size allow; the state never truncates
-    /// to make room for the rest.
-    private func inboxStatusLine(_ item: DashboardItem, state: DashboardInboxState) -> some View {
-        let stateText = Text(state.label)
-            .font(OMPFont.meta.weight(.semibold))
-            .foregroundStyle(state.color(palette))
-            .lineLimit(2)
-            .multilineTextAlignment(.leading)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: OMPSpace.sm) {
-                stateText
-                folderLabel(item, font: OMPFont.meta)
-                rowTags(item, engineTint: nil)
-                modelText(item)
-            }
-            HStack(spacing: OMPSpace.sm) {
-                stateText
-                folderLabel(item, font: OMPFont.meta)
-                rowTags(item, engineTint: nil)
-            }
-            VStack(alignment: .leading, spacing: density.rowLineSpacing) {
-                stateText
-                HStack(spacing: OMPSpace.sm) {
-                    folderLabel(item, font: OMPFont.meta)
-                    rowTags(item, engineTint: nil)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The question asked, the failure, or what the agent is doing right now.
-    private func inboxDetail(_ item: DashboardItem) -> String? {
-        let text: String?
-        if let request = item.session?.uiRequests?.first {
-            text = request.title ?? request.message
-        } else if item.needsReview {
-            text = nil
-        } else if item.status == .error {
-            text = item.session?.error
-        } else {
-            text = item.isWorking ? item.taskText : nil
-        }
-        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-        return trimmed
-    }
-
-    private func folderLabel(_ item: DashboardItem, font: Font) -> some View {
+    private func folderLabel(_ item: DashboardItem) -> some View {
         HStack(spacing: OMPSpace.xs) {
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(Color.fromCSS(item.color))
                 .frame(width: 6, height: 6)
             Text(item.folder)
-                .font(font.weight(.medium))
+                .font(OMPFont.micro.weight(.medium))
                 .foregroundStyle(palette.foreground.opacity(0.8))
                 .lineLimit(1)
         }
@@ -300,7 +290,7 @@ extension DashboardView {
     private func metaLine(_ item: DashboardItem, showFolder: Bool) -> some View {
         HStack(spacing: OMPSpace.sm) {
             if showFolder {
-                folderLabel(item, font: OMPFont.micro)
+                folderLabel(item)
                     .layoutPriority(1)
             }
 
@@ -480,15 +470,14 @@ extension DashboardView {
                 .font(OMPFont.mono)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if item.modelLabel != nil || item.branch != nil {
-                HStack(spacing: OMPSpace.sm) {
-                    if let model = item.modelLabel {
-                        OMPTag(model, systemImage: "cpu", monospaced: true)
-                    }
-                    if let branch = item.branch, !branch.isEmpty {
-                        OMPTag(branch, systemImage: "arrow.triangle.branch", monospaced: true)
-                    }
+            OMPFlowLayout(spacing: OMPSpace.sm) {
+                if let model = item.modelLabel {
+                    OMPTag(model, systemImage: "cpu", monospaced: true)
                 }
+                if let branch = item.branch, !branch.isEmpty {
+                    OMPTag(branch, systemImage: "arrow.triangle.branch", monospaced: true)
+                }
+                rowTags(item, engineTint: nil)
             }
             if let preview = item.preview?.trimmingCharacters(in: .whitespacesAndNewlines), !preview.isEmpty {
                 Text(preview)
@@ -512,6 +501,54 @@ extension DashboardView {
         } else if let native = item.nativeSummary {
             store.selectedNativeSessionFile = native.file
             store.open(.history)
+        }
+    }
+
+    /// A Needs you row's button.
+    private func perform(_ action: InboxAction, _ request: DashboardRequest, on item: DashboardItem) {
+        guard let session = item.session else { return }
+        switch action {
+        case .answer, .review, .open:
+            openRow(item)
+        case .typeAnswer:
+            store.sessionLanding = SessionLanding(sessionID: session.id, place: .answer)
+            openRow(item)
+        case .reviewPlan:
+            store.sessionLanding = SessionLanding(sessionID: session.id, place: .plan)
+            openRow(item)
+        case .choose(let option):
+            guard case .question(let question) = request.kind else { return }
+            answer(question, in: session, with: question.answer(choosing: option))
+        case .confirm(let yes):
+            guard case .question(let question) = request.kind else { return }
+            answer(question, in: session, with: ["confirmed": yes])
+        case .retry:
+            whileBusy(session) { await store.retryLastPrompt(in: session) }
+        case .markDone:
+            whileBusy(session) { await store.completeSession(session) }
+        }
+    }
+
+    private func answer(_ question: UIRequest, in session: SessionSummary, with fields: [String: Any]) {
+        whileBusy(session) {
+            do {
+                if try await store.answerRequest(question.id, in: session.id, with: fields) {
+                    store.notificationManager.triggerHaptic(.success)
+                }
+            } catch {
+                store.showToast(error.localizedDescription, isError: true)
+                store.notificationManager.triggerHaptic(.error)
+            }
+        }
+    }
+
+    /// Runs a row's request with that row's buttons off, so a second tap cannot send it twice.
+    private func whileBusy(_ session: SessionSummary, _ work: @escaping @MainActor () async -> Void) {
+        guard !busySessionIDs.contains(session.id) else { return }
+        busySessionIDs.insert(session.id)
+        Task {
+            await work()
+            busySessionIDs.remove(session.id)
         }
     }
 

@@ -30,7 +30,7 @@ public struct RootContainerView: View {
     private var toastBottomInset: CGFloat {
         guard usesTabs, !store.hosts.isEmpty else { return OMPSpace.lg }
         if store.section == .sessions && store.isDetailActiveOnCompact { return OMPSpace.lg }
-        return 56
+        return 56 + (store.section == .sessions ? store.newSessionDockHeight : 0)
     }
 
     public var body: some View {

@@ -365,3 +365,53 @@ extension AppStorePollingTests {
         XCTAssertEqual(page.hasNewer, true)
     }
 }
+
+extension AppStorePollingTests {
+    /// Paths of the requests a retry of session `s1` makes, polls of the whole store left out.
+    private static func sessionPaths() -> [String] {
+        StubURLProtocol.requests.compactMap { $0.url?.path }.filter { $0.hasPrefix("/api/sessions/s1/") }
+    }
+
+    /// A long failed turn fills the newest page, so the prompt to send again is on the page before it.
+    @MainActor
+    func testTryAgainFindsThePromptOnAnEarlierPage() async throws {
+        let (store, _) = try makeStore(baseURL: "https://retry.invalid")
+        StubURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/api/state":
+                return StubURLProtocol.reply(request, body: #"{"tx":{"session":"s1","epoch":"t","rev":1,"messages":[{"id":"a2","role":"assistant","text":"Failed"}],"hasMore":true}}"#)
+            case "/api/sessions/s1/messages":
+                return StubURLProtocol.reply(request, body: #"{"messages":[{"id":"u1","role":"user","text":"Fix the login"},{"id":"a1","role":"assistant","text":"On it"}],"hasMore":false}"#)
+            case "/api/sessions/s1/command":
+                return StubURLProtocol.reply(request, body: #"{"id":"s1","title":"First","status":"running"}"#)
+            default:
+                return StubURLProtocol.reply(request, status: 404, body: notFoundBody)
+            }
+        }
+
+        await store.retryLastPrompt(in: SessionSummary(id: "s1", title: "First", cwd: "", status: .error))
+
+        XCTAssertEqual(Self.sessionPaths(), ["/api/sessions/s1/messages", "/api/sessions/s1/command"])
+        let page = try XCTUnwrap(StubURLProtocol.requests.first { $0.url?.path == "/api/sessions/s1/messages" })
+        XCTAssertEqual(Self.queryValue("before", in: page), "a2")
+        XCTAssertNil(store.toast)
+    }
+
+    /// The phone does not hold a sent picture, so the prompt must not go out again without it.
+    @MainActor
+    func testTryAgainDoesNotResendAPromptWithoutItsImage() async throws {
+        let (store, _) = try makeStore(baseURL: "https://retry-image.invalid")
+        StubURLProtocol.handler = { request in
+            guard request.url?.path == "/api/state" else {
+                return StubURLProtocol.reply(request, status: 404, body: notFoundBody)
+            }
+            return StubURLProtocol.reply(request, body: #"{"tx":{"session":"s1","epoch":"t","rev":1,"messages":[{"id":"u1","role":"user","text":"What is this?","hasImage":true}],"hasMore":false}}"#)
+        }
+
+        await store.retryLastPrompt(in: SessionSummary(id: "s1", title: "First", cwd: "", status: .error))
+
+        XCTAssertFalse(Self.sessionPaths().contains("/api/sessions/s1/command"))
+        XCTAssertEqual(store.toast?.isError, true)
+        XCTAssertEqual(store.selectedSessionID, "s1", "the session opens so the image can be attached again")
+    }
+}

@@ -484,20 +484,6 @@ public struct SessionDetailView: View {
             .opacity(composerExpanded ? 0 : 1)
             .accessibilityHidden(composerExpanded)
 
-            if !(liveSession.uiRequests?.isEmpty ?? true) {
-                ScrollView {
-                    InteractivePromptStack(store: store, session: liveSession)
-                        .padding(.horizontal, OMPSpace.md)
-                        .padding(.vertical, OMPSpace.sm)
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: promptStackMaxHeight)
-                .background(palette.surface)
-                .overlay(alignment: .top) {
-                    Rectangle().fill(palette.border).frame(height: 1)
-                }
-            }
-
             OutboxQueueBar(store: store, sessionID: liveSession.id) { item in
                 Task { await editOutboxItem(item) }
             }
@@ -509,12 +495,25 @@ public struct SessionDetailView: View {
                 attachments: $composerAttachments,
                 pdfAttachments: $composerPdfs,
                 isExpanded: $composerExpanded,
+                questionMaxHeight: promptStackMaxHeight,
                 onOpenModes: { showModesSheet = true },
                 onOpenBtw: { showBtwSheet = true }
             )
             .frame(maxHeight: composerExpanded ? .infinity : nil, alignment: .bottom)
         }
         .animation(OMPMotion.standard(reduceMotion), value: composerExpanded)
+        // Review plan in the inbox: the session opens with its plan.
+        .task(id: landsOnPlan) {
+            guard landsOnPlan else { return }
+            try? await Task.sleep(nanoseconds: SessionLanding.settleNanoseconds)
+            guard !Task.isCancelled else { return }
+            if liveSession.hasPlanReviewPending { showPlanReviewSheet = true }
+            store.sessionLanding = nil
+        }
+    }
+
+    private var landsOnPlan: Bool {
+        store.sessionLanding == SessionLanding(sessionID: session.id, place: .plan)
     }
 
     // MARK: - Session Alerts & Contextual Banners
@@ -988,16 +987,9 @@ public struct SessionDetailView: View {
     private func resendDroppedSteer(_ msg: TranscriptMessage) async {
         guard let client = store.activeClient else { return }
         let type = liveSession.isWorking ? "steer" : "prompt"
-        // A steer's PDFs go again as their reference lines, so OMP reads the stored files; without stored paths they
-        // must be attached again.
-        let own = msg.textAndPdfs
-        var message = own.text
-        if !own.pdfs.isEmpty {
-            guard own.pdfs.allSatisfy({ $0.path?.isEmpty == false }) else {
-                store.showToast(String(localized: "Reattach the PDF before resending.", bundle: .main), isError: true)
-                return
-            }
-            message = PdfAttachmentProcessor.withPdfRefs(own.text == "PDF attached" ? "" : own.text, pdfs: own.pdfs)
+        guard let message = msg.resendText else {
+            store.showToast(String(localized: "Reattach the PDF before resending.", bundle: .main), isError: true)
+            return
         }
         do {
             let updated = try await client.sendSessionPrompt(sessionId: liveSession.id, type: type, message: message)

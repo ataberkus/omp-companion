@@ -83,6 +83,113 @@ private extension DashboardItem {
     }
 }
 
+/// A button on a Needs you row.
+enum InboxAction: Equatable {
+    /// One of the question's own options.
+    case choose(String)
+    case confirm(Bool)
+    /// Opens the session with the answer field focused.
+    case typeAnswer
+    case answer
+    case reviewPlan
+    case retry
+    case review
+    case markDone
+    case open
+
+    var title: String {
+        switch self {
+        case .choose(let option): return option
+        case .confirm(let yes): return yes ? String(localized: "Yes", bundle: .main) : String(localized: "No", bundle: .main)
+        case .typeAnswer: return String(localized: "Other answer", bundle: .main)
+        case .answer: return String(localized: "Answer", bundle: .main)
+        case .reviewPlan: return String(localized: "Review plan", bundle: .main)
+        case .retry: return String(localized: "Try again", bundle: .main)
+        case .review: return String(localized: "Review", bundle: .main)
+        case .markDone: return String(localized: "Mark as done", bundle: .main)
+        case .open: return String(localized: "Open", bundle: .main)
+        }
+    }
+
+    /// It changes the session, so it needs the PC. The others only open a screen.
+    var needsConnection: Bool {
+        switch self {
+        case .choose, .confirm, .retry, .markDone: return true
+        case .typeAnswer, .answer, .reviewPlan, .review, .open: return false
+        }
+    }
+
+    /// Drawn quietly beside the row's main button.
+    var isSecondary: Bool {
+        switch self {
+        case .typeAnswer, .markDone, .open: return true
+        case .choose, .confirm, .answer, .reviewPlan, .retry, .review: return false
+        }
+    }
+}
+
+/// What a Needs you row says and offers. The wording is the same on the web.
+struct DashboardRequest {
+    enum Kind: Equatable {
+        case question(UIRequest)
+        case plan
+        case error
+        case review
+        /// Something new since the session was last looked at, and nothing to decide.
+        case activity
+    }
+
+    let kind: Kind
+    let title: String
+    let detail: String
+
+    init(_ item: DashboardItem) {
+        if let request = item.session?.uiRequests?.first {
+            kind = .question(request)
+            title = request.questionText
+            detail = "\(item.title), \(item.folder)"
+        } else if item.needsReview {
+            kind = .plan
+            title = String(localized: "\(item.title) has a plan to review", bundle: .main)
+            detail = item.folder
+        } else if item.status == .error {
+            kind = .error
+            title = String(localized: "\(item.title) stopped with an error", bundle: .main)
+            let reason = item.session?.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            detail = reason.isEmpty ? item.folder : "\(item.folder): \(reason)"
+        } else if item.status == .review {
+            kind = .review
+            title = String(localized: "\(item.title) is ready for review", bundle: .main)
+            detail = item.folder
+        } else {
+            kind = .activity
+            title = String(localized: "\(item.title) has new activity", bundle: .main)
+            detail = item.folder
+        }
+    }
+
+    /// The row's buttons, the likeliest first.
+    var actions: [InboxAction] {
+        switch kind {
+        case .question(let request):
+            switch request.inlineAnswer {
+            case .choices(let options, let other): return options.map(InboxAction.choose) + (other ? [.typeAnswer] : [])
+            case .confirm: return [.confirm(true), .confirm(false)]
+            case .openSession: return [.answer]
+            }
+        case .plan: return [.reviewPlan]
+        case .error: return [.retry, .open]
+        case .review: return [.review, .markDone]
+        case .activity: return [.open]
+        }
+    }
+
+    var isQuestion: Bool {
+        if case .question = kind { return true }
+        return false
+    }
+}
+
 /// What an inbox row says about its session. `glance` is nil for an update not looked at yet, which has no status of its own.
 struct DashboardInboxState {
     let glance: SessionGlance?
@@ -104,9 +211,14 @@ struct DashboardInboxState {
             label = shown.label
         }
     }
+}
 
-    func color(_ palette: OMPPalette) -> Color {
-        glance?.color(palette) ?? palette.accent
+extension DashboardItem {
+    /// What a working session is doing right now, or just its state when it does not say; nil for a session that is not working.
+    func currentStep(_ state: DashboardInboxState) -> String? {
+        guard isWorking else { return nil }
+        let step = taskText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return step.isEmpty ? state.label : step
     }
 }
 
@@ -144,7 +256,16 @@ extension DashboardView {
             ForEach(shown) { section in
                 let key = "inbox:\(section.id)"
                 Section {
-                    cappedRows(section.items, key: key, limit: limits[key], showFolder: true, inbox: true)
+                    if section.queue == .needsYou {
+                        let limit = limits[key] ?? Self.rowPageSize
+                        let firstID = section.items.first?.id
+                        let lastID = section.items.prefix(limit).last?.id
+                        cappedRows(section.items, key: key, limit: limit) { item in
+                            requestRow(item, isFirst: item.id == firstID, isLast: item.id == lastID)
+                        }
+                    } else {
+                        cappedRows(section.items, key: key, limit: limits[key]) { quietRow($0) }
+                    }
                 } header: {
                     inboxSectionHeader(section)
                 }

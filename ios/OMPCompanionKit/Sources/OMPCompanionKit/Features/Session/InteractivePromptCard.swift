@@ -6,25 +6,95 @@ import UIKit
 
 // MARK: - Interactive UI Request Host (ask, select, confirm, input, editor, custom)
 
-public struct InteractivePromptStack: View {
+/// A session's pending questions on a light accent tint, joined to whatever holds them. As tall as its content, up to
+/// `maxHeight`, then it scrolls. The question the composer answers comes last, right above the composer.
+struct PendingQuestionPanel: View {
     @Environment(\.ompPalette) private var palette
     @Bindable var store: AppStore
-    public let session: SessionSummary
+    let session: SessionSummary
+    /// The question whose free text goes through the composer; nil where there is no composer.
+    let composerRequestID: String?
+    let maxHeight: CGFloat
 
-    public init(store: AppStore, session: SessionSummary) {
-        self.store = store
-        self.session = session
-    }
+    @State private var contentHeight: CGFloat?
 
-    public var body: some View {
-        let requests = session.uiRequests ?? []
-        if !requests.isEmpty {
-            VStack(spacing: OMPSpace.sm) {
+    var body: some View {
+        let requests = orderedRequests
+        ScrollView {
+            VStack(spacing: 0) {
                 ForEach(requests) { request in
-                    InteractivePromptCard(store: store, session: session, request: request)
+                    if request.id != requests.first?.id {
+                        Rectangle().fill(palette.border).frame(height: 1)
+                    }
+                    if store.isReadOnlyDevice {
+                        ReadOnlyQuestion(request: request)
+                    } else {
+                        InteractivePromptCard(
+                            store: store,
+                            session: session,
+                            request: request,
+                            answersInComposer: request.id == composerRequestID
+                        )
+                    }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                contentHeight = height
+            }
         }
+        .defaultScrollAnchor(requests.count > 1 ? .bottom : .top)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: min(contentHeight ?? maxHeight, maxHeight))
+        .background(palette.questionTint)
+    }
+
+    private var orderedRequests: [UIRequest] {
+        let requests = session.uiRequests ?? []
+        return requests.filter { $0.id != composerRequestID } + requests.filter { $0.id == composerRequestID }
+    }
+}
+
+/// A pending question on a read-only device: what is asked and the options, with nothing to tap.
+private struct ReadOnlyQuestion: View {
+    @Environment(\.ompPalette) private var palette
+    let request: UIRequest
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: OMPSpace.md) {
+            if let questions = request.questions, !questions.isEmpty {
+                ForEach(questions) { question in
+                    entry(question.question, options: question.options.map(\.label))
+                }
+            } else {
+                entry(request.questionText, options: request.options ?? [])
+            }
+        }
+        .padding(OMPSpace.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func entry(_ question: String, options: [String]) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                Image(systemName: "questionmark.circle.fill")
+                    .font(OMPFont.body.weight(.semibold))
+                    .foregroundStyle(palette.amber)
+                    .accessibilityHidden(true)
+                Text(question)
+                    .font(OMPFont.title)
+                    .foregroundStyle(palette.foreground)
+                    .accessibilityLabel(Text("Waiting for answer, \(question)"))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Text(verbatim: "• \(option)")
+                    .font(OMPFont.body)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -34,6 +104,8 @@ public struct InteractivePromptCard: View {
     @Bindable var store: AppStore
     public let session: SessionSummary
     public let request: UIRequest
+    /// The composer right below takes this question's free text, so its options answer with one tap and it has no field.
+    let answersInComposer: Bool
 
     @State private var isSubmitting = false
     @State private var errorMessage: String?
@@ -45,10 +117,11 @@ public struct InteractivePromptCard: View {
     @State private var selectedByQuestion: [String: Set<String>] = [:]
     @State private var customByQuestion: [String: String] = [:]
 
-    public init(store: AppStore, session: SessionSummary, request: UIRequest) {
+    init(store: AppStore, session: SessionSummary, request: UIRequest, answersInComposer: Bool = false) {
         self.store = store
         self.session = session
         self.request = request
+        self.answersInComposer = answersInComposer
         self._textAnswer = State(initialValue: request.prefill ?? "")
         self._selectedByQuestion = State(initialValue: Self.initialPicks(request))
         self._customByQuestion = State(initialValue: Self.initialTexts(request))
@@ -56,23 +129,24 @@ public struct InteractivePromptCard: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: density.cardPadding) {
-            HStack(alignment: .center, spacing: OMPSpace.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
                 Image(systemName: headerIcon)
                     .font(OMPFont.body.weight(.semibold))
                     .foregroundStyle(palette.amber)
                     .accessibilityHidden(true)
 
                 Text(headerTitle)
-                    .font(OMPFont.rowTitle)
+                    .font(OMPFont.title)
                     .foregroundStyle(palette.foreground)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel(Text("Waiting for answer, \(headerTitle)"))
                     .accessibilityAddTraits(.isHeader)
 
                 Button {
                     Task { await cancelRequest() }
                 } label: {
-                    Text(request.method == "custom" ? "Close" : "Cancel")
+                    Text(request.method == "custom" ? "Close" : "Cancel question")
                         .font(OMPFont.meta.weight(.semibold))
                         .foregroundStyle(palette.muted)
                         .padding(.horizontal, OMPSpace.sm)
@@ -97,7 +171,11 @@ public struct InteractivePromptCard: View {
 
             switch request.method {
             case "ask":
-                askFormBody
+                if answersInComposer, let question = request.singleChoiceQuestion {
+                    choiceBody(question)
+                } else {
+                    askFormBody
+                }
             case "select":
                 selectBody
             case "confirm":
@@ -119,12 +197,7 @@ public struct InteractivePromptCard: View {
                     .foregroundStyle(palette.muted)
             }
         }
-        .padding(density.cardPadding)
-        .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: OMPRadius.xl, style: .continuous)
-                .stroke(palette.amber.opacity(0.45), lineWidth: 1)
-        )
+        .padding(OMPSpace.md)
         .onChange(of: request.id) { _, _ in
             textAnswer = request.prefill ?? ""
             selectedByQuestion = Self.initialPicks(request)
@@ -185,6 +258,7 @@ public struct InteractivePromptCard: View {
     }
 
     private var headerTitle: String {
+        if let question = request.singleQuestion { return question.question }
         if let title = request.title, !title.isEmpty { return title }
         switch request.method {
         case "ask": return "Agent Questions"
@@ -222,11 +296,14 @@ public struct InteractivePromptCard: View {
                         }
                     }
 
-                    Text(q.question)
-                        .font(OMPFont.body.weight(.medium))
-                        .foregroundStyle(palette.foreground)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
+                    // The header already asks a single question.
+                    if questions.count > 1 {
+                        Text(q.question)
+                            .font(OMPFont.body.weight(.medium))
+                            .foregroundStyle(palette.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                    }
 
                     if let context = q.context, !context.isEmpty {
                         Text(context)
@@ -414,6 +491,37 @@ public struct InteractivePromptCard: View {
         await sendAnswer(["answers": payloadAnswers])
     }
 
+    /// A single-choice question whose free text is typed in the composer: one tap on an option answers.
+    private func choiceBody(_ question: AskQuestion) -> some View {
+        VStack(alignment: .leading, spacing: OMPSpace.sm) {
+            if let context = question.context, !context.isEmpty {
+                Text(context)
+                    .font(OMPFont.meta)
+                    .foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: OMPSpace.xs) {
+                ForEach(Array(question.options.enumerated()), id: \.offset) { index, option in
+                    choiceButton(
+                        Self.displayLabel(option.label, recommended: question.recommended == index),
+                        detail: option.description,
+                        preview: option.preview,
+                        isChecked: option.checked == true,
+                        isRecommended: question.recommended == index,
+                        isUnavailable: option.disabled == true,
+                        answer: request.answer(choosing: option.label)
+                    )
+                }
+            }
+            if question.optional == true {
+                OMPActionButton(title: String(localized: "Skip", bundle: .main), isQuiet: true) {
+                    Task { await sendAnswer(request.answerSkipping()) }
+                }
+                .disabled(isSubmitting || !store.canPerformMutatingActions)
+            }
+        }
+    }
+
     // MARK: - Select
 
     @ViewBuilder
@@ -423,53 +531,81 @@ public struct InteractivePromptCard: View {
         let disabledSet = Set(request.disabled ?? [])
         VStack(spacing: OMPSpace.xs) {
             ForEach(Array(options.enumerated()), id: \.offset) { idx, option in
-                let isChecked = checkedSet.contains(idx)
-                let isDisabled = disabledSet.contains(idx)
-                let desc = request.optionDetails?.indices.contains(idx) == true ? request.optionDetails?[idx].description : nil
-                Button {
-                    Task { await sendAnswer(["value": option]) }
-                } label: {
-                    VStack(alignment: .leading, spacing: OMPSpace.xxs) {
-                        HStack(spacing: OMPSpace.sm) {
-                            if isChecked {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(palette.green)
-                                    .accessibilityHidden(true)
-                            }
-                            Text(option)
-                                .font(OMPFont.body.weight(.medium))
-                                .foregroundStyle(palette.foreground)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "chevron.right")
-                                .font(OMPFont.micro.weight(.semibold))
-                                .foregroundStyle(palette.muted)
-                                .accessibilityHidden(true)
-                        }
-                        if let desc, !desc.isEmpty {
-                            Text(desc)
-                                .font(OMPFont.meta)
-                                .foregroundStyle(palette.muted)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    .padding(.horizontal, OMPSpace.md)
-                    .padding(.vertical, density.rowVerticalPadding + OMPSpace.xs)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .background(isChecked ? palette.greenSoft : palette.raised, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
-                            .stroke(palette.border, lineWidth: 1)
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isChecked ? .isSelected : [])
-                .disabled(isSubmitting || isDisabled || !store.canPerformMutatingActions)
-                .opacity(isDisabled ? 0.5 : 1)
-                .accessibilityHint(isDisabled ? "Not available" : "Sends this choice")
+                choiceButton(
+                    option,
+                    detail: request.optionDetails?.indices.contains(idx) == true ? request.optionDetails?[idx].description : nil,
+                    preview: nil,
+                    isChecked: checkedSet.contains(idx),
+                    isRecommended: false,
+                    isUnavailable: disabledSet.contains(idx),
+                    answer: request.answer(choosing: option)
+                )
             }
         }
+    }
+
+    /// An option that answers at once.
+    private func choiceButton(
+        _ title: String,
+        detail: String?,
+        preview: String?,
+        isChecked: Bool,
+        isRecommended: Bool,
+        isUnavailable: Bool,
+        answer: [String: Any]
+    ) -> some View {
+        Button {
+            Task { await sendAnswer(answer) }
+        } label: {
+            VStack(alignment: .leading, spacing: OMPSpace.xxs) {
+                HStack(alignment: .firstTextBaseline, spacing: OMPSpace.sm) {
+                    if isChecked {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(palette.green)
+                            .accessibilityHidden(true)
+                    }
+                    Text(title)
+                        .font(OMPFont.body.weight(.medium))
+                        .foregroundStyle(palette.foreground)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isRecommended {
+                        Text("Recommended")
+                            .font(OMPFont.micro.weight(.semibold))
+                            .foregroundStyle(palette.green)
+                            .fixedSize()
+                    }
+                }
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(OMPFont.meta)
+                        .foregroundStyle(palette.muted)
+                }
+                if let preview, !preview.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        Text(preview)
+                            .font(OMPFont.monoMicro)
+                            .foregroundStyle(palette.foreground)
+                            .padding(OMPSpace.sm)
+                    }
+                    .background(palette.codeBackground, in: RoundedRectangle(cornerRadius: OMPRadius.sm))
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, OMPSpace.md)
+            .padding(.vertical, density.rowVerticalPadding + OMPSpace.xs)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                    .stroke(isRecommended ? palette.green.opacity(0.6) : palette.borderStrong, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChecked ? .isSelected : [])
+        .disabled(isSubmitting || isUnavailable || !store.canPerformMutatingActions)
+        .opacity(isUnavailable ? 0.5 : 1)
+        .accessibilityHint(isUnavailable ? "Not available" : "Sends this choice")
     }
 
     // MARK: - Confirm
@@ -580,14 +716,13 @@ public struct InteractivePromptCard: View {
     // MARK: - Transport
 
     private func sendAnswer(_ fields: [String: Any], successHaptic: HapticKind = .success) async {
-        guard let client = store.activeClient else { return }
         isSubmitting = true
         errorMessage = nil
         defer { isSubmitting = false }
         do {
-            let updated = try await client.answerUIRequest(sessionId: session.id, requestId: request.id, payloadFields: fields)
-            store.integrateSession(updated, from: client)
-            store.notificationManager.triggerHaptic(successHaptic)
+            if try await store.answerRequest(request.id, in: session.id, with: fields) {
+                store.notificationManager.triggerHaptic(successHaptic)
+            }
         } catch {
             errorMessage = error.localizedDescription
             store.notificationManager.triggerHaptic(.error)
@@ -595,17 +730,7 @@ public struct InteractivePromptCard: View {
     }
 
     private func cancelRequest() async {
-        guard let client = store.activeClient else { return }
-        isSubmitting = true
-        errorMessage = nil
-        defer { isSubmitting = false }
-        do {
-            let updated = try await client.answerUIRequest(sessionId: session.id, requestId: request.id, payloadFields: ["cancelled": true])
-            store.integrateSession(updated, from: client)
-            store.notificationManager.triggerHaptic(.lightTap)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
+        await sendAnswer(["cancelled": true], successHaptic: .lightTap)
     }
 }
 

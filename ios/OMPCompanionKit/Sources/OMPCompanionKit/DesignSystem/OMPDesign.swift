@@ -492,6 +492,125 @@ public struct OMPIconButton: View {
     }
 }
 
+/// A text button inside a row: outlined, or quiet for a second choice. 44 pt tall; a long title wraps.
+struct OMPActionButton: View {
+    @Environment(\.ompPalette) private var palette
+    @Environment(\.isEnabled) private var isEnabled
+    let title: String
+    var isQuiet = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(OMPFont.body.weight(.semibold))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(isQuiet ? palette.muted : palette.foreground)
+                .padding(.horizontal, isQuiet ? OMPSpace.sm : OMPSpace.md)
+                .padding(.vertical, OMPSpace.sm)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(isQuiet ? Color.clear : palette.card, in: RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: OMPRadius.lg, style: .continuous)
+                        .strokeBorder(isQuiet ? Color.clear : palette.borderStrong, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// Lays views out in lines, wrapping where the next one does not fit. One wider than a whole line gets the full width.
+struct OMPFlowLayout: Layout {
+    var spacing: CGFloat = OMPSpace.sm
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        // The width it was measured for: the bounds hold only the longest line and could wrap it again.
+        let frames = arrange(subviews, width: max(proposal.width ?? bounds.width, bounds.width)).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
+        frames.reserveCapacity(subviews.count)
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var longest: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            if size.width > width {
+                size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            }
+            if x > 0, x + size.width > width {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            longest = max(longest, x + size.width)
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return (CGSize(width: longest, height: y + lineHeight), frames)
+    }
+}
+
+extension OMPPalette {
+    /// Behind a pending question: the accent tint, lighter than on a selected row.
+    var questionTint: Color { accentSoft.opacity(0.6) }
+}
+
+/// One list row's slice of a bordered, rounded group. The rows stay separate list rows, so each keeps its swipe actions.
+private struct OMPGroupedRowBackground: View {
+    let palette: OMPPalette
+    let isFirst: Bool
+    let isLast: Bool
+    let tint: Color?
+
+    var body: some View {
+        let top = isFirst ? OMPRadius.xl : 0
+        let bottom = isLast ? OMPRadius.xl : 0
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: top,
+            bottomLeadingRadius: bottom,
+            bottomTrailingRadius: bottom,
+            topTrailingRadius: top,
+            style: .continuous
+        )
+        shape
+            .fill(palette.card)
+            .overlay(shape.fill(tint ?? Color.clear))
+            // The edges shared with a neighbour are pushed out and clipped, which leaves the group's outline.
+            .overlay(
+                shape
+                    .strokeBorder(palette.borderStrong, lineWidth: 1)
+                    .padding(.top, isFirst ? 0 : -1)
+                    .padding(.bottom, isLast ? 0 : -1)
+            )
+            .overlay(alignment: .top) {
+                if !isFirst {
+                    Rectangle().fill(palette.border).frame(height: 1)
+                }
+            }
+            .clipped()
+            .padding(.top, isFirst ? OMPSpace.sm : 0)
+            .padding(.bottom, isLast ? OMPSpace.sm : 0)
+            .padding(.horizontal, OMPSpace.md)
+    }
+}
+
 /// The connection state, how fresh the data is, and messages waiting on this phone, in one quiet line. Shown only while
 /// something is off: connecting, offline (reading the offline cache), an error, or a non-empty outbox.
 public struct SyncStatusStrip: View {
@@ -609,5 +728,17 @@ public extension View {
             .listRowInsets(density.listRowInsets)
             .listRowBackground(selected ? palette.accentSoft : (tint ?? Color.clear))
             .listRowSeparatorTint(palette.border)
+    }
+
+    /// A list row drawn as part of one bordered, rounded group with the rows around it.
+    internal func ompGroupedListRow(_ palette: OMPPalette, isFirst: Bool, isLast: Bool, tint: Color? = nil) -> some View {
+        listRowInsets(EdgeInsets(
+            top: OMPSpace.md + (isFirst ? OMPSpace.sm : 0),
+            leading: OMPSpace.md * 2,
+            bottom: OMPSpace.md + (isLast ? OMPSpace.sm : 0),
+            trailing: OMPSpace.md * 2
+        ))
+        .listRowBackground(OMPGroupedRowBackground(palette: palette, isFirst: isFirst, isLast: isLast, tint: tint))
+        .listRowSeparator(.hidden)
     }
 }

@@ -7,7 +7,6 @@ public struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
-    @ScaledMetric(relativeTo: .caption) var rowGlyphSize: CGFloat = 16
     @Bindable var store: AppStore
 
     @AppStorage("omp-group-by") var groupByRaw: String = SidebarGroupBy.inbox.rawValue
@@ -36,6 +35,8 @@ public struct DashboardView: View {
     @State var isDropTargetBottom = false
     @State var derivedCache = DashboardDerivedCache()
     @State var rowLimits: [String: Int] = [:]
+    /// Sessions whose inbox row sent an answer, a retry or a completion that has not come back yet.
+    @State var busySessionIDs: Set<String> = []
     @State var scrollMemory = DashboardScrollMemory()
     @State private var didRestoreScroll = false
 
@@ -49,6 +50,9 @@ public struct DashboardView: View {
     }
 
     private var isCompactWidth: Bool { horizontalSizeClass != .regular }
+    /// The inbox starts sessions from its docked field; the grouped lists keep the floating button.
+    private var showsNewSessionDock: Bool { groupBy == .inbox && !store.isReadOnlyDevice }
+    private var showsNewSessionButton: Bool { isCompactWidth && groupBy != .inbox }
 
     public var body: some View {
         ScrollViewReader { proxy in
@@ -95,7 +99,9 @@ public struct DashboardView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(palette.background)
-            .contentMargins(.bottom, isCompactWidth ? 76 : OMPSpace.lg, for: .scrollContent)
+            .scrollDismissesKeyboard(.interactively)
+            .contentMargins(.bottom, showsNewSessionButton ? 76 : OMPSpace.lg, for: .scrollContent)
+            .safeAreaInset(edge: .bottom, spacing: 0) { newSessionDock }
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     SyncStatusStrip(store: store)
@@ -107,7 +113,7 @@ public struct DashboardView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if isCompactWidth {
+                if showsNewSessionButton {
                     newSessionButton
                 }
             }
@@ -296,6 +302,20 @@ public struct DashboardView: View {
         }
         .accessibilityLabel(Text("\(store.activeHost?.name ?? ""), \(store.activeHost.map(hostStatusSubtitle) ?? "")"))
         .accessibilityHint("Switch companion host")
+    }
+
+    /// Measured with or without the field in it, so its height drops to zero when the field goes.
+    private var newSessionDock: some View {
+        VStack(spacing: 0) {
+            if showsNewSessionDock {
+                NewSessionDock(store: store, focusedPath: focusedWorkspaceOriginalPath)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.height
+        } action: { height in
+            store.newSessionDockHeight = height
+        }
     }
 
     private var newSessionButton: some View {
