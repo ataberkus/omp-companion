@@ -89,7 +89,7 @@ const session = (id, extra = {}) => ({ id, title: 'Chat ' + id, cwd: '/project',
 test('pinned sessions render in their own group on top, not in their date group', async () => {
   const yesterday = new Date(new Date().setHours(0, 0, 0, 0) - 3600000).toISOString();
   const store = { projects: [], sessions: [session('a'), session('b', { updatedAt: new Date(Date.now() - 1000).toISOString() }), session('old', { updatedAt: yesterday }), session('run', { status: 'running', activeAt: new Date(Date.now() - 2000).toISOString() })], archived: [], pinned: ['s:old'] };
-  const storage = {};
+  const storage = { 'omp-group-by': 'time' };
   const ui = await dashboard(store, storage);
   assert.deepEqual(ui.groups(), [['Pinned', ['s:old']], ['Working now', ['s:run']], ['Today', ['s:a', 's:b']]]);
 

@@ -20,7 +20,7 @@ test('pending questions take review priority until the last question clears', as
   runInNewContext(dashboardSource, {
     document, window: { addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/unopened', pathname: '/' }, URLSearchParams, AbortSignal,
-    localStorage: { getItem: () => null }, sessionStorage: { getItem: () => 'test-token' },
+    localStorage: { getItem: k => k === 'omp-group-by' ? 'time' : null }, sessionStorage: { getItem: () => 'test-token' },
     setTimeout: fn => timers.set(fn.name, fn), ResizeObserver: class { observe() {} disconnect() {} },
     fetch: async url => ({ ok: true, status: 200, json: async () => structuredClone(url.startsWith('/api/state') ? store : url === '/api/models' ? { models: [], roles: {} } : { sessions: [] }) }),
   });
@@ -77,7 +77,7 @@ test('a panel session\'s OMP history row merges into it: newer time and title, o
     document: { hidden: false, getElementById: id => elements.get(id), querySelector: s => elements.get(s.slice(1)) || null, querySelectorAll: () => [], addEventListener() {} },
     window: { addEventListener() {} }, addEventListener() {}, innerWidth: 1360, innerHeight: 900,
     location: { hash: '#/s/unopened', pathname: '/' }, URLSearchParams, AbortSignal,
-    localStorage: { getItem: () => null }, sessionStorage: { getItem: () => 'test-token' },
+    localStorage: { getItem: k => k === 'omp-group-by' ? 'time' : null }, sessionStorage: { getItem: () => 'test-token' },
     setTimeout() {}, ResizeObserver: class { observe() {} disconnect() {} },
     fetch: async url => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => structuredClone(url.startsWith('/api/state') ? store : url === '/api/models' ? { models: [], roles: {} } : url.startsWith('/api/omp-sessions') ? native : {}) }),
   });

@@ -4314,7 +4314,6 @@ import { createPredict } from './predict.js';
     model: qIcon('<path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>'),
     down: qIcon('<path d="m6 9 6 6 6-6"/>'),
     flag: qIcon('<path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>'),
-    shield: qIcon('<path d="M12 3 5 6v5c0 4.6 2.9 8 7 10 4.1-2 7-5.4 7-10V6z"/>'),
     check: qIcon('<path d="m5 12 4 4L19 6"/>'),
     enter: qIcon('<path d="M20 5v10H4m5-5-5 5 5 5"/>'),
     close: qIcon('<path d="m6 6 12 12M6 18 18 6"/>'),
