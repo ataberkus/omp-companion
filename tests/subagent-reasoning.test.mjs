@@ -6,6 +6,9 @@ import { mkdtemp, mkdir, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
+import { createHistory } from '../companion/history.mjs';
+import { historyRoutes } from '../companion/routes/history.mjs';
+import { createSpend } from '../companion/spend.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 test('subagent reasoning is visible before transcript saves and survives registry refresh without duplicate thoughts', async t => {
@@ -207,6 +210,31 @@ test('background marks async subagents finished when the transcript completes th
   for (let i = 0; i < 50 && (stopped = await request('/background?file=' + encodeURIComponent(parent))).live; i++) await new Promise(r => setTimeout(r, 100));
   assert.equal(stopped.live, false);
   assert.deepEqual(Object.fromEntries(stopped.tasks.map(j => [j.id, j.status])), { Killed: 'stale', Finished: 'done', Working: 'stale' });
+});
+
+test('background counts only subagents spawned since the terminal omp started as running', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'omp-subagent-terminal-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'project', 'parent.jsonl');
+  await mkdir(join(dir, 'project'), { recursive: true });
+  const started = Date.now() - 3600e3, at = ms => new Date(ms).toISOString();
+  const spawn = (call, name, ms) => [
+    { type: 'message', timestamp: at(ms), message: { role: 'assistant', content: [{ type: 'toolCall', id: call, name: 'task', arguments: { tasks: [{ name, task: 'Write ' + name }] } }] } },
+    { type: 'message', timestamp: at(ms + 1), message: { role: 'toolResult', toolCallId: call, toolName: 'task', details: { results: [], progress: [{ index: 0, id: name, agent: 'task', status: 'pending' }], async: { state: 'running', jobId: name, type: 'task' } } } }];
+  // Just written, so the transcript itself never looks quiet.
+  await writeFile(file, [{ type: 'session', id: 'parent', cwd: dir, timestamp: at(started - 90e6) }, ...spawn('c1', 'Lost', started - 80e6), ...spawn('c2', 'Working', started + 60e3)].map(x => JSON.stringify(x)).join('\n') + '\n');
+  const statuses = async (sessions, live) => {
+    const ctx = { options: { ompSessionsDir: dir }, ompSessionsDir: dir, store: { sessions }, runners: new Map(), subagentThoughts: new Map(), ompLive: { liveOf: () => live } };
+    Object.assign(ctx, createSpend({ execOmp: async () => ({}) }));
+    Object.assign(ctx, createHistory(ctx));
+    let body;
+    await historyRoutes(ctx)['GET /api/background']({ url: new URL('http://x/api/background?file=' + encodeURIComponent(file)), tagged: s => { body = JSON.parse(s); } });
+    return Object.fromEntries(body.tasks.map(j => [j.id, j.status]));
+  };
+  const live = { status: 'busy', pid: 1, startedAt: at(started) }, panel = [{ id: 's', sessionFile: file }];
+  assert.deepEqual(await statuses([], live), { Lost: 'stale', Working: 'running' }, 'a history row');
+  assert.deepEqual(await statuses(panel, live), { Lost: 'stale', Working: 'running' }, 'a panel session continued in a terminal');
+  assert.deepEqual(await statuses(panel, undefined), { Lost: 'stale', Working: 'stale' }, 'no omp has it open');
 });
 
 test('subagent progress moves its last activity, though OMP frames carry no time', async t => {

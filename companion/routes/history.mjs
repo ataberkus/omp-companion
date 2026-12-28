@@ -80,7 +80,10 @@ export function historyRoutes(ctx){
      const agents=(await claudeSubagentsOnDisk(file)).map(a=>({id:a.id,agent:a.agent,description:a.description,status:a.stopped?'stopped':'completed',sessionFile:a.file,parentToolCallId:a.id,steerable:false,model:a.model,startedAt:a.startedAt,progress:{model:a.model,startedAt:a.startedAt}}));
      tagged(r,{dir:'',tasks:[],agents,subagents:[],logs:[],live:false,engine:'claude'});return;}
     const asked=path.resolve(text(url.searchParams.get('file'),'File',4000));const file=store.sessions.some(s=>runners.has(s.id)&&s.sessionFile&&samePath(s.sessionFile,asked)&&asked.endsWith('.jsonl'))?asked:insideSessions(asked,['.jsonl']);const owned=store.sessions.filter(s=>s.sessionFile&&samePath(s.sessionFile,file));const runner=owned.map(s=>runners.get(s.id)).find(Boolean);const live=!!runner;
-    const own=owned[0];const bg=await background(file,runner?runner.startedAt:owned.length?Infinity:undefined,(own?.subagentList||[]).map(a=>({...a,thinking:subagentThoughts.get(own.id+':'+a.id)?.text||''})));tagged(r,{...bg,live});return;},
+    // A terminal omp with the file open ran none of the jobs from before it started (a restart or --restore lost them).
+    const own=owned[0],terminalSince=runner?NaN:Date.parse(ctx.ompLive?.liveOf(file)?.startedAt);
+    const liveSince=runner?runner.startedAt:terminalSince||(owned.length?Infinity:undefined);
+    const bg=await background(file,liveSince,(own?.subagentList||[]).map(a=>({...a,thinking:subagentThoughts.get(own.id+':'+a.id)?.text||''})));tagged(r,{...bg,live});return;},
    'GET /api/transcript':async r=>{const {url}=r;
     // A Claude Code session's subagent (subagents/agent-<id>.jsonl beside its transcript, or inside it for older Claude
     // Code): from its runner while it runs (what the stream gave it may be ahead of the file), else from the file.

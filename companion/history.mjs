@@ -34,7 +34,8 @@ export function createHistory(ctx){
  const insideSessions=(value,exts)=>{const file=path.resolve(text(value,'File',4000));const rel=path.relative(ompSessionsDir,file);if(!rel||rel.startsWith('..')||path.isAbsolute(rel)||!exts.some(x=>file.endsWith(x)))throw error('Not an OMP session file.');return file;};
  // `liveSince`: when the jobs still running now started at the earliest. Async jobs die with the OMP process that spawned them,
  // so a job from before it is not running even though its transcript never recorded an end. Infinity: a companion session
- // with no OMP process has none running. Undefined (a file the companion does not run): fall back to transcript quiet time.
+ // with no OMP process has none running. A terminal's session: when its omp started. Undefined (no known process): fall back
+ // to transcript quiet time.
  async function background(file,liveSince,registry=[]){
   const dir=file.replace(/\.jsonl$/,'');const scanned=await scanJobs(file);let entries=[];try{entries=await fs.readdir(dir,{withFileTypes:true});}catch{}
   const subagents=[],jobs=[],known=subagentCache.get(dir),seen=new Map();
