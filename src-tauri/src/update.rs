@@ -94,6 +94,9 @@ struct Saved {
     /// Pre-channel installs stay on GitHub's stable-only /latest endpoint.
     #[serde(default)]
     beta: bool,
+    /// The updater can open before the dashboard, including on the first launch after an install.
+    #[serde(default)]
+    theme: Option<WindowTheme>,
     /// Later on this version: no prompt and no notification until a newer one.
     #[serde(default)]
     later: Option<String>,
@@ -267,6 +270,54 @@ fn chain(error: &dyn std::error::Error) -> String {
 
 // ---------- the window ----------
 
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct WindowTheme {
+    name: String,
+    dark: bool,
+}
+
+// None means System. Keep the dashboard's palette and the native title bar in sync without
+// duplicating the list of themes here or looking up preferences on every progress tick.
+static THEME: Mutex<Option<WindowTheme>> = parking_lot::const_mutex(None);
+
+fn native_theme(theme: Option<&WindowTheme>) -> Option<tauri::Theme> {
+    theme.map(|t| if t.dark { tauri::Theme::Dark } else { tauri::Theme::Light })
+}
+
+fn apply_theme(window: &tauri::WebviewWindow, theme: Option<&WindowTheme>) {
+    let _ = window.set_theme(native_theme(theme));
+    let name = json!(theme.map(|t| &t.name));
+    let _ = window.eval(format!("window.ompUpdateTheme?.({name})"));
+}
+
+/// Read only the main dashboard's applied theme, not a value supplied by a navigation URL.
+pub(super) fn sync_theme(app: &AppHandle) {
+    let Some(main) = app.get_webview("main") else { return };
+    let app = app.clone();
+    let _ = main.eval_with_callback(
+        r#"(() => {
+            const root = document.documentElement, name = root.dataset.theme;
+            return name ? { name, dark: getComputedStyle(root).colorScheme === 'dark' } : null;
+        })()"#,
+        move |result| {
+            let Ok(theme) = serde_json::from_str::<Option<WindowTheme>>(&result) else { return };
+            {
+                let mut current = THEME.lock();
+                if *current == theme {
+                    return;
+                }
+                *current = theme.clone();
+            }
+            if let Some(window) = app.get_webview_window(WINDOW) {
+                apply_theme(&window, theme.as_ref());
+            }
+            // Read the latest choice under store's writer lock so rapid switches cannot save out of order.
+            let app = app.clone();
+            thread::spawn(move || store(&app, |s| s.theme = THEME.lock().clone()));
+        },
+    );
+}
+
 /// Shows or updates the update window. focus: bring it to the front (asked for); otherwise it opens without taking
 /// the keyboard (a ready update offered by itself).
 fn show(app: &AppHandle, focus: bool) {
@@ -280,8 +331,11 @@ fn show(app: &AppHandle, focus: bool) {
         return;
     }
     let app2 = app.clone();
+    let theme = THEME.lock().clone();
     let built = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("update.html".into()))
         .title(format!("{TITLE} update"))
+        .theme(native_theme(theme.as_ref()))
+        .initialization_script(format!("window.ompInitialTheme={};", json!(theme.as_ref().map(|t| &t.name))))
         .inner_size(500.0, 600.0)
         .min_inner_size(400.0, 440.0)
         .maximizable(false)
@@ -293,6 +347,10 @@ fn show(app: &AppHandle, focus: bool) {
         .on_page_load(move |window, payload| {
             if payload.event() != PageLoadEvent::Finished {
                 return;
+            }
+            let current = THEME.lock().clone();
+            if current != theme {
+                apply_theme(&window, current.as_ref());
             }
             let state = FLOW.lock().ui.clone();
             let _ = window.eval(format!("window.ompUpdate&&window.ompUpdate({state})"));
@@ -1549,6 +1607,7 @@ pub fn startup(app: &AppHandle) -> Boot {
     if cfg!(debug_assertions) {
         return Boot::Continue;
     }
+    *THEME.lock() = load(app).theme;
     let version = current(app);
     #[cfg(windows)]
     if let Some(install) = install_dir() {

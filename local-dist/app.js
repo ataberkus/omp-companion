@@ -7875,6 +7875,7 @@ import { createPredict } from './predict.js';
   function setTheme(t) {
     theme = applyTheme(t);
     try { localStorage.setItem('omp-theme', theme); } catch {}
+    window.ompDesktopThemeChanged?.();
     document.querySelectorAll('[data-theme-pick]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themePick === theme)));
     if (current().kind === 'settings') renderSettings();
   }

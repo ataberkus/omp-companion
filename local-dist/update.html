@@ -4,6 +4,15 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>OMP Control Room update</title>
+<script>
+// The bundled updater and the loopback dashboard don't share localStorage.
+window.ompUpdateTheme = name => {
+  const root = document.documentElement;
+  if (name) root.dataset.theme = name;
+  else delete root.dataset.theme; // System follows prefers-color-scheme.
+};
+window.ompUpdateTheme(window.ompInitialTheme);
+</script>
 <link rel="stylesheet" href="app.css"/>
 <!-- The desktop app's update window (src-tauri/src/update.rs). No IPC: Rust calls window.ompUpdate(state) with what to
      show, and the buttons navigate to /__update/<action>, which the app cancels and acts on. -->

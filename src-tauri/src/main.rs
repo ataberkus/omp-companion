@@ -917,8 +917,11 @@ fn create_main(app: &AppHandle, quiet: bool) {
         .disable_drag_drop_handler()
         .visible(false)
         // The dashboard can finish loading its modules after the native load callback.
-        // Only the main webview gets this signal. It never carries the credential.
-        .initialization_script("if(window.top===window)window.ompRequestDesktopConnection=()=>location.assign('/__desktop/connect');")
+        // Only the main webview gets these signals. Neither carries the credential.
+        .initialization_script("if(window.top===window){
+            window.ompRequestDesktopConnection=()=>location.assign('/__desktop/connect');
+            window.ompDesktopThemeChanged=()=>location.assign('/__desktop/theme');
+        }")
         .on_navigation(main_nav_guard(app.clone()))
         .on_new_window(main_new_window_handler(app.clone()))
         // The dashboard badges document.title with sessions that need attention ("(2) OMP Control Room"); the taskbar
@@ -947,6 +950,7 @@ fn create_main(app: &AppHandle, quiet: bool) {
             if let Some(shell) = window.app_handle().try_state::<Shell>() {
                 if same_origin(payload.url(), shell.port) && payload.url().path() == "/" {
                     connect_dashboard(window.app_handle());
+                    update::sync_theme(window.app_handle());
                 }
             }
             // A reloaded dashboard redraws the bar of a browser that is still open.
@@ -995,6 +999,10 @@ fn main_nav_guard(app: AppHandle) -> impl Fn(&Url) -> bool + Send + 'static {
             Some(shell) if same_origin(url, shell.port) && url.path() == "/__desktop/connect" => {
                 let app = app.clone();
                 thread::spawn(move || connect_dashboard(&app));
+                false
+            }
+            Some(shell) if same_origin(url, shell.port) && url.path() == "/__desktop/theme" => {
+                update::sync_theme(&app);
                 false
             }
             Some(shell) => nav_guard(app.clone(), shell.port)(url),
