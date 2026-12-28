@@ -100,6 +100,8 @@ test('completion frames settle once, preserve queued work, and correlate fast re
   const session = app.store.sessions[0];
   const until = async check => { for (let n = 0; n < 100; n++) { if (check()) return; await new Promise(r => setTimeout(r, 20)); } assert.fail('Completion transition did not arrive'); };
   await post({ type: 'prompt', message: 'First turn' });
+  // The prompt can be acknowledged before agent_start starts the work interval.
+  await until(() => session.workStartedAt);
   const startedAt = session.workStartedAt;
   await post({ type: 'pref', key: 'steeringMode', value: 'all' });
   await post({ type: 'rename', name: 'Continued run' });
