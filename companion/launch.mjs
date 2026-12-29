@@ -46,9 +46,10 @@ export function launchArgs(o,first){
 // fails, while a short one and every other provider's answer pass). A session on an antigravity-cli model therefore sends
 // the companion's own prompt, and a built-in tool set instead of the default one: the MCP/xd tool-route docs that come with
 // the full set (`# xd:// Tool Devices`, `# Internal URLs`) hit the same refusal, `--tools` leaves them out.
-// The agent keeps its file and shell tools; what it loses is the skills list, the MCP tool catalogue and plan-mode extras.
+// The agent keeps file and shell tools plus subagent delegation and waiting. Explicit skills still work, but the
+// prompt omits the skills list, the MCP tool catalogue and plan-mode extras.
 export const AGY_PROMPT='You are an autonomous coding agent working in the user\u2019s repository. Read the code before you change it, keep every change small and in the style of the file around it, and use bash for commands and tests. Verify a change with the project\u2019s own checks before you report it. Finish with a short report of what changed and what still needs attention, in the language the user writes in.';
-export const AGY_TOOLS=['read','write','edit','bash','grep','glob'];
+export const AGY_TOOLS=['read','write','edit','bash','grep','glob','task','wait'];
 export function agySessionArgs(selector,launch){
  if(!/^antigravity-cli\//.test(selector||''))return [];
  // A system prompt or tool list the user chose for this session wins; a prompt alone still needs the tool list trimmed.

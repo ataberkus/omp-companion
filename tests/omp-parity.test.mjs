@@ -32,7 +32,7 @@ test('an Antigravity CLI session gets its own prompt and tool set; other provide
   // The prompt is not OMP's, whose text the provider refuses; the tool set stays a built-in one.
   assert.match(AGY_PROMPT, /^You are an autonomous coding agent/);
   assert.ok(!AGY_PROMPT.includes('trusted coding assistant'));
-  for (const tool of ['read', 'write', 'edit', 'bash', 'grep', 'glob']) assert.ok(AGY_TOOLS.includes(tool));
+  for (const tool of ['read', 'write', 'edit', 'bash', 'grep', 'glob', 'task', 'wait']) assert.ok(AGY_TOOLS.includes(tool));
   // A prompt or tool list the user chose wins; a prompt alone still trims the tools.
   assert.deepEqual(agySessionArgs('antigravity-cli/x', { systemPrompt: 'Be brief' }), [`--tools=${AGY_TOOLS.join(',')}`]);
   assert.deepEqual(agySessionArgs('antigravity-cli/x', { tools: ['read'] }), [`--system-prompt=${AGY_PROMPT}`]);
