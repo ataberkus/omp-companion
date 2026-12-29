@@ -40,6 +40,8 @@ public struct SessionDetailView: View {
     /// The Codex config warning the user dismissed (its `codexDiagKey`); a new list of problems brings it back.
     @State private var dismissedCodexDiagKey: String?
     @State private var showCodexDiagSheet = false
+    /// Notices the user closed. Saved on the device: notices stay on the session, and this view is rebuilt on every visit.
+    @AppStorage("omp-dismissed-notices") private var dismissedNotices = DismissedNotices()
     /// The composer grown into a full-height editor; the transcript stays alive behind it, only folded away.
     @State private var composerExpanded = false
     /// The detail column's size, for the side-by-side inspector and the caps that keep the transcript on screen.
@@ -573,9 +575,9 @@ public struct SessionDetailView: View {
         // Codex's config problems: one row for all of them, its details on demand; their notice is the same news.
         let codexDiag = liveSession._codexDiag.flatMap { $0.count > 0 && codexDiagKey($0) != dismissedCodexDiagKey ? $0 : nil }
         if let codexDiag { list.append(.codexConfig(codexDiag)) }
-        // Newest notice first, at most two.
+        // Newest notice first, at most two. Closed ones drop out after the cut, so closing one never brings up an older one.
         let notices = (liveSession._notices ?? []).filter { codexDiag == nil || $0.kind != "codex-config" }
-        list.append(contentsOf: notices.suffix(2).reversed().map { SessionBanner.notice($0) })
+        list.append(contentsOf: notices.suffix(2).reversed().filter { !dismissedNotices.contains($0) }.map { SessionBanner.notice($0) })
         return list
     }
 
@@ -823,14 +825,25 @@ public struct SessionDetailView: View {
             Image(systemName: notice.level == "error" ? "xmark.octagon.fill" : (notice.level == "warning" ? "exclamationmark.triangle.fill" : "info.circle.fill"))
                 .font(OMPFont.meta)
                 .foregroundStyle(notice.level == "error" ? palette.red : (notice.level == "warning" ? palette.amber : palette.accent))
+                .accessibilityHidden(true)
             Text(notice.text)
                 .font(OMPFont.micro)
                 .foregroundStyle(palette.foreground)
                 .lineLimit(1)
+                .accessibilityLabel(Text("\(notice.level == "error" ? "Error" : notice.level == "warning" ? "Warning" : "Notice"): \(notice.text)"))
             Spacer(minLength: 0)
+            Button {
+                withAnimation(OMPMotion.standard(reduceMotion)) { dismissedNotices.insert(notice) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(OMPFont.micro.weight(.semibold))
+                    .foregroundStyle(palette.muted)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss this notice")
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text("\(notice.level == "error" ? "Error" : notice.level == "warning" ? "Warning" : "Notice"): \(notice.text)"))
     }
 
     private func codexConfigBanner(_ diag: CodexDiagnostics) -> some View {
