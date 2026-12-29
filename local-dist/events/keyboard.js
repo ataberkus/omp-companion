@@ -82,7 +82,7 @@ export function initKeyboard() {
       const n = S.slash.items.length, hi = S.slash.items[S.slash.hi];
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); S.slash.hi = (S.slash.hi + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; renderSlash(); $('#slash .hi')?.scrollIntoView({ block: 'nearest' }); return; }
       // Enter completes a partial name; on a full name (or a command with no subcommand typed) it falls through and sends.
-      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !S.slash.bare && t.value !== '/' + hi.name)) { e.preventDefault(); pickSlash(hi.name); return; }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !S.slash.bare && t.value.slice(S.slash.from, S.slash.to) !== '/' + hi.name)) { e.preventDefault(); pickSlash(hi.name); return; }
       if (e.key === 'Escape') { e.preventDefault(); S.slash = null; $('#slash').hidden = true; t.removeAttribute('aria-activedescendant'); return; }
     }
     if (t.matches('[data-steerinput]')) {

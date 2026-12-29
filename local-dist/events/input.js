@@ -8,7 +8,7 @@ import { composerSoon } from '../composer/composer.js';
 import { enhanceButton } from '../composer/enhance.js';
 import { autosize } from '../composer/layout.js';
 import { attachFile } from '../composer/pdf.js';
-import { renderSlash } from '../composer/slash.js';
+import { followSlashCaret, renderSlash } from '../composer/slash.js';
 import { api, setToken } from '../core/api.js';
 import { $, esc } from '../core/format.js';
 import { RESERVED_KEYS, normCombo } from '../core/hotkeys.js';
@@ -57,7 +57,7 @@ export function initInput() {
     else if (e.target.id === 'input') renderGhost();
   }, true);
   // Moving the caret off the end hides the suggestion; returning brings it back.
-  document.addEventListener('selectionchange', renderGhost);
+  document.addEventListener('selectionchange', () => { renderGhost(); followSlashCaret(); });
   document.addEventListener('input', e => {
     if (e.target.id === 'claudeRaw') { S.claudeRaw = e.target.value; return; }
     const t = e.target;

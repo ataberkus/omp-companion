@@ -40,8 +40,8 @@ for (const kind of ['session', 'home']) test(`${kind} slash completion finds ski
     await new Promise(setImmediate);
   }
   const input = elements.get(kind === 'home' ? 'homePrompt' : 'input'), slash = elements.get('slash');
-  const complete = async value => {
-    input.value = value;
+  const complete = async (value, caret = value.length) => {
+    input.value = value; input.selectionStart = input.selectionEnd = caret;
     listeners.get('input')({ target: input });
     await new Promise(setImmediate);
     return slash.hidden ? [] : [...slash.innerHTML.matchAll(/data-slash="([^"]+)"/g)].map(([, name]) => name);
@@ -65,5 +65,29 @@ for (const kind of ['session', 'home']) test(`${kind} slash completion finds ski
   assert.equal(input.value, '/skill:ponytail ');
   await complete('/front');
   listeners.get('keydown')({ target: input, key: 'Escape', preventDefault() {} });
+  assert.equal(slash.hidden, true);
+
+  // Later in the message: skills only, for the word at the caret.
+  assert.deepEqual(await complete('/skill:ponytail rewrite it /'), ['skill:frontend-design', 'skill:ponytail']);
+  assert.deepEqual(await complete('/skill:ponytail rewrite it /front'), ['skill:frontend-design']);
+  listeners.get('keydown')({ target: input, key: 'Enter', preventDefault() {} });
+  assert.equal(input.value, '/skill:ponytail rewrite it /skill:frontend-design ');
+  assert.equal(slash.hidden, true);
+  assert.deepEqual(await complete('/skill:ponytail /front'), ['skill:frontend-design']);
+  assert.deepEqual(await complete('fix this\n/pony'), ['skill:ponytail']);
+  assert.deepEqual(await complete('fix this /rev'), []);
+  assert.deepEqual(await complete('and/front'), []);
+  assert.deepEqual(await complete('/move /front'), []);
+  assert.deepEqual(await complete('! ls /front'), []);
+  assert.deepEqual(await complete('$ ls /front'), []);
+  assert.deepEqual(await complete('use /pony for this', 9), ['skill:ponytail']);
+  listeners.get('selectionchange')();
+  assert.equal(slash.hidden, false);
+  listeners.get('keydown')({ target: input, key: 'Tab', preventDefault() {} });
+  assert.equal(input.value, 'use /skill:ponytail for this');
+  assert.equal(input.selectionStart, 'use /skill:ponytail '.length);
+  await complete('use /pony for this', 9);
+  input.selectionStart = input.selectionEnd = 0;
+  listeners.get('selectionchange')();
   assert.equal(slash.hidden, true);
 });
