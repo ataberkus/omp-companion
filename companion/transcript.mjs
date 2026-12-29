@@ -2,7 +2,8 @@
 // records and diffs, advisor/collab cards, the session tree and user prompts.
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { now, contentText, clip } from './util.mjs';
+import * as path from 'node:path';
+import { now, contentText, clip, samePath } from './util.mjs';
 import { jsonRecords } from './json-lines.mjs';
 import { cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
@@ -144,11 +145,11 @@ function cutPrompt(line){
 // time is not flushed to disk until the handle closes, so a session continued in a terminal for days keeps an old mtime.
 export async function readSessionHead(file){
  const fh=await fs.open(file,'r');try{const size=(await fh.stat()).size;const buf=Buffer.alloc(Math.min(64*1024,size));const {bytesRead}=await fh.read(buf,0,buf.length,0);
-  const head={title:'',cwd:'',id:'',createdAt:'',updatedAt:'',preview:'',model:'',thinking:'',reasoning:'',parent:''};let slot,header;
+  const head={title:'',cwd:'',id:'',createdAt:'',updatedAt:'',preview:'',model:'',thinking:'',reasoning:'',parent:'',continuationOf:''};let slot,header;
   for(const line of buf.subarray(0,bytesRead).toString('utf8').split('\n').slice(0,80)){let f;try{f=JSON.parse(line);}catch{if(!head.preview&&line.startsWith('{"type":"message"'))head.preview=cutPrompt(line).slice(0,240);continue;}
    if(f?.type==='title'&&typeof f.title==='string'){slot={title:f.title,at:f.updatedAt||''};if(typeof f.updatedAt==='string'&&f.updatedAt>head.updatedAt)head.updatedAt=f.updatedAt;}
    else if(f?.type==='title_change'&&typeof f.title==='string')head._change={title:f.title,at:f.timestamp||''};
-   else if(f?.type==='session'&&!header){header=f;head.cwd=typeof f.cwd==='string'?f.cwd:'';head.id=typeof f.id==='string'?f.id:'';head.createdAt=typeof f.timestamp==='string'?f.timestamp:'';head.parent=typeof f.parentSession==='string'?f.parentSession:'';}
+   else if(f?.type==='session'&&!header){header=f;head.cwd=typeof f.cwd==='string'?f.cwd:'';head.id=typeof f.id==='string'?f.id:'';head.createdAt=typeof f.timestamp==='string'?f.timestamp:'';head.parent=typeof f.parentSession==='string'?f.parentSession:'';head.continuationOf=typeof f.continuationOf==='string'?f.continuationOf:'';}
    else if(f?.type==='message'&&f.message?.role==='user'&&!head.preview)head.preview=contentText(f.message.content).slice(0,240);
    if(f&&typeof f==='object'){scanModel(head,f);if(typeof f.timestamp==='string'&&f.timestamp>head.updatedAt)head.updatedAt=f.timestamp;}}
   // The last 32 KB usually holds the last reply's model and the newest frame's time; up to 256 KB is read only when the
@@ -161,6 +162,79 @@ export async function readSessionHead(file){
   const change=head._change;delete head._change;
   head.title=cleanTitle(change&&(!slot||change.at>slot.at)?change.title:slot?slot.title:change?change.title:header?.title);
   return head;}finally{await fh.close();}
+}
+// Continuation family resolution: when OMP hits open-elsewhere/replaced/contested it writes a new file whose session
+// header sets `continuationOf` (deliberate forks only set `parentSession`, so they are never followed).
+const TURN_TYPES=new Set(['message','custom_message','branch_summary','reset_boundary']);
+const headerCache=new Map();
+async function readSessionMeta(file){
+ let st;try{st=await fs.stat(file);}catch{return null;}
+ if(!st.isFile()||st.size===0)return null;
+ const resolved=path.resolve(file),cached=headerCache.get(resolved);
+ if(cached&&cached.size===st.size&&cached.mtimeMs===st.mtimeMs)return cached;
+ let fh;
+ try{
+  fh=await fs.open(resolved,'r');const len=Math.min(16*1024,st.size),buf=Buffer.alloc(len);
+  const {bytesRead}=await fh.read(buf,0,len,0);
+  for(const line of buf.subarray(0,bytesRead).toString('utf8').split('\n').slice(0,40)){
+   if(line.charCodeAt(0)!==123||!line.includes('"session"'))continue;
+   let f;try{f=JSON.parse(line);}catch{continue;}
+   if(f?.type!=='session'||typeof f.id!=='string'||!f.id)continue;
+   const meta={file:resolved,size:st.size,mtimeMs:st.mtimeMs,id:f.id,continuationOf:typeof f.continuationOf==='string'?f.continuationOf:'',createdAt:typeof f.timestamp==='string'?f.timestamp:''};
+   if(headerCache.size>2000)headerCache.delete(headerCache.keys().next().value);
+   headerCache.set(resolved,meta);
+   return meta;
+  }
+  return null;
+ }catch{return null;}finally{await fh?.close().catch(()=>{});}
+}
+const movesConversation=e=>!!e&&TURN_TYPES.has(e.type)&&(e.type==='custom_message'?e.customType:e.message?.customType)!=='eval-state';
+// Epoch ms of the newest conversation entry (ignoring session_exit, model_usage, idle compactions, and eval-state
+// snapshots), falling back to header creation time so a stale copy that exited later never beats a live turn.
+export async function lastTurnAt(file){
+ const meta=await readSessionMeta(file);if(!meta)return -Infinity;
+ const fallback=Date.parse(meta.createdAt);let fh;
+ try{
+  fh=await fs.open(meta.file,'r');
+  for(let win=256*1024;;win*=4){
+   const n=Math.min(meta.size,win),buf=Buffer.alloc(n);
+   const {bytesRead}=await fh.read(buf,0,n,meta.size-n);
+   const lines=buf.subarray(0,bytesRead).toString('utf8').split('\n');
+   let reachedHeader=false;
+   for(let i=lines.length-1;i>=0&&!reachedHeader;i--){
+    const line=lines[i];if(line.charCodeAt(0)!==123)continue;
+    let e;try{e=JSON.parse(line);}catch{continue;}
+    if(e?.type==='session')reachedHeader=true;
+    if(!movesConversation(e))continue;
+    const t=typeof e.timestamp==='string'?Date.parse(e.timestamp):NaN;
+    if(Number.isFinite(t))return t;
+   }
+   if(reachedHeader||n>=meta.size)return Number.isFinite(fallback)?fallback:-Infinity;
+  }
+ }catch{return Number.isFinite(fallback)?fallback:-Infinity;}finally{await fh?.close().catch(()=>{});}
+}
+// Walks `continuationOf` in both directions within `file`'s directory and returns `{file, from, relation}` when another
+// copy in the same family has a strictly newer conversation turn (ties keep `file`). Returns null otherwise.
+export async function resolveSessionContinuation(file){
+ const start=await readSessionMeta(file);if(!start)return null;
+ const dir=path.dirname(start.file);let names;try{names=await fs.readdir(dir);}catch{return null;}
+ const metas=(await Promise.all(names.filter(n=>n.endsWith('.jsonl')).map(n=>readSessionMeta(path.join(dir,n))))).filter(Boolean);
+ const byId=new Map(),childrenOf=new Map();
+ for(const m of metas){if(!byId.has(m.id))byId.set(m.id,m);if(m.continuationOf){let list=childrenOf.get(m.continuationOf);if(!list){list=[];childrenOf.set(m.continuationOf,list);}list.push(m);}}
+ // Fast exit: neither linked to a parent nor continued by any sibling.
+ if(!start.continuationOf&&!childrenOf.has(start.id))return null;
+ let root=start;const ancestors=new Set([start.file]);
+ while(root.continuationOf){const p=byId.get(root.continuationOf);if(!p||ancestors.has(p.file))break;ancestors.add(p.file);root=p;}
+ const family=[],seen=new Set([root.file]),parentOf=new Map();family.push(root);
+ for(let i=0;i<family.length;i++){const cur=family[i];for(const ch of childrenOf.get(cur.id)||[]){if(seen.has(ch.file))continue;seen.add(ch.file);parentOf.set(ch.file,cur);family.push(ch);}}
+ if(family.length<=1)return null;
+ const times=new Map(await Promise.all(family.map(async m=>[m.file,await lastTurnAt(m.file)])));
+ let best=start,bestAt=times.get(start.file)??-Infinity;
+ for(const m of family){const t=times.get(m.file)??-Infinity;if(t>bestAt){best=m;bestAt=t;}}
+ if(samePath(best.file,start.file))return null;
+ let step=best;while(step&&!samePath(step.file,start.file))step=parentOf.get(step.file);
+ const relation=step?'continuation':ancestors.has(best.file)?'earlier':'other';
+ return {file:best.file,from:start.file,relation};
 }
 export async function readTail(file,max){const fh=await fs.open(file,'r');try{const {size}=await fh.stat();const n=Math.min(size,max);const buf=Buffer.alloc(n);await fh.read(buf,0,n,size-n);const t=buf.toString('utf8');return n<size?t.slice(t.indexOf('\n')+1):t;}finally{await fh.close();}}
 // Tokens the model saw on its last turn, i.e. how full the context window is.

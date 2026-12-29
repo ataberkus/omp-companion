@@ -7,7 +7,7 @@ import { now, error, contentText, samePath, clip, antigravityFailure } from './u
 import { toolImages, cardImages, promptImages } from './images.mjs';
 import { splitPdfRefs, attachedText } from './pdfs.mjs';
 import { startWork, finishWork, askQuestion, parseAdvisorStatus, btwView, subagentView, goalView, loopView, EDITOR_MAX } from './session-views.mjs';
-import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readOmpEntries, activeOmpPath, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle } from './transcript.mjs';
+import { advisorMessage, tanMessage, biliMessage, collabPrompt, liveMessage, thinkingText, toolRecord, editFiles, toolSummary, readOmpEntries, activeOmpPath, usageTokens, importMessages, entryMessages, entryPrompt, capMessages, hasPrompt, readSessionHead, lastContext, cleanTitle, resolveSessionContinuation } from './transcript.mjs';
 import { launchArgs, agySessionArgs } from './launch.mjs';
 import { engines, engineFor } from './engines/index.mjs';
 import { isCopy, copyPrompt } from './folder-copy.mjs';
@@ -537,8 +537,15 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
    // state reports is allocated but leads nowhere. Resuming it fails with OMP's `Session "<file>" not found.`, which a
    // draft session could not recover from: every later send retried the same missing file. A runner restarted in that
    // window (an idle model, launch or advisor switch, a crash, a reopened session) starts a fresh OMP session instead, and
-   // refresh() records the path OMP actually writes. A session whose file is gone carries on in a new OMP session with a
-   // note rather than failing forever: the missing file holds nothing to resume, and the panel keeps its transcript.
+   // Native OMP sessions open in a terminal must not be launched a second time (OMP would fork them into a new
+   // continuation file). Wait for the first live scan, follow any newer continuation copy, then refuse if held.
+   const engine=engineFor(s),features=engine.capabilities;
+   if(engine.id==='omp'&&s.sessionFile){
+    await ctx.ompLive?.waitReady?.();
+    await syncFromFile(s,{forceContinuation:true}).catch(()=>{});
+    const newest=(await resolveSessionContinuation(s.sessionFile).catch(()=>null))?.file;
+    if(ctx.ompLive?.terminalHolds(s.sessionFile)||(newest&&ctx.ompLive?.terminalHolds(newest)))throw error('This session is open in OMP in a terminal. Take it over to write here.',409);
+   }
    if(s.sessionFile&&!await resumableFile(s.sessionFile)){
     if(hasConversation(s))notice(s,'warning','OMP no longer has this session on disk; it continues in a new one. Its earlier turns stay in this panel.');
     delete s.sessionFile;delete s.fileSeen;
@@ -559,7 +566,7 @@ const hasConversation=s=>(s.messages||[]).some(m=>m.role==='user'||m.role==='ass
    // Deleted while this start read the session file.
    if(s.worktreeRemoved)throw error('This session was deleted with its worktree or folder copy.',410);
    if(s.deleted||s._deleting)throw error('This session was deleted.',410);
-  const engine=engineFor(s),features=engine.capabilities;
+  // engine and features resolved above before the terminal-hold guard.
   const runner=hosts.get(engine).start({cwd:s.cwd,args,s,first:!hasPrompt(s),...hooks(s,()=>runner)});
    runners.set(s.id,runner);
    // The panel's title is given to OMP only when the file has none or the user renamed the session in the panel: a title
@@ -661,13 +668,24 @@ async function showPath(s,runner){
  s._backfilled=true;delete s._streamId;delete s._thinkId;delete s._promptMsg;delete s._entryCursor;
  await refresh(s,runner);
 }
-// Whether the file moved since the companion last ran or read it (syncFromFile has something to read).
-async function fileMoved(s){
+// Whether the file (or a newer continuationOf copy in the same folder) moved since the companion last ran or read it.
+const CONT_CHECK_MS=5000;
+async function fileChange(s,{forceContinuation=false}={}){
  const file=s.sessionFile;if(!file||runners.get(s.id)?.alive||['running','queued'].includes(s.status))return false;
  await s._fileMark;let st;try{st=await fs.stat(file);}catch{return false;}
- const seen=s.fileSeen;if(seen?seen.size===st.size&&seen.mtime===st.mtimeMs:st.mtimeMs<=(Date.parse(s.updatedAt)||0)+5000){if(!seen)s.fileSeen={size:st.size,mtime:st.mtimeMs};return false;}
- return st;
+ const seen=s.fileSeen,selfMoved=seen?seen.size!==st.size||seen.mtime!==st.mtimeMs:st.mtimeMs>(Date.parse(s.updatedAt)||0)+5000;
+ if(!seen&&!selfMoved)s.fileSeen={size:st.size,mtime:st.mtimeMs};
+ if(forceContinuation||!s._contCheckedAt||Date.now()-s._contCheckedAt>=CONT_CHECK_MS){
+  const cont=await resolveSessionContinuation(file).catch(()=>null);
+  if(cont?.file&&!samePath(cont.file,file)){
+   const cst=await fs.stat(cont.file).catch(()=>null);
+   if(cst?.isFile())return {file:cont.file,from:file,st:cst};
+  }
+  s._contCheckedAt=Date.now();
+ }
+ return selfMoved?{file,from:file,st}:false;
 }
+async function fileMoved(s){const change=await fileChange(s);return change?change.st:false;}
 // A session whose transcript file was damaged (store.mjs) gets its messages back from OMP's own session file.
 async function restoreTranscript(s){
  if(!s.sessionFile||!engineFor(s).capabilities.transcriptEntries||runners.get(s.id)?.alive)return;
@@ -675,20 +693,25 @@ async function restoreTranscript(s){
  if(adoptEntries(s,before,await fileEntries(s.sessionFile))===true)append(s,'system',"Its messages were read again from OMP's own session file.");
 }
 // A session the panel holds can be continued in a terminal (`omp --resume <file>`) while the companion runs no OMP on it:
-// the file then holds turns, a title and a model the panel never saw. Read again whenever the file moved since the companion
-// last ran or read it (s.fileSeen; for a session saved before that was kept, since its last activity). A title renamed in
-// the panel (s.renamed) stays. Callers hold the session's lock or are start(), which runs under it.
-async function syncFromFile(s){
- const st=await fileMoved(s);if(!st)return false;const file=s.sessionFile,mark={size:st.size,mtime:st.mtimeMs};
+// the file (or a newer continuationOf copy created when OMP refused to mix entries from two processes) then holds turns,
+// a title and a model the panel never saw. Read again whenever the file moved since the companion last ran or read it
+// (s.fileSeen; for a session saved before that was kept, since its last activity). A title renamed in the panel
+// (s.renamed) stays. Callers hold the session's lock or are start(), which runs under it.
+async function syncFromFile(s,opts){
+ const change=await fileChange(s,opts);if(!change)return false;
+ const {file,from,st}=change,switched=!samePath(file,from),mark={size:st.size,mtime:st.mtimeMs};
  let head;try{head=await readSessionHead(file);}catch{return false;}
  const before=s.messages,r=await fileEntries(file).catch(()=>null);
- if(runners.get(s.id)?.alive||adoptEntries(s,before,r)===null)return false;
+ if(runners.get(s.id)?.alive)return false;
+ const adopted=adoptEntries(s,before,r);
+ if(adopted===null||(switched&&adopted!==true))return false;
+ if(switched){s.sessionFile=file;append(s,'system',`Synced from ${path.basename(file)}, which has newer turns of this session than ${path.basename(from)}.`);}
  if(head.title&&!s.renamed){s.title=head.title.slice(0,120);delete s.autoTitle;}
  if(!s.modelSelector&&head.model?.includes('/')){const i=head.model.indexOf('/');s.provider=head.model.slice(0,i);s.model=head.model.slice(i+1);}
  if(!s.thinkingChoice&&head.thinking)s.thinking=head.thinking;
  const tokens=await lastContext(file).catch(()=>undefined);if(tokens!==undefined)s.contextTokens=tokens;
  const at=new Date(Date.parse(head.updatedAt)||st.mtimeMs).toISOString();if(!(s.updatedAt>=at))s.updatedAt=at;
- s.fileSeen=mark;scheduleSave(s);return true;
+ s.fileSeen=mark;s._contCheckedAt=Date.now();scheduleSave(s);if(switched)ctx.ompLive?.markPanel?.();return true;
 }
  const fileEntries=readOmpEntries;
  // Gives prompts typed in this panel their OMP entry ID once OMP has stored them (it is settled), matched by the exact

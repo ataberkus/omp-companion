@@ -119,7 +119,8 @@ export function createOmpLive(ctx){
  const waitedOn=new Set();  // tool call ids a "waiting for you" push was sent for
  const book=takeoverBook(),feed=changeFeed('OMP live');
  let live=new Map(),procsOk=true,lastDiscover=0,lastSweep=0,leaseFn,leasesFn,changedNames=new Set(),discovering=null;
- let openAt=0,leases=null,leasesAt=0,leasesPause=0,silentSign='';
+ let openAt=0,leases=null,leasesAt=0,leasesPause=0,silentSign='',started=false,scanned=false,readyPromise=null,readyResolve=null;
+ const markReady=()=>{if(scanned)return;scanned=true;const r=readyResolve;readyResolve=null;readyPromise=null;r?.();};
  const onFile=k=>(ctx.store?.sessions||[]).filter(s=>s.engine!=='claude'&&s.sessionFile&&key(s.sessionFile)===k);
  const panelOn=k=>{const all=onFile(k);return all.find(s=>!s.hidden)||all[0];};
  const panelRuns=k=>onFile(k).some(s=>ctx.runners?.get(s.id));
@@ -375,7 +376,8 @@ export function createOmpLive(ctx){
   return {engine:'omp',status:v.status,since:v.since,...(v.pid?{pid:v.pid}:{}),...(v.startedAt?{startedAt:v.startedAt}:{}),...(v.lastWrite?{lastWrite:v.lastWrite}:{}),...(v.pendingTool?{pendingTool:v.pendingTool}:{}),...(v.cwd?{cwd:v.cwd}:{}),...(v.uncertain?{uncertain:true}:{}),...(v.noProcess?{noProcess:true}:{}),...book.fields(k)};
  }
  async function scan(){
-  if(!enabled||!root())return;
+  if(!enabled||!root()){markReady();return;}
+  try{
   const names=changedNames;changedNames=new Set();
   if(!lastSweep||Date.now()-lastSweep>(loop.watching()?SWEEP_MS:SWEEP_UNWATCHED_MS)){await sweep(!lastSweep);lastSweep=Date.now();}
   else{
@@ -435,12 +437,19 @@ export function createOmpLive(ctx){
   for(const [k,t] of book.pending)if(t.state==='idle'&&next.get(k)?.status!=='busy')void takeNow(k,t.file,{auto:true}).catch(()=>{});
   for(const k of changed)syncPanel(k);
   bump();
+  }finally{markReady();}
  }
- // A panel session on the file that the panel is not running: the terminal's new turns are read in.
- function syncPanel(k){
-  const s=panelOn(k);if(!s||ctx.runners?.get(s.id)?.alive||!ctx.syncFromFile)return;
-  void ctx.lock(s.id,async()=>{if(ctx.runners?.get(s.id)?.alive)return;await ctx.syncFromFile(s);}).catch(()=>{});
+// A panel session on the file (or on a stale continuation copy in the same folder) that the panel is not running: the
+// terminal's new turns are read in.
+function syncPanel(k){
+ if(!ctx.syncFromFile)return;
+ const exact=panelOn(k),dir=path.dirname(fileOf(k));
+ const targets=exact?[exact]:(ctx.store?.sessions||[]).filter(s=>s.engine!=='claude'&&s.sessionFile&&!ctx.runners?.get(s.id)?.alive&&samePath(path.dirname(s.sessionFile),dir));
+ for(const s of targets){
+  if(ctx.runners?.get(s.id)?.alive)continue;
+  void ctx.lock(s.id,async()=>{if(ctx.runners?.get(s.id)?.alive)return;await ctx.syncFromFile(s,{forceContinuation:!exact});}).catch(()=>{});
  }
+}
  // _cliLive: never saved (store.mjs leaves out _ fields); a new object only when it changed, so polls send only changes.
  // conflict: the panel runs this file too, so two OMPs write the same transcript.
  function markPanel(){
@@ -505,9 +514,11 @@ export function createOmpLive(ctx){
  const loop=liveLoop({name:'OMP live',dir:()=>enabled?root():'',recursive:true,scan,onEvent:(type,name)=>{if(name)changedNames.add(String(name));}});
  const fileOf=k=>live.get(k)?.file||book.get(k)?.file||files.get(k)?.file||k;
  return {ompLive:{
-  start:()=>loop.start(),
-  stop(){loop.stop();feed.clear();procs.clear();others.clear();owners.clear();files.clear();live=new Map();leases=null;leasesAt=0;statusOf.clear();for(const [k,t] of [...book.pending])if(t.state!=='running')book.delete(k);},
+  start(){if(!enabled||!root())return;if(!started){started=true;if(!scanned&&!readyPromise)readyPromise=new Promise(r=>{readyResolve=r;});}loop.start();},
+  stop(){started=false;scanned=false;const r=readyResolve;readyResolve=null;readyPromise=null;r?.();loop.stop();feed.clear();procs.clear();others.clear();owners.clear();files.clear();live=new Map();leases=null;leasesAt=0;statusOf.clear();for(const [k,t] of [...book.pending])if(t.state!=='running')book.delete(k);},
   tick:()=>loop.tick(),
+  waitReady:()=>!started||!enabled||!root()||scanned?Promise.resolve():readyPromise||Promise.resolve(),
+  markPanel,
   takeover,cancelTakeover,
   enabled:()=>enabled,
   liveOf:file=>file?view(key(file)):undefined,
