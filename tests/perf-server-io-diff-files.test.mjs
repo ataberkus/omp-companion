@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gitDiffFiles } from '../companion/git.mjs';
+import { gitDiffFiles } from '../companion/workspaces/git.mjs';
 
 // gitDiffFiles stops formatting a file's lines past perFile and skips files past the budget. On real and generated diffs,
 // over and under both limits, it must return what formatting every line did.

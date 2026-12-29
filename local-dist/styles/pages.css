@@ -1,0 +1,110 @@
+/* ---------- pages: Tools ---------- */
+.tool-tabs{gap:2px;padding:2px;width:fit-content;max-width:100%;border:1px solid var(--border);border-radius:var(--r-md);background:var(--card)}
+.tool-tabs button{border:0;border-radius:var(--r-sm)}
+.tool-tabs button.on{background:var(--active);color:var(--fg)}
+@media (max-width:820px),(pointer:coarse){.tool-tabs button{min-height:40px}}
+
+/* ---------- phones never scroll sideways: long titles, branches, paths, diffs, tables and math stay inside ---------- */
+.main,.thread,.set-main,.home-inner{min-width:0}
+.title-block h1,.meta,.set-name,.picked,.ws-card-meta{min-width:0}
+@media (max-width:820px){
+  .main{overflow-x:clip}
+  .meta .goal{max-width:60vw}
+  .set-name{flex-wrap:wrap;overflow-wrap:anywhere}
+  .set-key{overflow-wrap:anywhere}
+  .tool-job-head{flex-wrap:wrap}
+  .tool-run{flex-wrap:wrap}
+  .tool-run code{flex:1 1 100%;overflow-wrap:anywhere}
+}
+
+/* ---------- section nav filter (Tools) and long-list search (Spend) ---------- */
+.nav-search{width:100%;margin:0 0 6px;padding:5px 9px!important;font-size:12.5px!important;background:var(--card)!important}
+.nav-list{display:flex;flex-direction:column;gap:1px}
+.nav-empty{margin:4px 10px;font-size:12px;color:var(--faint)}
+.spend-tools input{padding:6px 10px;background:var(--card)}
+@media (max-width:820px){
+  .set-nav:has(.nav-search){flex-wrap:nowrap}
+  .set-nav .nav-search{flex:0 0 150px;width:150px;margin:0 6px 0 0}
+  .nav-list{flex-direction:row;gap:2px}
+  .nav-list a{flex:none}
+}
+.view-menu{position:relative;min-width:0;display:flex}
+@media (max-width:820px),(pointer:coarse){
+  .view-btn{min-height:44px;padding:0 12px;font-size:12.5px}
+  .view-pop .filters button,.view-pop .seg button,.view-pop #sortRecent{min-height:44px}
+  .view-menu .menu-pop.view-pop{min-width:0}
+}
+
+/* ---------- Settings › Codex CLI: adding an MCP server inline (name, then a command or URL) ---------- */
+.codex-mcp-add{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;min-width:0}
+.codex-mcp-add input{flex:1 1 140px;min-width:0}
+.codex-mcp-add input[name=name]{flex:0 1 120px}
+.claude-mcp .link{margin-left:6px;color:var(--accent);font-size:12.5px}
+@media (max-width:820px),(pointer:coarse){.codex-mcp-add input,.codex-mcp-add .btn{min-height:44px}.claude-mcp .link{min-height:44px;display:inline-flex;align-items:center}}
+.tab-menu{display:grid}
+.tab-menu:has([aria-current="page"])>.tab{color:var(--accent)}
+.tab-menu .menu-pop a{padding:calc(var(--row-py) + 1px) 10px;border-radius:var(--r-sm);color:inherit;text-decoration:none}
+.tab-menu .menu-pop a:hover{background:var(--hover)}
+.tab-menu .menu-pop [aria-current="page"]{color:var(--accent);font-weight:600}
+@media (max-width:820px),(pointer:coarse){.tab-menu .menu-pop :is(a,button){min-height:48px;font-size:15px}}
+/* A phone in landscape has the bar on the left: More opens beside it. */
+@media (pointer:coarse) and (max-height:500px) and (min-width:821px){.tab-menu .menu-pop{top:auto;right:auto;bottom:0;left:calc(100% + 6px)}}
+/* Which session: the way back on phones, and on to the next one that needs the user. */
+.back-btn{display:none}
+.next-btn{border-color:transparent;background:var(--accent-soft);color:color-mix(in oklab,var(--accent) 80%,var(--fg))}
+.next-btn:hover{background:var(--accent-soft);border-color:var(--accent-line)}
+.next-btn svg{width:15px;height:15px}
+.next-count{font-variant-numeric:tabular-nums}
+/* What a session runs on and what it used heads its menu. */
+.session-details{padding:8px 10px;border-bottom:1px solid var(--border);margin-bottom:4px;font-size:12.5px}
+#topbar .session-details .meta{flex-wrap:wrap;gap:6px 12px;margin:0;overflow:visible;font-size:12.5px}
+#topbar .session-details .meta>*{max-width:100%}
+#topbar .session-details .meta button{display:inline-flex;width:auto;padding:0;font-size:inherit}
+/* The session menu's named groups. */
+.menu-group{border-top:1px solid var(--border)}
+:is(.menu-group,.menu-sep)+.menu-group{border-top:0}
+.menu-group>summary{display:flex;align-items:center;gap:6px;padding:calc(var(--row-py) + 1px) 10px;border-radius:var(--r-sm);font-size:13px;color:var(--fg-soft);list-style:none;cursor:pointer}
+.menu-group>summary::-webkit-details-marker{display:none}
+.menu-group>summary::after{content:'';flex:none;width:6px;height:6px;margin-left:auto;margin-right:3px;border:solid var(--faint);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);transition:transform var(--dur)}
+.menu-group[open]>summary::after{transform:rotate(45deg)}
+.menu-group>summary:hover{background:var(--hover)}
+.menu-group[open]>summary{color:var(--fg);font-weight:600}
+.menu-group>button{padding-left:20px}
+@media (max-width:820px),(pointer:coarse){.menu-group>summary{min-height:44px}}
+/* New session: the recent list, and the engines that need setup folded to one line. */
+.home-sessions{display:flex;flex-direction:column;margin:0 -6px}
+.engine-more{margin:0 0 8px;font-size:12.5px;color:var(--muted)}
+.engine-more>summary{display:inline-flex;align-items:center;min-height:28px;cursor:pointer}
+.engine-more>summary::before{content:'▸ ';white-space:pre}
+.engine-more[open]>summary::before{content:'▾ '}
+@media (max-width:820px),(pointer:coarse){.engine-more>summary{min-height:44px}.engine-note .btn{min-height:44px}}
+@media (max-width:820px),(pointer:coarse) and (max-height:500px){
+  .home-inner{padding-top:16px;gap:16px}
+  .home h2{font-size:22px}
+  .home .sub{display:none}
+  .folder-head input,.folder-new input,.folder-filter,.spend-tools input,.set-nav .nav-search{min-height:44px}
+}
+/* The Changes page heads each file once: its edits below show only what differs between them. */
+.change-file:has(>.cf-head) .fd-head>:is(.fd-path,.fd-op){display:none}
+.changes-index:has(>a:only-child){display:none}
+/* Settings header: engines wrap under the title before the title gives way. */
+.set-update{display:none}
+@media (max-width:1100px){.topbar:has(.settings-engines) .settings-engines{order:3;flex-basis:100%}}
+@media (max-width:820px){
+  .topbar:has(.settings-engines){flex-wrap:nowrap}
+  .topbar:has(.settings-engines) .title-block{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .topbar:has(.settings-engines) .settings-engines{order:0;flex:1 1 0}
+  .topbar:has(.settings-engines) .settings-engines .btn{padding-inline:4px;font-size:12px}
+  .topbar:has(.settings-engines) .actions{order:1}
+  .topbar:has(.settings-engines) [data-act="ompUpdate"]{display:none}
+  .set-update{display:inline-flex;align-self:flex-end;margin:6px 12px 0}
+  /* Changes and Commits: the way back and the counts share the first line, the switches take the second. */
+  .topbar:has(.crumb):has(.actions .seg){row-gap:0}
+  .topbar:has(.crumb):has(.actions .seg) h1{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .topbar:has(.crumb):has(.actions .seg) .title-block{display:flex;align-items:center;gap:10px}
+  .topbar:has(.crumb):has(.actions .seg) .crumb{flex:1 1 0}
+  .topbar:has(.crumb):has(.actions .seg) .meta{flex:none;margin:0;max-width:55%}
+  .md table:has(#spendModels) :is(th,td){padding-inline:6px}
+  .md table:has(#spendModels) .model{min-width:9em;overflow-wrap:break-word}
+}
+

@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { createRateLimit } from '../companion/rate-limit.mjs';
+import { createRateLimit } from '../companion/http/rate-limit.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 const LOST = 'Connection error: connection lost after 15.4s, after the 1.4MB request body was written to the socket, before any response (ECONNRESET).';

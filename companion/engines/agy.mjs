@@ -1,10 +1,10 @@
-import { error } from '../util.mjs';
-import { THINKING } from '../transcript.mjs';
+import { error } from '../core/util.mjs';
+import { THINKING } from '../sessions/transcript.mjs';
 import { cliEngine } from './cli.mjs';
-import { createAgyRunner, AGY_COMMANDS, agyTodoReminder, AGY_PERMISSION_MODES, agyPermissionMode } from '../agy-runner.mjs';
-import { AGY_MODEL_RE } from '../launch.mjs';
-import { agyUsageReport } from '../agy-cli.mjs';
-import { antigravityCliReports } from '../antigravity-usage.mjs';
+import { createAgyRunner, AGY_COMMANDS, agyTodoReminder, AGY_PERMISSION_MODES, agyPermissionMode } from '../antigravity/agy-runner.mjs';
+import { AGY_MODEL_RE } from '../sessions/launch.mjs';
+import { agyUsageReport } from '../antigravity/agy-cli.mjs';
+import { antigravityCliReports } from '../antigravity/antigravity-usage.mjs';
 
 export const agy = cliEngine({
   id: 'agy', model, setModel, usage,

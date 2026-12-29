@@ -4,8 +4,8 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase } from '../companion/database.mjs';
-import { createMessageSearch } from '../companion/message-search.mjs';
+import { openDatabase } from '../companion/storage/database.mjs';
+import { createMessageSearch } from '../companion/sessions/message-search.mjs';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 

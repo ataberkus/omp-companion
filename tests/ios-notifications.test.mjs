@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMessages } from '../companion/messages.mjs';
-import { notificationAction, consumeNotification } from '../companion/notification-actions.mjs';
-import { pushPayload } from '../companion/push.mjs';
+import { createMessages } from '../companion/core/messages.mjs';
+import { notificationAction, consumeNotification } from '../companion/notifications/notification-actions.mjs';
+import { pushPayload } from '../companion/notifications/push.mjs';
 
 test('panel completion and failure send ordinary and private activity payloads', () => {
   const alerts = [], web = [];
@@ -65,7 +65,7 @@ test('an in-app answer retires its notification before the engine acknowledges r
 });
 
 test('Stop ends an existing Live Activity once, including an abort event that arrives during the command', async t => {
-  const { createSessionCommand } = await import('../companion/session-command.mjs');
+  const { createSessionCommand } = await import('../companion/sessions/session-command.mjs');
   const fixture = await activityFixture(t);
   const { push, session, events, register } = fixture;
   const first = await register('a');
@@ -100,7 +100,7 @@ test('a late activity token belongs to its own run even when the next run has al
 });
 
 async function activityFixture(t) {
-  const { createPush } = await import('../companion/push.mjs');
+  const { createPush } = await import('../companion/notifications/push.mjs');
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { join } = await import('node:path');
   const { tmpdir } = await import('node:os');

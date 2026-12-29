@@ -1,4 +1,4 @@
-import { error } from '../util.mjs';
+import { error } from '../core/util.mjs';
 
 const count = (value, max, fallback) => Math.max(1, Math.min(max, Math.floor(Number(value)) || fallback));
 export function searchMessageRoutes(ctx) {

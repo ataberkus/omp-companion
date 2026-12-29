@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { createWorkspaces } from '../companion/workspaces.mjs';
+import { createWorkspaces } from '../companion/workspaces/workspaces.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 const edit = (id, p) => ({ id, role: 'tool', text: 'edit', at: new Date(0).toISOString(), tool: { name: 'edit', status: 'done', files: [{ path: p, op: 'modify', diff: '+1|x' }] } });

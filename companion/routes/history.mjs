@@ -1,13 +1,13 @@
 // HTTP routes for OMP's session history: listing and previewing session files, background jobs, subagent
 // transcripts, job logs and tool-result images.
-import { sidebarRows } from '../message-search.mjs';
+import { sidebarRows } from '../sessions/message-search.mjs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { error, text, samePath } from '../util.mjs';
-import { IMAGE_EXT } from '../images.mjs';
-import { attachmentDir, pdfName } from '../pdfs.mjs';
-import { readSessionHead, lastContext, importMessages } from '../transcript.mjs';
-import { claudeSubagentMessages, claudeSubagentsOnDisk } from '../claude-history.mjs';
+import { error, text, samePath } from '../core/util.mjs';
+import { IMAGE_EXT } from '../media/images.mjs';
+import { attachmentDir, pdfName } from '../media/pdfs.mjs';
+import { readSessionHead, lastContext, importMessages } from '../sessions/transcript.mjs';
+import { claudeSubagentMessages, claudeSubagentsOnDisk } from '../claude/claude-history.mjs';
 export function historyRoutes(ctx){
  const {background,store,runners,subagentThoughts,toolImageDir,imageWrites,stashImages,ompBlob,sessionFileParam,ompSessionsDir,insideSessions,dataDir}=ctx;
  // Replies the dashboard polls with its last ETag (the session list every 20 s, a live session's background every 3 s, a

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import Ajv from 'ajv/dist/2020.js';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
-import { protocol, protocolExamples as examples } from '../companion/protocol.mjs';
+import { protocol, protocolExamples as examples } from '../companion/core/protocol.mjs';
 
 const validate=new Ajv({strict:false}).compile(protocol);
 const valid=value=>assert.ok(validate(value),JSON.stringify(validate.errors));
@@ -71,8 +71,8 @@ test('state stream resumes a delta, falls back on epoch mismatch and closes when
 });
 
 test('the shipped browser merges the same example that Swift decodes', async () => {
- const { clientHeaders } = await import('../local-dist/protocol.js');
- const { createRevisions } = await import('../local-dist/revisions.js');
+ const { clientHeaders } = await import('../local-dist/core/protocol.js');
+ const { createRevisions } = await import('../local-dist/core/revisions.js');
  assert.equal(clientHeaders['X-OMP-Protocol'],String(protocol.version));
  assert.deepEqual(clientHeaders['X-OMP-Capabilities'].split(','),protocol.capabilities);
  const S={txPrev:new Map()};

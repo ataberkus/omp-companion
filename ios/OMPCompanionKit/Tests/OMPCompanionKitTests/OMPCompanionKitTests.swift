@@ -135,7 +135,7 @@ final class OMPCompanionKitTests: XCTestCase {
     }
 
     /// The companion marks a session whose worktree was removed with the ISO time (`s.worktreeRemoved=now()` in
-    /// companion/workspaces.mjs); a strict `Bool?` failed the whole `/api/state` reply and emptied the dashboard.
+    /// companion/workspaces/workspaces.mjs); a strict `Bool?` failed the whole `/api/state` reply and emptied the dashboard.
     func testStorePollDecodesWorktreeRemovedTimestampAndSkipsBrokenSessions() throws {
         let json = """
         {
@@ -257,7 +257,7 @@ final class OMPCompanionKitTests: XCTestCase {
             currentOrder: ["m0", "m1", "m2", "m3"],
             edit: OrderEdit(drop: 1, at: 1, del: 1, add: ["m2b", "m4"], n: 4)
         )
-        // Drop m0, then replace the one at 1 (m2) with m2b, m4: the splice companion/sync.mjs and the web client's editOrder do.
+        // Drop m0, then replace the one at 1 (m2) with m2b, m4: the splice companion/sessions/sync.mjs and the web client's editOrder do.
         XCTAssertEqual(edited, ["m1", "m2b", "m4", "m3"])
 
         let invalid = SyncDeltaReducer.applyOrderEdit(

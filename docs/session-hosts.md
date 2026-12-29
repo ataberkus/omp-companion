@@ -30,8 +30,8 @@ An app update may need to pause work. Examples include a failed runtime copy, a 
 ## Developer checks
 
 - `companion/engines/index.mjs` registers the four engine adapters and publishes their capabilities. Each adapter supplies model choice, configuration, launch, history and command behavior. The session queue and handover code use that common interface.
-- `companion/omp-compat.mjs` maps OMP's internal modules. Keep version-specific paths there when updating the SDK.
+- `companion/omp/omp-compat.mjs` maps OMP's internal modules. Keep version-specific paths there when updating the SDK.
 - **OMP SDK compatibility** runs daily at 04:27 UTC and on manual dispatch. It installs the newest SDK in the CI checkout and runs `node scripts/check-omp-sdk.mjs` against a temporary local provider. The check creates a real SDK session, sends a prompt, stops the session and resumes it. It requires Bun and uses isolated state. It leaves the release lockfile unchanged.
-- `companion/host-client.mjs` owns the connections. `session-host-main.mjs` owns each runner. `session-handover.mjs` attaches, detaches and retires hosts. `session-runtime.mjs` prepares the desktop runtime copy. Treat `<data dir>/host/host.log` as private when diagnosing launch failures.
+- `companion/session-host/host-client.mjs` owns the connections. `session-host-main.mjs` owns each runner. `session-handover.mjs` attaches, detaches and retires hosts. `session-runtime.mjs` prepares the desktop runtime copy. Treat `<data dir>/host/host.log` as private when diagnosing launch failures.
 
 [Desktop updates](desktop-app.md) · [Development](development.md) · [README](../README.md)

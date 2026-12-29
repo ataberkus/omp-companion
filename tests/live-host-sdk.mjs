@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { mock } from 'bun:test';
-import '../companion/command-hosts.mjs';
-import { host } from '../companion/live-host.mjs';
-import { ompSources, RUNTIME_FILES } from '../companion/omp-sdk.mjs';
+import '../companion/omp/hosts/command-hosts.mjs';
+import { host } from '../companion/omp/hosts/live-host.mjs';
+import { ompSources, RUNTIME_FILES } from '../companion/omp/omp-sdk.mjs';
 
 const [src] = ompSources();
 const url = name => pathToFileURL(join(src, name)).href;

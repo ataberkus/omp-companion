@@ -6,7 +6,7 @@ enum ScreenSheet: String, Identifiable {
     var id: String { rawValue }
 }
 
-/// Gestures, word for word the web page's (SCREEN_GESTURES in local-dist/app.js), so both teach the same thing.
+/// Gestures, word for word the web page's (SCREEN_GESTURES in local-dist/tools/screen.js), so both teach the same thing.
 enum ScreenGestures {
     static let direct: [(String, String)] = [
         ("Tap", "Click where you tap. Tap twice to double-click."),

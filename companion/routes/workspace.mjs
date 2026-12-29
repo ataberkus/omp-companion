@@ -2,9 +2,9 @@
 // opening files in an editor.
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { error, text, samePath, resolveDir } from '../util.mjs';
-import { openTerminal, EDITORS, EDITOR_CHOICES, editorUrl, openWithOs, detectEditor } from '../system.mjs';
-import { projectColor } from '../workspaces.mjs';
+import { error, text, samePath, resolveDir } from '../core/util.mjs';
+import { openTerminal, EDITORS, EDITOR_CHOICES, editorUrl, openWithOs, detectEditor } from '../core/system.mjs';
+import { projectColor } from '../workspaces/workspaces.mjs';
 export function workspaceRoutes(ctx){
  const {options,store,browse,searchFiles,uiKeys,persist,scheduleSave,ensureProject,refreshBranch,copyEstimate}=ctx;
  return {

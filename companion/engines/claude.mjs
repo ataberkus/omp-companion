@@ -1,8 +1,9 @@
-import { error } from '../util.mjs';
-import { THINKING } from '../transcript.mjs';
+import { error } from '../core/util.mjs';
+import { THINKING } from '../sessions/transcript.mjs';
 import { cliEngine } from './cli.mjs';
-import { createClaudeRunner, CLAUDE_COMMANDS, claudeTodoReminder } from '../claude-runner.mjs';
-import { CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES, claudePermissionMode } from '../launch.mjs';
+import { createClaudeRunner, CLAUDE_COMMANDS } from '../claude/claude-runner.mjs';
+import { claudeTodoReminder } from '../claude/claude-tools.mjs';
+import { CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES, claudePermissionMode } from '../sessions/launch.mjs';
 import { ompUsage } from './omp.mjs';
 
 export const claude = cliEngine({

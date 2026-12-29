@@ -10,9 +10,9 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveSessionContinuation, lastTurnAt, readSessionHead } from '../companion/transcript.mjs';
-import { createRunner } from '../companion/runner.mjs';
-import { createOmpLive } from '../companion/omp-live.mjs';
+import { resolveSessionContinuation, lastTurnAt, readSessionHead } from '../companion/sessions/transcript.mjs';
+import { createRunner } from '../companion/sessions/runner.mjs';
+import { createOmpLive } from '../companion/omp/omp-live.mjs';
 
 const line = obj => `${JSON.stringify(obj)}\n`;
 const makeFile = async (dir, name, { id, cwd, createdAt, title = '', parentSession, continuationOf, entries = [] }) => {
@@ -179,7 +179,8 @@ test('ompLive waits for first scan and syncs stale continuation siblings on term
     options: {
       ompProcessList: async () => {
         if (++calls === 1) await new Promise(r => { releaseScan = r; });
-        return [{ pid: process.ppid, ppid: 0, name: 'omp.exe', start: '134430154225276410', cmd: `omp.exe --resume "${parent}"` }];
+        const exe = process.platform === 'win32' ? 'omp.exe' : 'omp';
+        return [{ pid: process.ppid, ppid: 0, name: exe, start: '134430154225276410', argv: [exe, '--resume', parent], cmd: process.platform === 'win32' ? `${exe} --resume "${parent}"` : `${exe} --resume ${parent}` }];
       },
     },
   });

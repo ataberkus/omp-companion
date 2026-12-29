@@ -4,8 +4,8 @@ import { gzip } from 'node:zlib';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { error } from '../util.mjs';
-import { acceptsGzip, varyEncoding, tagMatches } from '../compress.mjs';
+import { error } from '../core/util.mjs';
+import { acceptsGzip, varyEncoding, tagMatches } from '../http/compress.mjs';
 export function createStatic(ctx){
  const {options,token,exposeToken,tailnetToken}=ctx;
  // The page's own host as a ws: source too: older Safari doesn't count ws: under 'self' (the Screen page's WebSocket).
@@ -15,14 +15,24 @@ export function createStatic(ctx){
  // plain HTTP, where browsers offer only gzip and deflate, and loaded app.js and app.css raw (556 KB, 160 KB gzipped) on
  // every first visit and after every update. The page stays raw: it is small and carries the per-client token. A failed
  // gzip sends the file raw. acceptsGzip: q=0 refuses gzip (compress.mjs).
- const gz=new Map();const gzOf=(hash,data)=>{let p=gz.get(hash);if(!p){p=new Promise(r=>gzip(data,{level:9},(e,z)=>r(e?null:z)));gz.set(hash,p);if(gz.size>32)gz.delete(gz.keys().next().value);}return p;};
+ const gz=new Map();const gzOf=(hash,data)=>{let p=gz.get(hash);if(!p){p=new Promise(r=>gzip(data,{level:9},(e,z)=>r(e?null:z)));gz.set(hash,p);if(gz.size>256)gz.delete(gz.keys().next().value);}return p;};
  const readFile=async file=>{const st=await fs.stat(file);let c=staticFiles.get(file);if(c?.mtime!==st.mtimeMs||c.size!==st.size){const data=await fs.readFile(file);c={mtime:st.mtimeMs,size:st.size,data,hash:digest(data)};staticFiles.set(file,c);}return c;};
  // A vendored stylesheet (KaTeX's) names its fonts by relative url(): served with ?v=<hash> on each, so the fonts are
  // cached for good like the scripts, and with font-display:swap, so a slow link shows formulas in a fallback face
  // instead of blank. Rebuilt when the sheet or any font it names changes.
  const vendorCss=new Map(),FONT_URL=/url\(([\w./-]+\.woff2)\)/g;
+ // app.css lists the stylesheets under styles/ as @imports. The dashboard gets them as one file, in that order, so a phone
+ // loads one versioned stylesheet instead of a chain. Their relative url()s are written from styles/, one folder down.
+ const joined=new Map(),CSS_IMPORT=/^@import url\(([\w./-]+\.css)\);/gm;
+ const joinImports=async(file,c)=>{
+  const names=[...c.data.toString('utf8').matchAll(CSS_IMPORT)].map(m=>m[1]);if(!names.length)return c;
+  const parts=await Promise.all(names.map(n=>readFile(path.resolve(path.dirname(file),n))));
+  const key=[c,...parts].map(p=>p.hash).join(),j=joined.get(file);if(j?.key===key)return j;
+  const data=Buffer.from(parts.map(p=>p.data.toString('utf8').replaceAll('url(../','url(')).join(''));
+  const out={key,data,hash:digest(data)};joined.set(file,out);return out;};
  const staticFile=async file=>{
   const c=await readFile(file);
+  if(path.basename(file)==='app.css')return joinImports(file,c);
   if(path.extname(file)!=='.css'||!file.split(path.sep).includes('vendor'))return c;
   const src=c.data.toString('utf8'),refs=[...new Set([...src.matchAll(FONT_URL)].map(m=>m[1]))];
   const versions=await Promise.all(refs.map(r=>readFile(path.resolve(path.dirname(file),r)).then(x=>x.hash,()=>null)));
@@ -34,11 +44,13 @@ export function createStatic(ctx){
  // rules and their preloads), so each is cached for good and fetched again only once it changed.
  const VERSIONED=/(href="|src="|url\()\/(app\.(?:css|js)|boot\.js|fonts\/[\w.-]+\.woff2)(?=[")])/g;
  const KATEX=['vendor/katex/katex.min.css','vendor/katex/katex.min.js','vendor/katex/contrib/copy-tex.min.js'];
+ // Scripts the page loads outside the module graph.
+ const CLASSIC=new Set(['boot.js','service-worker.js']);
  // Pin the complete module graph to this companion. Relative imports, including lazy
  // imports in an old tab, resolve under the same immutable path as the entry point.
  let graph;
  async function moduleGraph(root){
-  const names=(await fs.readdir(root)).filter(n=>/^[\w.-]+\.js$/.test(n)).sort();
+  const names=(await fs.readdir(root,{recursive:true})).map(n=>n.replaceAll(path.sep,'/')).filter(n=>/^[\w./-]+\.js$/.test(n)&&!n.startsWith('vendor/')).sort();
   const entries=await Promise.all(names.map(async n=>[n,await readFile(path.join(root,n))]));
   return {id:digest(JSON.stringify(entries.map(([name,c])=>[name,c.hash]))),files:new Map(entries)};
  }
@@ -48,7 +60,7 @@ export function createStatic(ctx){
     const root=path.resolve(options.staticDir||path.join(path.dirname(fileURLToPath(import.meta.url)),'../../local-dist'));
     let file=path.resolve(root,'.'+decodeURIComponent(url.pathname));if(file!==root&&!file.startsWith(root+path.sep))throw error('Invalid path.',403);
     if(url.pathname==='/')file=path.join(root,'app.html');
-    const match=/^\/ui\/([\w-]+)\/([\w.-]+\.js)$/.exec(url.pathname);
+    const match=/^\/ui\/([\w-]+)\/([\w./-]+\.js)$/.exec(url.pathname);
     let data,hash;
     if(match){
      const {id,files}=await modules(root);
@@ -60,6 +72,8 @@ export function createStatic(ctx){
      const v=Object.fromEntries(await Promise.all(names.map(async n=>[n,(await staticFile(path.join(root,n)).catch(()=>null))?.hash])));
      const ui=names.includes('app.js')?await modules(root):null;
      html=html.replace(VERSIONED,(m,a,n)=>n==='app.js'&&ui?.files.has(n)?`${a}/ui/${ui.id}/${n}`:v[n]?`${a}/${n}?v=${v[n]}`:m);
+     // Name every module up front: found import by import, each level of the graph would cost a phone another round trip.
+     if(ui)html=html.replace('</head>',[...ui.files.keys()].filter(n=>!CLASSIC.has(n)&&n!=='app.js').map(n=>`<link rel="modulepreload" href="/ui/${ui.id}/${n}"/>\n`).join('')+'</head>');
      // KaTeX loads the first time a message has math (app.js); its files' versions ride along, so it is cached for good too.
      const k=await Promise.all(KATEX.map(n=>staticFile(path.join(root,n)).then(x=>x.hash,()=>'')));
      if(k.some(Boolean))html=html.replace('</head>',`<meta name="omp-katex" content="${k.join(' ')}"/>\n</head>`);

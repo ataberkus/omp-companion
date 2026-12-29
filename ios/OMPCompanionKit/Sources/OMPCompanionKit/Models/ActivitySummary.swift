@@ -1,7 +1,7 @@
 import Foundation
 
 /// One step of a turn's activity (a tool call or a thought) as a single past-tense line, the way the web dashboard
-/// reads it (`toolLine` in local-dist/app.js): "Read **Foo.swift**", "Edited **a.swift, b.swift**", "Ran `git status`".
+/// reads it (`toolLine` in local-dist/activity/format.js): "Read **Foo.swift**", "Edited **a.swift, b.swift**", "Ran `git status`".
 public struct ActivityStepLine: Hashable, Sendable {
     /// What the step counts as in its group's phrase ("read 3 files, ran 12 commands").
     public enum Bucket: String, Hashable, Sendable {
@@ -207,7 +207,7 @@ public struct ActivityStepLine: Hashable, Sendable {
 }
 
 /// A run of tool calls and thoughts between two messages, summed up in one line as on the web dashboard
-/// (`groupPhrase` in local-dist/app.js): "Read 3 files, ran 12 commands, thought" with the lines it changed.
+/// (`groupPhrase` in local-dist/activity/format.js): "Read 3 files, ran 12 commands, thought" with the lines it changed.
 public struct ActivityGroupSummary: Hashable, Sendable {
     public let phrase: String
     public let adds: Int

@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { cliCatalog } from '../companion/cli-tools.mjs';
+import { cliCatalog } from '../companion/cli/cli-tools.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 // GET /api/cli?revs=1: every Tools job carries a revision that moves with each change, a job the poll names at its

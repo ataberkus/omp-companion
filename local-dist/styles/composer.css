@@ -1,0 +1,243 @@
+/* composer */
+.composer-wrap{padding:0 20px var(--thread-gap);display:flex;flex-direction:column;min-height:0;max-height:70vh;max-height:70dvh}
+.composer-wrap[hidden]{display:none}
+/* Short screens / long drafts: the panels above and the composer's draft and image previews shrink and scroll inside
+   themselves; the toolbar never shrinks, and the chat keeps a usable strip (.body min-height). */
+.composer-wrap>*{width:100%}
+.composer-wrap>.composer{display:flex;flex-direction:column;min-height:0}
+.composer-wrap>.composer[hidden]{display:none}
+.composer-wrap>.composer>.attach-preview{overflow-y:auto}
+.composer-wrap>.composer>.composer-bar{flex-shrink:0}
+/* A question sits on the message box as one piece: the options answer it, and so does what is typed below. */
+.questions{width:100%;max-width:860px;max-height:min(46vh,420px);overflow-y:auto;margin:0 auto;border:1px solid var(--input);border-bottom:0;border-radius:var(--r-xl) var(--r-xl) 0 0;background:color-mix(in oklab,var(--accent) 7%,var(--card))}
+.questions:not([hidden])+.composer{border-radius:0 0 var(--r-xl) var(--r-xl)}
+.questions:not([hidden])+.composer:not(:focus-within){border-top-color:var(--border)}
+.questions[hidden]{display:none}
+.question{padding:14px 16px}
+.question+.question{border-top:1px solid var(--border)}
+.question-head{display:flex;align-items:flex-start;gap:10px;color:var(--amber)}
+.question-head>svg{flex:none;margin-top:3px}
+.question-head strong{flex:1;min-width:0;font-size:16px;font-weight:600;line-height:1.45;letter-spacing:-.012em;color:var(--fg);overflow-wrap:anywhere}
+.question p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+.question-options{display:grid;gap:6px;margin-top:10px}
+.question-option{display:flex;align-items:center;gap:12px;width:100%;min-height:42px;padding:8px 14px;border:1px solid var(--input);border-radius:var(--r-md);background:var(--card);font-weight:550;text-align:left;cursor:pointer}
+.question-option:hover:not(:disabled){border-color:var(--accent);background:color-mix(in oklab,var(--accent) 6%,var(--card))}
+.question-option.checked{border-color:var(--accent);background:var(--accent-soft)}
+.question-option:disabled{opacity:.55;cursor:default}
+.qo-text{display:grid;gap:2px;flex:1;min-width:0;overflow-wrap:anywhere}
+.question-options small{font-size:12.5px;font-weight:400;color:var(--muted);overflow-wrap:anywhere}
+.question-option kbd{border:0;padding:0;background:none;font:500 13px var(--sans);color:var(--muted)}
+.question form{margin-top:10px}
+.question input,.question textarea{display:block;width:100%;padding:8px 10px;font-size:14px;resize:vertical}
+.question-actions{display:flex;gap:7px;margin-top:10px}
+/* A read-only device sees the question and its options, and nothing to press. */
+.reader .questions{border-bottom:1px solid var(--input);border-radius:var(--r-xl)}
+.reader :is(.question-cancel,.question-actions,.question-option kbd,.custom-keys){display:none}
+.reader .question-option:disabled{opacity:1;border-color:var(--border);background:none;font-weight:450}
+.question-head .question-cancel{flex:none;margin:-3px -4px 0 0}
+@media (max-width:820px),(pointer:coarse){.question-head .question-cancel{margin:-11px -8px -11px 0}}
+.questions:has([data-askform]){max-height:min(62vh,560px)}
+.questions:has([data-uicustom]){max-height:min(72vh,640px)}
+/* The PTY is resized to this max-height (panelCells), so the panel always fills it: size it to what the window leaves
+   after the header, composer and about 200px of chat, between 8 and 27 rows. */
+.custom-panel{margin:10px 0 0;padding:8px 10px;max-height:clamp(160px,calc(100vh - 700px),460px);max-height:clamp(160px,calc(100dvh - 700px),460px);overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:8px;font:12px/1.35 var(--mono);color:var(--fg);white-space:pre;outline:none}
+.custom-panel:focus{border-color:var(--field)}
+/* Keys, text field and Close share one row when the width allows, wrapping on narrow screens. */
+.question:has(>.custom-panel){display:flex;flex-wrap:wrap;align-items:center;column-gap:7px}
+.question:has(>.custom-panel)>:is(.question-head,.custom-panel){flex:1 0 100%}
+.custom-keys{flex-wrap:wrap}
+.question .custom-keys{margin-top:8px}
+.question .custom-text{display:flex;flex:1 1 220px;gap:7px;margin-top:8px}
+.question .custom-text input{flex:1;min-width:0;padding:6px 10px;font-size:13px}
+.ask-q{margin:0;padding:0;border:0;min-width:0}
+.ask-q+.ask-q{margin-top:14px}
+.ask-q legend{padding:0;font-size:14px;font-weight:600;line-height:1.4;overflow-wrap:anywhere}
+.ask-q legend .muted{font-weight:400}
+.ask-chip{display:inline-block;margin-right:7px;padding:1px 7px;border:1px solid var(--accent-line);border-radius:999px;font-size:11px;font-weight:500;color:var(--accent);vertical-align:1px}
+.ask-opt{display:grid;grid-template-columns:auto 1fr;column-gap:9px;row-gap:2px;align-items:start;padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);cursor:pointer}
+.ask-opt:hover{border-color:var(--accent)}
+.ask-opt:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.question .ask-opt input{grid-row:1;width:auto;margin:3px 0 0;padding:0;accent-color:var(--accent);cursor:pointer}
+.ask-opt>:not(input){grid-column:2;min-width:0}
+.ask-opt small{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.ask-rec{margin-left:6px;font-size:11px;font-style:normal;color:var(--accent)}
+.ask-preview{max-height:160px;overflow:auto;margin:4px 0 0;padding:6px 8px;border-radius:6px;background:var(--panel);font-size:12px;white-space:pre-wrap}
+.question .ask-other{margin-top:6px}
+.ask-opt>span{overflow-wrap:anywhere}
+.ask-opt.rec:not(:has(input:checked)),.question-option.rec{border-color:var(--accent-line)}
+.ask-rec{white-space:nowrap}
+@media (pointer:coarse){.ask-opt{min-height:44px;align-items:center}.question .ask-opt input{margin:0;width:20px;height:20px}.question .ask-other{min-height:44px}}
+.ask-opt.off{opacity:.55;cursor:not-allowed}
+.ask-context{margin:6px 0 0;white-space:pre-wrap;font-size:13px;overflow-wrap:anywhere;max-height:40vh;overflow:auto}
+.question .ask-text{width:100%;margin-top:6px}
+@media (pointer:coarse){.question .ask-text{min-height:44px}}
+.queued-messages{max-width:860px;max-height:min(30vh,280px);overflow:auto;margin:0 auto 10px;padding:8px 12px;border:1px solid var(--border);border-radius:12px;background:var(--panel);box-shadow:0 1px 0 var(--inset-hi) inset}
+.queued-messages[hidden]{display:none}
+.queued-messages.compact{padding:6px 8px 6px 14px}
+.queued-row{display:flex;align-items:center;gap:10px;min-width:0;font-size:13px}
+.queued-row strong{flex-shrink:0;font-weight:650}
+/* The preview opens the message in full: a button the whole row's free width, its line count saying it is cut off. */
+.queued-preview{flex:1;display:flex;align-items:center;gap:6px;min-width:0;min-height:28px;border-radius:6px;color:var(--muted)}
+.queued-preview:hover .queued-first,.queued-preview:focus-visible .queued-first{color:var(--fg)}
+.queued-preview:focus-visible,.queued-text:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.queued-first{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.queued-lines{flex-shrink:0;padding:1px 6px;border:1px solid var(--border);border-radius:999px;color:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
+.queued-tag{flex-shrink:0;color:var(--faint)}
+.btn.queued-toggle{flex-shrink:0;padding:4px 6px}
+.queued-head .queued-toggle{margin-left:auto;padding:2px 6px}
+.queued-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;color:var(--muted);font-size:12px}
+.queued-head strong{color:var(--fg);font-weight:650}
+.queued-head strong span{color:var(--faint);font-weight:400}
+.queued-item{display:flex;align-items:flex-start;gap:10px;padding:8px 0 2px}
+.queued-item+.queued-item{border-top:1px solid var(--border);padding-top:10px;margin-top:8px}
+.queued-number{color:var(--faint);font:12px var(--mono);padding-top:3px}
+.queued-content{flex:1;min-width:0}
+.queued-text{display:block;width:100%;border-radius:6px;font-size:13px;line-height:1.4}
+.queued-clip{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
+.queued-more{display:inline-block;margin-top:3px;color:var(--accent);font-size:12px;font-weight:600}
+.queued-text:hover .queued-more{text-decoration:underline}
+.queued-image{display:flex;flex-wrap:wrap;align-items:center;gap:7px;color:var(--muted);font-size:12px;margin-top:5px}
+.queued-image img{width:30px;height:30px;object-fit:cover;border-radius:5px}
+.queued-actions{display:flex;flex-shrink:0}
+.queued-actions .btn{padding:4px 6px}
+@media (pointer:coarse){.queued-actions .btn,.btn.queued-toggle{min-width:44px;min-height:44px}.queued-preview,.queued-text{min-height:44px}}
+.queued-edit-actions{display:flex;justify-content:flex-end;gap:4px;margin-top:5px}
+.composer{position:relative;max-width:860px;margin:0 auto;border:1px solid var(--input);border-radius:var(--r-xl);background:var(--card);box-shadow:0 4px 14px -9px var(--shadow-side);transition:border-color .12s}
+.composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.composer textarea{display:block;width:100%;min-height:var(--draft-min);max-height:40vh;padding:var(--draft-pad);border:0;background:none;outline:none;resize:none;font-size:14.5px;line-height:1.5}
+/* Ghost text: mirrors the textarea's box; only the completion after the caret is visible. #ghost, not .ghost: buttons use .btn.ghost. */
+.composer #ghost{position:absolute;top:0;left:0;margin:0;padding:var(--draft-pad);font-size:14.5px;line-height:1.5;letter-spacing:normal;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;color:transparent;pointer-events:none}
+.composer #ghost[hidden]{display:none}
+.composer #ghost i{font-style:normal;color:var(--faint)}
+.attach-preview{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:0 10px;padding:8px;border-top:1px solid var(--border);max-height:min(30vh,216px);overflow-y:auto}
+.attach-preview[hidden]{display:none}
+.attach-item{position:relative;max-width:100%}
+.attach-item img{display:block;max-width:100%;max-height:200px;border:1px solid var(--border);border-radius:6px}
+/* Known preview size (--pw/--ph, px): the box exists before the image decodes, capped at the 200px height above. */
+.attach-item img.sized{width:min(calc(var(--pw)*1px),calc(200px*var(--pw)/var(--ph)));height:auto;aspect-ratio:var(--pw)/var(--ph)}
+.attach-item [data-act=removeImage]{position:absolute;top:4px;right:4px;background:var(--media-btn)}
+/* PDF attachments: a chip with an icon, the middle-truncated name and size · pages; the ✕ sits inline, not over a picture. */
+.attach-pdf{display:flex;align-items:center;gap:8px;max-width:min(320px,100%);padding:6px 6px 6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--raised);color:var(--fg)}
+.attach-pdf:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.attach-pdf [data-act=removeImage]{position:static;flex-shrink:0;background:none}
+.attach-pdf.loading{color:var(--muted)}
+.attach-pdf .spinner{flex-shrink:0}
+.pdf-icon{flex-shrink:0;color:var(--red)}
+.pdf-chip-text{display:flex;flex-direction:column;min-width:0;line-height:1.3}
+.pdf-chip-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.pdf-chip-meta{white-space:nowrap;color:var(--muted);font-size:12px}
+.pdf-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.pdf-chip{display:inline-flex;align-items:center;gap:8px;max-width:min(320px,100%);padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--raised);color:var(--fg);font:inherit;text-align:left}
+button.pdf-chip{cursor:pointer;transition:border-color .12s,background .12s}
+button.pdf-chip:hover{border-color:var(--accent-line);background:var(--hover)}
+button.pdf-chip:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* Files dragged over the window: the composer shows it takes them. */
+.composer.drop-ready{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.composer.drop-ready::after{content:"Drop images or PDFs to attach";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;border-radius:inherit;background:color-mix(in oklab,var(--card) 88%,transparent);color:var(--fg);font-weight:600;pointer-events:none;z-index:var(--z-float)}
+@media (prefers-reduced-motion:reduce){button.pdf-chip{transition:none}}
+/* Tool-result images (app.js toolImagesHtml): one image at its own size within the card's width and a capped height (the
+   CSS 2 replaced-element rules keep its ratio under both caps); several as a grid of tiles. A transparent image shows on a
+   checkerboard. Captions: name, pixel size, file size, Open file. */
+.tool-images{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+.tool-images.many{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));align-items:start}
+.tool-image{margin:0;display:flex;flex-direction:column;gap:4px;min-width:0;max-width:100%}
+.tool-images.many .tool-image{width:100%}
+.ti-view{display:block;position:relative;max-width:100%;padding:0;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:repeating-conic-gradient(var(--raised) 0 25%,var(--card) 0 50%) 0 0/16px 16px;cursor:zoom-in;transition:border-color .12s}
+.ti-view:hover{border-color:var(--accent-line)}
+.ti-view:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ti-view img{display:block;width:auto;height:auto;max-width:100%;max-height:min(360px,50vh);max-height:min(360px,50dvh)}
+.tool-images.many .ti-view{width:100%;aspect-ratio:4/3}
+.tool-images.many .ti-view img{width:100%;height:100%;max-height:none;object-fit:cover}
+/* Loading: a box the image's size (its width/height attributes give the ratio) with a sweep; the alt text stays hidden. */
+.ti-view img:not([src]){min-width:min(240px,100%);min-height:96px;color:transparent;background:linear-gradient(100deg,transparent 30%,color-mix(in oklch,var(--fg) 7%,transparent) 50%,transparent 70%) var(--raised);background-size:250% 100%;animation:ti-sweep 1.3s linear infinite}
+@keyframes ti-sweep{from{background-position:100% 0}to{background-position:-150% 0}}
+.ti-view img[data-state=failed]{animation:none}
+.ti-state{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:8px;text-align:center;font-size:12.5px;color:var(--fg-soft);background:color-mix(in oklab,var(--card) 82%,transparent);cursor:pointer}
+.tool-image figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;min-width:0;font-size:12px;color:var(--muted)}
+.ti-name{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--mono);color:var(--fg-soft)}
+.ti-meta{color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ti-meta:empty{display:none}
+.open-file.ti-open-file{font-family:inherit;color:var(--accent);text-decoration:none;white-space:nowrap}
+.open-file.ti-open-file:hover{text-decoration:underline}
+.ti-actions{grid-column:1/-1}
+.tool-image-issue,.ti-gone{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;max-width:100%;padding:10px 12px;border:1px dashed var(--border);border-radius:8px;font-size:13px;color:var(--muted);background:var(--raised)}
+.ti-gone{min-height:72px;min-width:min(240px,100%)}
+.ti-icon{flex-shrink:0;color:var(--faint)}
+.ti-why{flex:1 1 180px;min-width:0}
+/* The header's thumbnails: shown while the card (or its group) is closed. */
+.ti-thumbs{display:inline-flex;align-items:center;gap:3px;flex-shrink:0}
+.ti-thumbs img{display:block;width:28px;height:28px;object-fit:cover;border:1px solid var(--border);border-radius:4px;background:var(--raised);color:transparent}
+.ti-more{font-size:11px;color:var(--faint);padding-left:2px}
+.ti-thumbs.ti-none{color:var(--faint)}
+.activity[open]>summary .ti-thumbs,.row[open]>summary .ti-thumbs:not(.ti-none){display:none}
+@media (max-width:820px),(pointer:coarse){.open-file.ti-open-file{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;margin:-6px -8px}}
+@media (prefers-reduced-motion:reduce){.ti-view img:not([src]){animation:none}.ti-view{transition:none}}
+/* Toolbar: quiet bordered setting chips left, filled actions right; one 34px height and radius so both groups read as one row.
+   Wraps instead of truncating; the action group stays right-aligned when it drops to its own line. */
+.composer-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 8px 8px}
+.composer-bar .dismiss-keyboard{display:none}
+.composer-bar #modelSlot{flex-wrap:wrap;gap:4px}
+.bar-tools,#commitSlot,#enhanceModeSlot{display:contents}
+.composer-bar :is(.model-chip,.btn){height:34px;border-radius:var(--r-md);line-height:1}
+.composer-bar .model-chip{max-width:100%;padding:0 10px;border-color:transparent;font-size:13.5px;font-weight:500}
+.composer-bar .model-chip:hover{background:var(--hover);color:var(--fg)}
+.composer-bar .model-chip.on{color:var(--accent)}
+.composer-bar .btn{padding:0 14px;font-size:13.5px}
+.composer-bar .btn.ghost{font-size:12.5px;font-weight:500;padding-inline:8px}
+.composer-bar .btn.ghost:hover:not(:disabled),.composer-bar .btn.ghost.on{background:var(--hover);color:var(--fg)}
+.composer-bar :is(.enhance-btn,.plus-btn,[data-act=abort]:not(.menu-pop *)){width:34px;padding:0}
+/* The + menu: what a message can carry, and how it runs. It opens over the conversation. */
+.plus-menu .menu-pop{top:auto;bottom:calc(100% + 8px);left:0;right:auto;width:min(380px,calc(100vw - 32px))}
+.plus-menu .menu-pop :is(.btn,button:not(.seg,.model-chip)){display:flex;align-items:center;justify-content:flex-start;width:100%;height:auto;min-height:36px;padding:6px 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--fg);font-size:13.5px;font-weight:400;line-height:1.4;text-align:left;white-space:normal}
+.plus-menu .menu-pop :is(.btn,button:not(.seg,.model-chip)):hover:not(:disabled){background:var(--hover)}
+.plus-menu .menu-pop .check{display:flex;width:auto;min-height:36px;gap:9px;padding:0 10px;border-radius:var(--r-sm);color:var(--fg);font-size:13.5px}
+.plus-menu .menu-pop .check:hover{background:var(--hover)}
+.plus-chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 6px}
+.plus-chips:empty{display:none}
+.plus-menu .plus-chips .model-chip{display:inline-flex;width:auto;height:32px;border-color:var(--border)}
+.plus-menu .engine-pick{flex-direction:column;align-items:stretch;gap:6px;margin:0;padding:6px 6px 4px}
+.plus-menu .engine-label{padding-left:4px}
+.plus-menu .segmented{display:grid;grid-template-columns:1fr 1fr;flex:none;width:100%;max-width:none}
+.menu-field{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;margin-top:4px;padding:6px 6px 2px 10px;border-top:1px solid var(--border);font-size:13.5px}
+.enhance-mode{appearance:none;height:32px;padding:0 26px 0 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' stroke='%237184a0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E") no-repeat right 7px center;color:var(--fg);font:500 13px var(--sans);cursor:pointer}
+.enhance-mode:hover{border-color:var(--accent)}
+@media (forced-colors:active){.enhance-mode{appearance:auto;background-image:none;padding-right:6px}}
+@media (max-width:820px),(pointer:coarse){.enhance-mode,.plus-menu .menu-pop :is(.btn,button:not(.seg,.model-chip),.check),.plus-menu .plus-chips .model-chip{min-height:44px}}
+/* The workspace a new session starts in. */
+.start-ws{position:relative;display:inline-flex;align-items:center;gap:7px;min-width:0;max-width:210px;height:34px;padding:0 8px;border-radius:var(--r-md);color:var(--muted);font-size:13.5px;font-weight:500}
+.start-ws:hover{background:var(--hover);color:var(--fg)}
+.start-ws>svg{flex:none;width:15px;height:15px}
+.start-ws>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The select lies over its label: 16px, so a phone does not zoom in when it opens. */
+.start-ws select{position:absolute;inset:0;width:100%;opacity:0;font-size:16px;cursor:pointer}
+.start-ws:has(select:focus-visible){outline:2px solid var(--accent);outline-offset:-2px;color:var(--fg)}
+@media (max-width:820px),(pointer:coarse){.start-ws{height:44px}}
+/* Enhance's Undo/Redo/Use enhanced control: one bordered pair in the toolbar, outliving the toast it replaced. The label
+   keeps its own width (no wrap, no shrink) and the × joins it as a compact, separate dismissal target. */
+.enhance-undo{display:inline-flex;align-items:center;flex-shrink:0;white-space:nowrap;margin-left:2px}
+.composer-bar .enhance-undo>.btn{height:30px;border-radius:8px;font-size:12.5px;white-space:nowrap}
+.composer-bar .enhance-undo>.enhance-undo-btn{padding:0 10px;border-color:var(--accent-line);color:var(--fg);border-top-right-radius:0;border-bottom-right-radius:0}
+.composer-bar .enhance-undo>.enhance-undo-btn:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft);color:var(--fg)}
+.composer-bar .enhance-undo>.enhance-undo-dismiss{width:26px;padding:0;border-color:var(--border);border-left:0;border-top-left-radius:0;border-bottom-left-radius:0;color:var(--faint);font-size:15px}
+.composer-bar .enhance-undo>.enhance-undo-dismiss:hover:not(:disabled){border-color:var(--accent);color:var(--fg)}
+@media (max-width:820px),(pointer:coarse){.composer-bar .enhance-undo>.btn{height:44px}.composer-bar .enhance-undo>.enhance-undo-dismiss{width:44px}}
+.model-chip>svg,.mdl-meta>svg,.composer-bar .btn>svg:not(.send-ico){width:14px;height:14px;flex:none;vertical-align:middle}
+.model-chip>svg:last-child{width:12px}
+.composer-bar .enhance-btn>svg:not(.send-ico){width:18px;height:18px}
+/* Touch: the toolbar keeps one height, now the 44px of its buttons. */
+@media (max-width:820px),(pointer:coarse){.composer-bar .model-chip{height:44px}}
+/* Actions wrap as one unit, so a crowded bar becomes settings on top and actions below. */
+.bar-end{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex:1 1 auto;min-width:0}
+#buttons{display:flex;gap:6px}
+#enhanceSlot,#homeEnhance{display:inline-flex;align-items:center}
+.status-line{max-width:860px;margin:0 auto var(--message-gap);display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);min-height:22px}
+.status-line:empty{display:none}
+.status-line.err{color:var(--red)}
+.status-line .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A failure is read whole: it wraps (a narrow phone included) instead of ending in an ellipsis mid-sentence. */
+.status-line .grow.wrap{white-space:normal;overflow-wrap:anywhere}
+.status-line .grow>svg{width:15px;height:15px;margin-right:6px;vertical-align:-2px}
+.overlap>svg{width:12px;height:12px;margin-right:3px;vertical-align:-1.5px}
+.ov-mark{display:inline-flex}
+.ov-mark>svg{width:15px;height:15px}
+

@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createCompanion } from '../companion/server.mjs';
-import { openDatabase } from '../companion/database.mjs';
-import { createSessionCommand } from '../companion/session-command.mjs';
-import { createTurns } from '../companion/turns.mjs';
+import { openDatabase } from '../companion/storage/database.mjs';
+import { createSessionCommand } from '../companion/sessions/session-command.mjs';
+import { createTurns } from '../companion/sessions/turns.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 for (const git of [false,true]) test('turns include shell writes, detect concurrent edits and support per-file redo ' + (git ? 'with Git' : 'without Git'), async t => {

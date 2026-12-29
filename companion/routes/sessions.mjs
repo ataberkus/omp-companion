@@ -2,12 +2,12 @@
 // provider usage, slash commands, and session commands.
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs/promises';
-import { exists, now, error, text, samePath, resolveDir } from '../util.mjs';
-import { chatImages } from '../images.mjs';
-import { chatPdfs } from '../pdfs.mjs';
-import { readSessionHead, lastContext, importMessages, cleanTitle } from '../transcript.mjs';
-import { launchOptions } from '../launch.mjs';
-import { engineFailure } from '../http-errors.mjs';
+import { exists, now, error, text, samePath, resolveDir } from '../core/util.mjs';
+import { chatImages } from '../media/images.mjs';
+import { chatPdfs } from '../media/pdfs.mjs';
+import { readSessionHead, lastContext, importMessages, cleanTitle } from '../sessions/transcript.mjs';
+import { launchOptions } from '../sessions/launch.mjs';
+import { engineFailure } from '../http/http-errors.mjs';
 import { engineFor, requestedEngine, engineInfo } from '../engines/index.mjs';
 // A terminal OMP has this session file open: the panel must not write to it as well.
 export const OMP_TERMINAL_HOLDS='This session is open in OMP in a terminal. Take it over to write here.';

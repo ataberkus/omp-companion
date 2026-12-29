@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rename, readdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSpend } from '../companion/spend.mjs';
-import { pinSdk, pruneStore } from '../companion/omp-sdk.mjs';
+import { createSpend } from '../companion/usage/spend.mjs';
+import { pinSdk, pruneStore } from '../companion/omp/omp-sdk.mjs';
 
 async function fixture(t) {
  const dataDir = await mkdtemp(join(tmpdir(), 'ledger-'));

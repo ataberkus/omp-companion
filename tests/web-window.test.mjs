@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRevisions } from '../local-dist/revisions.js';
-import { extendWindow, liveMessages, latestWindow } from '../local-dist/transcript-pages.js';
+import { createRevisions } from '../local-dist/core/revisions.js';
+import { extendWindow, liveMessages, latestWindow } from '../local-dist/thread/transcript-pages.js';
 
 const range = (start, end) => Array.from({ length: end - start }, (_, n) => ({ id: 'm' + (start + n) }));
 function client(stuck = true) {

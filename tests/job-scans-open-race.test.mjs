@@ -4,7 +4,7 @@ import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanJobs } from '../companion/transcript.mjs';
+import { scanJobs } from '../companion/sessions/transcript.mjs';
 
 // A scan whose fs.open is slow while another scan of the same file, with a newer stat, reads and applies its lines first:
 // the slow one must not size its read from the moved offset (a negative length threw a RangeError, failing the poll).

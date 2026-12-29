@@ -1,6 +1,6 @@
 // The only registry of session engines. Adapters own launch defaults, runner
 // construction and engine commands. The dashboard receives plain capabilities.
-import { error } from '../util.mjs';
+import { error } from '../core/util.mjs';
 import { omp } from './omp.mjs';
 import { claude } from './claude.mjs';
 import { codex } from './codex.mjs';

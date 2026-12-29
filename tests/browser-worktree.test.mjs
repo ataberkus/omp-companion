@@ -38,7 +38,7 @@ test('a repository recipe is presented as a suggestion, and explicitly approved'
 
 test('the worktree dialog sends the exact GitHub target it confirmed on desktop and mobile',async t=>{
  const {browser}=await browserFixture(t);
- const source=await readFile(new URL('../local-dist/worktree-setup.js',import.meta.url));
+ const source=await readFile(new URL('../local-dist/worktrees/worktree-setup.js',import.meta.url));
  const moduleURL='data:text/javascript;base64,'+source.toString('base64');
  const target={base:'release',remote:'origin',repo:'test/project',branch:'omp-web/task',head:'a'.repeat(40)};
  for(const width of [1344,390]){

@@ -6,7 +6,7 @@ import PDFKit
 #endif
 
 /// A PDF staged in the composer. It goes up whole (base64) with the message as `pdfs: [{data, name}]`; the host stores it
-/// and adds the "Attached PDF:" line that OMP's read tool opens (`companion/pdfs.mjs`).
+/// and adds the "Attached PDF:" line that OMP's read tool opens (`companion/media/pdfs.mjs`).
 public struct PendingPdfAttachment: Identifiable, Hashable, Sendable, Codable {
     public let id: UUID
     public var name: String
@@ -90,7 +90,7 @@ public enum PdfAttachmentError: LocalizedError, Sendable {
     }
 }
 
-/// Mirrors `companion/pdfs.mjs`: limits, token estimate, names and the "Attached PDF:" reference lines.
+/// Mirrors `companion/media/pdfs.mjs`: limits, token estimate, names and the "Attached PDF:" reference lines.
 public enum PdfAttachmentProcessor {
     /// `MAX_PDF_BYTES`: one file, decoded.
     public static let maxPdfBytes = 20 * 1024 * 1024

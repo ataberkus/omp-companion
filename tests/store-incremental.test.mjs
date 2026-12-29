@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { openStore } from '../companion/store.mjs';
+import { openStore } from '../companion/storage/store.mjs';
 
 test('a streamed update serializes only its changed row and nested edits survive reordering and restart', async t=>{
  const dataDir=await mkdtemp(join(tmpdir(),'omp-dirty-'));

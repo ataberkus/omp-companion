@@ -734,7 +734,7 @@ public struct InteractivePromptCard: View {
     }
 }
 
-// MARK: - Custom Terminal Panel (`companion/custom-ui.mjs`)
+// MARK: - Custom Terminal Panel (`companion/omp/hosts/custom-ui.mjs`)
 
 public struct CustomTerminalPanelView: View {
     @Environment(\.ompPalette) private var palette
@@ -979,7 +979,7 @@ public struct CustomTerminalPanelView: View {
     }
 }
 
-// MARK: - Plan Review & Approval Sheet (`companion/plan-host.mjs`)
+// MARK: - Plan Review & Approval Sheet (`companion/omp/hosts/plan-host.mjs`)
 
 public struct PlanReviewSheet: View {
     @Environment(\.dismiss) private var dismiss

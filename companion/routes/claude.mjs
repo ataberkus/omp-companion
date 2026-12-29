@@ -5,14 +5,14 @@ import { execFile } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { claudeConfigDir } from '../claude-history.mjs';
-import { now, error, exists, resolveDir, clip, syncFile } from '../util.mjs';
-import { claudeStatus, recheck, findClaude } from '../claude-cli.mjs';
-import { CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES } from '../launch.mjs';
-import { cleanTitle } from '../transcript.mjs';
-import { CLAUDE_EFFORTS } from '../claude-runner.mjs';
-import { chatImages } from '../images.mjs';
-import { chatPdfs } from '../pdfs.mjs';
+import { claudeConfigDir } from '../claude/claude-history.mjs';
+import { now, error, exists, resolveDir, clip, syncFile } from '../core/util.mjs';
+import { claudeStatus, recheck, findClaude } from '../claude/claude-cli.mjs';
+import { CLAUDE_MODEL_RE, CLAUDE_PERMISSION_MODES } from '../sessions/launch.mjs';
+import { cleanTitle } from '../sessions/transcript.mjs';
+import { CLAUDE_EFFORTS } from '../claude/claude-launch.mjs';
+import { chatImages } from '../media/images.mjs';
+import { chatPdfs } from '../media/pdfs.mjs';
 // `claude mcp list` lines: "<name>: <command or URL> - <status>".
 export function parseMcpList(out){
  const servers=[];

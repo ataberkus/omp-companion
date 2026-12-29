@@ -1,11 +1,11 @@
-// The dashboard against companion/sync.mjs itself: once it holds a transcript its polls send od=1, a changed order
+// The dashboard against companion/sessions/sync.mjs itself: once it holds a transcript its polls send od=1, a changed order
 // arrives as an edit of the order held (tx.orderEdit), and the merged transcript reads exactly like a full load. An edit
 // that does not fit what was held refetches the transcript whole, as any delta that does not fit does.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, flush, session, reply, query } from './frontend-network-harness.mjs';
-import { createSync } from '../companion/sync.mjs';
-import { createMessages } from '../companion/messages.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
+import { createMessages } from '../companion/core/messages.mjs';
 
 const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
 // /api/state as companion/routes/sessions.mjs answers a dashboard's poll (session, since, od, store), on the real sync,

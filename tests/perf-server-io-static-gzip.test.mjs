@@ -29,9 +29,9 @@ test('static assets are gzipped per encoding, with their own validators', async 
   assert.equal(page.headers.vary, undefined);
   const js = /src="(\/ui\/[\w-]+\/app\.js)"/.exec(page.body.toString())[1], raw = await readFile(new URL('../local-dist/app.js', import.meta.url));
 
-  const dep = js.replace('app.js', 'format.js');
+  const dep = js.replace('app.js', 'core/format.js');
   assert.equal((await request(port, dep)).headers['cache-control'], 'public, max-age=31536000, immutable');
-  assert.equal((await request(port, '/ui/old-version/format.js')).status, 404);
+  assert.equal((await request(port, '/ui/old-version/core/format.js')).status, 404);
   const z = await request(port, js, gzip);
   assert.equal(z.status, 200);
   assert.equal(z.headers['content-encoding'], 'gzip');
@@ -58,7 +58,7 @@ test('static assets are gzipped per encoding, with their own validators', async 
   const css = await request(port, '/app.css', gzip);
   assert.equal(css.headers['content-encoding'], 'gzip');
   assert.equal(css.headers['cache-control'], 'no-cache', 'without ?v= the asset is revalidated');
-  assert.deepEqual(gunzipSync(css.body), await readFile(new URL('../local-dist/app.css', import.meta.url)));
+  assert.doesNotMatch(gunzipSync(css.body).toString(), /@import/, 'the stylesheets arrive as one file');
   for (const path of ['/favicon.svg', '/fonts/geist-latin-wght-normal.woff2']) {
     const r = await request(port, path, gzip);
     assert.equal(r.status, 200);

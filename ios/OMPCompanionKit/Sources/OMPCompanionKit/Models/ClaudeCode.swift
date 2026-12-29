@@ -1,6 +1,6 @@
 import Foundation
 
-/// Claude Code, the companion's second engine (the web's CLAUDE_MODES, CLAUDE_EFFORTS and model labels in app.js).
+/// Claude Code, the companion's second engine (the web's CLAUDE_MODES, CLAUDE_EFFORTS and model labels in local-dist/engines/labels.js).
 public enum ClaudeCode {
     public struct Choice: Identifiable, Hashable, Sendable {
         public let id: String
@@ -162,7 +162,7 @@ public struct AgyStatus: Decodable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey { case found, version, login, prefs, models }
 }
 
-/// Codex CLI (`codex`), the companion's fourth engine (the web's CODEX_MODES, CODEX_EFFORTS and codexModelLabel in app.js).
+/// Codex CLI (`codex`), the companion's fourth engine (the web's CODEX_MODES, CODEX_EFFORTS and codexModelLabel in local-dist/engines/labels.js).
 public enum CodexCLI {
     /// A model `codex app-server` lists (model/list), with the reasoning efforts it takes.
     public struct Model: Identifiable, Hashable, Sendable, Decodable {

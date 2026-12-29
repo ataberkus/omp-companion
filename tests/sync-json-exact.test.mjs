@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSync } from '../companion/sync.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
 
 // A boxed number or boolean has no keys of its own: copied as {} it compared equal to any other, so a change of its
 // JSON (5 -> 6) never went out. Such values are compared by their JSON.

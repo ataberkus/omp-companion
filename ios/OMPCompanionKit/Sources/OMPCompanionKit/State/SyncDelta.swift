@@ -35,7 +35,7 @@ public final class SyncDeltaReducer: @unchecked Sendable {
         return transcriptCursors[sessionId]?.epochRev
     }
 
-    /// Applies `orderEdit` (`drop`, `at`, `del`, `add`, `n`) matching `companion/sync.mjs`.
+    /// Applies `orderEdit` (`drop`, `at`, `del`, `add`, `n`) matching `companion/sessions/sync.mjs`.
     /// Returns `nil` if the local held order does not match preconditions so the caller can fall back to a full transcript fetch.
     public static func applyOrderEdit(currentOrder: [String], edit: OrderEdit) -> [String]? {
         guard edit.drop >= 0, edit.drop <= currentOrder.count else { return nil }

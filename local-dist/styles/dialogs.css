@@ -1,0 +1,36 @@
+/* dialogs */
+.modal{position:fixed;inset:0;z-index:var(--z-modal);display:flex;align-items:center;justify-content:center;padding:24px;background:var(--overlay-modal);animation:fade-in var(--dur) var(--ease)}
+.modal-card{width:min(560px,100%);max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);display:flex;flex-direction:column;border:1px solid var(--input);border-radius:var(--r-xl);background:var(--raised);box-shadow:0 20px 60px var(--shadow);animation:pop-in var(--dur) var(--ease)}
+@keyframes fade-in{from{opacity:0}}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px 12px 18px;border-bottom:1px solid var(--border)}
+.modal-body{padding:14px 18px 18px;overflow-y:auto;font-size:13.5px}
+.modal-body p{margin:0 0 12px}
+.modal-body textarea{width:100%;padding:8px 10px;background:var(--card);font-size:inherit;resize:vertical}
+.modal-body .question-actions{margin-top:10px}
+.modal-list{display:grid;gap:6px;margin-bottom:12px}
+.modal-list button{padding:8px 11px;border:1px solid var(--border);border-radius:8px;background:var(--card);text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal-list button:hover:not([disabled]){border-color:var(--accent-line)}
+.modal-list button[disabled]{opacity:.5;cursor:not-allowed}
+.modal-list small{color:var(--green)}
+.login-list button{display:flex;flex-direction:column;align-items:flex-start;gap:1px}
+.login-list button>*{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.login-list small{color:var(--muted)}
+.login-list button.logged-in small{color:var(--green)}
+.linkish{display:inline;padding:0;border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer}
+.modal-list button[aria-pressed="true"]{border-color:var(--accent-line)}
+/* Phones: dialogs use nearly the whole screen, clear of the notch and home indicator; list choices are 44px tall. */
+@media (max-width:820px){.modal{padding:max(12px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))}.modal-card{max-height:calc(100dvh - 24px)}}
+@media (max-width:820px),(pointer:coarse){.modal-list button{min-height:44px}}
+.modal-body h4{margin:4px 0 6px;font-size:13px}
+.stats{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:0}
+.stats dt{color:var(--muted)}
+.stats dd{margin:0;overflow-wrap:anywhere}
+.spend-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));max-width:960px;margin-top:16px;border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden}
+.spend-cards div{display:flex;flex-direction:column;gap:2px;padding:12px 16px;min-width:0}
+.spend-cards div+div{border-left:1px solid var(--border)}
+.spend-cards span{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spend-cards b{font-size:22px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+@media (max-width:480px){.spend-cards{grid-template-columns:1fr 1fr}.spend-cards div:nth-child(3){grid-column:1/-1;border-left:0;border-top:1px solid var(--border)}}
+.spend-tools{display:flex;align-items:center;gap:8px;margin:0 0 6px}
+.spend-tools input{flex:1;min-width:0;max-width:320px}
+.md .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}

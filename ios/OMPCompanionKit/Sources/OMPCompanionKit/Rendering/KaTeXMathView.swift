@@ -10,7 +10,7 @@ import UIKit
 import WebKit
 #endif
 
-// MARK: - KaTeX Formula Validator (matches web app.js isFormula)
+// MARK: - KaTeX Formula Validator (matches web local-dist/thread/markdown.js isFormula)
 
 public enum KaTeXValidator {
     private static let documentPattern = try? NSRegularExpression(

@@ -1,5 +1,5 @@
 // HTTP routes for OMP configuration: settings, plugins, MCP servers, updates, advisor, models and accounts.
-import { now, error, text } from '../util.mjs';
+import { now, error, text } from '../core/util.mjs';
 export function settingsRoutes(ctx){
  const {store,persist,listAccounts,runUpdate,listSettings,changeSetting,listPlugins,pluginAction,listMcp,mcpAction,advisorConfig,listModels}=ctx;
  return {

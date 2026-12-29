@@ -1,0 +1,18 @@
+/* Theme picker: a card above the sidebar footer, a bottom sheet on phones. System on top, then light and dark columns. */
+.theme-pop{position:fixed;top:auto;right:auto;left:12px;bottom:56px;width:min(404px,calc(100vw - 24px));min-width:0}
+.theme-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:0 4px;margin-top:4px;border-top:1px solid var(--border)}
+.theme-head{padding:8px 8px 4px;color:var(--muted);font-size:12px}
+.menu-pop .theme-col .theme-opt{gap:10px;min-height:44px}
+.menu-pop .theme-opt{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 10px 6px 8px;color:var(--fg)}
+.menu-pop .theme-opt+.theme-opt{margin-top:2px}
+.menu-pop .theme-opt[aria-pressed="true"]{background:var(--active)}
+.menu-pop .theme-opt:focus-visible{outline-offset:-2px}
+.theme-swatch{flex:none;border-radius:var(--r-sm);box-shadow:0 0 0 1px var(--input)}
+.theme-swatch .sw-bg{fill:var(--bg)}.theme-swatch .sw-panel{fill:var(--active)}.theme-swatch .sw-accent{fill:var(--accent)}
+.theme-swatch .sw-fg,.theme-swatch .sw-muted{fill:none;stroke:var(--fg);stroke-width:2;stroke-linecap:round}
+.theme-swatch .sw-muted{stroke:var(--faint)}
+.theme-text{flex:1;min-width:0}
+.theme-name{display:block;font-weight:600}
+.theme-text small{display:block;color:var(--muted);font-size:12px}
+.theme-check{flex:none;color:var(--accent)}
+.theme-opt:not([aria-pressed="true"]) .theme-check{display:none}

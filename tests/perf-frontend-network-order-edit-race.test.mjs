@@ -7,8 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, flush, session, reply, query } from './frontend-network-harness.mjs';
-import { createSync } from '../companion/sync.mjs';
-import { createMessages } from '../companion/messages.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
+import { createMessages } from '../companion/core/messages.mjs';
 
 const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
 function companion(sessions) {

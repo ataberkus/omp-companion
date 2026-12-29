@@ -1,7 +1,7 @@
 // An in-memory OMP for tests: createCompanion({ omp: fakeOmp(...) }) runs sessions on it instead of OMP's SDK.
-// Sessions follow companion/omp.mjs's contract: `ready`, method calls that resolve with OMP's result or reject with its
+// Sessions follow companion/omp/omp.mjs's contract: `ready`, method calls that resolve with OMP's result or reject with its
 // error, events through onEvent, and onExit(error, stopping) once when the session ends.
-import { NOT_RUNNING } from '../companion/omp.mjs';
+import { NOT_RUNNING } from '../companion/omp/omp.mjs';
 
 const DEFAULTS = {
  prompt: () => ({}),

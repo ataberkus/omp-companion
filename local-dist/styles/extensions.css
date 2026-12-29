@@ -1,0 +1,59 @@
+/* extension UI above the composer. #extras lays out no box of its own (display:contents): its rows are the stack's own
+   flex items, so the first alert row keeps its height (never squashed to a sliver and scrolled inside a capped box
+   under the chat), while the rest of the alerts (.alert-more) and plugin output (.extra-plugins) each hold a few rows
+   and scroll in themselves. */
+.extras{display:contents}
+.extras[hidden]{display:none}
+.extras>*{width:100%;max-width:860px;min-width:0;margin:0 auto 8px}
+.extras>:last-child{margin-bottom:10px}
+.alert-more,.extra-plugins{display:flex;flex-direction:column;gap:8px;max-height:min(24vh,200px);max-height:min(24dvh,200px);overflow-y:auto;overscroll-behavior:contain}
+.alert-more{min-height:40px}
+.alert-more[hidden]{display:none}
+.extra-link{display:flex;align-items:center;gap:8px;padding:9px 12px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-soft);font-size:13px}
+.extra-link .grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.extra-link .btn{flex:none}
+.extra-link code{min-width:0;overflow-wrap:anywhere}
+/* /login: OMP's progress under the link's line; the picker shows each provider's state under its name. */
+.extra-link>.spinner{flex:none}
+.extra-login .login-progress{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.extra-loop{display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border:1px solid var(--accent-line);border-radius:10px;background:var(--accent-soft);font-size:13px}
+.extra-loop .grow{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.extra-loop .loop-prompt{color:var(--muted)}
+.extra-loop .btn{flex:none}
+.live-call{display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid var(--accent-line);border-radius:10px;background:var(--panel)}
+.live-call:focus-visible{outline:2px solid var(--accent)}
+.live-state{display:grid;flex:1;min-width:0;font-size:13px}
+.live-state>*{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.live-state span{color:var(--muted);font-size:12px}
+.live-call .btn{flex:none;min-height:36px}
+.live-meters{display:grid;gap:3px;width:72px}
+.live-meters meter{display:block;width:100%;height:12px;--meter-color:var(--accent)}
+.live-meters meter+meter{--meter-color:var(--green)}
+.live-meters meter::-webkit-meter-optimum-value{background:var(--meter-color)}
+.live-meters meter::-moz-meter-bar{background:var(--meter-color)}
+.spoken .bubble,.live-request{white-space:pre-wrap;overflow-wrap:anywhere}
+.live-request{color:var(--muted);font-size:13px}
+@media(max-width:650px){
+ .live-call{flex-wrap:wrap;gap:4px;padding:6px}
+ .live-state{flex-basis:calc(100% - 80px)}
+ .live-call .btn{min-height:44px;min-width:44px}
+ .live-call [data-voice="stop"]{margin-left:auto}
+}
+.extra-widget{margin:0;padding:8px 12px;border:1px solid var(--border);border-radius:10px;background:var(--panel);font:12px/1.5 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:160px;overflow-y:auto}
+/* The collab room's QR code (collab-host.mjs): half-block rows must touch to scan, so no line gap, wrap or height cap. */
+.extra-widget[title="collab-qr"]{width:max-content;max-width:100%;max-height:none;overflow-x:auto;line-height:1;white-space:pre;color:var(--fg)}
+.extra-status{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--muted)}
+.extra-status span{padding:2px 9px;border-radius:999px;background:var(--hover)}
+
+/* slash command completion */
+.slash{max-width:860px;max-height:min(45vh,360px);overflow-y:auto;margin:0 auto 6px;padding:5px;border:1px solid var(--border);border-radius:10px;background:var(--raised);box-shadow:0 12px 32px var(--shadow-pop)}
+.slash[hidden]{display:none}
+.slash button{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;width:100%;min-height:44px;padding:6px 10px;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer;font-size:13px;overflow-wrap:anywhere}
+.slash button.hi,.slash button:hover{background:var(--hover)}
+.slash b{font-family:var(--mono);font-weight:600}
+.slash small{flex-basis:100%;color:var(--muted)}
+.slash [role="status"]{padding:8px 10px;color:var(--muted);font-size:13px}
+.slash button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.home-composer{position:relative}
+.home-composer .slash{position:absolute;bottom:calc(100% + 6px);left:0;right:0;margin:0;z-index:var(--z-float)}
+

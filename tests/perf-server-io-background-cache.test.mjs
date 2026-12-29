@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, mkdtemp, readFile, rename, rm, stat, truncate, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createHistory } from '../companion/history.mjs';
-import { createSpend } from '../companion/spend.mjs';
+import { createHistory } from '../companion/sessions/history.mjs';
+import { createSpend } from '../companion/usage/spend.mjs';
 
 // background() keeps subagent heads and results between calls, and transcriptCost sums only what was appended since its
 // last read. After every change to the files, a long-lived instance must answer exactly what a fresh one does, and each

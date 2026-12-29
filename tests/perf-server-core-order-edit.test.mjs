@@ -1,4 +1,4 @@
-// Order edits (od=1, companion/sync.mjs transcriptDelta): a changed message order goes out as an edit of the order the
+// Order edits (od=1, companion/sessions/sync.mjs transcriptDelta): a changed message order goes out as an edit of the order the
 // dashboard holds, which it applies with editOrder. Without od, replies are exactly
 // what they were. Transcripts are changed with the companion's own writers (messages.mjs append/place/dropSteers).
 import { test } from 'node:test';
@@ -8,11 +8,11 @@ import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSync } from '../companion/sync.mjs';
-import { createMessages } from '../companion/messages.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
+import { createMessages } from '../companion/core/messages.mjs';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
-import { editOrder } from '../local-dist/revisions.js';
+import { editOrder } from '../local-dist/core/revisions.js';
 
 // transcriptDelta as it was before order edits (serializing to compare, which gives the same revs: see
 // perf-server-core-sync.test.mjs).

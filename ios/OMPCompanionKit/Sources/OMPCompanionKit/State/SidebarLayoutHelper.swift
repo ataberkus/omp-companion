@@ -44,7 +44,7 @@ public enum SidebarTimeBucket: String, CaseIterable, Identifiable, Sendable {
 public enum SidebarLayoutHelper {
     public static let attentionGroupKey = "@attention"
 
-    /// Normalizes a workspace path the same way `local-dist/app.js` `norm()` does,
+    /// Normalizes a workspace path the same way `local-dist/core/format.js` `norm()` does,
     /// so Windows and POSIX path separators and casing compare identically across devices.
     public static func normalizePathKey(_ path: String) -> String {
         path.replacingOccurrences(of: "/", with: "\\").lowercased()
@@ -59,7 +59,7 @@ public enum SidebarLayoutHelper {
         return parts.last.map(String.init) ?? (path.isEmpty ? "Workspace" : path)
     }
 
-    /// Stable color for an unregistered folder, matching `pathColor()` in `local-dist/app.js`.
+    /// Stable color for an unregistered folder, matching `pathColor()` in `local-dist/sessions/model.js`.
     public static func pathColor(_ path: String) -> String {
         var h: UInt32 = 0
         for scalar in normalizePathKey(path).unicodeScalars {
@@ -162,7 +162,7 @@ public enum SidebarLayoutHelper {
         return fresh + ranked.map(\.project)
     }
 
-    /// Splices `key` before `beforeKey` (`nil` moves to the end), matching `moveGroup(key, beforeKey)` in `local-dist/app.js`.
+    /// Splices `key` before `beforeKey` (`nil` moves to the end), matching `moveGroup(key, beforeKey)` in `local-dist/sidebar/organize.js`.
     public static func moveGroup(
         key: String,
         beforeKey: String?,
@@ -228,7 +228,7 @@ public enum SidebarLayoutHelper {
         return date
     }
 
-    /// Matches `ago(iso)` in `local-dist/app.js`: `now`, `5m`, `2h`, `3d`, or `Oct 12`.
+    /// Matches `ago(iso)` in `local-dist/core/format.js`: `now`, `5m`, `2h`, `3d`, or `Oct 12`.
     public static func formatCompactAgo(_ isoString: String?, now: Date = Date()) -> String {
         guard let date = parseISODate(isoString) else { return "" }
         let seconds = now.timeIntervalSince(date)
@@ -247,7 +247,7 @@ public enum SidebarLayoutHelper {
         return f
     }()
 
-    /// Matches `fmtMs(ms)` in `local-dist/app.js`.
+    /// Matches `fmtMs(ms)` in `local-dist/activity/format.js`.
     public static func formatDurationMs(_ ms: Int) -> String {
         if ms < 1000 { return "\(ms)ms" }
         if ms < 60_000 {
@@ -261,7 +261,7 @@ public enum SidebarLayoutHelper {
         return (hours > 0 ? "\(hours)h " : "") + "\(mins)m \(secs)s"
     }
 
-    /// Matches `workTime(s)` in `local-dist/app.js`: `"Running 5m 54s"` or `"Last run 1m 23s"`.
+    /// Matches `workTime(s)` in `local-dist/sessions/model.js`: `"Running 5m 54s"` or `"Last run 1m 23s"`.
     public static func formatWorkDuration(startedAt: String?, finishedAt: String?, now: Date = Date()) -> String? {
         guard let start = parseISODate(startedAt) else { return nil }
         let end = finishedAt.flatMap { parseISODate($0) } ?? now
@@ -338,7 +338,7 @@ public enum UsageFormatting {
         return Int(clamped.rounded())
     }
 
-    /// Matches `usageReset(t)` in `local-dist/app.js`:
+    /// Matches `usageReset(t)` in `local-dist/panel/usage.js`:
     /// - `<= 0` -> `"resetting"`
     /// - `< 24h` -> `"resets in 2h 5m"` / `"resets in 15m"`
     /// - `>= 24h` -> `"Resets Tue 14:00"`

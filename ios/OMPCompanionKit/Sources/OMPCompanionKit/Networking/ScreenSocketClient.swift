@@ -240,7 +240,7 @@ public struct ScreenPreferences: Codable, Equatable, Sendable {
     }
 }
 
-/// WebSocket client for `/api/screen/ws` (`companion/screen.mjs` + `companion/screen-helper.mjs`), with the same messages,
+/// WebSocket client for `/api/screen/ws` (`companion/media/screen.mjs` + `companion/media/screen-helper.mjs`), with the same messages,
 /// states and controls as the web page's Screen view: ticket negotiation, JPEG patch compositing with frame-credit acks,
 /// pointer/key/text injection with latched modifiers, the PC's reports (desktop state, the window in front, dropped input,
 /// cursor and caret, clipboard, windows), a 2-second ping for the quality indicator and the helper's dead-man release, and

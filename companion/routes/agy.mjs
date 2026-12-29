@@ -2,14 +2,14 @@
 // Antigravity CLI's own session history (preview, resume, takeover), and moving a panel session to Antigravity CLI.
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { now, error, exists, resolveDir } from '../util.mjs';
-import { agyStatus, recheckAgy, findAgy, agyModels, agyMcpList } from '../agy-cli.mjs';
-import { AGY_MODEL_RE } from '../launch.mjs';
-import { AGY_EFFORTS, AGY_PERMISSION_MODES } from '../agy-runner.mjs';
-import { agyTranscript } from '../agy-history.mjs';
+import { now, error, exists, resolveDir } from '../core/util.mjs';
+import { agyStatus, recheckAgy, findAgy, agyModels, agyMcpList } from '../antigravity/agy-cli.mjs';
+import { AGY_MODEL_RE } from '../sessions/launch.mjs';
+import { AGY_EFFORTS, AGY_PERMISSION_MODES } from '../antigravity/agy-runner.mjs';
+import { agyTranscript } from '../antigravity/agy-history.mjs';
 import { handoffSummary } from './claude.mjs';
-import { chatImages } from '../images.mjs';
-import { chatPdfs } from '../pdfs.mjs';
+import { chatImages } from '../media/images.mjs';
+import { chatPdfs } from '../media/pdfs.mjs';
 
 const TERMINAL_HOLDS = 'This session is open in Antigravity CLI in a terminal. Take it over to write here.';
 const UUID_RE = /^[0-9a-f-]{8,80}$/i;

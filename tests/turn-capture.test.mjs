@@ -4,8 +4,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import files from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
-import { openDatabase } from '../companion/database.mjs';
-import { createTurns } from '../companion/turns.mjs';
+import { openDatabase } from '../companion/storage/database.mjs';
+import { createTurns } from '../companion/sessions/turns.mjs';
 
 test('end-of-turn capture skips identical small files and keeps changed bytes, modes and large files',async t=>{
  const root=await files.mkdtemp(join(tmpdir(),'omp-capture-'));

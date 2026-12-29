@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { createMessages } from '../companion/messages.mjs';
+import { createMessages } from '../companion/core/messages.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 // Streamed thinking/text deltas look their message up from the end of the transcript (runner.mjs streamDelta). Each

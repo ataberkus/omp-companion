@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scopeIrc, treeRoot } from '../companion/irc-scope.mjs';
+import { scopeIrc, treeRoot } from '../companion/omp/irc-scope.mjs';
 
 const MAIN = 'Main';
 

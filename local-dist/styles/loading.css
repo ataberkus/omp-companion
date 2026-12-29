@@ -1,0 +1,26 @@
+/* ---------- skeletons: the shape of what is loading, never a jump when it lands ---------- */
+@keyframes skel{from{background-position:100% 0}to{background-position:-100% 0}}
+.skel{display:block;height:10px;border-radius:var(--r-sm);background:linear-gradient(90deg,var(--hover) 20%,var(--active) 50%,var(--hover) 80%);background-size:200% 100%;animation:skel 1.4s ease-in-out infinite}
+html.lean .skel,html.low-data .skel{animation:none;background:var(--hover)}
+.skel-list{display:flex;flex-direction:column;padding-top:8px}
+.skel-row{display:grid;grid-template-columns:12px minmax(0,1fr) 36px;align-items:center;gap:7px 8px;padding:calc(var(--row-py) + 3px) 8px}
+.skel-row .skel.dot{width:8px;height:8px;border-radius:50%}
+.skel-row .skel.m{grid-column:2;height:8px;width:55%}
+.skel-row .skel.a{height:8px}
+.skel-thread{display:flex;flex-direction:column;gap:14px;margin-top:6px}
+.skel-thread .skel.u{align-self:flex-end;width:min(55%,360px);height:40px;border-radius:12px}
+.skel-thread .skel.l{width:92%}.skel-thread .skel.l2{width:78%}.skel-thread .skel.l3{width:40%}
+.skel-set{display:flex;flex-direction:column;max-width:960px;margin-top:24px}
+.skel-set .skel.h{width:140px;height:12px;margin-bottom:12px}
+.skel-set-row{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:14px 4px;border-top:1px solid var(--border)}
+.skel-set-row>div{display:flex;flex-direction:column;gap:7px;flex:1;min-width:0}
+.skel-set-row .skel.n{width:30%}.skel-set-row .skel.d{width:70%;height:8px}
+.skel-set-row .skel.c{flex:none;width:120px;height:28px;border-radius:var(--r-md)}
+.skel-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;max-width:960px;margin-top:16px;border:1px solid var(--border);border-radius:var(--r-lg);overflow:hidden;background:var(--border)}
+.skel-cards>div{display:flex;flex-direction:column;gap:8px;padding:14px 16px;background:var(--bg)}
+.skel-cards .skel.k{width:50%;height:8px}.skel-cards .skel.v{width:70%;height:18px}
+
+/* ---------- views fade in; restrained, and off with reduced motion (the global rule above) ---------- */
+.main>:is(.body,.settings,.home,.center){animation:fade-in .14s var(--ease)}
+.app.nav-open .sidebar,.sidebar{transition-timing-function:var(--ease)}
+

@@ -3,7 +3,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { createSessionHost } from '../companion/session-host-main.mjs';
-import { endpointFor, hostDir, PROTOCOL } from '../companion/host-protocol.mjs';
+import { endpointFor, hostDir, PROTOCOL } from '../companion/session-host/host-protocol.mjs';
 
 const { id, token, build, dataDir } = JSON.parse(process.env.OMP_SESSION_HOST);
 let nr = 0;

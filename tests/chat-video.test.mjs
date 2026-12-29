@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
-import { videoExt } from '../companion/videos.mjs';
+import { videoExt } from '../companion/media/videos.mjs';
 
 // The first box of an MP4 (ftyp, brand isom) and of a QuickTime movie (ftyp, brand "qt  "), plus some payload.
 const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom', 'latin1'), Buffer.alloc(200_000, 7)]);

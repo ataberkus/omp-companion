@@ -64,10 +64,10 @@ if (shellEnv.ms) console.error(`Startup: reading the login shell's environment t
 if (shellEnv.error) console.error(`Could not read your login shell's environment (${shellEnv.error}); added to PATH: ${shellEnv.added.join(', ') || 'nothing'}.`);
 progress('modules');
 const { busySessions, createCompanion, portBusy, startupUpdate, tailscaleKeeper, tailscaleSelf } = await import('../companion/server.mjs');
-const { restartHandoff } = await import('../companion/system.mjs');
-const { defaultDataDir } = await import('../companion/update.mjs');
-const { launchHost } = await import('../companion/host-client.mjs');
-const { sessionRuntime } = await import('../companion/session-runtime.mjs');
+const { restartHandoff } = await import('../companion/core/system.mjs');
+const { defaultDataDir } = await import('../companion/omp/update.mjs');
+const { launchHost } = await import('../companion/session-host/host-client.mjs');
+const { sessionRuntime } = await import('../companion/session-host/session-runtime.mjs');
 const { phoneLinks, pickTailnetHost } = await import('./links.mjs');
 
 const port = Number(process.env.OMP_WEB_PORT || 4545);

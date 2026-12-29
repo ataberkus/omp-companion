@@ -20,7 +20,7 @@ public enum ToolRunStatus: String, Hashable, Sendable {
 }
 
 /// What a tool card shows for one call, read from the call's JSON arguments the way the desktop dashboard does
-/// (`keyArg`/`clippedArgs` in local-dist/app.js): the command of a shell call, the file of a read/edit/write, the
+/// (`keyArg`/`clippedArgs` in local-dist/activity/format.js): the command of a shell call, the file of a read/edit/write, the
 /// pattern of a search, then the remaining arguments as label/value rows.
 public struct ToolCallSummary: Hashable, Sendable {
     public enum Kind: Hashable, Sendable {

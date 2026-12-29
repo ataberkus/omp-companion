@@ -3,8 +3,8 @@ import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { createSync } from '../companion/sync.mjs';
-import { createMessages } from '../companion/messages.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
+import { createMessages } from '../companion/core/messages.mjs';
 
 const source = dashboardSource;
 const flush = async (n = 10) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };
@@ -193,7 +193,7 @@ test('a streaming poll reuses the markup of unchanged thread parts, and the thre
   assert.equal(app.thread(), await fullRender(srv.full()), 'the turn ends: the live group settles, history buttons appear');
 });
 
-// The same on the companion's own sync (companion/sync.mjs) and transcript writers: messages added after the last and
+// The same on the companion's own sync (companion/sessions/sync.mjs) and transcript writers: messages added after the last and
 // before an unread steer come as order edits (od=1), and the messages those leave alone keep their objects and parts.
 test('a poll whose order comes as an edit keeps the unchanged messages, and reuses their parts', async () => {
   const s = session('s1', thread1(), { status: 'running' }), held = { sessions: [s], activity: [] }, sync = createSync({ store: held }), { append } = createMessages({ options: {}, store: held, scheduleSave() {} });

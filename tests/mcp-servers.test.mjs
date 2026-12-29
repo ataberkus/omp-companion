@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { maskArgs, maskUrl, serverView } from '../companion/mcp-config.mjs';
+import { maskArgs, maskUrl, serverView } from '../companion/omp/mcp-config.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 async function boot(t, mcp) {

@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { gitLog, gitRun } from '../companion/git.mjs';
+import { gitLog, gitRun } from '../companion/workspaces/git.mjs';
 
 // gitLog reads HEAD, branch, upstream, ahead/behind and the dirty count from one `git status --porcelain=v2 --branch`.
 // On real repositories in every state the Commits view meets, it must answer what the separate git runs it replaced did.

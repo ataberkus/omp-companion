@@ -5,7 +5,7 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile, utimes } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { readSessionHead } from '../companion/transcript.mjs';
+import { readSessionHead } from '../companion/sessions/transcript.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 const line = f => JSON.stringify(f) + '\n';

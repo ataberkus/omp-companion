@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { sdkAccess, sdkFile, unfitParts } from '../companion/omp-compat.mjs';
-import { ompSources } from '../companion/omp-sdk.mjs';
+import { sdkAccess, sdkFile, unfitParts } from '../companion/omp/omp-compat.mjs';
+import { ompSources } from '../companion/omp/omp-sdk.mjs';
 
 test('the bundled SDK covers the startup, host, lease and import manifests', () => {
  assert.deepEqual(unfitParts(ompSources()[0]), []);

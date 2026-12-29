@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createSync } from '../companion/sync.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
 
 // Full replies reuse a summary's JSON while it is unchanged; they must still equal the summaries as they are now.
 test('full store replies carry every summary as it is now, before and after changes', () => {

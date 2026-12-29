@@ -2,7 +2,7 @@ import { dashboardSource } from './dashboard-source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { cliCatalog } from '../companion/cli-tools.mjs';
+import { cliCatalog } from '../companion/cli/cli-tools.mjs';
 
 const source = dashboardSource;
 const flush = async (n = 12) => { for (let i = 0; i < n; i++) await new Promise(setImmediate); };

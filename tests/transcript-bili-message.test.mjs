@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { entryMessages } from '../companion/transcript.mjs';
+import { entryMessages } from '../companion/sessions/transcript.mjs';
 
 // billion-context's /acp reports arrive as displayed bili-* custom messages; without a mapping the chat stayed empty.
 test('displayed bili-* custom messages become system notes; hidden or foreign ones do not', () => {

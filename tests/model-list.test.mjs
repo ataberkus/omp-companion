@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createSettings } from '../companion/settings.mjs';
-import { sdkDrift } from '../companion/omp-sdk.mjs';
+import { createSettings } from '../companion/storage/settings.mjs';
+import { sdkDrift } from '../companion/omp/omp-sdk.mjs';
 
 // The picker's list comes from the CLI (`omp models --json`); sessions run the SDK this process loaded. A CLI updated
 // since the companion started offers models that SDK does not know, and picking one failed with "Model not found".

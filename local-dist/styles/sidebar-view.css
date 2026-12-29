@@ -1,0 +1,14 @@
+/* ---------- sidebar view options: what shows, engine, grouping and density in one popover ---------- */
+.view-menu .menu-pop.view-pop{left:auto;right:0;width:260px;min-width:0;padding:6px}
+.view-sec{display:flex;flex-direction:column;gap:6px;padding:6px 4px}
+.view-sec+.view-sec{border-top:1px solid var(--border)}
+.view-label{font-size:12px;font-weight:600;color:var(--muted)}
+/* Five engines: All engines across the top, the four engines two by two, so each label fits a 360 px phone unclipped. */
+.view-pop .filters.engine-filter{margin:0;display:grid;grid-template-columns:1fr 1fr;overflow:visible}
+.view-pop .filters.engine-filter [data-engine-filter="all"]{grid-column:1/-1}
+.view-pop .filters button,.view-pop .seg button{display:block;width:auto;flex:1 1 0;padding:5px 8px;text-align:center;font-size:12.5px}
+.view-pop .seg{display:flex;width:100%}
+.view-pop .seg button{border-radius:0}
+.view-pop .seg button.on,.view-pop .seg button[aria-pressed="true"]{background:var(--active);color:var(--fg)}
+.view-pop #sortRecent{width:100%;margin-top:2px}
+

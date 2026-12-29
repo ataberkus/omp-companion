@@ -6,9 +6,9 @@ import { mkdtemp, mkdir, rm, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
-import { createHistory } from '../companion/history.mjs';
+import { createHistory } from '../companion/sessions/history.mjs';
 import { historyRoutes } from '../companion/routes/history.mjs';
-import { createSpend } from '../companion/spend.mjs';
+import { createSpend } from '../companion/usage/spend.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 test('subagent reasoning is visible before transcript saves and survives registry refresh without duplicate thoughts', async t => {

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { installOmp, startupUpdate, updateOmp } from '../companion/server.mjs';
-import { ompSetup } from '../companion/update.mjs';
+import { ompSetup } from '../companion/omp/update.mjs';
 
 const exec = promisify(execFile);
 const win = process.platform === 'win32';

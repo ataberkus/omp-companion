@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createOriginCheck } from '../companion/network.mjs';
+import { createOriginCheck } from '../companion/http/network.mjs';
 
 // The MagicDNS check: a request by this PC's Tailscale name waited for `tailscale status` whenever the cached answer was a
 // minute old, and one failed lookup refused such requests for a minute. A known answer now serves at once and refreshes

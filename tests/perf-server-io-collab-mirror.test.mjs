@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // server.mjs first: collab-host.mjs and command-hosts.mjs import each other.
 import { createCompanion } from '../companion/server.mjs';
-import { host } from '../companion/collab-host.mjs';
+import { host } from '../companion/omp/hosts/collab-host.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 // A collab guest mirrors the host's events into its session. A message_update carries the whole partial message (twice),

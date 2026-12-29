@@ -1179,7 +1179,7 @@ public struct TranscriptMessage: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-/// One PDF a sent or queued message carries (`companion/pdfs.mjs` storePdfs/splitPdfRefs): `id` is the SHA-256 the
+/// One PDF a sent or queued message carries (`companion/media/pdfs.mjs` storePdfs/splitPdfRefs): `id` is the SHA-256 the
 /// host stores it under (`GET /api/attachment?id=`), `path` the stored file the agent reads.
 public struct MessagePdf: Codable, Hashable, Sendable {
     public var id: String?
@@ -2089,8 +2089,8 @@ public struct NativeSessionPreview: Codable, Hashable, Sendable {
     }
 }
 
-/// A session a process outside the panel has open in a terminal: a Claude Code session (companion/claude-live.mjs; GET
-/// /api/claude-live) or an OMP session file (companion/omp-live.mjs; GET /api/omp-live, `engine` "omp"); `live` on history
+/// A session a process outside the panel has open in a terminal: a Claude Code session (companion/claude/claude-live.mjs; GET
+/// /api/claude-live) or an OMP session file (companion/omp/omp-live.mjs; GET /api/omp-live, `engine` "omp"); `live` on history
 /// rows, `_cliLive` on panel sessions. Read-only here until taken over.
 public struct ClaudeLive: Codable, Hashable, Sendable {
     /// "omp" for an OMP session, "agy" for Antigravity CLI, "codex" for Codex CLI; nil for Claude Code.
@@ -2740,7 +2740,7 @@ public struct ImagePart: Codable, Hashable, Sendable {
     public var data: String
 }
 
-/// A PDF in a composer draft (`companion/pdfs.mjs` draftPdfs): `pdf` (`{type: "pdf", mimeType, data}`) is left out for
+/// A PDF in a composer draft (`companion/media/pdfs.mjs` draftPdfs): `pdf` (`{type: "pdf", mimeType, data}`) is left out for
 /// names the reader said it already has.
 public struct DraftPdfEntry: Codable, Hashable, Identifiable, Sendable {
     public var id: String { name }
@@ -2759,7 +2759,7 @@ public struct DraftSaveResponse: Codable, Hashable, Sendable {
     public var pdfs: [String]?
 }
 
-/// The companion's enhance modes (`ENHANCE_MODES` in companion/enhance-prompts.mjs). fast, full and max are a ladder for
+/// The companion's enhance modes (`ENHANCE_MODES` in companion/enhance/enhance-prompts.mjs). fast, full and max are a ladder for
 /// software work; video, polish and 3d each focus on one kind of work.
 /// Writing new tests and smoke runs are separate settings (`enhanceTests`, `enhanceSmoke`) shared by every mode;
 /// `enhanceVideoReview` changes only video. An old companion's `notest` mode is `full` with tests off:

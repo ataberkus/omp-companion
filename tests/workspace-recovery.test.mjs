@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { openStore } from '../companion/store.mjs';
+import { openStore } from '../companion/storage/store.mjs';
 
 async function upgraded(t) {
  const base=await mkdtemp(join(tmpdir(),'omp-backup-'));

@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanJobs } from '../companion/transcript.mjs';
+import { scanJobs } from '../companion/sessions/transcript.mjs';
 
 // scanJobs keeps the 32 files it scanned last and forgets each tool call once its result is read. A file scanned in
 // pieces, evicted and rescanned from the start, gives the jobs a single scan of a fresh module gives; jobs are named from
 // their own call even when a provider repeats tool-call ids across turns.
 let fresh = 0;
-const once = async file => (await import(new URL(`../companion/transcript.mjs?fresh=${++fresh}`, import.meta.url))).scanJobs(file);
+const once = async file => (await import(new URL(`../companion/sessions/transcript.mjs?fresh=${++fresh}`, import.meta.url))).scanJobs(file);
 const line = f => JSON.stringify(f) + '\n';
 const at = s => `2026-01-01T00:00:${String(s).padStart(2, '0')}.000Z`;
 const taskCall = (id, s, tasks) => line({ type: 'message', id: 'a' + s, timestamp: at(s), message: { role: 'assistant', content: [{ type: 'toolCall', id, name: 'task', intent: 'Delegating ' + s, arguments: { tasks } }] } });

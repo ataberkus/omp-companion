@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
-import { pdfInfo, splitPdfRefs, withPdfRefs } from '../companion/pdfs.mjs';
+import { pdfInfo, splitPdfRefs, withPdfRefs } from '../companion/media/pdfs.mjs';
 
 // A two-page PDF with a document title, as far as the page-tree and /Info scan read one.
 const bytes = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n'

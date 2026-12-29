@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { entryMessages, importMessages, readTail } from '../companion/transcript.mjs';
+import { entryMessages, importMessages, readTail } from '../companion/sessions/transcript.mjs';
 
 // importMessages reads a short tail first and the rest of the 12 MB only when that yields fewer than `limit` messages.
 // On generated files (over 12 MB, between the two tails, short; dense and sparse ends, context resets, tool

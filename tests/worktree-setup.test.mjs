@@ -5,9 +5,9 @@ import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createWorktreeSetup, guardCopiedFiles } from '../companion/worktree-setup.mjs';
-import { pullRequest } from '../companion/github-pr.mjs';
-import { chatImages } from '../companion/images.mjs';
+import { createWorktreeSetup, guardCopiedFiles } from '../companion/workspaces/worktree-setup.mjs';
+import { pullRequest } from '../companion/workspaces/github-pr.mjs';
+import { chatImages } from '../companion/media/images.mjs';
 
 async function fixture(t, options = {}) {
  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(),'omp-setup-'))), p = { id: 'p', path: root };

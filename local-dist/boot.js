@@ -3,14 +3,14 @@
 try {
   const root = document.documentElement;
   const t = localStorage.getItem('omp-theme');
-  if (t && t !== 'system') root.dataset.theme = t; // app.js drops a name it doesn't know
+  if (t && t !== 'system') root.dataset.theme = t; // settings/appearance.js drops a name it doesn't know
   root.dataset.density = localStorage.getItem('omp-density') === 'comfortable' ? 'comfortable' : 'compact';
   const w = Number(localStorage.getItem('omp-side-w'));
   if (w >= 220 && w <= 520) root.style.setProperty('--side-w', w + 'px');
   if (localStorage.getItem('omp-side-collapsed') === '1') root.classList.add('side-collapsed');
 } catch {}
 // Phones, touch screens and data-saving or slow links get html.lean (and .low-data) before the first paint, so app.css
-// drops its costly effects from the start; app.js keeps the classes current (rotation, a changed connection).
+// drops its costly effects from the start; core/device.js keeps the classes current (rotation, a changed connection).
 try {
   const c = navigator.connection, low = !!c && (c.saveData === true || /^(slow-2g|2g|3g)$/.test(c.effectiveType || ''));
   const lean = low || matchMedia('(max-width: 820px), (pointer: coarse)').matches;

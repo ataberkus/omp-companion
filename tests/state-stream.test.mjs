@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stateStream } from '../local-dist/state-stream.js';
-import { protocolExamples } from '../companion/protocol.mjs';
+import { stateStream } from '../local-dist/core/state-stream.js';
+import { protocolExamples } from '../companion/core/protocol.mjs';
 import { boot, flush } from './frontend-network-harness.mjs';
 
 test('the web reducer understands the shared protocol example', async () => {

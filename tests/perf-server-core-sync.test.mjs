@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { createSync } from '../companion/sync.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
 
-// companion/sync.mjs as it was when each poll serialized every message and summary to compare them; the structural
+// companion/sessions/sync.mjs as it was when each poll serialized every message and summary to compare them; the structural
 // comparison must give exactly its replies.
 function createSyncBefore(ctx) {
   const { store } = ctx;

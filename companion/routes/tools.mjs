@@ -1,7 +1,7 @@
 // HTTP routes for the Tools page (including its Disk space pane), Enhance prompt and Spend page.
-import { error } from '../util.mjs';
-import { ENHANCE_MODES, enhanceMode } from '../enhance-prompts.mjs';
-import { cliCatalog } from '../cli-tools.mjs';
+import { error } from '../core/util.mjs';
+import { ENHANCE_MODES, enhanceMode } from '../enhance/enhance-prompts.mjs';
+import { cliCatalog } from '../cli/cli-tools.mjs';
 export function toolRoutes(ctx){
  const {spend,enhanceJobs,stopEnhance,cliJobs,cliProcs,startEnhance,runCli,cliRev,bumpCliRev,storageView,scanStorage,removeWorktrees,cleanWorktrees,clearAttachments,store,persist}=ctx;
  return {

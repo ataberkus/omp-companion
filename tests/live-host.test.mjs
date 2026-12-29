@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { busySessions, createCompanion } from '../companion/server.mjs';
-import { entryMessages } from '../companion/transcript.mjs';
+import { entryMessages } from '../companion/sessions/transcript.mjs';
 import { fakeOmp } from './fake-omp.mjs';
 
 async function temporary(t) {

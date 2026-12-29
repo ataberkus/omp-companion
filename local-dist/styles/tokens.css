@@ -1,0 +1,38 @@
+@font-face{font-family:Geist;font-style:normal;font-weight:100 900;font-display:swap;src:url(../fonts/geist-latin-wght-normal.woff2) format('woff2')}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:swap;src:url(../fonts/jetbrains-mono-latin-wght-normal.woff2) format('woff2')}
+/* Emoji newer than Windows 10's Segoe UI Emoji (Unicode 13+, e.g. 🪛 🫠) would show as a box: this fills only those
+   code points (plus ZWJ, VS16, skin tones and tag letters for their sequences), with Twemoji glyphs. Subset of Mozilla's
+   Twemoji.Mozilla.ttf v0.7.0 (COLR, graphics CC-BY 4.0 Twitter, Inc. and contributors) to what seguiemj.ttf lacks. The
+   unicode-range means it is only fetched for text that has one; systems whose emoji font has them use theirs first. */
+@font-face{font-family:"OMP Emoji";font-style:normal;font-display:swap;src:url(../fonts/twemoji-emoji13.woff2) format('woff2');unicode-range:U+200D,U+FE0F,U+1F3F4,U+1F3FB-1F3FF,U+1F6D6-1F6D7,U+1F6DD-1F6DF,U+1F6FB-1F6FC,U+1F7F0,U+1F90C,U+1F972,U+1F977-1F979,U+1F9A3-1F9A4,U+1F9AB-1F9AD,U+1F9CB-1F9CC,U+1FA74,U+1FA7B-1FA7C,U+1FA83-1FA86,U+1FA96-1FAAC,U+1FAB0-1FABA,U+1FAC0-1FAC5,U+1FAD0-1FAD9,U+1FAE0-1FAE7,U+1FAF0-1FAF6,U+E0062-E0063,U+E0065,U+E0067,U+E006C,U+E006E,U+E0073-E0074,U+E0077,U+E007F}
+/* The inbox and the native clients share cobalt actions, amber questions and teal activity. */
+/* A theme is a [data-theme] block: on <html> it colors the app, on a picker miniature only that drawing. */
+:root,[data-theme="dark"]{
+  --bg:#101722;--panel:#151f30;--card:#192437;--raised:#1e2a40;--hover:#213049;--active:#2b3d58;
+  --border:#28364b;--input:#394b67;--field:#526580;--fg:#ecf2ff;--fg-soft:#d0ddf1;--muted:#a9bad1;--faint:#94a8c3;
+  --accent:#86afff;--accent-fg:#0b1931;--accent-fg-line:#0b193140;--accent-fg-muted:#132a51;--accent-soft:#82aaff20;--accent-line:#82aaff70;--selection:#82aaff55;
+  --violet:#c2aaff;--cyan:#8dbdff;--brand:var(--accent);
+  --green:#60d8bd;--red:#ff8994;--red-soft:#ffb2b8;--amber:#ffc476;
+  /* Chrome around the content: scrollbars, translucent topbar, overlays, shadows, the remote-screen stage. */
+  --scroll-thumb:#354763;--topbar-bg:var(--bg);--inset-hi:#ffffff08;
+  --shadow:#000;--shadow-pop:#000a;--shadow-toast:#000b;--shadow-side:#0008;
+  --overlay-modal:#000b;--overlay-picker:#0009;--scrim:#0008;--media-btn:#000b;--stage:#000;
+  /* Code: block background, inline code tint, string/keyword tokens. */
+  --codeblock-bg:#0c121d;--code-inline-bg:#a3bde914;--tok-s:#84e1ca;--tok-k:#b5adff;
+  /* Diffs: +/- counts, marker text, row / line-number / word tints, gutter and filler stripes. */
+  --plus:#3fb950;--minus:#f85149;--diff-add-fg:#7ee2a8;--diff-del-fg:#ffa198;
+  --diff-add-bg:#2ea04326;--diff-add-ln:#2ea04333;--diff-add-mark:#2ea04366;--diff-del-bg:#f8514926;--diff-del-ln:#f8514933;--diff-del-mark:#f8514966;
+  --diff-ln-bg:#ffffff05;--diff-none:#ffffff06;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,"Cascadia Code",Menlo,Consolas,monospace;
+  --sans:Geist,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif,"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji","OMP Emoji";
+  --z-raised:1;--z-sticky:2;--z-float:5;--z-tasks:15;--z-bar:20;--z-scrim:30;--z-sidebar:40;--z-menu:60;--z-modal:90;--z-picker:95;--z-lightbox:100;--z-toast:110;
+  /* One scale for every surface (app, connect, starting, update): spacing, radius, type, motion. Density swaps the row
+     and bar tokens only (html[data-density], boot.js sets it before paint; compact is the default). */
+  --sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:24px;--sp-6:32px;
+  --r-xs:4px;--r-sm:6px;--r-md:8px;--r-lg:10px;--r-xl:14px;--r-pill:999px;
+  --fs-xs:11.5px;--fs-sm:12.5px;--fs-md:13.5px;--fs-lg:15px;--fs-xl:19px;
+  --ease:cubic-bezier(.2,.8,.2,1);--dur:.16s;
+  --row-py:6px;--row-fs:13.5px;--bar-h:50px;--set-row-py:8px;--thread-gap:16px;--tab-h:54px;
+  --chrome-gap:6px;--message-gap:4px;--draft-pad:10px 13px 5px;--draft-min:44px;
+  color-scheme:dark;
+}

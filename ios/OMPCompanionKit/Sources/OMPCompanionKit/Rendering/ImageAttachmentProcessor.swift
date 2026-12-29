@@ -96,10 +96,10 @@ public enum ImageAttachmentError: LocalizedError, Sendable {
 public enum ImageAttachmentProcessor {
     public static let maxSingleImageBytes = 5 * 1024 * 1024
     public static let maxDraftImagesBytes = 45 * 1024 * 1024
-    /// A preview's bytes, so its base64 data URL stays under the companion's 1 MB preview limit (`companion/images.mjs`).
+    /// A preview's bytes, so its base64 data URL stays under the companion's 1 MB preview limit (`companion/media/images.mjs`).
     public static let maxPreviewBytes = 760 * 1024
 
-    /// Exact mirror of `companion/images.mjs`:
+    /// Exact mirror of `companion/media/images.mjs`:
     /// `(w * h) / 750` after downscaling to `<= 1568px` max edge and `<= 1.15 MP`.
     public static func estimateTokens(width: Int, height: Int) -> Int {
         guard width > 0, height > 0 else { return 1600 }

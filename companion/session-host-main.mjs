@@ -2,12 +2,12 @@
 // can restart while they work. The companion starts it, sends it commands and gets their events (host-client.mjs). While the
 // companion is away (detach) events wait here, and the next companion takes them with attach.
 import { createServer } from 'node:net';
-import { sessionPorts } from './session-ports.mjs';
+import { sessionPorts } from './session-host/session-ports.mjs';
 import { timingSafeEqual } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROTOCOL, endpointFor, hostDir, readLines, wireError } from './host-protocol.mjs';
+import { PROTOCOL, endpointFor, hostDir, readLines, wireError } from './session-host/host-protocol.mjs';
 
 /** Without a companion: idle this long, or silent this long in the middle of a turn, and the host stops everything. */
 const IDLE_MS = 10 * 60_000, SILENT_MS = 60 * 60_000;
@@ -201,9 +201,9 @@ export function createSessionHost({ environment, token, build = '', engines, end
 
 /** The four engines as the companion starts them itself (runner.mjs). OMP is one per process, so every session shares it. */
 export async function realEngines({ ompEntry, dataDir }) {
- const [{ ompHost }, { createClaudeRunner }, { createCodexRunner }, { createAgyRunner }] = await Promise.all([import('./omp.mjs'), import('./claude-runner.mjs'), import('./codex-runner.mjs'), import('./agy-runner.mjs')]);
+ const [{ ompHost }, { createClaudeRunner }, { createCodexRunner }, { createAgyRunner }] = await Promise.all([import('./omp/omp.mjs'), import('./claude/claude-runner.mjs'), import('./codex/codex-runner.mjs'), import('./antigravity/agy-runner.mjs')]);
  // As the companion does (server.mjs): the CLIs may be installed where this process's PATH does not look.
- (await import('./system.mjs')).addInstallDirs();
+ (await import('./core/system.mjs')).addInstallDirs();
  const omp = ompHost(ompEntry, { dataDir });
  return (engine, { prefs, claudeFileFor, claudeProjectsDir, lastTodos } = {}) =>
   engine === 'claude' ? createClaudeRunner({ prefs, history: { claudeFileFor, claudeProjectsDir } })

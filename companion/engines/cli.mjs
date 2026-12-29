@@ -1,7 +1,7 @@
 // CLI sessions share the panel queue, approvals and controls. Each adapter
 // supplies its own model, effort, permission and transcript semantics.
-import { error } from '../util.mjs';
-import { launchOptions } from '../launch.mjs';
+import { error } from '../core/util.mjs';
+import { launchOptions } from '../sessions/launch.mjs';
 import { terminalGuard } from './guard.mjs';
 
 // Session commands a Claude Code, Antigravity CLI or Codex CLI session refuses (OMP-only features), and OMP slash commands it does not send as text.

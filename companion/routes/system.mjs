@@ -1,8 +1,8 @@
 // HTTP routes for this PC: screen sharing status and tickets, shutdown, automatic shutdown and restart, Apple push registration.
 import { randomBytes } from 'node:crypto';
 import * as os from 'node:os';
-import { tailnetAddress } from '../network.mjs';
-import { now, error } from '../util.mjs';
+import { tailnetAddress } from '../http/network.mjs';
+import { now, error } from '../core/util.mjs';
 const NO_RESTART='Restart works when the companion runs from start.bat or the desktop app, which start it again. Stop it and start it yourself.';
 export function systemRoutes(ctx){
  const {options,canRestart,autoShutdown,autoShutdownView,checkAutoShutdown,autoRestart,autoRestartView,checkAutoRestart,screenSupported,screenTickets,screenOff,shutdownPc,prepareRestart,instance,appVersion,push}=ctx;

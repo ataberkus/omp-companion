@@ -1,6 +1,6 @@
-import { error, resolveDir } from '../util.mjs';
-import { modelUsage } from '../session-views.mjs';
-import { addAntigravityCliUsage } from '../antigravity-usage.mjs';
+import { error, resolveDir } from '../core/util.mjs';
+import { modelUsage } from '../sessions/session-views.mjs';
+import { addAntigravityCliUsage } from '../antigravity/antigravity-usage.mjs';
 import { terminalGuard } from './guard.mjs';
 
 export const omp = {

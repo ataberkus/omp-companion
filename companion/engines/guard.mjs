@@ -1,4 +1,4 @@
-import { error } from '../util.mjs';
+import { error } from '../core/util.mjs';
 
 export function terminalGuard(ctx, s, body, engine) {
   if (!['prompt', 'steer', 'follow_up', 'interrupt', 'send_follow_up', 'compact'].includes(body.type)) return;

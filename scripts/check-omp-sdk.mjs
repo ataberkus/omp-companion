@@ -58,8 +58,8 @@ async function exercise() {
   api:'openai-completions', baseUrl:server.url.origin+'/v1', apiKey:'fixture',
   models:[{id:'local-model',name:'Local model',reasoning:false,input:['text'],contextWindow:128000,maxTokens:4096}],
  }}}));
- const { ompHost } = await import('../companion/omp.mjs');
- const { ompSources, unfitParts } = await import('../companion/omp-sdk.mjs');
+ const { ompHost } = await import('../companion/omp/omp.mjs');
+ const { ompSources, unfitParts } = await import('../companion/omp/omp-sdk.mjs');
  const host = ompHost('', { dataDir:process.env.OMP_WEB_DATA_DIR });
  console.log('Checking OMP SDK',host.sdkVersion());
  assert.deepEqual(unfitParts(ompSources()[0]), [], 'SDK paths changed');

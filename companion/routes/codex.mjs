@@ -2,13 +2,13 @@
 // config.toml), the MCP servers a Codex session loads, Codex's own session history (preview, resume, takeover, import
 // into OMP), and moving a panel session to Codex CLI.
 import { randomUUID } from 'node:crypto';
-import { now, error, exists, resolveDir } from '../util.mjs';
-import { codexStatus, recheckCodex, findCodex, codexModels, codexMcpList, readCodexConfig, writeCodexConfig, runCodex, CODEX_EFFORTS, CODEX_CONFIG_KEYS } from '../codex-cli.mjs';
-import { CODEX_MODEL_RE, CODEX_PERMISSION_MODES } from '../launch.mjs';
-import { codexIdOf } from '../codex-history.mjs';
+import { now, error, exists, resolveDir } from '../core/util.mjs';
+import { codexStatus, recheckCodex, findCodex, codexModels, codexMcpList, readCodexConfig, writeCodexConfig, runCodex, CODEX_EFFORTS, CODEX_CONFIG_KEYS } from '../codex/codex-cli.mjs';
+import { CODEX_MODEL_RE, CODEX_PERMISSION_MODES } from '../sessions/launch.mjs';
+import { codexIdOf } from '../codex/codex-history.mjs';
 import { handoffSummary } from './claude.mjs';
-import { chatImages } from '../images.mjs';
-import { chatPdfs } from '../pdfs.mjs';
+import { chatImages } from '../media/images.mjs';
+import { chatPdfs } from '../media/pdfs.mjs';
 
 const TERMINAL_HOLDS = 'This session is open in Codex CLI in a terminal. Take it over to write here.';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -1,0 +1,44 @@
+/* messages */
+.msg{display:flex;flex-direction:column;gap:var(--message-gap);min-width:0}
+.who{font-size:12px;font-weight:650;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;min-width:0;max-width:100%}
+.who time{font-weight:400;color:var(--faint)}
+.msg.user{align-items:flex-end}
+.msg.user .who{justify-content:flex-end}
+.msg.user .bubble{max-width:88%;padding:calc(var(--message-gap) + 6px) 14px;border-radius:var(--r-xl) var(--r-xl) var(--r-xs) var(--r-xl);background:var(--accent-soft);overflow-wrap:anywhere}
+.msg-image{display:block;max-width:100%;max-height:480px;object-fit:contain;margin-top:6px;border-radius:8px}
+.msg-image:first-child{margin-top:0}
+.msg-image-label{display:block;color:var(--muted);font-size:13px}
+.msg.assistant .bubble{padding:0 2px}
+.msg.system{align-items:center}
+.msg.system .bubble{max-width:90%;padding:7px 12px;border-radius:9px;background:color-mix(in oklch,var(--amber) 7%,transparent);border:1px solid color-mix(in oklch,var(--amber) 20%,transparent);color:var(--amber);font-size:13px}
+.msg.system.err .bubble{background:color-mix(in oklch,var(--red) 7%,transparent);border-color:color-mix(in oklch,var(--red) 25%,transparent);color:var(--red)}
+/* Codex config warnings an older companion wrote one card each: one folded line. */
+.msg.system.codex-diag-old summary{cursor:pointer;list-style-position:inside}
+.msg.system.codex-diag-old > .bubble{margin-top:4px;max-height:40vh;overflow:auto;overflow-wrap:anywhere}
+.msg.system.codex-diag-old > .bubble p{margin:0 0 6px}
+/* The Codex config details dialog (header's "Codex config: N warnings"). */
+.cdiag{display:flex;flex-direction:column;gap:10px;font-size:13.5px}
+.cdiag p{margin:0}
+.cdiag-group{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid color-mix(in oklch,var(--amber) 24%,transparent);border-radius:var(--r-lg);background:color-mix(in oklch,var(--amber) 6%,transparent)}
+.cdiag-group h3{margin:0;font-size:13.5px;color:var(--amber)}
+.cdiag-names{display:flex;flex-wrap:wrap;gap:4px;max-height:30vh;overflow:auto}
+.cdiag-names code,.cdiag-file code{font:12px var(--mono);background:var(--hover);padding:2px 6px;border-radius:5px;overflow-wrap:anywhere}
+.cdiag-file{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cdiag-file code{flex:1 1 200px;min-width:0}
+.cdiag-acts{display:inline-flex;flex-wrap:wrap;gap:6px}
+.msg.advisor{padding:10px 14px;border:1px solid var(--border);border-left:3px solid var(--cyan);border-radius:9px;background:var(--card)}
+.msg.advisor.concern{border-left-color:var(--amber)}
+.msg.advisor.blocker{border-left-color:var(--red)}
+.msg.advisor .who{color:var(--fg)}
+.msg.advisor .severity{font-size:11px;font-weight:500;color:var(--muted);text-transform:capitalize}
+.msg.advisor .bubble{padding:0}
+.advisor-update{border:1px solid var(--border);border-radius:9px;background:var(--card);padding:8px 12px;color:var(--muted)}
+.advisor-update summary{cursor:pointer;font-size:12px}
+.advisor-update time{margin-left:8px;color:var(--faint)}
+.advisor-update .md{padding:10px 0 0}
+.working{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
+.working.quiet{color:var(--amber)}
+.spinner{width:14px;height:14px;border-radius:50%;border:2px solid var(--border);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.history-note{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--card);border:1px dashed var(--input);color:var(--muted);font-size:13px}
+

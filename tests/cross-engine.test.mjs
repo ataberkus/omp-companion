@@ -5,9 +5,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setImmediate as tick } from 'node:timers/promises';
-import { createCrossEngine } from '../companion/cross-engine.mjs';
+import { createCrossEngine } from '../companion/sessions/cross-engine.mjs';
 import { engineById } from '../companion/engines/index.mjs';
-import { enhanceArgs } from '../companion/enhance.mjs';
+import { enhanceArgs } from '../companion/enhance/enhance.mjs';
 
 async function fixture(t) {
  const dir = await mkdtemp(join(tmpdir(), 'omp-comparison-'));

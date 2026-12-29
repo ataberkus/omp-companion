@@ -8,7 +8,7 @@ import { boot, flush, session, store, reply, query, at } from './frontend-networ
 const gate = () => { let open; const p = new Promise(r => { open = r; }); return { p, open }; };
 const listing = n => ({ dir: '/omp', sessions: Array.from({ length: n }, (_, i) => ({ file: `/omp/cli${i}.jsonl`, title: 'CLI run ' + i, cwd: '/project', updatedAt: at(-50 - i), preview: 'x' })) });
 
-// /state with transcript deltas as companion/sync.mjs answers since=<epoch>.<rev> (same epoch => changes only).
+// /state with transcript deltas as companion/sessions/sync.mjs answers since=<epoch>.<rev> (same epoch => changes only).
 function stateServer(ids) {
   const tx = Object.fromEntries(ids.map(id => [id, { epoch: 'E' + id, rev: 1, msgs: [{ ...reply(id + '.1', 'opening reply in ' + id), rev: 1 }] }]));
   const strip = ({ rev, ...m }) => m, log = [];

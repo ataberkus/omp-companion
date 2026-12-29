@@ -1,0 +1,49 @@
+/* ---------- rendering cost: long threads and lists, phones, slow links ----------
+   Thread parts and sidebar rows off screen skip style, layout and paint (content-visibility), keeping their last laid-out
+   size (contain-intrinsic-size: auto) so the scrollbar and the reading position hold; find-in-page still searches them.
+   The thread's last parts (the streaming tail, the working line) always render. Only where the browser anchors scrolling
+   (overflow-anchor): elsewhere (Safari) a part rendering at its real height above the viewport would move what is read;
+   there the phone thread window (app.js windowParts) keeps long threads short instead. */
+@supports (overflow-anchor:auto){
+  .thread>*:not(:nth-last-child(-n+3)){content-visibility:auto;contain-intrinsic-size:auto 160px}
+  .session-list>.item-row:not(:nth-child(-n+16)){content-visibility:auto;contain-intrinsic-size:auto 32px}
+}
+.thread-earlier{display:flex;justify-content:center}
+.thread-earlier .btn{min-height:40px;padding:0 16px}
+/* Taps act at once (no double-tap-zoom wait), and a flick inside the chat or a panel never scrolls the page under it. */
+button,summary,a,[data-act],.item{touch-action:manipulation}
+.scroller{overscroll-behavior-y:contain}
+/* html.lean (app.js: phones, touch screens, data saver, slow links): no big blurred shadows on surfaces that repaint while
+   the page scrolls or streams, and a queued session's pulse fades instead of animating a shadow every frame. */
+html.lean .composer{box-shadow:none}
+html.lean .composer:focus-within{box-shadow:0 0 0 3px var(--accent-soft)}
+html.lean .toast{box-shadow:0 4px 12px var(--shadow-toast)}
+@media (max-width:520px){
+  .jump-latest{font-size:20px}
+  #jumpLatestLabel{display:none}
+  .session-head .chat-plan-link{font-size:0;padding-inline:4px}
+  .session-head .chat-plan-link strong span{font-size:13px}
+}
+@media (min-width:821px) and (pointer:fine){
+  .main:has(.session-head){--chat-width:clamp(860px,76vw,1180px)}
+  .session-head~.body .thread,.session-head~.composer-wrap>:is(.composer,.status-line,.questions){max-width:var(--chat-width)}
+  /* The left padding makes up for the scrollbar and the prompt rail, so the text keeps the message box's edges. */
+  .session-head~.body .scroller{padding-left:24px;scrollbar-gutter:stable}
+  .session-head~.body .thread{padding-inline:0}
+  .session-head~.composer-wrap{container-type:inline-size}
+  /* Tools and actions share one row under the draft; the hint gives way first. */
+  .composer-wrap .bar-tools :is(.btn.sm,.model-chip){padding-inline:7px}
+  .composer-wrap .bar-end{flex:1 1 0;min-width:min-content}
+  .composer-wrap .hint{width:0} /* its text would count as the row's minimum width and wrap the actions */
+  /* Wide enough for both: a short reply and its tools on one line. */
+  @container (min-width:1200px){
+    .composer-wrap:not(.cli-locked)>.composer:has(#buttons>[data-act=send]:only-child){display:grid;grid-template-columns:minmax(280px,1fr) auto;align-items:start}
+    .composer-wrap>.composer .attach-preview{grid-column:1/-1;grid-row:2}
+    .composer-wrap>.composer:has(#buttons>[data-act=send]:only-child) .composer-bar{max-width:min(74cqw,900px);justify-content:flex-end;padding:6px}
+    .composer-wrap>.composer:has(#buttons>[data-act=send]:only-child) .hint{display:none}
+    .composer-wrap>.composer:has(#buttons>[data-act=send]:only-child) .bar-end{flex:none}
+  }
+}
+@keyframes pulse-fade{50%{opacity:.35}}
+html.low-data .msg.user.flash .bubble{animation:none}
+

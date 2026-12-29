@@ -203,7 +203,7 @@ public extension Color {
         self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)
     }
 
-    /// Parses `#RRGGBB` or CSS `oklch(L C H)` project colors returned by `companion/workspaces.mjs`.
+    /// Parses `#RRGGBB` or CSS `oklch(L C H)` project colors returned by `companion/workspaces/workspaces.mjs`.
     static func fromCSS(_ value: String?, fallback: Color = Color(hex: 0xA0A0FF)) -> Color {
         guard let raw = value?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return fallback

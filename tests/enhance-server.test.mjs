@@ -546,7 +546,7 @@ test('a Claude Code session enhances through claude -p, not OMP', async t => {
 test('the Claude enhance guard counts lookups and refuses .env files', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'omp-cguard-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { ENHANCE_CLAUDE_GUARD } = await import('../companion/enhance-prompts.mjs');
+  const { ENHANCE_CLAUDE_GUARD } = await import('../companion/enhance/enhance-prompts.mjs');
   const guard = join(dir, 'g.mjs');
   await writeFile(guard, ENHANCE_CLAUDE_GUARD);
   const run = (input, tool = 'Read') => new Promise(resolve => {

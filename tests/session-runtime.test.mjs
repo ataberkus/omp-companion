@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
-import { sessionRuntime } from '../companion/session-runtime.mjs';
+import { sessionRuntime } from '../companion/session-host/session-runtime.mjs';
 
 async function fixture(t) {
  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'omp-session-runtime-'));

@@ -1,4 +1,4 @@
-// The order history (companion/sync.mjs, c.orders) keeps orders an edit can still be made from. After resets (/new, a
+// The order history (companion/sessions/sync.mjs, c.orders) keeps orders an edit can still be made from. After resets (/new, a
 // switched OMP session: all new IDs) the orders kept before them are let go: 8 of them held 4,800 IDs no message has,
 // ~2 MB with the companion's randomUUID IDs (~500 B each), per viewed session. Edits from the orders still kept go on.
 import { test } from 'node:test';
@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { createSync } from '../companion/sync.mjs';
+import { createSync } from '../companion/sessions/sync.mjs';
 
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc');

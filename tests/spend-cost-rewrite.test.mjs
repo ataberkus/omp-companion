@@ -2,7 +2,7 @@
 // header) and is next costed once it is at least as long as before is summed whole, not from the old offset; appends
 // still take the incremental path.
 import { test } from 'node:test';import assert from 'node:assert/strict';import * as fs from 'node:fs/promises';import * as path from 'node:path';import * as os from 'node:os';
-import { createSpend } from '../companion/spend.mjs';
+import { createSpend } from '../companion/usage/spend.mjs';
 const whole=async f=>{let c=0;for(const l of (await fs.readFile(f,'utf8')).split('\n')){if(!l.includes('"cost"'))continue;try{c+=JSON.parse(l).message?.usage?.cost?.total||0;}catch{}}return c;};
 const header=JSON.stringify({type:'session',version:3,id:'abc',timestamp:'2026-01-01T00:00:00Z',cwd:'/x/y/z'})+'\n';
 const line=(c,i)=>JSON.stringify({type:'message',id:'m'+i,timestamp:`2026-01-01T00:00:${String(i).padStart(2,'0')}Z`,message:{role:'assistant',usage:{cost:{total:c}}}})+'\n';

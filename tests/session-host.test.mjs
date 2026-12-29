@@ -10,8 +10,8 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCompanion } from '../companion/server.mjs';
 import { fakeOmp } from './fake-omp.mjs';
-import { processAlive } from '../companion/cli-live-common.mjs';
-import { createHostClient } from '../companion/host-client.mjs';
+import { processAlive } from '../companion/cli/cli-live-common.mjs';
+import { createHostClient } from '../companion/session-host/host-client.mjs';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function until(check, what) { for (let i = 0; i < 400; i++) { const v = await check(); if (v) return v; await wait(25); } assert.fail(`Timed out: ${what}`); }

@@ -5,11 +5,11 @@ import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
-import { openStore } from '../companion/store.mjs';
-import { createRunner } from '../companion/runner.mjs';
-import { importMessages } from '../companion/transcript.mjs';
-import { rolloutTranscript } from '../companion/codex-history.mjs';
-import { createMessageSearch } from '../companion/message-search.mjs';
+import { openStore } from '../companion/storage/store.mjs';
+import { createRunner } from '../companion/sessions/runner.mjs';
+import { importMessages } from '../companion/sessions/transcript.mjs';
+import { rolloutTranscript } from '../companion/codex/codex-history.mjs';
+import { createMessageSearch } from '../companion/sessions/message-search.mjs';
 
 const line = entry => JSON.stringify(entry) + '\n';
 const msg = (id, parentId, text = id) => ({ type: 'message', id, parentId, message: { role: 'user', content: text } });

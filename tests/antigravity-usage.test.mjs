@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { antigravityLimitRows, addAntigravityCliUsage, parseAntigravityAccounts, antigravityCliToken } from '../companion/antigravity-usage.mjs';
-import { modelUsage } from '../companion/session-views.mjs';
+import { antigravityLimitRows, addAntigravityCliUsage, parseAntigravityAccounts, antigravityCliToken } from '../companion/antigravity/antigravity-usage.mjs';
+import { modelUsage } from '../companion/sessions/session-views.mjs';
 
 const WEEKLY = '2026-11-26T10:26:51Z', FIVE_HOURS = '2026-11-19T15:26:51Z', GEMINI = '2026-11-19T15:02:46Z';
 const summary = { groups: [{ displayName: 'Claude and GPT models', buckets: [

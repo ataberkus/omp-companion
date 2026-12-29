@@ -1,0 +1,20 @@
+/* Tools › Disk space: the scan/bulk action rows; per-row actions stay on one line. */
+.disk-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0}
+.disk-acts .spinner{vertical-align:-2px}
+/* Collapsible blocks (overview, data locations, worktrees per project, orphans): the summary carries a count and size. */
+.disk-group>summary{cursor:pointer;margin:8px 0}
+.disk-group>summary h2{display:inline;margin:0}
+.disk-group .disk-group{margin-left:12px}
+/* The last removal's outcome (neutral when something went, amber when nothing did, red with failures) and the lists of
+   kept or failed worktrees: title on its own line, then why, then Open / Remove anyway; wraps down to a 360 px pane. */
+.disk-outcome{margin:12px 0;padding:10px 14px;border-radius:9px;border:1px solid var(--border);background:var(--raised);font-size:13px;max-width:1000px}
+.disk-outcome.warn{background:color-mix(in oklch,var(--amber) 7%,transparent);border-color:color-mix(in oklch,var(--amber) 25%,transparent)}
+.disk-outcome.err{border-color:color-mix(in oklch,var(--red) 25%,transparent)}
+.disk-outcome p{margin:0 0 6px}
+.disk-items{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:8px;max-width:1000px}
+.disk-items li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:8px 0;border-top:1px solid var(--border);min-width:0}
+.disk-item-title{flex:1 1 100%;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.disk-item-why{flex:1 1 220px;min-width:0;color:var(--muted);overflow-wrap:anywhere}
+.disk-items.err .disk-item-why{color:var(--red)}
+.disk-item-acts{display:flex;flex-wrap:wrap;gap:6px}
+

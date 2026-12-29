@@ -29,7 +29,7 @@ public struct TerminalScreenView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // 1. Live `companion/custom-ui.mjs` Terminal Panels (if active on this session)
+                // 1. Live `companion/omp/hosts/custom-ui.mjs` Terminal Panels (if active on this session)
                 if !customRequests.isEmpty {
                     ForEach(customRequests) { req in
                         VStack(alignment: .leading, spacing: 8) {
@@ -62,7 +62,7 @@ public struct TerminalScreenView: View {
                     }
                 }
 
-                // 2. Host Remote Screen Streaming (`companion/screen.mjs` WebSocket), live in a full-screen view.
+                // 2. Host Remote Screen Streaming (`companion/media/screen.mjs` WebSocket), live in a full-screen view.
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         Label("Host Desktop Screen", systemImage: "display")
