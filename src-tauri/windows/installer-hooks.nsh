@@ -8,7 +8,7 @@
 ;
 ; A running app hands off live turns for an update and shuts down all session
 ; hosts for an uninstall. Each has its own named event
-; (quit_on_installer_request in src-tauri/src/main.rs). Only an app still running after OMP_QUIT_WAIT, or one too old to
+; (quit_on_installer_request in src-tauri/src/quit.rs). Only an app still running after OMP_QUIT_WAIT, or one too old to
 ; be asked, is closed by the template's check (asks first, except in passive and silent runs). The companion's Bun
 ; saves sessions when the app goes away, so it gets OMP_BUN_WAIT to end on its own before that check closes it too.
 ;
@@ -99,7 +99,7 @@ FunctionEnd
 !macroend
 
 !macro OMP_STOP_APP action
-  ; EVENT_MODIFY_STATE. The name must match quit_on_installer_request in src-tauri/src/main.rs.
+  ; EVENT_MODIFY_STATE. The name must match quit_on_installer_request in src-tauri/src/quit.rs.
   System::Call 'kernel32::OpenEventW(i 0x0002, i 0, w "Local\${BUNDLEID}.quit-for-${action}") p.r1'
   ${If} $1 <> 0
     DetailPrint "Closing ${PRODUCTNAME}: saving sessions..."

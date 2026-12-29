@@ -7,7 +7,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# unstable: Window::add_child, which lays the in-app browser over the dashboard (open_in_app_browser in src/main.rs).
+# unstable: Window::add_child, which lays the in-app browser over the dashboard (open_in_app_browser in src/browser.rs).
 tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
@@ -32,7 +32,7 @@ base64 = "0.22"
 tar = { version = "0.4", default-features = false }
 brotli-decompressor = "6"
 
-# The installer's quit-for-update event (quit_on_installer_request in src/main.rs); the job object that holds Bun and
+# The installer's quit-for-update event (quit_on_installer_request in src/quit.rs); the job object that holds Bun and
 # everything it starts (src/host.rs).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Registry", "Win32_Storage_FileSystem"] }

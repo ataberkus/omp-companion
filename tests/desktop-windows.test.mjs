@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 
-const main = await readFile(new URL('../src-tauri/src/main.rs', import.meta.url), 'utf8');
+const shell = new URL('../src-tauri/src/', import.meta.url);
+const main = (await Promise.all((await readdir(shell)).filter(n => n.endsWith('.rs')).sort().map(n => readFile(new URL(n, shell), 'utf8')))).join('\n');
 
 // Tauri's native drag-drop handler takes WebView2's drop target on Windows, and the page then never gets dragover or
 // drop: project headings can't be reordered and images dropped on the composer don't attach. Every window the shell
@@ -17,10 +18,10 @@ test('every desktop window turns off the native drag-drop handler so HTML5 drag 
   for (const chain of builders) assert.match(chain, /\.disable_drag_drop_handler\(\)/, `window built without .disable_drag_drop_handler():\n${chain}`);
 });
 
-// The body of `fn name(` up to its closing brace at column 0 (main.rs may be checked out with CRLF line endings).
+// The body of `fn name(` up to its closing brace at column 0 (the sources may be checked out with CRLF line endings).
 function fnBody(name) {
   const start = main.indexOf(`fn ${name}(`);
-  assert.ok(start >= 0, `main.rs defines fn ${name}`);
+  assert.ok(start >= 0, `the shell defines fn ${name}`);
   const end = main.slice(start).search(/\r?\n\}\r?\n/);
   assert.ok(end > 0, `fn ${name} ends with a closing brace at column 0`);
   return main.slice(start, start + end);
