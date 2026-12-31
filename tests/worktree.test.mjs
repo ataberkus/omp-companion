@@ -317,6 +317,9 @@ test('Disk space: a clean archived worktree is removed; dirty and ahead ones are
   v = await storageRun(app(), '/remove', { sessions: ['w'] });
   assert.match(v.results[0].lost.join(), /1 commit not in main/);
   assert.notEqual(await git(root, 'branch', '--list', 'omp-web/abcd1234'), '');
+  // A list confirms only the IDs in it.
+  v = await storageRun(app(), '/remove', { sessions: ['w'], confirm: ['plain'] });
+  assert.equal(v.results[0].skipped, true); assert.ok(await exists(wt));
 
   // A working session fails even when confirmed.
   s.status = 'running';
@@ -337,6 +340,14 @@ test('Disk space: a clean archived worktree is removed; dirty and ahead ones are
   assert.ok(s.worktreeRemoved);
   assert.deepEqual([s.hidden, s.status], [true, 'done']);
   assert.deepEqual((await storageRun(app(), '/scan')).worktrees, []);
+});
+
+test('Disk space: a removal confirmed for this session by ID goes although it loses work', async t => {
+  const { wt, app } = await setup(t);
+  await writeFile(join(wt, 'feature.txt'), 'feature\n');
+  const v = await storageRun(app(), '/remove', { sessions: ['w'], confirm: ['w'] });
+  assert.equal(v.results[0].ok, true, v.results[0].error);
+  assert.equal(await exists(wt), false);
 });
 
 test('Disk space: removing all archived worktrees takes the safe ones, keeps ones with unmerged work and leaves the rest', async t => {

@@ -162,12 +162,14 @@ export function createStorage(ctx){
  const list=(v,what)=>{if(v===undefined)return [];if(!Array.isArray(v)||v.length>1000||v.some(x=>typeof x!=='string'||!x||x.length>4096))throw error(`${what} must be a list of strings.`);return [...new Set(v)];};
  // sessions: session IDs whose worktree and omp-web/ branch go; orphans: folder paths from the scan's orphans;
  // archived: true adds every archived session that still has a worktree, chosen here so ones the last scan missed count.
+ // confirm: true, or a list of the session IDs and orphan folders it covers.
  // Without confirm, any with uncommitted changes or commits the project's branch lacks is kept: its result is
  // {ok:false,skipped:true,lost:[…]} (its scan row gets the fresh lost), while a real failure is {ok:false,error}.
  // Every result names what it was (title, and branch/copy or orphan) so ones without a scan row still read right;
  // freed is null when the last scan never measured it.
  function remove({sessions,orphans,archived,confirm}={}){
   const ids=list(sessions,'sessions'),dirs=list(orphans,'orphans').map(d=>path.isAbsolute(d)?path.resolve(d):'');
+  const sure=new Set(Array.isArray(confirm)?list(confirm,'confirm'):[]),confirmed=key=>confirm===true||sure.has(key);
   if(dirs.some(d=>!d||(!samePath(path.dirname(d),worktreesDir)&&!removedOwner(d))))throw error('orphans must be worktree folders the scan listed.');
   if(archived===true){
    const found=archivedListed().map(s=>s.id);
@@ -186,12 +188,12 @@ export function createStorage(ctx){
    for(const id of ids){
     if(ctx.closing)return;
     const s=store.sessions.find(x=>x.id===id),about=s?{title:s.title,branch:s.branch,...(isCopy(s)?{copy:true}:{})}:{};
-    try{await removeSession(id,confirm===true);done(id,about,state.worktrees,r=>r.id===id);}catch(e){done(id,about,state.worktrees,r=>r.id===id,e);}
+    try{await removeSession(id,confirmed(id));done(id,about,state.worktrees,r=>r.id===id);}catch(e){done(id,about,state.worktrees,r=>r.id===id,e);}
    }
    for(const d of dirs){
     if(ctx.closing)return;
     const about={orphan:true,title:path.basename(d)};
-    try{await removeOrphan(d,confirm===true);done(d,about,state.orphans,r=>samePath(r.dir,d));}catch(e){done(d,about,state.orphans,r=>samePath(r.dir,d),e);}
+    try{await removeOrphan(d,confirmed(d));done(d,about,state.orphans,r=>samePath(r.dir,d));}catch(e){done(d,about,state.orphans,r=>samePath(r.dir,d),e);}
    }
   });
  }
