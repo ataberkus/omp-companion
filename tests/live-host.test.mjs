@@ -141,12 +141,13 @@ test('a phone starts /live with its own audio, and its beats get through while t
   const sdp = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n';
   const started = audio({ op: 'start', sdp, label: 'iPhone' });
   await answering.promise;
-  assert.deepEqual(await audio({ op: 'beat', call: 'c', input: 7, output: 'x' }), [200, { active: true, muted: true }]);
+  assert.deepEqual(await audio({ op: 'beat', call: 'c', input: 7, output: 'x', playback: 'p'.repeat(900) }), [200, { active: true, muted: true }]);
   connected.resolve({ active: true, call: 'c', sdp: 'v=0 answer', muted: false });
   assert.deepEqual(await started, [200, { active: true, call: 'c', sdp: 'v=0 answer', muted: false }]);
   const sent = omp.sent('liveAudio').map(([request]) => request);
   assert.deepEqual(sent[0], { op: 'offer', sdp, label: 'iPhone' }, 'the SDP keeps its line ends');
   assert.deepEqual([sent.find(x => x.op === 'beat').input, sent.find(x => x.op === 'beat').output], [1, 0]);
+  assert.equal(sent.find(x => x.op === 'beat').playback.length, 500);
   assert.equal(omp.sent('prompt').filter(([p]) => p.message === '/live phone').length, 1);
   busy = true;
   const [status, reply] = await audio({ op: 'start', sdp });

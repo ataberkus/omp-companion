@@ -12,6 +12,8 @@ final class LiveAudioPage: NSObject, WKScriptMessageHandler, WKNavigationDelegat
 
     /// Microphone and speaker levels in 0...1; `beat` marks the samples the companion should hear about.
     var onLevels: ((_ input: Double, _ output: Double, _ beat: Bool) -> Void)?
+    /// How the page plays the voice (`playback` in `html`), as of the last levels: tells why a call is silent.
+    private(set) var playback = ""
     /// The peer or the microphone stopped working; the page has already released both.
     var onFailure: ((String) -> Void)?
 
@@ -108,6 +110,7 @@ final class LiveAudioPage: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard webView != nil, let body = message.body as? [String: Any] else { return }
         if let failed = body["failed"] as? String { onFailure?(failed); return }
+        playback = body["playback"] as? String ?? ""
         onLevels?(body["input"] as? Double ?? 0, body["output"] as? Double ?? 0, body["beat"] as? Bool ?? false)
     }
 
@@ -120,6 +123,20 @@ final class LiveAudioPage: NSObject, WKScriptMessageHandler, WKNavigationDelegat
       const LOUD = 0.015;
       const post = message => webkit.messageHandlers.live.postMessage(message);
       let mic, peer, timer, muted = false, loudAt = 0, beatAt = 0;
+      let play = 'none', pauses = 0, packets = false, loud = false, clock = { at: 0, time: 0, runs: false };
+      const speaker = document.getElementById('speaker');
+      speaker.onpause = () => { pauses++; };
+      // `packets` and `loud` stay true once the voice arrived; the rest is the player's state now. `clock` tells whether
+      // its time moved during the last second.
+      const playback = now => {
+        if (now - clock.at >= 1000) clock = { at: now, time: speaker.currentTime, runs: speaker.currentTime > clock.time };
+        const voice = speaker.srcObject?.getAudioTracks()[0];
+        return Object.entries({
+          packets, loud, play, paused: speaker.paused, pauses, clock: clock.runs, ready: speaker.readyState,
+          silenced: speaker.muted || speaker.volume === 0, voice: voice ? voice.readyState + (voice.muted ? '/muted' : '') : 'none',
+          mic: mic?.getAudioTracks()[0]?.muted ? 'interrupted' : 'ok',
+        }).map(([key, value]) => key + '=' + value).join(' ');
+      };
       const close = () => {
         clearInterval(timer);
         for (const track of mic?.getTracks() ?? []) { track.onended = null; track.stop(); }
@@ -134,14 +151,17 @@ final class LiveAudioPage: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         for (const s of (await from.getStats()).values()) {
           if (s.kind !== 'audio') continue;
           if (s.type === 'media-source') input = muted ? 0 : s.audioLevel ?? 0;
-          else if (s.type === 'inbound-rtp') output = Math.max(output, s.audioLevel ?? 0);
+          else if (s.type === 'inbound-rtp') {
+            output = Math.max(output, s.audioLevel ?? 0);
+            packets ||= s.packetsReceived > 0;
+          }
         }
         if (from !== peer) return;
         const now = Date.now();
-        if (output >= LOUD) loudAt = now;
+        if (output >= LOUD) { loudAt = now; loud = true; }
         const beat = now - beatAt >= (now - loudAt < 400 ? 300 : 2000);
         if (beat) beatAt = now;
-        post({ input, output, beat });
+        post({ input, output, beat, playback: playback(now) });
       };
       return {
         close,
@@ -155,9 +175,9 @@ final class LiveAudioPage: NSObject, WKScriptMessageHandler, WKNavigationDelegat
           // The voice service expects this channel in the offer; OMP reads the events from its own socket.
           peer.createDataChannel('oai-events');
           peer.ontrack = e => {
-            const speaker = document.getElementById('speaker');
             speaker.srcObject = new MediaStream([e.track]);
-            speaker.play().catch(() => {});
+            play = 'pending';
+            speaker.play().then(() => { play = 'ok'; }, e => { play = e.name; });
           };
           peer.onconnectionstatechange = () => { if (peer?.connectionState === 'failed') fail('The connection to the voice service was lost.'); };
           await peer.setLocalDescription(await peer.createOffer());

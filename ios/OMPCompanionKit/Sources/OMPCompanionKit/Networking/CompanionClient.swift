@@ -712,8 +712,11 @@ public struct CompanionClient: Sendable {
         try await sessionCommand(sessionId: sessionId, payload: ["type": "live_audio", "op": "start", "sdp": sdp, "label": label], timeout: 60)
     }
 
-    func beatLiveAudio(sessionId: String, call: String, input: Double, output: Double) async throws -> LiveAudioReply {
-        try await sessionCommand(sessionId: sessionId, payload: ["type": "live_audio", "op": "beat", "call": call, "input": input, "output": output], timeout: 8)
+    /// `playback` tells how the phone plays the voice; the companion keeps it in the session file.
+    func beatLiveAudio(sessionId: String, call: String, input: Double, output: Double, playback: String? = nil) async throws -> LiveAudioReply {
+        var payload: [String: Any] = ["type": "live_audio", "op": "beat", "call": call, "input": input, "output": output]
+        if let playback { payload["playback"] = playback }
+        return try await sessionCommand(sessionId: sessionId, payload: payload, timeout: 8)
     }
 
     func endLiveAudio(sessionId: String, call: String, error: String? = nil) async throws -> LiveAudioReply {

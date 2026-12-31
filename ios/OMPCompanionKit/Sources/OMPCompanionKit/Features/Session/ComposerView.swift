@@ -231,7 +231,8 @@ public struct ComposerView: View {
                         .disabled(!call.ready)
                 }
                 Button { voiceAction(call.muted ? "unmute" : "mute") } label: {
-                    toolbarGlyph(call.muted ? "mic.fill" : "mic.slash")
+                    // The icon shows the microphone's state; the label names what a tap does.
+                    toolbarGlyph(call.muted ? "mic.slash.fill" : "mic.fill")
                 }
                 .accessibilityLabel(call.muted ? "Unmute" : "Mute")
                 Button { voiceAction("stop") } label: {

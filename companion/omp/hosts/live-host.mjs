@@ -32,6 +32,9 @@ export const host = {
 /** How long a phone hosting the call's audio may stay silent (its app beats every 2 s or less) before the call ends. */
 const PHONE_LEASE_MS = 20_000;
 
+/** Playback reports kept per call: they tell why a call was silent on the phone, and must not fill the session file. */
+const PLAYBACK_REPORTS = 50;
+
 /** The controller's remote audio endpoint for one call whose WebRTC peer runs on a phone: `sdp` is that peer's offer,
  *  `answered` resolves with the voice service's answer (undefined when the call ended first). The peer serves a single
  *  connection, so the endpoint is gone once its audio moved to the computer. */
@@ -228,9 +231,10 @@ class LiveCommand {
   return this.#closing;
  }
  /** The phone app's side of a call whose audio it hosts. 'offer' keeps its peer's SDP for the `/live phone` that follows,
-  *  'answer' waits for the voice service's SDP, 'beat' reports levels and learns whether the call still uses the phone,
+  *  'answer' waits for the voice service's SDP, 'beat' reports levels and learns whether the call still uses the phone
+  *  (its `playback`, sent when it changed, goes to the session file as `companion_live_playback`),
   *  'end' ends the call when the phone's audio failed: it never falls back to the computer's microphone. */
- async liveAudio({ op, call: id, sdp, label, input, output, error }) {
+ async liveAudio({ op, call: id, sdp, label, input, output, error, playback }) {
   if (op === 'offer') {
    if (this.#call) throw new Error('A live session is already active. End it first.');
    this.#offer = { sdp, label };
@@ -245,6 +249,8 @@ class LiveCommand {
   if (!call?.audio?.open || call.id !== id) return { active: false };
   if (op === 'end') { await this.#stop(error); return { active: false }; }
   call.audio.beat(input, output);
+  if (playback && (call.playbackReports = (call.playbackReports ?? 0) + 1) <= PLAYBACK_REPORTS)
+   this.#io.session.sessionManager.appendCustomEntry('companion_live_playback', { call: id, playback });
   return { active: true, muted: call.muted };
  }
  stopRun(key) { if (key === undefined || key === 'live') return this.#stop(); }

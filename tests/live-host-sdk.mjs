@@ -156,6 +156,11 @@ assert.deepEqual(await call.liveAudio({ op: 'beat', call: answer.call, input: 0.
 assert.equal(widget.phase, 'speaking');
 await run('mute');
 assert.deepEqual(await call.liveAudio({ op: 'beat', call: answer.call, input: 0, output: 0 }), { active: true, muted: true });
+// What the phone says about its playback stays in the session file, bounded per call.
+for (let i = 0; i < 60; i++) await call.liveAudio({ op: 'beat', call: answer.call, input: 0, output: 0, playback: `play=ok pauses=${i}` });
+const reports = entries.filter(e => e.customType === 'companion_live_playback');
+assert.equal(reports.length, 50);
+assert.deepEqual(reports[0].data, { call: answer.call, playback: 'play=ok pauses=0' });
 assert.deepEqual(await call.liveAudio({ op: 'beat', call: 'older call', input: 0, output: 0 }), { active: false });
 // The phone's audio failed: the call ends, and the computer's microphone stays closed.
 const failed = media;

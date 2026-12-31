@@ -19,6 +19,9 @@ public final class LiveAudioCall {
     @ObservationIgnored private var client: CompanionClient?
     @ObservationIgnored private var beating = false
     @ObservationIgnored private var answeredAt = Date.distantPast
+    @ObservationIgnored private var reportedAt = Date.distantPast
+    /// The last playback report the companion received; it gets another one only after a change.
+    @ObservationIgnored private var reported: String?
     /// Muted with this phone's button, before the host confirmed it.
     @ObservationIgnored private var mutedHere = false
     @ObservationIgnored private var mutedByHost = false
@@ -94,6 +97,8 @@ public final class LiveAudioCall {
         output = 0
         mutedHere = false
         mutedByHost = false
+        reportedAt = .distantPast
+        reported = nil
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
@@ -113,16 +118,29 @@ public final class LiveAudioCall {
         if Date().timeIntervalSince(answeredAt) > Self.hostLease { close(); return }
         guard beat, !beating else { return }
         beating = true
+        let report = playbackReport()
         Task {
             defer { beating = false }
-            guard let reply = try? await client.beatLiveAudio(sessionId: sessionID, call: call, input: input, output: output),
+            guard let reply = try? await client.beatLiveAudio(sessionId: sessionID, call: call, input: input, output: output, playback: report),
                   callID == call else { return }
             // Ended, or moved to the computer's microphone.
             guard reply.active else { close(); return }
             answeredAt = Date()
+            if let report { reported = report }
             mutedByHost = reply.muted ?? false
             applyMute()
         }
+    }
+
+    /// How this phone plays the voice and where to, when that changed; looked at every 2 s at most. WebKit plays in its own
+    /// process, so the route and the volume are the system's as this app sees them.
+    private func playbackReport() -> String? {
+        guard let page, Date().timeIntervalSince(reportedAt) >= 2 else { return nil }
+        reportedAt = Date()
+        let audio = AVAudioSession.sharedInstance()
+        let route = audio.currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+")
+        let report = "\(page.playback) route=\(route.isEmpty ? "none" : route) volume=\(Int((audio.outputVolume * 10).rounded()) * 10)%"
+        return report == reported ? nil : report
     }
 
     private func applyMute() {

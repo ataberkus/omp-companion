@@ -331,7 +331,7 @@ async function switchEngine(s,engine){
    const level=v=>Number.isFinite(v)?Math.min(1,Math.max(0,v)):0;
    if(body.op==='beat'||body.op==='end'){
     const runner=runners.get(s.id);if(!runner?.alive)return {active:false};
-    return runner.liveAudio({op:body.op,call:String(body.call),input:level(body.input),output:level(body.output),error:typeof body.error==='string'&&body.error?body.error.slice(0,300):undefined});
+    return runner.liveAudio({op:body.op,call:String(body.call),input:level(body.input),output:level(body.output),error:typeof body.error==='string'&&body.error?body.error.slice(0,300):undefined,playback:typeof body.playback==='string'&&body.playback?body.playback.slice(0,500):undefined});
    }
    if(body.op!=='start')throw error('Unsupported live audio request.');
    if(typeof body.sdp!=='string'||!body.sdp.startsWith('v=0')||body.sdp.length>50000)throw error('The phone sent no valid audio offer.');
